@@ -70,6 +70,16 @@ const output = projected.join('\n') + '\n';
 writeFileSync(new URL('./projection.tsv', import.meta.url), output);
 console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);
 
+// Use the pinned game IDs for resources whose paths are not under the classic item folders.
+// Match the v2.1.1 inventory's explicit build-part exclusions even inside WFCD Resources.
+const resourceIds = json(wfcdRoot, 'data/json/Resources.json')
+  .filter(item => validId(item.uniqueName)
+    && !/\/Resources\/Mechs\//i.test(item.uniqueName)
+    && !/\b(blueprint|barrel|receiver|stock|blade|handle|hilt|chassis|systems|neuroptics|fuselage|engines|avionics|carapace|cerebrum|pod|wings|harness|link|disc|gauntlet|grip|ornament|rivet)\b/i.test(item.name))
+  .map(item => item.uniqueName);
+writeFileSync(new URL('../../../src/resourceIds.json', import.meta.url),
+  JSON.stringify([...new Set(resourceIds)].sort(), null, 2) + '\n');
+
 // Keep the names in English for the shared Incarnon family keys and Circuit rotation.
 // Other inventory weapons still need a known ID so the tracker can confirm a family is missing.
 const incarnonEntries = new Map();

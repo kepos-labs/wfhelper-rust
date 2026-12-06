@@ -35,6 +35,9 @@
   let query = $state('');
   let group = $state('all');
   let mode = $state('table');
+  let resourceSort = $state('quantity');
+  let resourceMinimum = $state('');
+  const minimumStock = $derived(/^\d+$/.test(resourceMinimum) ? BigInt(resourceMinimum) : 0n);
   let category = $state('');
   let sort = $state('name');
   let sortStatus = $state('');
@@ -62,19 +65,24 @@
     .sort((a, b) => collator.compare(categoryName(a), categoryName(b)) || collator.compare(a, b)));
   const matches = $derived.by(() => {
     const terms = normal(query.trim()).split(/\s+/).filter(Boolean);
+    const activeSort = group === 'resources' ? resourceSort : sort;
     return grouped.filter((row) => (!incomingId || incomingId === row.id) && (!category || category === row.category) &&
       (group !== 'sets' || !completeOnly || row.quantity > 0n) &&
+      (group !== 'resources' || row.quantity >= minimumStock) &&
       terms.every((term) => row.search.includes(term))).sort((a, b) => {
-        if (sort === 'quantity' && a.quantity !== b.quantity) return a.quantity > b.quantity ? -1 : 1;
-        if (sort === 'missing-parts') {
+        if ((activeSort === 'quantity' || activeSort === 'quantity-asc') && a.quantity !== b.quantity) {
+          return (a.quantity > b.quantity ? -1 : 1) * (activeSort === 'quantity' ? 1 : -1);
+        }
+        if (activeSort === 'missing-parts') {
           const order = compareInventorySetProgress(a, b);
           if (order) return order;
         }
-        if (sort === 'category') {
+        if (activeSort === 'category') {
           const order = collator.compare(displayCategory(a), displayCategory(b));
           if (order) return order;
         }
-        return collator.compare(a.name, b.name) || collator.compare(a.id, b.id);
+        const byName = collator.compare(a.name, b.name);
+        return (activeSort === 'name-desc' ? -byName : byName) || collator.compare(a.id, b.id);
       });
   });
   const pageCount = $derived(Math.max(1, Math.ceil(matches.length / pageSize)));
@@ -234,6 +242,7 @@
         if (incomingId !== initialItem.id) return;
         const row = rows.find((row) => row.id === initialItem.id && row.quantity > 0n);
         if (row) {
+          if (row.group === 'resources') group = 'resources';
           selected = row.key;
           await tick();
           itemHeading?.focus();
@@ -256,6 +265,7 @@
   <button onclick={() => refresh(true)} disabled={busy}>Actualiser</button>
 </header>
 
+{#if group !== 'resources'}
 <details class="stock-reservations">
   <summary>Réserve globale</summary>
   <form class="protection-form" onsubmit={saveDefaultReserve}>
@@ -269,6 +279,7 @@
   {#if defaultReserveError}<p class="notice" role="alert">{defaultReserveError}</p>{/if}
   <p role="status">{defaultReserveStatus}</p>
 </details>
+{/if}
 
 <div class="eras" role="group" aria-label="Groupes de l’inventaire">
   {#each GROUPS as [value, label]}
@@ -278,6 +289,14 @@
 </div>
 <search class="filters inventory-filters" onchange={() => { page = 0; }}>
   <label class="search">Recherche<input type="search" name="inventory" bind:value={query} placeholder="Objet ou identifiant" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }}></label>
+  {#if group === 'resources'}
+  <label>Stock minimum<input type="text" name="resourceMinimum" inputmode="numeric" pattern="[0-9]*"
+    bind:value={resourceMinimum} oninput={() => { page = 0; }}></label>
+  <label>Tri<select bind:value={resourceSort}>
+    <option value="quantity">Quantité décroissante</option><option value="quantity-asc">Quantité croissante</option>
+    <option value="name">Nom croissant</option><option value="name-desc">Nom décroissant</option>
+  </select></label>
+  {:else}
   <label>Catégorie<select bind:value={category}><option value="">Toutes</option>
     {#each categories as code}<option value={code}>{categoryName(code)}{code === 'RawUpgrades' ? ' bruts' : ''}</option>{/each}
   </select></label>
@@ -286,6 +305,7 @@
     {#if showSetProgress}<option value="missing-parts">Pièces à compléter</option>{/if}
   </select></label>
   <label>Affichage<select bind:value={mode}><option value="table">Liste</option><option value="cards">Cartes</option></select></label>
+  {/if}
 </search>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
@@ -299,7 +319,19 @@
 {#if !shown.length}
   <p class="empty" role="status">{busy ? 'Chargement de l’inventaire…' : 'Aucun objet pour ces filtres.'}</p>
 {:else}
-  {#if mode === 'cards'}
+  {#if group === 'resources'}
+    <section class="inventory-cards" aria-label="Ressources en stock">
+      {#each shown as row (row.id)}
+        <article class="resource-card">
+          <RelicImage image={row.image} fallback={row.fallback_image} size={44} />
+          <div>
+            <h2><button type="button" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>{row.name}</button></h2>
+            <b>{number.format(row.quantity)}</b>
+          </div>
+        </article>
+      {/each}
+    </section>
+  {:else if mode === 'cards'}
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
         <button aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>
@@ -356,7 +388,7 @@
         <p>Pièces montées non renseignées dans l’inventaire.</p>
       {/if}
     {:else}
-      <button onclick={() => onMarket(details)}>Voir les offres du marché</button>
+      {#if details.group !== 'resources'}<button onclick={() => onMarket(details)}>Voir les offres du marché</button>{/if}
       <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
       {#if details.parts}
         <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
@@ -402,6 +434,7 @@
           {#if foundryReport && masteryReport}<p>Un même exemplaire peut figurer dans les deux rapports.</p>{/if}
         {/if}
       </details>
+      {#if details.group !== 'resources'}
       {#key protectionKey(details)}
         <details class="stock-reservations">
           <summary>Protection manuelle pour la revente</summary>
@@ -424,6 +457,7 @@
           <p>Les objectifs de Fonderie et de Maîtrise ont leurs propres estimations ci-dessus.</p>
         </details>
       {/key}
+      {/if}
     {/if}
   </section>
 {/if}
@@ -437,8 +471,13 @@
 
 <style>
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }
-  .inventory-cards button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
+  .inventory-cards > button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
   .inventory-cards button[aria-pressed=true] { background: var(--selected); }
+  .resource-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: .55rem;
+    padding: .65rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
+  .resource-card > div { grid-column: 2; }
+  .resource-card h2 { font-size: inherit; margin: 0 0 .25rem; }
+  .resource-card button { padding: .2rem .3rem; text-align: start; overflow-wrap: anywhere; }
   .card-name, .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
   .inventory-cards .card-name { color: inherit; font-size: inherit; }
   .row-name :global(img), .card-name :global(img), .detail-title :global(img) { flex-shrink: 0; }

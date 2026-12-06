@@ -1,3 +1,5 @@
+import resourceIds from './resourceIds.json' with { type: 'json' };
+
 export const GROUPS = [
   ['all', 'Tout'], ['parts', 'Pièces'], ['relics', 'Reliques'],
   ['mods', 'Mods'], ['arcanes', 'Arcanes'], ['equipment', 'Équipement'],
@@ -10,6 +12,7 @@ const equipment = new Set([
 ]);
 const pets = new Set(['Sentinels', 'SentinelWeapons', 'MoaPets', 'KubrowPets', 'KubrowPetPrints']);
 const resourcesOutsideItemFolders = new Set([
+  ...resourceIds,
   '/Lotus/Types/Items/OrokinCell',
   '/Lotus/Types/Items/AlloyPlate',
   '/Lotus/Types/Items/Ferrite',

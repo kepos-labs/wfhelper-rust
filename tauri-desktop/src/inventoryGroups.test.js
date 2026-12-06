@@ -27,3 +27,10 @@ test('content outside crafting resources keeps its existing group', () => {
   assert.equal(group('/Lotus/Relics/LithA1Intact', 'LevelKeys'), 'relics');
   assert.equal(group('/Lotus/Types/Items/OrokinCell', 'Consumables'), 'misc');
 });
+
+test('uses pinned resource IDs outside classic paths and excludes Necramech components', () => {
+  assert.equal(group('/Lotus/Types/Gameplay/Duviri/Resource/DuviriRockItem'), 'resources');
+  assert.equal(group('/Lotus/Types/Gameplay/EntratiLab/Resources/EntratiLabDogTagUncommon'), 'resources');
+  assert.equal(group('/Lotus/Types/Items/Gems/Deimos/DeimosCommonOreAAlloyItem'), 'resources');
+  assert.equal(group('/Lotus/Types/Gameplay/InfestedMicroplanet/Resources/Mechs/ThanomechPartSystemsItem'), 'misc');
+});
