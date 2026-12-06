@@ -2,13 +2,13 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { worldDate, remaining } from './worldDisplay.js';
-  import { baroOffersForVisit } from './baroVisits.js';
+  import { baroBudget, baroOffersForVisit } from './baroVisits.js';
   import RelicImage from './RelicImage.svelte';
   import {
     BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY, changeBaroWish, normalizeBaroWishes,
   } from './baroWishlistAlerts.js';
 
-  let { visit, now } = $props();
+  let { visit, now, onSources } = $props();
 
   const number = new Intl.NumberFormat('fr-FR');
   const collator = new Intl.Collator('fr-FR');
@@ -57,18 +57,8 @@
       && (historicalVisit || !currentOnly || offer.current)
       && searchTerms.every(term => offer.name.toLowerCase().includes(term) || offer.id.toLowerCase().includes(term));
   }).sort((a, b) => Number(b.current) - Number(a.current) || collator.compare(a.name, b.name)));
-  const budget = $derived.by(() => {
-    let ducats = 0, credits = 0, unknown = 0, absent = 0;
-    for (const offer of catalog) {
-      const quantity = favorites[offer.id]?.quantity ?? 0;
-      if (!quantity) continue;
-      if (!offer.current) { absent++; continue; }
-      if (offer.ducats == null || offer.credits == null) unknown++;
-      ducats += (offer.ducats ?? 0) * quantity;
-      credits += (offer.credits ?? 0) * quantity;
-    }
-    return { ducats, credits, unknown, absent };
-  });
+  const budget = $derived(baroBudget(catalog, favorites, data?.stock));
+  const currencies = [['ducats', 'Ducats'], ['credits', 'Crédits']];
   $effect(() => {
     const text = wishQuery.trim();
     const exclude = Object.keys(favorites);
@@ -208,16 +198,23 @@
   {#if Object.keys(favorites).length}
     <section class="baro-budget" aria-label="Budget des favoris">
       <h3>Budget des favoris</h3>
-      <p>{number.format(budget.ducats)} ducats · {number.format(budget.credits)} crédits
-        {#if budget.unknown} · tarifs partiels{/if}</p>
+      <div class="baro-budget-currencies">
+        {#each currencies as [currency, label] (currency)}
+          {@const amount = budget[currency]}
+          <section aria-label={label}>
+            <h4>{label}</h4>
+            <dl>
+              <dt>Coût total</dt><dd>{amount.total == null ? 'Inconnu' : number.format(amount.total)}</dd>
+              <dt>Solde</dt><dd>{amount.balance == null ? 'Inconnu' : number.format(amount.balance)}</dd>
+              {#if amount.shortfall != null}
+                <dt>Manquant</dt><dd>{number.format(amount.shortfall)}</dd>
+              {/if}
+            </dl>
+          </section>
+        {/each}
+      </div>
+      {#if budget.unknownOffers}<p>{number.format(budget.unknownOffers)} offre(s) à tarif partiel.</p>{/if}
       {#if budget.absent}<p>{number.format(budget.absent)} favori(s) absent(s) de la visite en cours.</p>{/if}
-      {#if !budget.unknown && (data?.stock?.ducats != null || data?.stock?.credits != null)}
-        <p>
-          {#if data.stock.ducats != null}{number.format(Math.max(0, budget.ducats - data.stock.ducats))} ducats manquants{/if}
-          {#if data.stock.ducats != null && data.stock.credits != null} · {/if}
-          {#if data.stock.credits != null}{number.format(Math.max(0, budget.credits - data.stock.credits))} crédits manquants{/if}
-        </p>
-      {/if}
     </section>
   {/if}
   <search class="baro-filters" aria-label="Filtrer les offres de Baro">
@@ -254,7 +251,7 @@
         <tbody>
           {#each visible.slice(0, wishLimit) as offer (offer.id)}
             <tr>
-              <th scope="row">{offer.name}</th>
+              <th scope="row">{@render offerName(offer)}</th>
               <td>{offer.ducats == null ? '—' : number.format(offer.ducats)}</td>
               <td>{offer.credits == null ? '—' : number.format(offer.credits)}</td>
               <td>{offer.current ? 'En vente' : offer.lastSeen == null ? '—' : worldDate.format(offer.lastSeen)}</td>
@@ -297,7 +294,7 @@
                 <thead><tr><th scope="col">Objet</th><th scope="col">Ducats</th><th scope="col">Crédits</th></tr></thead>
                 <tbody>
                   {#each [...entry.offers].sort((a, b) => collator.compare(a.name, b.name)) as offer (offer.id)}
-                    <tr><th scope="row">{offer.name}</th>
+                    <tr><th scope="row">{@render offerName(offer)}</th>
                       <td>{offer.ducats == null ? 'Inconnu' : number.format(offer.ducats)}</td>
                       <td>{offer.credits == null ? 'Inconnu' : number.format(offer.credits)}</td>
                     </tr>
@@ -315,6 +312,15 @@
   {/if}
 </section>
 
+{#snippet offerName(offer)}
+  {#if onSources && offer.id.startsWith('/Lotus/')}
+    <button class="baro-source" type="button" aria-label={'Voir les sources de ' + offer.name}
+      onclick={() => onSources(offer)}>{offer.name}</button>
+  {:else}
+    {offer.name}
+  {/if}
+{/snippet}
+
 <style>
   .baro-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem 1rem; margin-block: 1.1rem; }
   .baro-filters > div { display: grid; gap: .25rem; }
@@ -322,7 +328,13 @@
   input[type='checkbox'] { accent-color: var(--accent); }
   input[type='number'] { inline-size: 4.2rem; }
   .baro-budget { margin-block: 1rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
-  .baro-budget h3 { margin: 0; }
+  .baro-budget h3, .baro-budget h4 { margin: 0; }
+  .baro-budget-currencies { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; margin-block-start: .65rem; }
+  .baro-budget-currencies section { border: 1px solid var(--border); border-radius: .4rem; padding: .65rem; }
+  .baro-budget-currencies dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem .4rem; margin: .45rem 0 0; }
+  .baro-budget-currencies dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .baro-source { color: var(--accent); background: transparent; padding: 0; border: 0; text-align: start; text-decoration: underline; }
+  .baro-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
   .baro-table { max-block-size: 50vh; }
   .baro-table table { min-inline-size: 45rem; }
   tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }

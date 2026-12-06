@@ -342,7 +342,7 @@
           {:else if id === 'activities'}{@render activityBlock()}
           {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
           {:else if id === 'nightwave'}<NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
-          {:else if id === 'baro'}<Baro visit={data?.baro} {now} />
+          {:else if id === 'baro'}<Baro visit={data?.baro} {now} {onSources} />
           {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} {onSources} />
           {/if}
         {/if}
@@ -353,7 +353,7 @@
   {#if !detached}{@render weekBlock()}{/if}
   {@render cycleBlock()}
 {:else if tab === 'Baro'}
-  <Baro visit={data?.baro} {now} />
+  <Baro visit={data?.baro} {now} {onSources} />
 {:else if tab === 'Quotidien / Hebdo'}
   <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} {now} {evidence}
     {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
