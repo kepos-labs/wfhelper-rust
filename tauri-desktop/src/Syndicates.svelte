@@ -17,6 +17,7 @@
     { id: 'other', kind: 'Autres', title: 'Autres syndicats' },
   ];
   let data = $state.raw(null);
+  let noInventory = $state(false);
   let busy = $state(false);
   let refreshing = false;
   let error = $state('');
@@ -96,8 +97,18 @@
     busy = !silent;
     try {
       data = await invoke('syndicate_snapshot', { excludePending: excludeFoundryClaims() });
+      noInventory = false;
       error = data.warning ?? '';
-    } catch (problem) { error = String(problem); }
+    } catch (problem) {
+      try {
+        const source = await invoke('inventory_source');
+        noInventory = source.disabled || source.last_import == null;
+      } catch {
+        noInventory = false;
+      }
+      if (noInventory) data = null;
+      error = String(problem);
+    }
     finally {
       busy = false;
       refreshing = false;
@@ -128,13 +139,23 @@
 {/snippet}
 
 <header>
-  <div><h1>Syndicats</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
+  <div><h1>Syndicats</h1>
+    {#if data?.source}<p>Inventaire du {date.format(data.source * 1000)}</p>{/if}
+    {#if data}<p>Choisis un rang pour voir les points, crédits et objets à réunir.</p>{/if}
+  </div>
   <div class="syndicate-actions">
     <button type="button" onclick={() => refresh()} disabled={busy}>Actualiser</button>
     <button type="button" disabled={!Object.keys(targets).length}
       onclick={() => { targets = {}; saveGoals(); }}>Effacer les objectifs</button>
   </div>
 </header>
+{#if noInventory}
+  <p role="status">Charge un inventaire depuis Réglages pour voir tes rangs de syndicat.</p>
+{:else if error}
+  <p class="notice" role="status">{error}</p>
+{:else if !data && busy}
+  <p role="status">Chargement des syndicats…</p>
+{/if}
 {#if data}
   <details class="daily-pools" open>
     <summary>Plafonds quotidiens · {data.cap == null ? 'plafond inconnu' : count.format(data.cap) + ' points par réserve'}</summary>
@@ -160,17 +181,14 @@
       {/each}
     </div>
   </details>
-{/if}
 <div class="eras" aria-label="Catégories de syndicat">
   {#each categories as label}
     <button aria-pressed={category === label} onclick={() => { category = label; }}>{label}</button>
   {/each}
 </div>
 <div class="filters"><label class="search">Recherche<input type="search" bind:value={query}></label></div>
-{#if error}<p class="notice" role="status">{error}</p>{/if}
 {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
-{#if data && !rows.length}<p>Aucun syndicat pour ces filtres.</p>{/if}
-{#if data}
+{#if !rows.length}<p>Aucun syndicat pour ces filtres.</p>{/if}
 <div class="syndicate-layout">
 <div class="syndicate-cards">
   {#each visibleGroups as group (group.id)}
