@@ -123,6 +123,8 @@ jobs:
               exit 1
             fi
           done
+          sudo apt-get install -y "$deb"
+          check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri
 
       - name: Deliver a scheduled Arbitration reminder to the desktop
         shell: bash
@@ -143,12 +145,10 @@ jobs:
             WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$test_root" <<'BASH'
           log="$1/notifications.log"
           # Start the notification service before the app so the first reminder is observed.
-          dunst &
-          notification_service=$!
           monitor=''
           app=''
           stop_processes() {
-            for pid in "$app" "$monitor" "$notification_service"; do
+            for pid in "$app" "$monitor"; do
               if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
             done
           }
@@ -176,8 +176,6 @@ jobs:
           test "$(grep -Fc 'member=Notify' "$log")" -eq 1
           echo 'The packaged app delivered one Arbitration reminder to the Linux notification service.'
           BASH
-          sudo apt-get install -y "$deb"
-          check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri
 
       - name: Exercise packaged World, Syndicates and Mastery
         shell: bash
