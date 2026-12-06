@@ -420,8 +420,12 @@ fn usable_acquisition_sources<'a>(
     eligible: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<&'a str, AcquisitionSources>, String> {
     let sources = acquisition_sources(recipes, dojo, eligible)?;
-    if sources.is_empty() {
-        return Err("Le catalogue distant ne contient aucune source d’acquisition exploitable.".into());
+    // WFHelper 2.1.1 acquisition source tests expect over 100 Market and 60 Dojo results.
+    // Check both channels before caching, since a truncated export can still be valid JSON.
+    let market = sources.values().filter(|row| row.market).count();
+    let dojo = sources.values().filter(|row| row.dojo).count();
+    if market <= 100 || dojo <= 60 {
+        return Err(format!("Catalogue d’acquisition distant incomplet · Marché : {market} · Dojo : {dojo}."));
     }
     Ok(sources)
 }
@@ -1732,6 +1736,39 @@ mod tests {
         let (catalog, notice) = select_acquisition_catalog(Err(result.err().unwrap()));
         assert!(!catalog.by_product.is_empty());
         assert!(notice.unwrap().contains("embarquées"));
+    }
+
+    #[test]
+    fn incomplete_acquisition_feed_cannot_hide_market_or_dojo_offers() {
+        let mut recipes = serde_json::Map::new();
+        let mut research = serde_json::Map::new();
+        for i in 0..101 {
+            recipes.insert(format!("/MarketBlueprint{i}"),
+                json!({"resultType": format!("/MarketItem{i}"), "ingredients": [], "creditsCost": 1000}));
+        }
+        for i in 0..61 {
+            let blueprint = format!("/DojoBlueprint{i}");
+            recipes.insert(blueprint.clone(),
+                json!({"resultType": format!("/DojoItem{i}"), "ingredients": [], "excludeFromMarket": true}));
+            research.insert(blueprint, json!({"replicatePrice": 1500}));
+        }
+        let recipes = Value::Object(recipes);
+        let dojo = json!({"research": research});
+        assert!(usable_acquisition_sources(&recipes, &dojo, |_| true).is_ok());
+
+        let partial_dojo = json!({"research": {"/DojoBlueprint0": {"replicatePrice": 1500}}});
+        let rejected = usable_acquisition_sources(&recipes, &partial_dojo, |_| true);
+        let (bundled, notice) = select_acquisition_catalog(Err(rejected.err().expect("truncated Dojo must be rejected")));
+        assert!(notice.unwrap().contains("Dojo"));
+        assert_eq!(bundled.by_product["/Lotus/Weapons/ClanTech/Energy/EnergyRifle"].dojo_credits, Some(15000));
+
+        let mut partial_market = recipes.as_object().unwrap().clone();
+        partial_market.remove("/MarketBlueprint100");
+        let partial_market = Value::Object(partial_market);
+        let rejected_market = usable_acquisition_sources(&partial_market, &dojo, |_| true);
+        let (bundled, notice) = select_acquisition_catalog(Err(rejected_market.err().expect("truncated Market must be rejected")));
+        assert!(notice.unwrap().contains("Marché"));
+        assert_eq!(bundled.by_product["/Lotus/Powersuits/Mag/Mag"].market_credits, Some(25000));
     }
 
     #[test]
