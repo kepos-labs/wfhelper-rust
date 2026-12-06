@@ -16,7 +16,7 @@
   import History from './History.svelte';
   import Activity from './Activity.svelte';
   import Settings from './Settings.svelte';
-  import { readSidebar, sidebarKey, visibleSidebarViews } from './sidebarPreferences.js';
+  import { readSidebar, sidebarKey, toggleSidebarCompact, visibleSidebarViews } from './sidebarPreferences.js';
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
@@ -117,11 +117,20 @@
   let sidebar = $state.raw(initialSidebar);
   let view = $state(initialSidebar.hidden.includes('Tableau de bord') ? 'Inventaire' : 'Tableau de bord');
   const visibleNav = $derived(visibleSidebarViews(sidebar, view));
+  const compactLabels = { 'Tableau de bord': 'TB', Inventaire: 'IN', Fonderie: 'FO', Maîtrise: 'MA',
+    Statistiques: 'ST', Monde: 'MO', Syndicats: 'SY', Marché: 'MC', 'Analyse des échanges': 'ÉC',
+    Reliques: 'RE', Wiki: 'WI', Rivens: 'RI', 'Analyse de partie': 'AP', Missions: 'MI', Réglages: 'RG' };
+  let sidebarStatus = $state('');
 
   function applySidebar(next) {
     sidebar = next;
     try { localStorage.setItem(sidebarKey, JSON.stringify(next)); return true; }
     catch { return false; }
+  }
+
+  function toggleCompact() {
+    sidebarStatus = applySidebar(toggleSidebarCompact(sidebar)) ? ''
+      : 'Mode de navigation appliqué pour cette session. Enregistrement indisponible.';
   }
   let statsHistory = $state.raw(null);
   let tradeHistory = $state.raw(null);
@@ -530,18 +539,23 @@
   });
 </script>
 
-<div class="shell">
-  <aside>
-    <div class="brand">WFHelper <span>Rust</span></div>
-    <nav aria-label="Navigation">
+<div class="shell" class:compact-sidebar={sidebar.compact} style:--sidebar-width={sidebar.width + 'px'}>
+  <aside class="app-sidebar">
+    <div class="brand" aria-label="WFHelper Rust">{sidebar.compact ? 'WF' : 'WFHelper'}{#if !sidebar.compact} <span>Rust</span>{/if}</div>
+    <button class="sidebar-toggle" type="button" aria-controls="app-navigation" aria-expanded={!sidebar.compact}
+      aria-label={sidebar.compact ? 'Développer la barre latérale' : 'Réduire la barre latérale'} onclick={toggleCompact}>
+      <span aria-hidden="true">{sidebar.compact ? '»' : '«'}</span>
+    </button>
+    <p class="sr-only" role="status">{sidebarStatus}</p>
+    <nav id="app-navigation" aria-label="Navigation">
       {#each visibleNav as name (name)}
-        {#if name !== 'Marché'}
-          <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
-            onclick={() => { wikiItem = null; wikiQuery = null; navigate(name); }}>{sidebar.labels[name] ?? name}</button>
-        {:else}
-          <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
-            onclick={() => showMarket(null)}>{sidebar.labels[name] ?? name}</button>
-        {/if}
+        {@const label = sidebar.labels[name] ?? name}
+        <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
+          aria-label={sidebar.compact ? label : undefined} title={sidebar.compact ? label : undefined}
+          onclick={() => {
+            if (name === 'Marché') showMarket(null);
+            else { wikiItem = null; wikiQuery = null; navigate(name); }
+          }}>{sidebar.compact ? compactLabels[name] : label}</button>
       {/each}
     </nav>
   </aside>

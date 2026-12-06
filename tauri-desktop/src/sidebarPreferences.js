@@ -1,4 +1,5 @@
 export const sidebarKey = 'wfhelper-sidebar-v1';
+export const sidebarWidth = { min: 150, max: 480, defaultValue: 196 };
 export const sidebarViews = ['Tableau de bord', 'Inventaire', 'Fonderie', 'Maîtrise', 'Statistiques',
   'Monde', 'Syndicats', 'Marché', 'Analyse des échanges', 'Reliques', 'Wiki', 'Rivens',
   'Analyse de partie', 'Missions', 'Réglages'];
@@ -23,7 +24,9 @@ export function normalizeSidebar(input) {
     const label = [...value.replace(/\p{Cc}/gu, '').trim()].slice(0, 24).join('').trim();
     return label ? [[view, label]] : [];
   }));
-  return { order, hidden: knownList(input?.hidden).filter(canHideSidebarView), labels };
+  const width = Number.isFinite(input?.width)
+    ? Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, Math.round(input.width))) : sidebarWidth.defaultValue;
+  return { order, hidden: knownList(input?.hidden).filter(canHideSidebarView), labels, width, compact: input?.compact === true };
 }
 
 export function readSidebar(storage) {
@@ -42,4 +45,8 @@ export function moveSidebarView(preferences, view, offset) {
 
 export function visibleSidebarViews(preferences, current) {
   return preferences.order.filter(view => view === current || !preferences.hidden.includes(view));
+}
+
+export function toggleSidebarCompact(preferences) {
+  return { ...preferences, compact: !preferences.compact };
 }

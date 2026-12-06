@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { canHideSidebarView, moveSidebarView, normalizeSidebar } from './sidebarPreferences.js';
+  import { canHideSidebarView, moveSidebarView, normalizeSidebar, sidebarWidth } from './sidebarPreferences.js';
 
   let { preferences, apply } = $props();
   let list = $state(null);
@@ -34,6 +34,13 @@
 
 <details class="sidebar-settings inventory-detail">
   <summary>Barre latérale</summary>
+  <div class="sidebar-size">
+    <label for="sidebar-width-control">Largeur développée</label>
+    <input id="sidebar-width-control" type="range" min={sidebarWidth.min} max={sidebarWidth.max}
+      value={preferences.width} aria-valuetext={preferences.width + ' pixels'}
+      onchange={(event) => save({ ...preferences, width: event.currentTarget.valueAsNumber, compact: false }, 'Largeur enregistrée.')}>
+    <span aria-hidden="true">{preferences.width} px</span>
+  </div>
   <ol bind:this={list}>
     {#each preferences.order as view, index (view)}
       <li>
@@ -60,6 +67,7 @@
 <style>
   .sidebar-settings { display: block; }
   summary { cursor: pointer; font-weight: 650; }
+  .sidebar-size { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
   ol { padding-inline-start: 1.5rem; }
   li { margin-block: .5rem; }
   strong { display: inline-block; min-inline-size: 13rem; }

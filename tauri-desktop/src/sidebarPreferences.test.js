@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSidebar, moveSidebarView, visibleSidebarViews } from './sidebarPreferences.js';
+import { normalizeSidebar, moveSidebarView, visibleSidebarViews, toggleSidebarCompact } from './sidebarPreferences.js';
 
 test('restoring old preferences keeps new views in their default slot and settings reachable', () => {
   const saved = normalizeSidebar({
@@ -24,4 +24,17 @@ test('moving an entry respects bounds and preserves labels and visibility', () =
   assert.equal(moved.labels.Maîtrise, 'Collection');
   assert.deepEqual(moved.hidden, ['Wiki']);
   assert.equal(moveSidebarView(saved, 'Tableau de bord', -1), saved);
+});
+
+test('compact mode preserves the preferred width and corrupt values are bounded', () => {
+  const expanded = normalizeSidebar({ width: 276, compact: false, hidden: ['Wiki'] });
+  const compact = toggleSidebarCompact(expanded);
+  assert.equal(compact.width, 276);
+  assert.equal(compact.compact, true);
+  assert.deepEqual(normalizeSidebar(JSON.parse(JSON.stringify(compact))), compact);
+  assert.deepEqual(toggleSidebarCompact(compact), expanded);
+  assert.equal(normalizeSidebar({ width: 580 }).width, 480);
+  assert.equal(normalizeSidebar({ width: 30 }).width, 150);
+  assert.equal(normalizeSidebar({ width: '231', compact: 'false' }).width, 196);
+  assert.equal(normalizeSidebar({ compact: 'false' }).compact, false);
 });
