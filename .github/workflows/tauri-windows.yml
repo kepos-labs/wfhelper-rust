@@ -154,6 +154,8 @@ jobs:
             throw 'The upgrade changed the saved inventory preference.'
           }
           Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
+          node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
           # Confine the synthetic World feed to a loopback proxy on this disposable runner.
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
             throw 'The Windows World fixture requires a disposable GitHub-hosted runner.'
@@ -175,13 +177,19 @@ jobs:
           & $openssl x509 -req -in $csr -CA $root -CAkey $rootKey -CAcreateserial -days 1 `
             -extfile $extensions -out (Join-Path $fixture 'server.crt')
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture server certificate.' }
-          $certificate = $null
+          $thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($root).Thumbprint
           $proxy = $null
           $oldHttpsProxy = $env:HTTPS_PROXY
           $oldNoProxy = $env:NO_PROXY
           try {
-            # SChannel uses the Windows certificate store rather than SSL_CERT_FILE.
-            $certificate = Import-Certificate -FilePath $root -CertStoreLocation Cert:\CurrentUser\Root
+            # SChannel reads the Windows root store. Use the runner machine store to avoid per-user trust prompts.
+            Write-Host 'Adding the short-lived World fixture CA on the hosted runner.'
+            $trust = Start-Process -FilePath "$env:SystemRoot/System32/certutil.exe" -WindowStyle Hidden -PassThru `
+              -ArgumentList @('-f', '-addstore', 'Root', ('"{0}"' -f $root))
+            if (!$trust.WaitForExit(15000)) { Stop-Process -Id $trust.Id; throw 'Adding the World fixture CA timed out.' }
+            if ($trust.ExitCode -ne 0 -or !(Test-Path -LiteralPath "Cert:\LocalMachine\Root\$thumbprint")) {
+              throw "Could not add the fixture CA. certutil exit code: $($trust.ExitCode)."
+            }
             $env:WFHELPER_SMOKE_BARO_MARKER = 'WFHelper-Baro-' + [Guid]::NewGuid().ToString('N')
             $proxy = Start-Process -FilePath (Get-Command python.exe).Source -WindowStyle Hidden -PassThru `
               -ArgumentList @('scripts/smoke-world-notification-fixture.py', ('"{0}"' -f $fixture), $env:WFHELPER_SMOKE_BARO_MARKER)
@@ -194,17 +202,20 @@ jobs:
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
             $env:NO_PROXY = 'localhost,127.0.0.1'
+            Write-Host 'Checking the installed Windows Baro reminder with the loopback World feed.'
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
-            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory, Baro or World workspace validation failed.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows Baro validation failed.' }
           } finally {
             $env:HTTPS_PROXY = $oldHttpsProxy
             $env:NO_PROXY = $oldNoProxy
             Remove-Item Env:WFHELPER_SMOKE_BARO_MARKER -ErrorAction SilentlyContinue
             if ($proxy -and !$proxy.HasExited) { Stop-Process -Id $proxy.Id; $proxy.WaitForExit() }
-            if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" }
+            $installedCa = "Cert:\LocalMachine\Root\$thumbprint"
+            if (Test-Path -LiteralPath $installedCa) { Remove-Item -LiteralPath $installedCa }
           }
           Uninstall-Setup
       - uses: actions/upload-artifact@v4
+        if: ${{ always() && env.WFHELPER_SETUP_ARTIFACT != '' }}
         with:
           name: wfhelper-rust-windows-x64
           path: ${{ env.WFHELPER_SETUP_ARTIFACT }}

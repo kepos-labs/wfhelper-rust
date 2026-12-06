@@ -164,7 +164,7 @@ async function writeSnapshot(raw) {
 }
 
 const stock = count => JSON.stringify({ MiscItems: [{ ItemType: syntheticItem, ItemCount: count }] });
-try {
+async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
   await rm(preference);
   await openInstalledApp();
@@ -202,28 +202,6 @@ try {
   assert(await readFile(snapshot, 'utf8') === stock(27), 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
 
-  if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
-    await clickView('Monde');
-    await click('summary', 'Alertes de rotation');
-    await waitFor('the Baro departure checkbox', () => evaluate(`
-      (() => {
-        const label = [...document.querySelectorAll('.world-alerts label')]
-          .find(node => node.textContent.trim() === 'Départ de Baro');
-        const control = label?.querySelector('input[type="checkbox"]');
-        if (!control) return false;
-        if (!control.checked) control.click();
-        return control.checked;
-      })()
-    `));
-    await clickView('Syndicats');
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
-      'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId], {
-      timeout: 55_000,
-      windowsHide: true,
-      stdio: 'inherit',
-    });
-  }
-
   await closeInstalledApp();
   await writeFile(workspaces, JSON.stringify({
     entries: [{ name: 'CI Cycles', panels: { cycles: { bounds: null, pinned: true } } }],
@@ -242,6 +220,34 @@ try {
   } finally {
     cycles.close();
   }
+}
+
+async function exerciseBaro() {
+  await openInstalledApp();
+  await clickView('Monde');
+  await click('summary', 'Alertes de rotation');
+  await waitFor('the Baro departure checkbox', () => evaluate(`
+    (() => {
+      const label = [...document.querySelectorAll('.world-alerts label')]
+        .find(node => node.textContent.trim() === 'Départ de Baro');
+      const control = label?.querySelector('input[type="checkbox"]');
+      if (!control) return false;
+      if (!control.checked) control.click();
+      return control.checked;
+    })()
+  `));
+  await clickView('Syndicats');
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+    'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId], {
+    timeout: 55_000,
+    windowsHide: true,
+    stdio: 'inherit',
+  });
+}
+
+try {
+  if (process.env.WFHELPER_SMOKE_BARO_MARKER) await exerciseBaro();
+  else await exerciseInventoryAndWorkspace();
 } finally {
   try {
     await closeInstalledApp();
