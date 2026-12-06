@@ -32,3 +32,15 @@ test('market route ranking picks highest verified XP per platinum and preserves 
   deepEqual(rankMasteryPlatinum(rows, quotes, 'cost').map(r => r.name), ['C', 'D', 'E']);
   equal(rankMasteryPlatinum(rows, quotes, 'efficiency').at(-1).estimate, null);
 });
+
+test('whole equipment is priced by its exact item rather than as an incomplete set', () => {
+  const hek = '/Lotus/Weapons/Syndicates/SteelMeridian/LongGuns/SMHek';
+  const direct = { id: hek, name: 'Vaykor Hek', xp: 3000, parts: [], direct: true };
+  const quotes = new Map([['/Lotus/Weapons/Tenno/Shotgun/Hek', 10]]);
+  equal(estimateMasteryPlatinum(direct, quotes), null);
+  deepEqual(selectMasteryQuoteIds([direct], quotes), [hek]);
+  quotes.set(hek, 36);
+  equal(estimateMasteryPlatinum(direct, quotes)?.purchase, 'equipment');
+  equal(estimateMasteryPlatinum(direct, quotes)?.cost, 36);
+  equal(estimateMasteryPlatinum({ ...direct, direct: false }, quotes), null);
+});

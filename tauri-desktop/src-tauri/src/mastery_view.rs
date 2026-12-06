@@ -107,6 +107,7 @@ struct PlatinumRoute {
     image: Option<String>,
     fallback_image: Option<String>,
     parts: Vec<PlatinumPart>,
+    direct: bool,
 }
 
 #[derive(Serialize)]
@@ -119,36 +120,52 @@ struct PlatinumPart {
 fn platinum_routes(
     inventory: &wfhelper_rust::Inventory,
     targets: &BTreeMap<&str, Option<u64>>,
+    recipes: Option<&recipes::RecipeBook>,
 ) -> Vec<PlatinumRoute> {
     let eligible: BTreeSet<_> = targets.keys().copied().collect();
-    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible)
-        .map(|(id, group, parts)| {
-            let metadata = crate::item_catalog::presentation(id);
-            let category = match group {
-                "Primary" => "Principales",
-                "Secondary" => "Secondaires",
-                "Melee" => "Mêlée",
-                "Archwing" | "Arch-Gun" | "Arch-Melee" => "Archwing",
-                "Sentinels" | "SentinelWeapons" | "Companions" => "Compagnons",
-                "Necramechs" => "Nécramechs",
-                _ if id.contains("/EntratiMech/") => "Nécramechs",
-                _ => category(id, None),
-            };
-            let xp = targets[id].or_else(|| match group {
-                "Archwing" | "Sentinels" | "Warframes" if category != "Nécramechs" => Some(6000),
-                "Primary" | "Secondary" | "Melee" | "Arch-Gun" | "Arch-Melee" | "SentinelWeapons" => Some(3000),
-                _ => None,
-            });
-            PlatinumRoute {
-                id,
-                name: metadata.name,
-                category,
-                xp,
-                image: metadata.image,
-                fallback_image: metadata.fallback_image,
-                parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
-            }
-        }).collect()
+    let direct = include_str!("item_catalog/mastery-direct-trades.tsv")
+        .lines()
+        .filter_map(|row| row.split_once('\t'))
+        .filter(|(id, _)| eligible.contains(id))
+        .map(|(id, group)| (id, group, Vec::new()));
+    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes)
+        .chain(direct)
+        .map(|(id, group, parts)| platinum_route(id, group, parts, targets[id]))
+        .collect()
+}
+
+fn platinum_route(
+    id: &'static str,
+    group: &str,
+    parts: Vec<(&'static str, u64)>,
+    xp: Option<u64>,
+) -> PlatinumRoute {
+    let metadata = crate::item_catalog::presentation(id);
+    let category = match group {
+        "Primary" => "Principales",
+        "Secondary" => "Secondaires",
+        "Melee" => "Mêlée",
+        "Archwing" | "Arch-Gun" | "Arch-Melee" => "Archwing",
+        "Sentinels" | "SentinelWeapons" | "Companions" => "Compagnons",
+        "Necramechs" => "Nécramechs",
+        _ if id.contains("/EntratiMech/") => "Nécramechs",
+        _ => category(id, None),
+    };
+    let xp = xp.or_else(|| match group {
+        "Archwing" | "Sentinels" | "Warframes" if category != "Nécramechs" => Some(6000),
+        "Primary" | "Secondary" | "Melee" | "Arch-Gun" | "Arch-Melee" | "SentinelWeapons" => Some(3000),
+        _ => None,
+    });
+    PlatinumRoute {
+        id,
+        name: metadata.name,
+        category,
+        xp,
+        image: metadata.image,
+        fallback_image: metadata.fallback_image,
+        direct: parts.is_empty(),
+        parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
+    }
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -744,14 +761,14 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]));
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]), None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, rhino);
         assert_eq!(routes[0].xp, Some(3600));
         assert_eq!(routes[0].parts.len(), 1);
         assert_eq!(routes[0].parts[0].id, helmet);
         assert_eq!(routes[0].parts[0].missing, 1);
-        assert!(platinum_routes(&inventory, &BTreeMap::new()).is_empty());
+        assert!(platinum_routes(&inventory, &BTreeMap::new(), None).is_empty());
     }
 
     #[test]
@@ -780,7 +797,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]));
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]), None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, dera);
         assert_eq!(routes[0].category, "Principales");
@@ -788,6 +805,41 @@ mod tests {
         assert_eq!(routes[0].parts.len(), 1);
         assert_eq!(routes[0].parts[0].id, stock);
         assert_eq!(routes[0].parts[0].missing, 1);
+    }
+
+    #[test]
+    fn platinum_route_quotes_whole_trades_and_ignores_already_crafted_components() {
+        let rhino = "/Lotus/Powersuits/Rhino/RhinoPrime";
+        let helmet = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint";
+        let chassis = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint";
+        let chassis_crafted = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisComponent";
+        let hek = "/Lotus/Weapons/Syndicates/SteelMeridian/LongGuns/SMHek";
+        let regular_hek = "/Lotus/Weapons/Grineer/LongGuns/GrineerShotgun/GrineerShotgun";
+        let snapshot = json!({
+            "Recipes":[
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsBlueprint","ItemCount":1}
+            ],
+            "MiscItems":[{"ItemType": chassis_crafted, "ItemCount":1}]
+        });
+        let book = recipes::parse_recipe_export(&json!({
+            (chassis):{"resultType":chassis_crafted,"ingredients":[],"buildPrice":15000}
+        })).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-platinum-direct-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000)), (hek, None), (regular_hek, Some(3000))]), Some(&book));
+        assert_eq!(routes.len(), 2);
+        let heks = routes.iter().find(|row| row.id == hek).unwrap();
+        assert!(heks.direct && heks.parts.is_empty());
+        assert_eq!(heks.xp, Some(3000));
+        assert_eq!(heks.category, "Principales");
+        let rhinos = routes.iter().find(|row| row.id == rhino).unwrap();
+        assert!(!rhinos.direct);
+        assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
     }
 
     #[test]
@@ -1190,7 +1242,7 @@ pub async fn mastery_snapshot(
         };
         let trusted_inventory = source_time(inventory).is_some() && warning.is_none();
         let platinum_routes = (trusted_inventory && load_platinum_routes == Some(true))
-            .then(|| platinum_routes(inventory, &route_targets()));
+            .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
         let (relic_routes, relic_error) = match relic_catalog {
             Some(Ok(catalog)) if trusted_inventory => {
                 (Some(relic_routes::project(inventory, catalog, &route_targets())), None)

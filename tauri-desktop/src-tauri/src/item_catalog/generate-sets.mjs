@@ -19,10 +19,14 @@ const components = new Map(json('data/json/Components.json').map((item) => [item
 const roots = new Map();
 const sets = new Map();
 const masterySets = new Map();
+const directMasteryTrades = new Map();
 for (const category of categories) {
   for (const root of json(`data/json/${category}.json`)) {
     if (!root.uniqueName?.startsWith('/Lotus/')) continue;
     roots.set(root.uniqueName, category);
+    if (root.tradable === true && !root.components?.length) {
+      directMasteryTrades.set(root.uniqueName, category);
+    }
     if (!Array.isArray(root.components)) continue;
     const parts = new Map();
     for (const part of root.components) {
@@ -80,3 +84,8 @@ for (const [file, entries] of [['prime-sets.json', sets], ['mastery-sets.json', 
   writeFileSync(new URL(file, import.meta.url), data);
   console.log(`${file}: ${entries.size} sets, ${Buffer.byteLength(data)} UTF-8 bytes`);
 }
+const direct = [...directMasteryTrades.keys()].sort().filter(id => !sets.has(id) && !masterySets.has(id))
+  .map(id => [id, directMasteryTrades.get(id)]);
+const directData = direct.map(row => row.join('\t')).join('\n') + '\n';
+writeFileSync(new URL('./mastery-direct-trades.tsv', import.meta.url), directData);
+console.log(`mastery-direct-trades.tsv: ${direct.length} weapons and companions`);

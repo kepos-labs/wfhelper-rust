@@ -823,16 +823,19 @@
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
             <h3>{@render roadmapItemLink(item)}</h3>
             {#if item.estimate}
-              <p>{platinumNumber.format(item.estimate.cost)} platines · {item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
+              <p>{platinumNumber.format(item.estimate.cost)} platines · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
                 {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
+            {:else if item.direct}<p>Équipement complet · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
             {:else}<p>Estimation indisponible · Une cotation par pièce est nécessaire.</p>{/if}
             {#if item.xp != null}<p>{count.format(item.xp)} XP restants</p>{/if}
-            <ul>{#each item.parts as part (part.id)}
-              <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
-                ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
-                : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
-            {/each}</ul>
-            {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+            {#if item.parts.length}
+              <ul>{#each item.parts as part (part.id)}
+                <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
+                  ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
+                  : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
+              {/each}</ul>
+              {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+            {/if}
             <button type="button" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()), true)}>Coter <span class="visually-hidden">{item.name}</span></button>
             <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
           </article>

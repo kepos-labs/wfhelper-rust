@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
-use wfhelper_rust::Inventory;
+use wfhelper_rust::{Inventory, recipes::RecipeBook};
 
 const DATA: &str = include_str!("item_catalog/prime-sets.json");
 const MASTERY_DATA: &str = include_str!("item_catalog/mastery-sets.json");
@@ -87,21 +87,28 @@ pub(crate) fn missing_prime_set_parts<'a>(
 pub(crate) fn missing_mastery_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
+    recipes: Option<&'a RecipeBook>,
 ) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
     let definitions = eligible.iter().filter_map(|id| ALL_DEFINITIONS.get(id).copied());
     let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(definitions.clone()));
-    definitions.filter_map(move |Definition(id, category, components, _)| {
+    definitions.filter_map(move |definition| {
+        let Definition(id, category, components, _) = definition;
         let missing = components
             .iter()
             .filter_map(|&(id, required)| {
+                let crafted = recipes
+                    .and_then(|book| book.get(id))
+                    .filter(|recipe| recipe.product != id && recipe.product != definition.0)
+                    .and_then(|recipe| stock.get(recipe.product.as_str()).copied())
+                    .unwrap_or_default();
                 let available = equipment
                     .get(id)
                     .copied()
                     .unwrap_or_else(|| part_owned(id, &stock, &pending));
                 let in_foundry = pending.get(id).copied().unwrap_or_default();
-                let unfilled = required.saturating_sub(available.saturating_add(in_foundry));
+                let unfilled = required.saturating_sub(available.saturating_add(crafted).saturating_add(in_foundry));
                 (unfilled > 0).then_some((id, unfilled))
             })
             .collect::<MissingParts>();
