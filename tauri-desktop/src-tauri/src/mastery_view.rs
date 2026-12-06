@@ -393,7 +393,7 @@ fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
     let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
     let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
     let by_product: BTreeMap<_, _> =
-        acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?
+        usable_acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?
             .into_iter()
             .map(|(id, sources)| (id.to_owned(), sources))
             .collect();
@@ -412,6 +412,18 @@ fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
         by_blueprint,
         by_product,
     })
+}
+
+fn usable_acquisition_sources<'a>(
+    recipes: &'a Value,
+    dojo: &Value,
+    eligible: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<&'a str, AcquisitionSources>, String> {
+    let sources = acquisition_sources(recipes, dojo, eligible)?;
+    if sources.is_empty() {
+        return Err("Le catalogue distant ne contient aucune source d’acquisition exploitable.".into());
+    }
+    Ok(sources)
 }
 
 fn bundled_acquisition_catalog() -> &'static AcquisitionCatalog {
@@ -444,6 +456,10 @@ fn bundled_acquisition_catalog() -> &'static AcquisitionCatalog {
             sources.dojo_credits = credits.parse().ok();
             by_blueprint.extend(fields.map(|blueprint| (blueprint.to_owned(), product.to_owned())));
         }
+        by_blueprint.extend(include_str!("item_catalog/mastery-other-blueprints.tsv").lines()
+            .filter_map(|row| row.split_once('\t'))
+            .filter(|(_, product)| by_product.contains_key(*product))
+            .map(|(blueprint, product)| (blueprint.to_owned(), product.to_owned())));
         AcquisitionCatalog { by_blueprint, by_product }
     })
 }
@@ -1694,6 +1710,28 @@ mod tests {
         inventory.rows.push(("Recipes".into(), mag_blueprint.into(), 0));
         let offers = fallback.offers(&inventory, &BTreeSet::new(), |id| id == mag || id == dera);
         assert_eq!(offers.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), [mag]);
+    }
+
+    #[test]
+    fn bundled_acquisition_suppresses_offers_for_held_alternate_blueprints() {
+        let fallback = bundled_acquisition_catalog();
+        let dragon_nikana = "/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/LowKatana";
+        let alternate = "/Lotus/Types/Recipes/Weapons/LowKatanaBlueprint";
+        let mut inventory = wfhelper_rust::Inventory::default();
+        inventory.rows.push(("Recipes".into(), alternate.into(), 1));
+        assert_eq!(fallback.by_product[dragon_nikana].market_credits, Some(30000));
+        assert!(fallback.offers(&inventory, &BTreeSet::new(), |id| id == dragon_nikana).is_empty());
+    }
+
+    #[test]
+    fn empty_successful_acquisition_feed_selects_the_bundled_sources() {
+        let recipes = json!({});
+        let dojo = json!({"research":{}});
+        let result = usable_acquisition_sources(&recipes, &dojo, |_| true);
+        assert!(result.is_err());
+        let (catalog, notice) = select_acquisition_catalog(Err(result.err().unwrap()));
+        assert!(!catalog.by_product.is_empty());
+        assert!(notice.unwrap().contains("embarquées"));
     }
 
     #[test]

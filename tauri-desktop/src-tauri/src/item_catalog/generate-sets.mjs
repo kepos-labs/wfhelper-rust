@@ -121,6 +121,16 @@ const dojoRows = [...dojoByItem.keys()].sort().map(id =>
   [id, dojoByItem.get(id), ...dojoBlueprints.get(id).sort()].join('\t')).join('\n') + '\n';
 writeFileSync(new URL('./mastery-dojo-research.tsv', import.meta.url), dojoRows);
 console.log(`mastery-dojo-research.tsv: ${dojoByItem.size} equipment records`);
+
+const offeredProducts = new Set([...purchasable.map(([, recipe]) => recipe.resultType), ...dojoByItem.keys()]);
+const listedBlueprints = new Set([...purchasable.map(([id]) => id), ...[...dojoBlueprints.values()].flat()]);
+const otherBlueprints = Object.entries(recipes)
+  .filter(([id, recipe]) => offeredProducts.has(recipe.resultType) && !listedBlueprints.has(id)
+    && Array.isArray(recipe.ingredients))
+  .map(([id, recipe]) => [id, recipe.resultType].join('\t'))
+  .sort();
+writeFileSync(new URL('./mastery-other-blueprints.tsv', import.meta.url), otherBlueprints.map(row => row + '\n').join(''));
+console.log(`mastery-other-blueprints.tsv: ${otherBlueprints.length} additional ownership links`);
 const masteryEquipment = new Map();
 const masteryParts = new Map();
 const recipeProducts = new Set(Object.values(recipes).map(recipe => recipe.resultType));
