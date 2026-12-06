@@ -40,6 +40,11 @@
   let flowSelection = $state('');
   let itemPage = $state(0);
   let status = $state(null);
+  let localStats = $state.raw(null);
+  let showArchive = $state(Boolean(data));
+  let localPending = false;
+  let localWarning = $state('');
+  const activeData = $derived(trading || showArchive ? data : localStats?.snapshot);
   let followedFile = $state('');
   let followWarning = $state('');
   let followBusy = $state(false);
@@ -48,11 +53,11 @@
   let seenRevision = null;
   let unmounted = false;
   const resources = $derived(trading ? [] :
-    [...new Map((data?.rows ?? []).flatMap(row => row.resources.map(entry => [entry.id, entry.label])))]);
+    [...new Map((activeData?.rows ?? []).flatMap(row => row.resources.map(entry => [entry.id, entry.label])))]);
   const filtered = $derived.by(() => {
     if (reversed) return [];
     const term = query.trim().toLocaleLowerCase();
-    return (data?.rows ?? []).filter(row => {
+    return (activeData?.rows ?? []).filter(row => {
       const day = trading ? dayKey(new Date(row.date)) : row.date;
       return dayInRange(day, start, end) && (trading
         ? (!type || row.kind === type) && (!term || row.items.some(item => [item.name, item.internalName, item.marketSlug]
@@ -81,7 +86,7 @@
   const activeItemPage = $derived(Math.min(itemPage, itemPages - 1));
   const visibleItems = $derived(matchingItems.slice(activeItemPage * pageSize, (activeItemPage + 1) * pageSize));
   const chartResource = $derived(!trading ? resources.find(([id]) => id === resource) : null);
-  const activityRows = $derived(trading ? [] : (data?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
+  const activityRows = $derived(trading ? [] : (activeData?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
   const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
 
   function flowLabel(period) {
@@ -114,12 +119,33 @@
   }
 
   function applyPreset(value) {
-    const range = historyRange(value, new Date(), !trading && data.basis === 'Jours UTC');
+    const range = historyRange(value, new Date(), !trading && activeData?.basis === 'Jours UTC');
     start = range.from;
     end = range.to;
     preset = value;
     page = 0;
     resetFlow();
+  }
+
+  function chooseStatsMode(archive) {
+    if (showArchive === archive) return;
+    showArchive = archive;
+    resource = '';
+    applyPreset('all');
+  }
+
+  async function pollLocalStats() {
+    if (localPending) return;
+    localPending = true;
+    try {
+      const next = await invoke('local_inventory_stats', { seen: localStats?.revision ?? null });
+      if (!unmounted) {
+        localStats = { ...next, snapshot: next.snapshot ?? localStats?.snapshot };
+        localWarning = next.warning ?? '';
+      }
+    } catch (reason) {
+      if (!unmounted) localWarning = String(reason);
+    } finally { localPending = false; }
   }
 
   function applyStatsSource(result) {
@@ -129,7 +155,7 @@
     if (result?.snapshot) {
       const basisChanged = data && data.basis !== result.snapshot.basis;
       data = result.snapshot;
-      if (basisChanged && preset !== 'custom') applyPreset(preset);
+      if (basisChanged && showArchive && preset !== 'custom') applyPreset(preset);
     }
   }
 
@@ -158,6 +184,7 @@
         const result = await invoke('choose_stats_source');
         if (result && !unmounted) {
           applyStatsSource(result);
+          chooseStatsMode(true);
           applyPreset('all');
           resource = '';
         }
@@ -170,7 +197,11 @@
   onMount(() => {
     if (trading) return;
     void pollStats();
-    const timer = setInterval(pollStats, 4000);
+    void pollLocalStats();
+    const timer = setInterval(() => {
+      void pollStats();
+      void pollLocalStats();
+    }, 4000);
     return () => {
       unmounted = true;
       clearInterval(timer);
@@ -196,6 +227,7 @@
         applyStatsSource(null);
       }
       data = result;
+      if (!requestedTrades) chooseStatsMode(true);
       applyPreset('all');
       query = type = resource = '';
       page = 0;
@@ -210,7 +242,7 @@
     exportStatus = '';
     exportError = '';
     try {
-      const file = await invoke('export_history', { format, rows, basis: data.basis ?? '' });
+      const file = await invoke('export_history', { format, rows, basis: activeData?.basis ?? '' });
       if (file) exportStatus = `Résultats exportés · ${file}`;
     } catch (reason) {
       exportError = String(reason);
@@ -220,9 +252,9 @@
 
 <header>
   <div><h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
-    <p>{trading ? 'Journal des transactions' : profile ? 'Profil local' : data?.basis ?? 'Historique des ressources'}</p>
+    <p>{trading ? 'Journal des transactions' : profile ? 'Profil local' : activeData?.basis ?? 'Historique des ressources'}</p>
   </div>
-  {#if data && (trading || !profile)}
+  {#if activeData && (trading || !profile)}
     <div class="history-export">
       {#if trading}<button disabled={busy || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
       <button disabled={busy || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>Exporter JSON…</button>
@@ -247,6 +279,17 @@
   <section class="inventory-detail stats-follow" aria-labelledby="stats-follow-title">
     <div>
       <h2 id="stats-follow-title">Suivi des statistiques</h2>
+      <p>Les soldes et variations sont enregistrés sur cet appareil à partir des instantanés d’inventaire acceptés.</p>
+      <fieldset class="stats-mode">
+        <legend>Historique affiché</legend>
+        <label><input type="radio" name="stats-mode" checked={!showArchive} onchange={() => chooseStatsMode(false)} /> Relevés locaux</label>
+        <label><input type="radio" name="stats-mode" checked={showArchive} onchange={() => chooseStatsMode(true)} /> Archives importées</label>
+      </fieldset>
+      {#if !showArchive}
+        <p role="status">{localWarning || (localStats?.recording === false
+          ? 'Connecte une source d’inventaire pour enregistrer de nouveaux relevés.'
+          : localStats && !localStats.snapshot.rows.length ? 'En attente d’un instantané d’inventaire récent.' : '')}</p>
+      {/if}
       <p>{followedFile ? `Source suivie · ${followedFile}` : 'Choisis le fichier stats-history.json de WFHelper.'}</p>
       <p class="notice" role="status">{followWarning}</p>
     </div>
@@ -263,7 +306,7 @@
 <p role="status">{exportStatus}</p>
 {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
 
-{#if data}
+{#if activeData}
   <fieldset class="history-dates">
     <legend>Période</legend>
     <div class="history-presets">
@@ -303,7 +346,7 @@
       <button type="button" onclick={() => selectFlow('')}>Retirer le filtre</button>
     </p>
   {/if}
-  {#if !reversed}<p id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(data.rows.length)} {trading ? 'transactions' : 'relevés'}</p>{/if}
+  {#if !reversed}<p id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(activeData.rows.length)} {trading ? 'transactions' : 'relevés'}</p>{/if}
   {#if tradeTotals && !reversed}
     <dl class="trade-totals" aria-label="Bilan des transactions filtrées">
       <div><dt>Platine reçu</dt><dd>{display(tradeTotals.received)}</dd></div>
@@ -490,6 +533,7 @@
   .history-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: 1rem; }
   .history-import input { max-width: 100%; }
   .stats-follow .notice:empty { margin: 0; }
+  .stats-mode { display: flex; flex-wrap: wrap; gap: .75rem; }
   .history-export { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
   .history-dates { min-inline-size: 0; margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; }
   .history-presets, .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }

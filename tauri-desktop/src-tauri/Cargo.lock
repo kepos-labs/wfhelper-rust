@@ -4571,12 +4571,14 @@ dependencies = [
 name = "wfhelper-tauri"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
+ "tempfile",
  "ureq",
  "wfhelper-rust",
  "windows 0.58.0",

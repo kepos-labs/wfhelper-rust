@@ -11,11 +11,13 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
+tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 wfhelper-rust = { path = "../../rust-desktop" }
 

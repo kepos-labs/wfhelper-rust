@@ -1,0 +1,392 @@
+use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+use wfhelper_rust::{
+    stats::{DailyStats, DayBasis, ResourceDay, StatsHistory},
+    Inventory,
+};
+
+const DAYS: usize = 365;
+const FILE_LIMIT: u64 = 2 * 1024 * 1024;
+const FIELDS: &[(&str, &str)] = &[
+    ("plat", "PremiumCredits"),
+    ("credits", "RegularCredits"),
+    ("endo", "FusionPoints"),
+    ("regalAya", "PrimeTokens"),
+];
+const MATERIALS: &[(&str, &str)] = &[
+    ("ducats", "PrimeBucks"),
+    ("aya", "SchismKey"),
+    ("vitus", "Elitium"),
+    ("kuva", "Kuva"),
+    ("voidTraces", "VoidTearDrop"),
+    ("steelEssence", "SteelEssence"),
+    ("rivenSliver", "RivenFragment"),
+    ("vosfor", "DistillPoints"),
+    ("nitain", "Alertium"),
+    ("forma", "Forma"),
+    ("argonCrystal", "ArgonCrystal"),
+    ("orokinCell", "OrokinCell"),
+    ("tellurium", "Tellurium"),
+    ("somaticFibers", "MemoryCryptoFragment"),
+    ("hexenon", "ConcentratedGas"),
+    ("narmerIsoplast", "NarmerBountyResource"),
+];
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Day {
+    latest: u128,
+    values: BTreeMap<String, Reading>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Reading {
+    delta: i64,
+    balance: u64,
+}
+
+type Days = BTreeMap<String, Day>;
+
+pub(crate) struct Recorder {
+    path: PathBuf,
+    days: Option<Days>,
+    observed_day: Option<NaiveDate>,
+    observed: BTreeMap<String, u64>,
+    observed_account: Option<String>,
+    pub(crate) warning: Option<String>,
+}
+
+impl Recorder {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            days: None,
+            observed_day: None,
+            observed: BTreeMap::new(),
+            observed_account: None,
+            warning: None,
+        }
+    }
+
+    pub(crate) fn reset_source(&mut self) {
+        self.observed.clear();
+        self.observed_day = None;
+        self.observed_account = None;
+    }
+
+    pub(crate) fn accept(&mut self, inventory: &Inventory) {
+        self.accept_at(inventory, Local::now());
+    }
+
+    fn accept_at(&mut self, inventory: &Inventory, now: DateTime<Local>) {
+        let Some(modified) = inventory.modified() else {
+            return;
+        };
+        let Ok(revision) = modified.duration_since(UNIX_EPOCH) else {
+            return;
+        };
+        let modified = DateTime::<Local>::from(modified);
+        // A historical export or a file left over from yesterday is not evidence
+        // of a new play day. Future-dated files cannot advance the accepted revision.
+        if modified.date_naive() != now.date_naive() || modified > now {
+            return;
+        }
+        self.warning = self
+            .record(now.date_naive(), revision.as_nanos(), inventory.snapshot())
+            .err();
+    }
+
+    fn record(
+        &mut self,
+        date: NaiveDate,
+        revision: u128,
+        snapshot: &Value,
+    ) -> Result<bool, String> {
+        self.load()?;
+        let days = self.days.as_ref().expect("historique chargé");
+        let key = date.to_string();
+        let existing = days.get(&key);
+        let mut day = existing.cloned().unwrap_or_default();
+        // A file from an earlier process or another source can have an equal or
+        // older timestamp. The next fresh revision is the first usable baseline.
+        if existing.is_some() && revision <= day.latest {
+            return Ok(false);
+        }
+        let account = account_marker(snapshot).map(str::to_ascii_lowercase);
+        let same_observation = self.observed_day == Some(date) && self.observed_account == account;
+        let mut observed = if same_observation {
+            self.observed.clone()
+        } else {
+            BTreeMap::new()
+        };
+        for (resource, balance) in readings(snapshot) {
+            let previous = observed
+                .insert(resource.clone(), balance)
+                .unwrap_or(balance);
+            let delta = i128::from(balance) - i128::from(previous);
+            let prior = day.values.get(&resource).map_or(0, |reading| reading.delta);
+            let total =
+                (i128::from(prior) + delta).clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+            day.values.insert(
+                resource,
+                Reading {
+                    delta: total as i64,
+                    balance,
+                },
+            );
+        }
+        if day.values.is_empty() {
+            return Ok(false);
+        }
+        day.latest = revision;
+        let mut next = days.clone();
+        next.insert(key, day);
+        while next.len() > DAYS {
+            next.pop_first();
+        }
+        save(&self.path, &next)?;
+        self.days = Some(next);
+        self.observed = observed;
+        self.observed_day = Some(date);
+        self.observed_account = account;
+        Ok(true)
+    }
+
+    pub(crate) fn load(&mut self) -> Result<(), String> {
+        if self.days.is_some() {
+            return Ok(());
+        }
+        let mut file = match File::open(&self.path) {
+            Ok(file) => file.take(FILE_LIMIT + 1),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.days = Some(Days::new());
+                return Ok(());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw)
+            .map_err(|error| error.to_string())?;
+        if raw.len() as u64 > FILE_LIMIT {
+            return Err("Historique local trop volumineux.".into());
+        }
+        self.days = Some(serde_json::from_slice(&raw).map_err(|_| "Historique local illisible.")?);
+        Ok(())
+    }
+
+    pub(crate) fn history(&self) -> StatsHistory {
+        let entries = self
+            .days
+            .iter()
+            .flatten()
+            .map(|(date, day)| DailyStats {
+                date: date.clone(),
+                relics_opened: None,
+                days_played: 1,
+                daily_trades: None,
+                resources: day
+                    .values
+                    .iter()
+                    .map(|(id, reading)| {
+                        (
+                            id.clone(),
+                            ResourceDay {
+                                delta: reading.delta,
+                                balance: Some(reading.balance),
+                            },
+                        )
+                    })
+                    .collect(),
+            })
+            .collect();
+        StatsHistory {
+            basis: DayBasis::Local,
+            entries,
+        }
+    }
+
+    pub(crate) fn revision(&self) -> Option<String> {
+        let (day, reading) = self.days.as_ref()?.last_key_value()?;
+        Some(format!("{day}:{}", reading.latest))
+    }
+}
+
+fn account_marker(snapshot: &Value) -> Option<&str> {
+    let value = snapshot
+        .get("AccountId")
+        .or_else(|| snapshot.get("AccountID"))?;
+    let id = value.as_str().or_else(|| value["$oid"].as_str())?;
+    (id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
+}
+
+fn readings(snapshot: &Value) -> BTreeMap<String, u64> {
+    let mut result = BTreeMap::new();
+    for (resource, key) in FIELDS {
+        if let Some(balance) = snapshot[*key].as_u64() {
+            result.insert((*resource).into(), balance);
+        }
+    }
+    if let Some(items) = snapshot["MiscItems"].as_array() {
+        let mut totals: BTreeMap<&str, Option<u64>> = BTreeMap::new();
+        for item in items {
+            if let Some(id) = item["ItemType"].as_str() {
+                let count = item.get("ItemCount").map_or(Some(1), Value::as_u64);
+                let total = totals.entry(id).or_insert(Some(0));
+                *total = total
+                    .zip(count)
+                    .and_then(|(prior, count)| prior.checked_add(count));
+            }
+        }
+        let balance = |id: &str| totals.get(id).copied().unwrap_or(Some(0));
+        for (resource, suffix) in MATERIALS {
+            if let Some(value) = balance(format!("/Lotus/Types/Items/MiscItems/{suffix}").as_str())
+            {
+                result.insert((*resource).into(), value);
+            }
+        }
+        for (resource, id) in [
+            (
+                "cetusWisp",
+                "/Lotus/Types/Gameplay/Eidolon/Resources/CetusWispItem",
+            ),
+            (
+                "pathosClamp",
+                "/Lotus/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
+            ),
+        ] {
+            if let Some(value) = balance(id) {
+                result.insert(resource.into(), value);
+            }
+        }
+    }
+    result
+}
+
+fn save(path: &Path, days: &Days) -> Result<(), String> {
+    let parent = path.parent().ok_or("Dossier d’historique indisponible.")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    serde_json::to_writer(&mut file, days).map_err(|error| error.to_string())?;
+    file.as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    file.persist(path)
+        .map_err(|error| error.error.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn persists_nonzero_decreases_and_reanchors_after_restart_or_source_switch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stats.json");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        let mut recorder = Recorder::new(path.clone());
+        let credit = |amount| json!({"RegularCredits":amount});
+        let delta = |recorder: &Recorder| recorder.history().entries[0].resources["credits"].delta;
+        recorder.record(today, 1, &credit(100)).unwrap();
+        recorder.record(today, 2, &credit(125)).unwrap();
+        recorder.record(today, 3, &json!({"MiscItems":[]})).unwrap();
+        recorder.record(today, 4, &credit(110)).unwrap();
+        assert_eq!(delta(&recorder), 10);
+        assert!(!recorder.record(today, 4, &credit(0)).unwrap());
+        assert_eq!(delta(&recorder), 10);
+
+        let mut restarted = Recorder::new(path);
+        restarted.record(today, 2, &credit(70)).unwrap();
+        assert_eq!(delta(&restarted), 10);
+        restarted.record(today, 5, &credit(150)).unwrap();
+        assert_eq!(delta(&restarted), 10);
+        restarted.record(today, 6, &credit(155)).unwrap();
+        assert_eq!(delta(&restarted), 15);
+        restarted.reset_source();
+        restarted.record(today, 7, &credit(1_000)).unwrap();
+        restarted.record(today, 8, &credit(900)).unwrap();
+        assert_eq!(delta(&restarted), -85);
+        restarted
+            .record(today.succ_opt().unwrap(), 9, &credit(800))
+            .unwrap();
+        let history = restarted.history();
+        assert_eq!(history.entries.len(), 2);
+        assert_eq!(history.entries[1].resources["credits"].delta, 0);
+    }
+
+    #[test]
+    fn a_partial_snapshot_does_not_replace_previously_observed_materials() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(directory.path().join("stats.json"));
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        recorder
+            .record(
+                day,
+                1,
+                &json!({"MiscItems":[
+                    {"ItemType":"/Lotus/Types/Items/MiscItems/PrimeBucks","ItemCount":10}
+                ]}),
+            )
+            .unwrap();
+        recorder
+            .record(day, 2, &json!({"RegularCredits":0}))
+            .unwrap();
+        let history = recorder.history();
+        assert_eq!(history.entries[0].resources["ducats"].balance, Some(10));
+        assert_eq!(history.entries[0].resources["credits"].balance, Some(0));
+        recorder.record(day, 3, &json!({"MiscItems":[]})).unwrap();
+        assert_eq!(recorder.history().entries[0].resources["ducats"].delta, -10);
+    }
+
+    #[test]
+    fn a_new_account_in_the_same_source_cannot_create_a_delta_or_store_its_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stats.json");
+        let mut recorder = Recorder::new(path.clone());
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        let first = "a".repeat(24);
+        let second = "b".repeat(24);
+        recorder
+            .record(day, 1, &json!({"RegularCredits":100,"AccountId":first}))
+            .unwrap();
+        recorder
+            .record(
+                day,
+                2,
+                &json!({"RegularCredits":200,"AccountId":{"$oid":second}}),
+            )
+            .unwrap();
+        recorder
+            .record(
+                day,
+                3,
+                &json!({"RegularCredits":203,"AccountId":{"$oid":second}}),
+            )
+            .unwrap();
+        assert_eq!(recorder.history().entries[0].resources["credits"].delta, 3);
+        let contents = fs::read_to_string(path).unwrap();
+        assert!(!contents.contains(&first) && !contents.contains(&second));
+    }
+
+    #[test]
+    fn an_accepted_but_old_file_cannot_create_a_play_day() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("inventory.json");
+        fs::write(&source, br#"{"MiscItems":[],"RegularCredits":100}"#).unwrap();
+        let inventory = Inventory::load(&source, None).unwrap().unwrap();
+        let mut recorder = Recorder::new(directory.path().join("stats.json"));
+        let modified = DateTime::<Local>::from(inventory.modified().unwrap());
+        recorder.accept_at(&inventory, modified + chrono::Duration::days(2));
+        assert!(recorder.history().entries.is_empty());
+        recorder.accept_at(&inventory, modified);
+        assert_eq!(recorder.history().entries[0].days_played, 1);
+    }
+}

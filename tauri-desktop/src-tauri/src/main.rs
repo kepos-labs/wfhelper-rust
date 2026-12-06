@@ -44,6 +44,7 @@ const BROWSE_EXPORT: &str = "https://browse.wf/warframe-public-export-plus";
 #[derive(Default)]
 struct Library {
     inventory: Inventory,
+    inventory_stats: Option<history_view::inventory::Recorder>,
     inventory_override: Option<PathBuf>,
     inventory_disabled: bool,
     inventory_configured: bool,
@@ -222,6 +223,9 @@ fn refresh_inventory(library: &mut Library) -> Result<bool, String> {
         .or_else(default_inventory_path)
         .ok_or("Chemin de l’inventaire indisponible")?;
     if let Some(new) = Inventory::load(&path, library.inventory.stamp_for(&path))? {
+        if let Some(recorder) = &mut library.inventory_stats {
+            recorder.accept(&new);
+        }
         library.inventory = new;
         Ok(true)
     } else {
@@ -659,6 +663,9 @@ fn main() {
             app.manage(reward_live::native::Session::default());
             let state = app.state::<Mutex<Library>>();
             let mut library = state.lock().map_err(|error| error.to_string())?;
+            library.inventory_stats = app.path().app_config_dir().ok().map(|directory| {
+                history_view::inventory::Recorder::new(directory.join("local-inventory-stats.json"))
+            });
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
             world_windows::restore_on_launch(app.handle().clone());
             Ok(())
@@ -673,6 +680,7 @@ fn main() {
             inventory_source::pick_aleca_inventory_file,
             inventory_source::export_inventory,
             history_view::import_stats,
+            history_view::local_inventory_stats,
             history_view::choose_stats_source,
             history_view::poll_stats_source,
             history_view::stop_stats_source,

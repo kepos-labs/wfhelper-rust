@@ -1,15 +1,22 @@
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use wfhelper_rust::{stats, trade_history as trades};
 
 #[path = "history_follow.rs"]
 pub(crate) mod follow;
 
+#[path = "history_inventory.rs"]
+pub(crate) mod inventory;
+
 fn parse_stats(content: &str) -> Result<Value, String> {
     let value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|error| error.to_string())?;
-    let history = stats::parse(&value)?;
+    Ok(project_stats(stats::parse(&value)?))
+}
+
+fn project_stats(history: stats::StatsHistory) -> Value {
     let rows: Vec<_> = history.entries.into_iter().rev().map(|day| {
             let resources: Vec<_> = day.resources.into_iter().map(|(id, entry)| {
                 json!({"id": id, "label": stats::resource_label(&id), "delta": entry.delta.to_string(),
@@ -18,10 +25,32 @@ fn parse_stats(content: &str) -> Result<Value, String> {
             json!({"date": day.date, "trades": day.daily_trades.map(|value| value.to_string()),
                 "relics": day.relics_opened.map(|value| value.to_string()), "days": day.days_played.to_string(), "resources": resources})
         }).collect();
-    Ok(json!({"rows": rows, "basis": match history.basis {
+    json!({"rows": rows, "basis": match history.basis {
         stats::DayBasis::LegacyUtc => "Jours UTC",
         stats::DayBasis::Local => "Jours locaux",
-    }}))
+    }})
+}
+
+#[tauri::command]
+pub(crate) async fn local_inventory_stats(app: tauri::AppHandle, seen: Option<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<crate::Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        let source_warning = crate::refresh_inventory(&mut library).err();
+        let recording = !library.inventory_disabled;
+        let recorder = library.inventory_stats.as_mut()
+            .ok_or("Dossier d’historique indisponible.")?;
+        recorder.load()?;
+        let revision = recorder.revision().unwrap_or_default();
+        let snapshot = (Some(revision.as_str()) != seen.as_deref())
+            .then(|| project_stats(recorder.history()));
+        Ok(json!({
+            "snapshot": snapshot,
+            "revision": revision,
+            "recording": recording,
+            "warning": recorder.warning.as_ref().or(source_warning.as_ref()),
+        }))
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
