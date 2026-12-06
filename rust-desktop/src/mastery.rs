@@ -24,7 +24,7 @@ const WEAPON_COLLECTIONS: &[&str] = &[
 const MOA_CHASSIS: &str = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit";
 pub const PLEXUS_ID: &str = "/Lotus/Types/Game/CrewShip/RailjackHarness";
 pub const VINQUIBUS_ID: &str = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetRifleWeapon";
-pub const HOUND_WEAPONS: [&str; 3] = [
+const HOUND_WEAPONS: [&str; 3] = [
     "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIP",
     "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIS",
     "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponPS",

@@ -263,7 +263,7 @@ pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.t
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
     MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
         .chain(mastery::modular_weapon_ids()).chain([mastery::PLEXUS_ID])
-        .chain(mastery::K_DRIVE_DECKS).chain(mastery::HOUND_WEAPONS)
+        .chain(mastery::K_DRIVE_DECKS)
 }
 
 pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
@@ -273,7 +273,7 @@ pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::Equip
         status.mastery_cap = Some(30);
         status.mastery_xp_per_rank = Some(200);
     }
-    if mastery::modular_weapon_kind(id).is_some() || mastery::HOUND_WEAPONS.contains(&id) {
+    if mastery::modular_weapon_kind(id).is_some() {
         status.mastery_cap = Some(30);
         status.mastery_xp_per_rank = Some(100);
     }
@@ -1225,6 +1225,37 @@ mod tests {
         });
         let observed = observed_account_xp(&tracked, &completion::project(&snapshot, None));
         assert_eq!(observed, Some(12_000));
+    }
+
+    #[test]
+    fn sentinel_weapons_remain_in_collection_and_history_at_weapon_rate() {
+        let sweeper = "/Lotus/Types/Sentinels/SentinelWeapons/SentShotgun";
+        let cryotra = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetComponents/CryoxionWeapon";
+        let prime = "/Lotus/Types/Sentinels/SentinelWeapons/PrimeSentShotgun";
+        let carrier = "/Lotus/Types/Sentinels/SentinelPowersuits/CarrierPowerSuit";
+        let inventory = json!({
+            "SentinelWeapons":[{"ItemType":cryotra, "XP":242000}],
+            "Sentinels":[{"ItemType":carrier,"XP":900000}],
+            "XPInfo":[{"ItemType":sweeper,"XP":450000}]
+        });
+        for id in [sweeper, cryotra, prime] {
+            assert_eq!(masterable_ids().filter(|entry| *entry == id).count(), 1);
+            assert_eq!(category(id, None), "Compagnons");
+        }
+        assert_eq!(mastery_equipment_status(prime).prime, Some(true));
+        assert_eq!(mastery_equipment_status(prime).vaulted, Some(true));
+        assert_eq!(untracked_mastery_xp(mastery_equipment_status(prime), true), (Some(30), Some(3000)));
+        let rows = mastery::tracked_with_catalog(&inventory, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let find = |id| rows.iter().find(|row| row.item_type == id).unwrap();
+        assert_eq!((find(sweeper).owned, find(sweeper).mastery_xp), (false, Some(3000)));
+        assert_eq!((find(cryotra).owned, find(cryotra).mastery_xp), (true, Some(2200)));
+        assert_eq!(find(carrier).mastery_xp, Some(6000));
+        assert_eq!(observed_account_xp(&rows, &completion::project(&inventory, None)), Some(11200));
+        let candidates = roadmap::owned_candidates(&inventory, &rows);
+        assert!(candidates.iter().any(|row| row.item_type == cryotra && row.remaining_xp == Some(800)));
     }
 
     #[test]
