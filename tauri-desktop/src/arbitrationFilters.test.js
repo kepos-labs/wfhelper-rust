@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  filterArbitrations, readArbitrationPreferences, removeArbitrationPreset,
+  saveArbitrationPreset, toggleArbitrationNode,
+} from './arbitrationFilters.js';
+
+const now = 15 * 3_600_000;
+const catalog = [
+  { epochMs: now, nodeId: 'SolNode1', node: 'Éris (Défense)', mission: 'Defense', faction: 'Infested' },
+  { epochMs: now + 3_600_000, nodeId: 'SolNode2', node: 'Hydron (Sedna)', mission: 'Defense', faction: 'Grineer' },
+  { epochMs: now + 7_200_000, nodeId: 'SolNode3', node: 'Hydron (Pluto)', mission: 'Survival', faction: 'Corpus' },
+  { epochMs: now - 3_600_000, nodeId: 'SolNode1', node: 'Éris (Défense)', mission: 'Defense', faction: 'Infested' },
+];
+
+test('multi-node selection preserves all versus none and joins independent filters', () => {
+  const filters = { days: 7, nodes: null, query: '', mission: '', faction: '', favoritesOnly: false };
+  assert.equal(filterArbitrations(catalog, filters, [], now).length, 3);
+  assert.deepEqual(filterArbitrations(catalog, { ...filters, nodes: [] }, [], now), []);
+  const selected = toggleArbitrationNode(null, 'SolNode3', catalog.map(row => row.nodeId));
+  assert.deepEqual(selected, ['SolNode1', 'SolNode2']);
+  assert.deepEqual(
+    filterArbitrations(catalog, { ...filters, nodes: selected, query: 'eris defense' }, [], now),
+    [catalog[0]],
+  );
+  assert.deepEqual(
+    filterArbitrations(catalog, { ...filters, nodes: selected, favoritesOnly: true }, ['SolNode1', 'SolNode3'], now),
+    [catalog[0]],
+  );
+});
+
+test('preferences migrate legacy single-node presets, preserve empty sets, and remove only the chosen preset', () => {
+  const legacy = [
+    { name: 'Mes défenses', query: '', mission: 'Defense', faction: '', node: 'SolNode2', days: 14 },
+    { name: 'Tous', query: '', mission: '', faction: '', node: '', days: 7 },
+    { name: 'Invalid', node: '../oops!', days: 7 },
+  ];
+  const settings = readArbitrationPreferences([], legacy);
+  assert.deepEqual(settings.presets[0].nodes, ['SolNode2']);
+  assert.equal(settings.presets[1].nodes, null);
+  assert.equal(settings.presets.length, 2);
+  const filters = { ...settings.filters, nodes: [], favoritesOnly: true };
+  const presets = saveArbitrationPreset(settings.presets, 'Rien', filters);
+  const restored = readArbitrationPreferences({ filters, presets, favorites: ['SolNode2', 'SolNode2', '!'] }, legacy);
+  assert.deepEqual(restored.filters.nodes, []);
+  assert.deepEqual(restored.favorites, ['SolNode2']);
+  assert.equal(restored.presets.find(row => row.name === 'Rien').favoritesOnly, true);
+  assert.equal(removeArbitrationPreset(restored.presets, 'Rien').length, 2);
+  assert.deepEqual(readArbitrationPreferences({ presets: [] }, legacy).presets, []);
+});

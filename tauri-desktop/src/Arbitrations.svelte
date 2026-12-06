@@ -1,13 +1,16 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { worldDate, remaining } from './worldDisplay.js';
+  import {
+    ARBITRATION_DAYS as DAYS, ARBITRATION_HOUR as HOUR, filterArbitrations,
+    readArbitrationPreferences, removeArbitrationPreset, saveArbitrationPreset, toggleArbitrationNode,
+  } from './arbitrationFilters.js';
 
   let { now } = $props();
-  const HOUR = 3600000;
   const PAGE_SIZE = 70;
-  const DAYS = [7, 14, 30, 60];
-  const PRESETS = 'wfhelper-rust:arbitration-filters';
+  const LEGACY_PRESETS = 'wfhelper-rust:arbitration-filters';
+  const PREFERENCES = 'wfhelper-rust:arbitrations-v2';
   const number = new Intl.NumberFormat('fr-FR');
   const day = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', month: 'short', day: 'numeric' });
   const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -19,24 +22,26 @@
   let query = $state('');
   let mission = $state('');
   let faction = $state('');
-  let node = $state('');
+  let selectedNodes = $state.raw(null);
+  let favorites = $state.raw([]);
+  let favoritesOnly = $state(false);
+  let nodeQuery = $state('');
   let page = $state(0);
   let presets = $state([]);
   let presetName = $state('');
   let selected = $state('');
+  let presetStatus = $state('');
   let table = $state(null);
   const catalog = $derived(data?.rows ?? []);
   const options = (key) => [...new Set(catalog.map(row => row[key]).filter(Boolean))].sort(collator.compare);
   const missions = $derived(options('mission'));
   const factions = $derived(options('faction'));
   const nodes = $derived([...new Map(catalog.map(row => [row.nodeId, row.node]))].sort((a, b) => collator.compare(a[1], b[1])));
-  const rows = $derived.by(() => {
-    const terms = query.toLowerCase().trim().split(/[\s,]+/).filter(Boolean);
-    return catalog.filter(row => row.epochMs + HOUR > now && row.epochMs <= now + days * 24 * HOUR
-      && (!node || row.nodeId === node) && (!mission || row.mission === mission)
-      && (!faction || row.faction === faction)
-      && terms.every(term => [row.node, row.nodeId, row.mission, row.faction].some(value => value?.toLowerCase().includes(term))));
-  });
+  const shownNodes = $derived(nodes.filter(([id, label]) => (label + ' ' + id).toLowerCase().includes(nodeQuery.trim().toLowerCase())));
+  const nodeSelection = $derived(selectedNodes === null ? null : new Set(selectedNodes));
+  const starred = $derived(new Set(favorites));
+  const filters = $derived({ query, mission, faction, nodes: selectedNodes, days, favoritesOnly });
+  const rows = $derived(filterArbitrations(catalog, filters, favorites, now));
   const pages = $derived(Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = $derived(Math.min(page, Math.max(0, pages - 1)));
   const paged = $derived(rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE));
@@ -58,29 +63,69 @@
     if (table) table.scrollTop = 0;
   }
 
+  function persist() {
+    try { localStorage.setItem(PREFERENCES, JSON.stringify({ filters, favorites, presets })); }
+    catch { presetStatus = 'Choix conservés pour cette session.'; }
+  }
+
+  async function changeFilters() {
+    goTo(0);
+    await tick();
+    persist();
+  }
+
+  function setNodes(selection) {
+    selectedNodes = selection;
+    changeFilters();
+  }
+
+  function toggleFavorite(id) {
+    favorites = toggleArbitrationNode(favorites, id, []);
+    changeFilters();
+  }
+
   function save() {
     const name = presetName.trim();
     if (!name) return;
-    presets = [...presets.filter(item => item.name.toLowerCase() !== name.toLowerCase()),
-      { name, query, mission, faction, node, days }].sort((a, b) => collator.compare(a.name, b.name));
-    try { localStorage.setItem(PRESETS, JSON.stringify(presets)); } catch {}
+    presets = saveArbitrationPreset(presets, name, filters);
     selected = name;
     presetName = '';
+    presetStatus = 'Préréglage enregistré.';
+    persist();
+  }
+
+  function setFilters(preset) {
+    ({ query, mission, faction, days, favoritesOnly } = preset);
+    selectedNodes = preset.nodes;
   }
 
   function apply() {
     const preset = presets.find(item => item.name === selected);
     if (!preset) return;
-    ({ query, mission, faction, node, days } = preset);
-    goTo(0);
+    setFilters(preset);
+    presetStatus = 'Préréglage appliqué.';
+    changeFilters();
+  }
+
+  function removePreset() {
+    presets = removeArbitrationPreset(presets, selected);
+    selected = '';
+    presetStatus = 'Préréglage supprimé.';
+    persist();
+  }
+
+  function read(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw && raw.length < 512 * 1024 ? JSON.parse(raw) : null;
+    } catch { return null; }
   }
 
   onMount(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(PRESETS) ?? '[]');
-      if (Array.isArray(saved)) presets = saved.filter(item => item && DAYS.includes(item.days)
-        && ['name', 'query', 'mission', 'faction', 'node'].every(key => typeof item[key] === 'string'));
-    } catch {}
+    const saved = readArbitrationPreferences(read(PREFERENCES), read(LEGACY_PRESETS));
+    setFilters(saved.filters);
+    favorites = saved.favorites;
+    presets = saved.presets;
     refresh();
   });
 </script>
@@ -94,23 +139,40 @@
   {#if busy && !data}<p role="status">Chargement du calendrier…</p>{/if}
   {#if data}
     <search class="arbitration-filters" aria-label="Filtrer les arbitrages">
-      <label for="arbi-query">Recherche<input id="arbi-query" type="search" bind:value={query} oninput={() => goTo(0)}></label>
-      <label for="arbi-days">Période<select id="arbi-days" bind:value={days} onchange={() => goTo(0)}>
+      <label for="arbi-query">Recherche<input id="arbi-query" type="search" maxlength="160" bind:value={query} oninput={() => goTo(0)} onchange={persist}></label>
+      <label for="arbi-days">Période<select id="arbi-days" bind:value={days} onchange={changeFilters}>
         {#each DAYS as length}<option value={length}>{length} jours</option>{/each}
       </select></label>
-      <label for="arbi-node">Nœud<select id="arbi-node" bind:value={node} onchange={() => goTo(0)}>
-        <option value="">Tous</option>
-        {#each nodes as [id, label] (id)}<option value={id}>{label}</option>{/each}
-      </select></label>
-      <label for="arbi-mission">Mission<select id="arbi-mission" bind:value={mission} onchange={() => goTo(0)}>
+      <label for="arbi-mission">Mission<select id="arbi-mission" bind:value={mission} onchange={changeFilters}>
         <option value="">Toutes</option>
         {#each missions as value}<option value={value}>{value}</option>{/each}
       </select></label>
-      <label for="arbi-faction">Faction<select id="arbi-faction" bind:value={faction} onchange={() => goTo(0)}>
+      <label for="arbi-faction">Faction<select id="arbi-faction" bind:value={faction} onchange={changeFilters}>
         <option value="">Toutes</option>
         {#each factions as value}<option value={value}>{value}</option>{/each}
       </select></label>
+      <label class="inline"><input type="checkbox" bind:checked={favoritesOnly} onchange={changeFilters}> Favoris seulement</label>
     </search>
+    <details class="node-filters">
+      <summary>Nœuds · {nodeSelection === null ? 'Tous' : number.format(nodes.filter(([id]) => nodeSelection.has(id)).length) + ' sélectionnés'}</summary>
+      <div class="arbitration-filters">
+        <label for="arbi-node">Rechercher un nœud<input id="arbi-node" type="search" bind:value={nodeQuery}></label>
+        <button type="button" onclick={() => setNodes(null)}>Tous les nœuds</button>
+        <button type="button" onclick={() => setNodes([])}>Aucun nœud</button>
+      </div>
+      <ul class="node-list">
+        {#each shownNodes as [id, label] (id)}
+          <li>
+            <label class="inline"><input type="checkbox" checked={nodeSelection === null || nodeSelection.has(id)}
+              onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, nodes.map(([node]) => node)))}>{label}</label>
+            <button type="button" class="favorite" aria-label={'Favori · ' + label} aria-pressed={starred.has(id)}
+              onclick={() => toggleFavorite(id)}>{starred.has(id) ? '★' : '☆'}</button>
+          </li>
+        {:else}
+          <li>Aucun nœud pour cette recherche.</li>
+        {/each}
+      </ul>
+    </details>
     <details>
       <summary>Préréglages</summary>
       <div class="arbitration-presets">
@@ -122,8 +184,10 @@
             {#each presets as preset (preset.name)}<option value={preset.name}>{preset.name}</option>{/each}
           </select></label>
           <button type="button" onclick={apply} disabled={!selected}>Appliquer</button>
+          <button type="button" onclick={removePreset} disabled={!selected}>Supprimer</button>
         {/if}
       </div>
+      {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
     </details>
     <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}</p>
     {#if paged.length}
@@ -160,6 +224,12 @@
   label { display: grid; gap: .25rem; min-inline-size: 0; color: var(--muted); }
   select, input { max-inline-size: 100%; }
   summary { cursor: pointer; }
+  .inline { display: flex; align-items: center; gap: .45rem; }
+  .node-filters { margin-block: .8rem; }
+  .node-list { max-block-size: 15rem; overflow: auto; margin: .55rem 0; padding: 0; list-style: none; }
+  .node-list li { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .2rem .5rem; border-block-end: 1px solid var(--border); }
+  .favorite { min-inline-size: 2rem; }
+  .favorite[aria-pressed='true'] { color: var(--accent); }
   .arbitration-table { max-block-size: 55vh; }
   .arbitration-table table { min-inline-size: 34rem; }
   tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
