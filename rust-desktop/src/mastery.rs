@@ -24,6 +24,18 @@ const WEAPON_COLLECTIONS: &[&str] = &[
 const MOA_CHASSIS: &str = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit";
 pub const PLEXUS_ID: &str = "/Lotus/Types/Game/CrewShip/RailjackHarness";
 pub const VINQUIBUS_ID: &str = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetRifleWeapon";
+pub const HOUND_WEAPONS: [&str; 3] = [
+    "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIP",
+    "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIS",
+    "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponPS",
+];
+pub const K_DRIVE_DECKS: [&str; 5] = [
+    "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusADeck",
+    "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusB/HoverboardCorpusBDeck",
+    "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusC/HoverboardCorpusCDeck",
+    "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBDeck",
+    "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisADeck",
+];
 const MOA_HEADS: [&str; 4] = [
     "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo",
     "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadMelee",
@@ -130,6 +142,7 @@ pub(crate) fn modular_mastery_id<'a>(collection: &str, id: &str, entry: &'a Valu
         "OperatorAmps" => AMP_PRISMS.as_slice(),
         "LongGuns" | "Pistols" => KITGUN_CHAMBERS.as_slice(),
         "Melee" => ZAW_STRIKES.as_slice(),
+        "Hoverboards" => K_DRIVE_DECKS.as_slice(),
         _ => return None,
     };
     entry["ModularParts"]
@@ -200,7 +213,7 @@ fn entries<'a>(
 }
 
 fn history_affinity(id: &str) -> Option<Affinity> {
-    if id == VINQUIBUS_ID || modular_weapon_kind(id).is_some() {
+    if id == VINQUIBUS_ID || HOUND_WEAPONS.contains(&id) || modular_weapon_kind(id).is_some() {
         return Some(Affinity::Weapon);
     }
     if [
@@ -317,6 +330,9 @@ pub fn tracked_with_catalog(
                 if matches!(id, MOA_CHASSIS | MOTE_AMP) && part.is_none() {
                     continue;
                 }
+                if collection == "Hoverboards" && part.is_none() && !K_DRIVE_DECKS.contains(&id) {
+                    continue;
+                }
                 let id = part.unwrap_or_else(|| canonical_mastery_id(id));
                 let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
@@ -324,7 +340,8 @@ pub fn tracked_with_catalog(
                 item.affinity.get_or_insert(affinity);
                 item.max_rank = item.max_rank.max(Some(cap));
                 let gilded = entry["Features"].as_u64().unwrap_or(0) & 8 != 0;
-                let current = if part.is_some() && !gilded {
+                let needs_gilding = part.is_some() && collection != "Hoverboards" && !gilded;
+                let current = if needs_gilding {
                     item.needs_gilding = true;
                     item.credited_rank = item.credited_rank.max(Some(0));
                     Some(0)
@@ -332,7 +349,7 @@ pub fn tracked_with_catalog(
                     owned_rank(entry, affinity, cap)
                 };
                 item.current_rank = item.current_rank.max(current);
-                if part.is_some() && !gilded {
+                if needs_gilding {
                     continue;
                 }
 

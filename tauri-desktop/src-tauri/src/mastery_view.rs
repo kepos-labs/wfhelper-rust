@@ -263,16 +263,17 @@ pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.t
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
     MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
         .chain(mastery::modular_weapon_ids()).chain([mastery::PLEXUS_ID])
+        .chain(mastery::K_DRIVE_DECKS).chain(mastery::HOUND_WEAPONS)
 }
 
 pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
     let mut status = crate::inventory_sets::equipment_status(id);
-    if id == mastery::PLEXUS_ID {
+    if id == mastery::PLEXUS_ID || mastery::K_DRIVE_DECKS.contains(&id) {
         status.prime = Some(false);
         status.mastery_cap = Some(30);
         status.mastery_xp_per_rank = Some(200);
     }
-    if mastery::modular_weapon_kind(id).is_some() {
+    if mastery::modular_weapon_kind(id).is_some() || mastery::HOUND_WEAPONS.contains(&id) {
         status.mastery_cap = Some(30);
         status.mastery_xp_per_rank = Some(100);
     }
@@ -535,6 +536,9 @@ fn category(id: &str, observed: Option<&str>) -> &'static str {
     }
     if id == mastery::VINQUIBUS_ID {
         return "Principales";
+    }
+    if mastery::K_DRIVE_DECKS.contains(&id) {
+        return "K-Drives";
     }
     match mastery::modular_weapon_kind(id) {
         Some(mastery::ModularWeaponPart::AmpPrism) => return "Amplificateurs",
@@ -1221,6 +1225,58 @@ mod tests {
         });
         let observed = observed_account_xp(&tracked, &completion::project(&snapshot, None));
         assert_eq!(observed, Some(12_000));
+    }
+
+    #[test]
+    fn sold_hound_weapons_keep_weapon_credit_alongside_companion_models() {
+        let akaten = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponPS";
+        let lacerten = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIS";
+        let head = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA";
+        let snapshot = json!({"XPInfo":[
+            {"ItemType":akaten, "XP":450000},
+            {"ItemType":lacerten, "XP":242000},
+            {"ItemType":head, "XP":900000}
+        ]});
+        let rows = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let find = |id| rows.iter().find(|row| row.item_type == id).unwrap();
+        assert_eq!((find(akaten).owned, find(akaten).mastery_rank, find(akaten).mastery_xp),
+            (false, Some(30), Some(3000)));
+        assert_eq!((find(lacerten).mastery_rank, find(lacerten).mastery_xp), (Some(22), Some(2200)));
+        assert_eq!(find(head).mastery_xp, Some(6000));
+        assert_eq!(observed_account_xp(&rows, &completion::project(&snapshot, None)), Some(11200));
+        assert!(masterable_ids().any(|id| id == akaten));
+        assert_eq!(category(akaten, None), "Compagnons");
+    }
+
+    #[test]
+    fn k_drive_decks_use_suit_credit_in_collection_and_account_progress() {
+        let flatbelly = "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusADeck";
+        let bad_baby = "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisADeck";
+        let grip = "/Lotus/Fixture/Grip";
+        let chassis = "/Lotus/Fixture/HoverboardChassis";
+        let snapshot = json!({
+            "Hoverboards":[{"ItemType":chassis, "ModularParts":[grip,bad_baby], "XP":400000}],
+            "XPInfo":[{"ItemType":flatbelly, "XP":484000}]
+        });
+        let tracked = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        assert_eq!(tracked.len(), 2);
+        let find = |id| tracked.iter().find(|row| row.item_type == id).unwrap();
+        assert_eq!((find(flatbelly).owned, find(flatbelly).mastery_rank, find(flatbelly).mastery_xp),
+            (false, Some(22), Some(4400)));
+        assert_eq!((find(bad_baby).owned, find(bad_baby).mastery_xp, find(bad_baby).needs_gilding),
+            (true, Some(4000), false));
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(8400));
+        assert!(masterable_ids().any(|id| id == bad_baby));
+        assert_eq!(category(bad_baby, None), "K-Drives");
+        assert_eq!(untracked_mastery_xp(mastery_equipment_status(bad_baby), true), (Some(30), Some(6000)));
+        let routes = roadmap::owned_candidates(&snapshot, &tracked);
+        assert_eq!((routes[0].item_type, routes[0].remaining_xp), (bad_baby, Some(2000)));
     }
 
     #[test]
