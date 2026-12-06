@@ -31,7 +31,10 @@
   const copyThresholds = [2, 4, 6, 8, 10];
   const percentage = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const layoutKey = 'wfhelper-relic-layout-v1';
-  const defaultLayout = { filters: true, images: true, odds: true, market: true, wide: false };
+  const defaultLayout = {
+    filters: true, images: true, odds: true, market: true, wide: false,
+    filtersAfterGrid: false, filtersCollapsed: false,
+  };
   const layoutPresets = [
     ['Standard', defaultLayout],
     ['Récompenses', { ...defaultLayout, market: false, wide: true }],
@@ -48,6 +51,8 @@
   let previousLayout = $state.raw(null);
   let editLayout = $state(false);
   let layoutError = $state('');
+  let relicFilterHeight = $state(0);
+  const relicSections = $derived(layout.filtersAfterGrid ? ['grid', 'filters'] : ['filters', 'grid']);
 
   function readRelicLayout() {
     try {
@@ -651,15 +656,58 @@
             <label for={'relic-layout-' + key}>{label}</label>
           </div>
         {/each}
+        <label for="relic-filter-position">Position des filtres</label>
+        <select id="relic-filter-position" value={layout.filtersAfterGrid ? 'after' : 'before'}
+          disabled={!layout.filters}
+          onchange={(event) => setRelicLayout({ ...layout, filtersAfterGrid: event.currentTarget.value === 'after' })}>
+          <option value="before">Avant les cartes</option>
+          <option value="after">Après les cartes</option>
+        </select>
         {#if layoutError}<p class="notice" role="status">{layoutError}</p>{/if}
       </fieldset>
     {/if}
+    {#if previewError}<p class="notice" role="alert">{previewError}</p>{/if}
+    {#if shortcutError}<p class="notice" role="alert">{shortcutError}</p>{/if}
+    {#if shortcut}
+      <div class="relic-overlay-status">
+        <p role="status">Ctrl + Alt + T dans Warframe · {shortcut.selection
+          ? `${shortcut.selection.rows.length} reliques sur ${shortcut.selection.total}`
+          : `${shortcut.payload.name} · ${shortcut.payload.grade}`}</p>
+        <button type="button" disabled={shortcutBusy} onclick={() => setRelicShortcut(null)}>Désactiver le raccourci</button>
+      </div>
+    {/if}
+    {#if previewKey !== null}
+      <button disabled={previewBusy} onclick={() => updateRelicPreview(null, null)}>Masquer l’aperçu</button>
+    {/if}
+    <span class="sr-only" role="status">{quoteStatus}</span>
+    {#if quoteJob}<progress aria-label="Consultation des prix des récompenses"></progress>{/if}
+    {#if quoteIssue}<p class="notice" role="status">Prix des récompenses · {quoteIssue}</p>{/if}
+    <span class="sr-only" role="status">{sortStatus}</span>
+    {#if squad > 1}<p class="mode">Chances de voir la récompense au moins une fois avec le même raffinement pour toute l’escouade.</p>{/if}
+    {#each relicSections as section (section)}
+      {#if section === 'filters'}
+        {#if layout.filters}
+          <details data-relic-section="filters" class="relic-filters" class:stick={!layout.filtersAfterGrid}
+            bind:offsetHeight={relicFilterHeight} open={!layout.filtersCollapsed}
+            ontoggle={(event) => setRelicLayout({ ...layout, filtersCollapsed: !event.currentTarget.open })}>
+            <summary>Filtres des reliques</summary>
+            {@render relicFilters()}
+          </details>
+        {/if}
+      {:else}
+        <section data-relic-section="grid" aria-label="Cartes de reliques"
+          style:--relic-filter-offset={(layout.filters && !layout.filtersAfterGrid ? relicFilterHeight : 0) + 'px'}>
+          {@render relicGrid()}
+        </section>
+      {/if}
+    {/each}
+    {#snippet relicFilters()}
     <div class="eras" aria-label="Ère de relique">
       {#each eras as label}
         <button aria-pressed={era === label} onclick={() => { era = label; limit = 24; writeRelicEra(label, eras); }}>{label}</button>
       {/each}
     </div>
-    <search class="filters" hidden={!layout.filters} aria-label="Filtres des reliques" onchange={(event) => {
+    <search class="filters" aria-label="Filtres des reliques" onchange={(event) => {
       if (event.target.closest('.relic-sort')) return;
       limit = 24;
       selections = {};
@@ -708,29 +756,13 @@
         </div>
       </div>
     </search>
-    {#if layout.filters && refinementSearch}<p id="relic-search-refinement">Le raffinement saisi filtre les exemplaires possédés. Le sélecteur Raffinement reste appliqué à l’affichage.</p>{/if}
+    {#if refinementSearch}<p id="relic-search-refinement">Le raffinement saisi filtre les exemplaires possédés. Le sélecteur Raffinement reste appliqué à l’affichage.</p>{/if}
     {#if !source}<p id="relic-stock-unavailable">Le catalogue reste consultable. Charge un inventaire pour filtrer les reliques et les récompenses par stock.</p>{/if}
     {#if goalsWarning}<p class="notice" id="relic-goals-unavailable">Besoins de fabrication indisponibles · {goalsWarning}</p>{/if}
     {#if source && masteryWarning}<p class="notice" id="relic-mastery-unavailable">Besoins de maîtrise indisponibles · {masteryWarning}</p>{/if}
     {#if message}<p class="notice" role="status">{message}</p>{/if}
-    {#if previewError}<p class="notice" role="alert">{previewError}</p>{/if}
-    {#if shortcutError}<p class="notice" role="alert">{shortcutError}</p>{/if}
-    {#if shortcut}
-      <div class="relic-overlay-status">
-        <p role="status">Ctrl + Alt + T dans Warframe · {shortcut.selection
-          ? `${shortcut.selection.rows.length} reliques sur ${shortcut.selection.total}`
-          : `${shortcut.payload.name} · ${shortcut.payload.grade}`}</p>
-        <button type="button" disabled={shortcutBusy} onclick={() => setRelicShortcut(null)}>Désactiver le raccourci</button>
-      </div>
-    {/if}
-    {#if previewKey !== null}
-      <button disabled={previewBusy} onclick={() => updateRelicPreview(null, null)}>Masquer l’aperçu</button>
-    {/if}
-    <span class="sr-only" role="status">{quoteStatus}</span>
-    {#if quoteJob}<progress aria-label="Consultation des prix des récompenses"></progress>{/if}
-    {#if quoteIssue}<p class="notice" role="status">Prix des récompenses · {quoteIssue}</p>{/if}
-    <span class="sr-only" role="status">{sortStatus}</span>
-    {#if squad > 1}<p class="mode">Chances de voir la récompense au moins une fois avec le même raffinement pour toute l’escouade.</p>{/if}
+    {/snippet}
+    {#snippet relicGrid()}
     {#if results.length === 0}<p class="empty" role="status">{busy ? 'Chargement des reliques…' : 'Aucune relique pour ces filtres.'}</p>{/if}
     <div class="cards relic-cards" class:wide={layout.wide} class:text-only={!layout.images}>
       {#each results.slice(0, limit) as {relic, ducats, platinum, ratio, quote} (relic.id)}
@@ -827,6 +859,7 @@
       {/each}
     </div>
     {#if results.length > limit}<button class="more" onclick={() => { limit += 24; }}>Afficher 24 de plus</button>{/if}
+    {/snippet}
     {#if detailRelic}
       <RelicDetail relic={detailRelic} initialGrade={selection(detailRelic)} initialSquad={squad}
         {grades} {quoteFor} quoteBusy={quoteJob !== null} {quoteIssue}
@@ -848,7 +881,12 @@
   .layout-presets { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .5rem; }
   .layout-check { display: flex; align-items: center; gap: .35rem; }
   .layout-check input { accent-color: var(--accent); }
-  .filters[hidden] { display: none; }
+  .relic-filters { background: var(--panel); padding-block: .4rem; }
+  .relic-filters > summary { cursor: pointer; margin-block-end: .4rem; }
+  @media (min-height: 700px) {
+    .relic-filters.stick { position: sticky; inset-block-start: 0; z-index: 2; }
+    [data-relic-section=grid] :is(button, summary) { scroll-margin-block-start: var(--relic-filter-offset); }
+  }
   .relic-cards.wide { grid-template-columns: minmax(0, 1fr); }
   .relic-cards.text-only :global(.rewards li) { min-height: 0; }
   .relic-sort-controls { display: flex; gap: .3rem; }
