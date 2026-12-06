@@ -73,8 +73,20 @@ fn load(
             enrich_nodes(&mut payload, &nodes);
         }
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
-        let warning =
+        let incomplete = payload["incompleteFissures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        let mut warning =
             format!("WFCD indisponible · {primary_error} Données partielles de Digital Extremes.");
+        if !incomplete.is_empty() {
+            warning.push_str(&format!(
+                " Données incomplètes pour : {}.",
+                incomplete.join(", ")
+            ));
+        }
         Ok(Snapshot {
             payload,
             state,
@@ -539,21 +551,28 @@ fn bounties(raw: &Value, now: i64) -> Vec<Value> {
 
 fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
     let mut fissures = Vec::new();
-    for (field, storm) in [("ActiveMissions", false), ("VoidStorms", true)] {
+    let mut incomplete = Vec::new();
+    let mut usable_fissures = false;
+    for (field, label, storm) in [
+        ("ActiveMissions", "les fissures terrestres", false),
+        ("VoidStorms", "les tempêtes du Néant", true),
+    ] {
         let entries = match raw.get(field) {
-            Some(value) => value
-                .as_array()
-                .filter(|entries| entries.len() <= 512)
-                .ok_or("Liste officielle des fissures invalide.")?,
+            Some(value) => value.as_array().filter(|entries| entries.len() <= 512),
             None if storm => continue,
-            None => return Err("Liste officielle des fissures absente.".into()),
+            None => None,
+        };
+        let Some(entries) = entries else {
+            incomplete.push(label);
+            continue;
         };
         let mapped: Vec<_> = entries
             .iter()
             .filter_map(|entry| fissure(entry, storm))
             .collect();
-        if !entries.is_empty() && mapped.is_empty() {
-            return Err("Aucune fissure officielle reconnue dans la liste reçue.".into());
+        usable_fissures |= entries.is_empty() || !mapped.is_empty();
+        if mapped.len() < entries.len() {
+            incomplete.push(label);
         }
         fissures.extend(mapped);
     }
@@ -566,8 +585,9 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
     });
     let mut duviri = duviri_cycle(now);
     duviri["choices"] = json!(circuit_choices(raw, now));
-    Ok(json!({
+    let payload = json!({
         "timestamp": source, "fissures": fissures,
+        "incompleteFissures": incomplete,
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
         "vaultTrader":vendor(&raw["PrimeVaultTraders"], "Varzia"),
         "nightwave":nightwave,
@@ -578,7 +598,26 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "cambionCycle": bounty_cycle(raw, "EntratiSyndicate", now, "fass", "vome"),
         "vallisCycle": vallis_cycle(now),
         "duviriCycle": duviri,
-    }))
+    });
+    let usable_activity = ["alerts", "invasions", "syndicateMissions"]
+        .iter()
+        .any(|key| payload[key].as_array().is_some_and(|rows| !rows.is_empty()))
+        || payload["duviriCycle"]["choices"]
+            .as_array()
+            .is_some_and(|choices| !choices.is_empty());
+    let usable_window = [
+        "voidTrader",
+        "vaultTrader",
+        "nightwave",
+        "cetusCycle",
+        "cambionCycle",
+    ]
+    .iter()
+    .any(|key| payload[key]["expiry"].as_i64().is_some_and(|end| end > now));
+    if !usable_fissures && !usable_activity && !usable_window {
+        return Err("Aucune section officielle reconnue dans le relevé.".into());
+    }
+    Ok(payload)
 }
 
 #[cfg(test)]
@@ -588,6 +627,29 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn a_malformed_section_does_not_discard_proven_fissures_or_vendor_times() {
+        let now = 1_796_575_580_000_i64;
+        let raw = json!({
+            "Time": now / 1000, "ActiveMissions": [{ "junk": true }],
+            "VoidStorms": [
+                {"_id":{"$oid":"valid"},"Node":"CrewBattleNode535","ActiveMissionTier":"VoidT2",
+                    "Activation":date(now-1000),"Expiry":date(now+1000)}
+            ],
+            "VoidTraders":[{"Node":"MercuryHUB","Activation":date(now-1000),"Expiry":date(now+2000)}]
+        });
+        let snapshot = load(now, |url| match url {
+            OFFICIAL => Ok(raw.clone()),
+            _ => Err("offline".into()),
+        })
+        .unwrap();
+        assert!(snapshot.partial);
+        assert_eq!(snapshot.state.fissures.len(), 1);
+        assert_eq!(snapshot.state.fissures[0].id, "valid");
+        assert_eq!(snapshot.state.baro.unwrap().end_ms, now + 2000);
+        assert!(snapshot.warning.unwrap().contains("fissures terrestres"));
     }
 
     #[test]
@@ -887,7 +949,7 @@ mod tests {
         for invalid in [
             json!({"Time": now / 1000 - 901,"ActiveMissions":[]}),
             json!({"Time": now / 1000,"ActiveMissions":[{"junk":true}]}),
-            json!({"Time": now / 1000,"ActiveMissions":[],"VoidStorms":true}),
+            json!({"Time": now / 1000,"ActiveMissions":true,"VoidStorms":true}),
         ] {
             let error = load(now, |url| match url {
                 world::PC_ENDPOINT => Ok(json!({"message":"status page"})),

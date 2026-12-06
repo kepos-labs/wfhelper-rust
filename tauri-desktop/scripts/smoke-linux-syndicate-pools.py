@@ -76,6 +76,13 @@ def expect_text(window, text):
     wait_for(window, text, lambda role, name: not is_button(role) and text in name)
 
 
+def expect_unknown_cap(window):
+    # WebKitGTK exposes <summary> as a button; some versions also expose its
+    # label as static text below that button.
+    wait_for(window, "daily pool summary with unknown cap",
+             lambda _, name: name == "Plafonds quotidiens · plafond inconnu")
+
+
 def run(executable, directory):
     profile = Path(directory)
     env = {**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1", "WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
@@ -111,7 +118,7 @@ def run(executable, directory):
                               lambda role, name: role in {"frame", "window"}
                               and (name == "WFHelper Rust" or name.startswith("WFHelper Rust · ")))
             click(wait_for(window, "Syndicats button", lambda role, name: is_button(role) and name == "Syndicats"))
-            expect_text(window, "plafond inconnu")
+            expect_unknown_cap(window)
             choose_rank_one(window, "Arbiters of Hexis")
             choose_rank_one(window, "Cephalon Suda")
             choose_rank_one(window, "Ostron")
