@@ -205,8 +205,25 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
-if mode == "syndicate-offline-parent":
+if mode in {"syndicate-offline-parent", "syndicate-baro-expiry"}:
     button(window, "Syndicats")
+    if mode == "syndicate-baro-expiry":
+        choose_syndicate_rank(window, "Arbiters of Hexis")
+        button(window, "Forma · fiche de sacrifice")
+        modal = find(window, "Forma sacrifice dialog", lambda role, name: role == "dialog" and name == "Forma")
+        summary = find(modal, "Baro history disclosure", lambda _, name: name == "Historique chez Baro")
+        click(summary, "Historique chez Baro")
+        includes_content(modal, "En vente chez Baro · offre observée pendant la visite active")
+        seen = includes_content(modal, "Dernière apparition enregistrée")
+        previous = seen.name or seen.queryText().getText(0, -1)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            if not any("En vente chez Baro ·" in label for _, _, label in descendants(modal) if label):
+                visible_content(modal, previous)
+                print("Verified that the Forma sale expired while the last Baro appearance remained visible.")
+                sys.exit(0)
+            time.sleep(0.25)
+        raise RuntimeError("The installed Forma sacrifice kept the active sale after the Baro visit expired.")
     choose_syndicate_rank(window, "Entrati", 2)
     blade = "Schéma · Keratinos - Lames"
     button(window, f"{blade} · fiche de sacrifice")
