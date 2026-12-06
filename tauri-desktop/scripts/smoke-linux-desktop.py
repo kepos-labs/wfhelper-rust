@@ -86,15 +86,35 @@ def incarnon_detail(window, weapon):
     if activate is None or not action.doAction(activate):
         raise RuntimeError(f"Could not activate the {weapon} Incarnon control through AT-SPI")
 
-    close = find(window, "Incarnon detail close button",
-                 lambda role, name: role in BUTTON_ROLES and name == "Fermer la fiche")
-    heading_roles = {"heading", "document frame", "section", "panel", "region"}
-    detail = close.parent
-    while detail is not None and detail != window:
-        if detail.getRoleName() in heading_roles and detail.name == weapon:
-            return detail
-        detail = detail.parent
-    raise RuntimeError(f"No scoped {weapon} Incarnon detail panel")
+    # GTK can leave the labelled section unnamed, or expose the heading as a
+    # generic text node. Work upwards from the close button and require the
+    # title plus the detail's ownership line and Wiki action in the same scope.
+    ownership = {"Arme possédée", "Arme non possédée", "Possession inconnue"}
+    controls = BUTTON_ROLES | {"link", "menu item"}
+    deadline = time.monotonic() + 10
+    scopes = []
+    while time.monotonic() < deadline:
+        for close, role, name in descendants(window):
+            if role not in BUTTON_ROLES or name != "Fermer la fiche":
+                continue
+            ancestors = []
+            detail = close.parent
+            while detail is not None and detail != window:
+                nodes = list(descendants(detail))
+                labelled = [(kind, label) for _, kind, label in nodes if label]
+                text = {label for kind, label in labelled if kind not in controls}
+                wiki = ("Ouvrir sur le Wiki" in {label for kind, label in labelled if kind in BUTTON_ROLES})
+                contains_card = any(kind in BUTTON_ROLES and label == weapon for kind, label in labelled)
+                ancestors.append((detail.getRoleName(), detail.name, labelled[:14],
+                                  sorted(text & (ownership | {weapon})), wiki, contains_card))
+                if contains_card:
+                    break
+                if weapon in text and ownership & text and wiki:
+                    return detail
+                detail = detail.parent
+            scopes = ancestors
+        time.sleep(0.25)
+    raise RuntimeError(f"No scoped {weapon} Incarnon detail panel; close-button ancestors: {scopes}")
 
 
 def choose_syndicate_rank(window, faction, rank=1):
