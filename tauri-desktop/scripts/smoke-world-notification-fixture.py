@@ -1,4 +1,4 @@
-"""Loopback HTTPS fixture for the installed Linux world notification smoke."""
+"""Loopback HTTPS fixture for installed World notification tests."""
 
 import datetime
 import http.server
@@ -15,11 +15,15 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             return
         self.send_response_only(200, "Connection established")
         self.end_headers()
+        plain_reader, plain_writer = self.rfile, self.wfile
         with self.server.tls.wrap_socket(self.connection, server_side=True) as tunnel:
             # One request per tunnel. No traffic is forwarded beyond this fixture.
             with tunnel.makefile("rb") as reader, tunnel.makefile("wb", buffering=0) as writer:
                 self.rfile, self.wfile = reader, writer
-                self.handle_one_request()
+                try:
+                    self.handle_one_request()
+                finally:
+                    self.rfile, self.wfile = plain_reader, plain_writer
 
     def do_GET(self):
         if self.path != "/pc":
@@ -36,6 +40,7 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
+    location = sys.argv[2] if len(sys.argv) > 2 else "Relais test CI Monde"
     now = datetime.datetime.now(datetime.timezone.utc)
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), WorldFixture) as server:
         server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -46,7 +51,7 @@ if __name__ == "__main__":
                 "activation": (now - datetime.timedelta(hours=1)).isoformat(),
                 "expiry": (now + datetime.timedelta(minutes=8)).isoformat(),
                 "character": "Baro Ki'Teer",
-                "location": "Relais test CI Monde",
+                "location": location,
                 "inventory": [],
             },
         }

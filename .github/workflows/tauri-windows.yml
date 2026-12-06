@@ -37,6 +37,9 @@ jobs:
           cache: npm
           cache-dependency-path: tauri-desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: npm ci
       - name: Build and verify Windows x64 setup
         shell: pwsh
@@ -151,8 +154,55 @@ jobs:
             throw 'The upgrade changed the saved inventory preference.'
           }
           Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
-          node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
-          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
+          # Confine the synthetic World feed to a loopback proxy on this disposable runner.
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
+            throw 'The Windows World fixture requires a disposable GitHub-hosted runner.'
+          }
+          $fixture = Join-Path $env:RUNNER_TEMP "wfhelper-world-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $openssl = Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe'
+          $root = Join-Path $fixture 'ca.crt'
+          $rootKey = Join-Path $fixture 'ca.key'
+          $key = Join-Path $fixture 'server.key'
+          $csr = Join-Path $fixture 'server.csr'
+          $extensions = Join-Path $fixture 'server.ext'
+          @('subjectAltName=DNS:api.warframestat.us', 'extendedKeyUsage=serverAuth') |
+            Set-Content -LiteralPath $extensions -Encoding ascii
+          & $openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=WFHelper CI Only' -keyout $rootKey -out $root
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture CA.' }
+          & $openssl req -new -newkey rsa:2048 -nodes -subj '/CN=api.warframestat.us' -keyout $key -out $csr
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture CSR.' }
+          & $openssl x509 -req -in $csr -CA $root -CAkey $rootKey -CAcreateserial -days 1 `
+            -extfile $extensions -out (Join-Path $fixture 'server.crt')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture server certificate.' }
+          $certificate = $null
+          $proxy = $null
+          $oldHttpsProxy = $env:HTTPS_PROXY
+          $oldNoProxy = $env:NO_PROXY
+          try {
+            # SChannel uses the Windows certificate store rather than SSL_CERT_FILE.
+            $certificate = Import-Certificate -FilePath $root -CertStoreLocation Cert:\CurrentUser\Root
+            $env:WFHELPER_SMOKE_BARO_MARKER = 'WFHelper-Baro-' + [Guid]::NewGuid().ToString('N')
+            $proxy = Start-Process -FilePath (Get-Command python.exe).Source -WindowStyle Hidden -PassThru `
+              -ArgumentList @('scripts/smoke-world-notification-fixture.py', ('"{0}"' -f $fixture), $env:WFHELPER_SMOKE_BARO_MARKER)
+            $portFile = Join-Path $fixture 'proxy-port'
+            $deadline = [DateTime]::UtcNow.AddSeconds(12)
+            while (!(Test-Path -LiteralPath $portFile) -and !$proxy.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+              Start-Sleep -Milliseconds 100
+            }
+            if ($proxy.HasExited -or !(Test-Path -LiteralPath $portFile)) { throw 'The loopback World fixture did not start.' }
+            $port = [int](Get-Content -LiteralPath $portFile -Raw)
+            $env:HTTPS_PROXY = "http://127.0.0.1:$port"
+            $env:NO_PROXY = 'localhost,127.0.0.1'
+            node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory, Baro or World workspace validation failed.' }
+          } finally {
+            $env:HTTPS_PROXY = $oldHttpsProxy
+            $env:NO_PROXY = $oldNoProxy
+            Remove-Item Env:WFHELPER_SMOKE_BARO_MARKER -ErrorAction SilentlyContinue
+            if ($proxy -and !$proxy.HasExited) { Stop-Process -Id $proxy.Id; $proxy.WaitForExit() }
+            if ($certificate) { Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" }
+          }
           Uninstall-Setup
       - uses: actions/upload-artifact@v4
         with:
