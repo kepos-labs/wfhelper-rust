@@ -237,32 +237,35 @@ test.describe("Market quantity sync", () => {
     await expect(page.locator("[data-market-sync-quantities]")).toBeVisible();
   });
 
-  test("every listing the inventory backs follows the owned count", async () => {
-    await page.locator("[data-market-sync-quantities]").click();
+  test("sync matches owned quantities and a second run makes no changes", async () => {
+    const sync = page.locator("[data-market-sync-quantities]");
+    await test.step("update only the inventory-backed listings", async () => {
+      await sync.click();
 
-    await expect.poll(async () => (await fixtureState()).updates.length).toBe(2);
-    const state = await fixtureState();
-    expect(state.messages[0]).toContain("2");
-    expect(state.messages[0]).toContain("1");
-    expect(state.updates).toEqual([
-      { orderId: fixtureId(0), platinum: undefined, quantity: 5 },
-      { orderId: fixtureId(1), platinum: undefined, quantity: 2 },
-    ]);
-    expect(state.updates.some((entry) => entry.orderId === fixtureId(2))).toBe(false);
+      await expect.poll(async () => (await fixtureState()).updates.length).toBe(2);
+      const state = await fixtureState();
+      expect(state.messages[0]).toContain("2");
+      expect(state.messages[0]).toContain("1");
+      expect(state.updates).toEqual([
+        { orderId: fixtureId(0), platinum: undefined, quantity: 5 },
+        { orderId: fixtureId(1), platinum: undefined, quantity: 2 },
+      ]);
+      expect(state.updates.some((entry) => entry.orderId === fixtureId(2))).toBe(false);
 
-    await expect(quantityOf(0)).toHaveValue("5");
-    await expect(quantityOf(1)).toHaveValue("2");
-    await expect(quantityOf(2)).toHaveValue("3");
-    await expect(quantityOf(3)).toHaveValue("4");
-  });
+      await expect(quantityOf(0)).toHaveValue("5");
+      await expect(quantityOf(1)).toHaveValue("2");
+      await expect(quantityOf(2)).toHaveValue("3");
+      await expect(quantityOf(3)).toHaveValue("4");
+    });
 
-  test("a second run asks nothing and sends nothing", async () => {
-    const before = await fixtureState();
-    await page.locator("[data-market-sync-quantities]").click();
+    await test.step("repeat the sync without another confirmation or update", async () => {
+      const before = await fixtureState();
+      await sync.click();
 
-    await page.waitForTimeout(500);
-    const after = await fixtureState();
-    expect(after.messages.length).toBe(before.messages.length);
-    expect(after.updates.length).toBe(before.updates.length);
+      await expect(page.getByText("Every listing already matches your inventory")).toBeVisible();
+      const after = await fixtureState();
+      expect(after.messages).toEqual(before.messages);
+      expect(after.updates).toEqual(before.updates);
+    });
   });
 });
