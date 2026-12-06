@@ -1,4 +1,3 @@
-use crate::history_view::follow;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -15,43 +14,10 @@ const COMMIT: &str = "Sys [Info]: EOM missionLocationUnlocked=";
 const ABORT: &str = "TopMenu.lua: Abort:";
 const ARCHIVE_MAX_BYTES: u64 = 2 * 1024 * 1024;
 static ARCHIVE_WRITE: Mutex<()> = Mutex::new(());
-static LOG_FOLLOW: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
+#[path = "mission_follow.rs"]
+pub(crate) mod follow;
 
-fn parse_followed(content: &str) -> Result<serde_json::Value, String> {
-    // Drop an unflushed line so a partial EOM marker cannot terminate a segment.
-    let complete = content.rsplit_once('\n').map_or("", |(lines, _)| lines);
-    let rows = parse(complete.as_bytes())?;
-    Ok(serde_json::json!({"rows": rows}))
-}
-
-#[tauri::command]
-pub(crate) async fn choose_mission_log(
-    window: tauri::WebviewWindow,
-) -> Result<Option<serde_json::Value>, String> {
-    follow::choose_file(
-        window,
-        &LOG_FOLLOW,
-        "Choisir le journal Warframe à suivre",
-        "Journaux",
-        &["log", "txt"],
-        parse_followed,
-    )
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn poll_mission_log(
-    seen: Option<u32>,
-) -> Result<Option<serde_json::Value>, String> {
-    follow::poll(&LOG_FOLLOW, seen, parse_followed).await
-}
-
-#[tauri::command]
-pub(crate) fn stop_mission_log() -> Result<(), String> {
-    follow::stop(&LOG_FOLLOW)
-}
-
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 struct Session {
     kind: String,
     started: f64,
@@ -114,80 +80,100 @@ fn record(
     Ok(())
 }
 
-fn parse<R: BufRead>(reader: R) -> Result<Vec<Session>, String> {
-    let mut rows = Vec::new();
-    let mut pending = None;
-    let mut last_time = 0.0_f64;
-    let mut anchor = None;
-    for line in reader.split(b'\n') {
-        let line = line.map_err(|error| error.to_string())?;
+#[derive(Clone, Default)]
+struct Parser {
+    rows: Vec<Session>,
+    pending: Option<Session>,
+    last_time: f64,
+    anchor: Option<i64>,
+}
+
+impl Parser {
+    fn line(&mut self, line: &[u8]) -> Result<(), String> {
         let Ok(line) = std::str::from_utf8(&line) else {
-            continue;
+            return Ok(());
         };
         let Some((stamp, event)) = line
             .trim_end_matches('\r')
             .trim_start_matches('\u{feff}')
             .split_once(' ')
         else {
-            continue;
+            return Ok(());
         };
         let Ok(time) = stamp.parse::<f64>() else {
-            continue;
+            return Ok(());
         };
         if !time.is_finite() || time < 0.0 {
-            continue;
+            return Ok(());
         }
-        if time + 1.0 < last_time || event.starts_with("Sys [Diag]: Current time:") {
-            record(&mut rows, &mut pending, None, "reset")?;
-            last_time = time;
-            anchor = if event.starts_with("Sys [Diag]: Current time:") {
+        if time + 1.0 < self.last_time || event.starts_with("Sys [Diag]: Current time:") {
+            record(&mut self.rows, &mut self.pending, None, "reset")?;
+            self.last_time = time;
+            self.anchor = if event.starts_with("Sys [Diag]: Current time:") {
                 utc_anchor(event, time)
             } else {
                 None
             };
         } else {
-            last_time = last_time.max(time);
+            self.last_time = self.last_time.max(time);
         }
         if let Some(kind) = event.strip_prefix(START) {
             let Some(kind) = kind.split_whitespace().next() else {
-                continue;
+                return Ok(());
             };
             if !valid_kind(kind) {
-                continue;
+                return Ok(());
             }
-            if pending.as_ref().is_some_and(|session: &Session| {
+            if self.pending.as_ref().is_some_and(|session: &Session| {
                 session.kind == kind && time - session.started <= 2.0
             }) {
-                continue;
+                return Ok(());
             }
-            record(&mut rows, &mut pending, None, "interrupted")?;
+            record(&mut self.rows, &mut self.pending, None, "interrupted")?;
             if !matches!(kind, "MT_HUB" | "MT_PVP") {
-                pending = Some(Session {
+                self.pending = Some(Session {
                     kind: kind.into(),
                     started: time,
                     ended: None,
                     outcome: "open",
                     ended_at: None,
-                    started_at: absolute_time(anchor, time),
-                    journal_epoch: anchor,
+                    started_at: absolute_time(self.anchor, time),
+                    journal_epoch: self.anchor,
                 });
             }
         } else if event.starts_with(COMMIT) {
-            if let Some(session) = pending.as_mut().filter(|session| time >= session.started) {
-                session.ended_at = absolute_time(anchor, time);
-                record(&mut rows, &mut pending, Some(time), "committed")?;
+            if let Some(session) = self
+                .pending
+                .as_mut()
+                .filter(|session| time >= session.started)
+            {
+                session.ended_at = absolute_time(self.anchor, time);
+                record(&mut self.rows, &mut self.pending, Some(time), "committed")?;
             }
         } else if event.contains(ABORT) && !event.contains("Abort: in hub") {
-            if pending
+            if self
+                .pending
                 .as_ref()
                 .is_some_and(|session| time >= session.started)
             {
-                record(&mut rows, &mut pending, Some(time), "aborted")?;
+                record(&mut self.rows, &mut self.pending, Some(time), "aborted")?;
             }
         }
+        Ok(())
     }
-    record(&mut rows, &mut pending, None, "open")?;
-    Ok(rows)
+
+    fn snapshot(&self) -> impl Iterator<Item = &Session> {
+        self.rows.iter().chain(self.pending.iter())
+    }
+}
+
+fn parse<R: BufRead>(reader: R) -> Result<Vec<Session>, String> {
+    let mut parser = Parser::default();
+    for line in reader.split(b'\n') {
+        parser.line(&line.map_err(|error| error.to_string())?)?;
+    }
+    record(&mut parser.rows, &mut parser.pending, None, "open")?;
+    Ok(parser.rows)
 }
 
 #[tauri::command]
@@ -448,10 +434,20 @@ mod tests {
     fn following_only_processes_newline_terminated_markers() {
         let start = "3.000 Game [Info]: OnStateStarted, mission type=MT_CAPTURE\n";
         let commit = "12.000 Sys [Info]: EOM missionLocationUnlocked=1";
-        let partial = parse_followed(&format!("{start}{commit}")).unwrap();
-        assert_eq!(partial["rows"][0]["outcome"], "open");
-        let complete = parse_followed(&format!("{start}{commit}\n")).unwrap();
-        assert_eq!(complete["rows"][0]["outcome"], "committed");
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("EE.log");
+        std::fs::write(&log, format!("{start}{commit}")).unwrap();
+        let mut source = follow::Source::open(log.clone(), 1).unwrap();
+        assert_eq!(
+            source.report(None, None)["snapshot"]["rows"][0]["outcome"],
+            "open"
+        );
+        std::fs::write(&log, format!("{start}{commit}\n")).unwrap();
+        source.refresh().unwrap();
+        assert_eq!(
+            source.report(None, None)["snapshot"]["rows"][0]["outcome"],
+            "committed"
+        );
     }
 
     #[test]
