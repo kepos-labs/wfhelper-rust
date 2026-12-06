@@ -1,6 +1,8 @@
 #[cfg(test)]
 use serde_json::Value;
-use std::collections::BTreeMap;
+#[cfg(any(windows, test))]
+use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(windows)]
 use std::sync::Mutex;
 #[cfg(windows)]
@@ -19,8 +21,20 @@ pub(crate) struct PickerFilters {
     use_owned_refinement: bool,
     #[serde(default)]
     pinned: BTreeMap<String, u8>,
+    #[serde(default)]
+    owned_above: u8,
+    reward_stock: Option<RewardStock>,
+    rarity: Option<String>,
+    needed_reward_keys: Option<BTreeSet<String>>,
     sort: String,
     direction: i8,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RewardStock {
+    Held,
+    Missing,
 }
 
 impl Default for PickerFilters {
@@ -31,6 +45,10 @@ impl Default for PickerFilters {
             refinement: None,
             use_owned_refinement: false,
             pinned: BTreeMap::new(),
+            owned_above: 0,
+            reward_stock: None,
+            rarity: None,
+            needed_reward_keys: None,
             sort: "platinum".into(),
             direction: -1,
         }
@@ -43,18 +61,39 @@ impl PickerFilters {
             && !self.query.chars().any(char::is_control)
             && matches!(self.vault.as_str(), "any" | "vaulted" | "open" | "unknown")
             && self.refinement.is_none_or(|value| value <= 3)
-            && self.pinned.len() <= 4000
-            && self.pinned.iter().all(|(id, grade)| {
-                id.starts_with("/Lotus/")
-                    && id.len() <= 512
-                    && !id.chars().any(char::is_control)
-                    && *grade <= 3
+            && matches!(self.owned_above, 0 | 2 | 4 | 6 | 8 | 10)
+            && self
+                .rarity
+                .as_deref()
+                .is_none_or(|value| matches!(value, "Common" | "Uncommon" | "Rare"))
+            && self.needed_reward_keys.as_ref().is_none_or(|keys| {
+                keys.len() <= 4000 && keys.iter().all(|id| Self::valid_group_id(id))
             })
+            && self.pinned.len() <= 4000
+            && self
+                .pinned
+                .iter()
+                .all(|(id, grade)| Self::valid_group_id(id) && *grade <= 3)
             && matches!(
                 self.sort.as_str(),
                 "tier" | "name" | "count" | "ducats" | "platinum" | "ratio"
             )
             && matches!(self.direction, -1 | 1)
+    }
+
+    fn valid_group_id(id: &str) -> bool {
+        id.starts_with("/Lotus/") && id.len() <= 512 && !id.chars().any(char::is_control)
+    }
+
+    #[cfg(any(windows, test))]
+    fn matches_reward(&self, reward: &Reward, held: Option<&HashSet<&str>>) -> bool {
+        self.rarity
+            .as_deref()
+            .is_none_or(|rarity| reward.rarity.as_deref() == Some(rarity))
+            && self.reward_stock.is_none_or(|mode| {
+                crate::reward_owned(held, reward.item_id.as_deref())
+                    == Some(matches!(mode, RewardStock::Held))
+            })
     }
 }
 
@@ -241,6 +280,13 @@ fn recommendations(
             |a: Option<f64>, b: Option<f64>| b.unwrap_or(-1.0).total_cmp(&a.unwrap_or(-1.0));
         order(a.0, b.0).then_with(|| order(a.1, b.1))
     }
+    let held = filters.reward_stock.map(|_| {
+        inventory
+            .iter()
+            .filter(|(_, _, amount)| *amount > 0)
+            .map(|(_, id, _)| id.as_str())
+            .collect::<HashSet<_>>()
+    });
     let mut search = words(&filters.query);
     let mut qualities = [false; 4];
     search.retain(|word| {
@@ -262,6 +308,21 @@ fn recommendations(
             None => true,
         })
         .filter_map(|group| {
+            let group_id = group
+                .variants
+                .iter()
+                .flatten()
+                .next()
+                .or_else(|| group.other.as_ref().map(|(id, _)| id));
+            let refined_total = group.counts.into_iter().fold(0_u64, u64::saturating_add);
+            if (filters.owned_above > 0 && refined_total <= u64::from(filters.owned_above))
+                || filters
+                    .needed_reward_keys
+                    .as_ref()
+                    .is_some_and(|keys| !group_id.is_some_and(|id| keys.contains(id)))
+            {
+                return None;
+            }
             let vaulted = group.vaulted(catalog);
             let visible = match filters.vault.as_str() {
                 "open" => vaulted == Some(false),
@@ -295,11 +356,7 @@ fn recommendations(
                 if !filters.use_owned_refinement {
                     return None;
                 }
-                let pinned = group
-                    .variants
-                    .iter()
-                    .flatten()
-                    .next()
+                let pinned = group_id
                     .and_then(|id| filters.pinned.get(id))
                     .copied()
                     .filter(|grade| {
@@ -338,7 +395,18 @@ fn recommendations(
                         .map(|(id, count)| (id.as_str(), *count)),
                 );
             let (id, count, scores) = candidates
-                .filter_map(|(id, count)| Some((id, count, scores(catalog.get(id)?))))
+                .filter_map(|(id, count)| {
+                    let entry = catalog.get(id)?;
+                    if (filters.rarity.is_some() || filters.reward_stock.is_some())
+                        && !entry
+                            .rewards
+                            .iter()
+                            .any(|reward| filters.matches_reward(reward, held.as_ref()))
+                    {
+                        return None;
+                    }
+                    Some((id, count, scores(entry)))
+                })
                 .min_by(|a, b| by_scores(a.2, b.2))?;
             let total = if filters.refinement.is_some() {
                 count
@@ -520,6 +588,73 @@ mod tests {
             ..config
         }
         .valid());
+    }
+
+    #[test]
+    fn stock_threshold_and_reward_predicates_bind_to_the_owned_refinement() {
+        let catalog = relics::Catalog::parse(&serde_json::json!([
+            {"uniqueName":"/Lotus/Types/Game/Projections/T1VoidProjectionA1Bronze", "name":"Lith A1 Intact",
+                "rewards":[{"item":{"name":"Known held","uniqueName":"/Lotus/Item/Held"}, "chance":100.0,"rarity":"Rare"}]},
+            {"uniqueName":"/Lotus/Types/Game/Projections/T1VoidProjectionA1Platinum", "name":"Lith A1 Radiant",
+                "rewards":[
+                    {"item":{"name":"Known held","uniqueName":"/Lotus/Item/Held"}, "chance":50.0,"rarity":"Rare"},
+                    {"item":{"name":"Known missing","uniqueName":"/Lotus/Item/Missing"}, "chance":40.0,"rarity":"Common"},
+                    {"item":{"name":"Unknown"}, "chance":10.0,"rarity":"Rare"}]}
+        ])).unwrap();
+        let base = "/Lotus/Types/Game/Projections/T1VoidProjectionA1Bronze";
+        let radiant = "/Lotus/Types/Game/Projections/T1VoidProjectionA1Platinum";
+        let inventory = vec![
+            ("LevelKeys".into(), base.into(), 5),
+            ("LevelKeys".into(), radiant.into(), 1),
+            ("MiscItems".into(), "/Lotus/Item/Held".into(), 1),
+        ];
+        let filters: PickerFilters = serde_json::from_value(serde_json::json!({
+            "query":"", "vault":"any", "refinement":3, "sort":"count", "direction":-1,
+            "owned_above":4, "reward_stock":"missing", "rarity":"Common"
+        }))
+        .unwrap();
+        assert!(filters.valid());
+        let rows = |filters: &PickerFilters| {
+            recommendations(&inventory, &catalog, Some("Lith"), filters, |_| {
+                (None, None)
+            })
+        };
+        assert_eq!(
+            rows(&filters)
+                .iter()
+                .map(|row| row.count)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        assert!(rows(&PickerFilters {
+            owned_above: 6,
+            ..filters.clone()
+        })
+        .is_empty());
+        assert!(rows(&PickerFilters {
+            rarity: Some("Rare".into()),
+            ..filters.clone()
+        })
+        .is_empty());
+        assert!(rows(&PickerFilters {
+            refinement: Some(0),
+            ..filters.clone()
+        })
+        .is_empty());
+        let needed = PickerFilters {
+            reward_stock: None,
+            needed_reward_keys: Some(Default::default()),
+            ..filters
+        };
+        assert!(rows(&needed).is_empty());
+        assert_eq!(
+            rows(&PickerFilters {
+                needed_reward_keys: Some([base.to_owned()].into()),
+                ..needed
+            })
+            .len(),
+            1
+        );
     }
 
     #[test]

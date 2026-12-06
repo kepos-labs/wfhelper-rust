@@ -147,9 +147,19 @@
   }
 
   function sendPickerFilters() {
+    const useGoalVerdict = source && (rewardStock === 'goal' || rewardStock === 'mastery');
+    const preferred = refinement === 'owned' ? null : refinement === 'all' ? 0 : refinement;
+    const neededRewardKeys = useGoalVerdict ? relics.filter(relic => {
+      const current = preferred ?? selection(relic);
+      return (relic.unrefined ?? relic.variants[current])?.rewards.some(reward =>
+        (rarity === 'any' || reward.rarity === rarity) && matchesRewardStock(reward));
+    }).map(relic => relic.id) : null;
     return applyPickerFilters({
-      query: query.trim(), vault, refinement: refinement === 'owned' ? null : refinement === 'all' ? 0 : refinement,
-      use_owned_refinement: true, pinned: selections,
+      query: query.trim(), vault, refinement: preferred, use_owned_refinement: true, pinned: selections,
+      owned_above: source && copies !== 'any' ? copies : 0,
+      reward_stock: source && (rewardStock === 'held' || rewardStock === 'missing') ? rewardStock : null,
+      rarity: rarity === 'any' || useGoalVerdict ? null : rarity,
+      needed_reward_keys: neededRewardKeys,
       sort, direction: sortDirection,
     });
   }
