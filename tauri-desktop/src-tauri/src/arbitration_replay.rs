@@ -1,5 +1,8 @@
 use serde::Serialize;
 
+#[path = "arbitration_archive.rs"]
+pub(crate) mod archive;
+
 const MAX_RUNS: usize = 1_000;
 const REDUNDANT_SCREEN_MS: u64 = 30_000;
 const SELECTION_MAX_AGE_MS: u64 = 120_000;
@@ -47,10 +50,12 @@ struct Run<'a> {
     rotations: Option<Vec<u64>>,
     #[serde(skip)]
     round_open: bool,
+    #[serde(skip)]
+    journal_epoch: Option<i64>,
 }
 
 impl<'a> Run<'a> {
-    fn new(node: &'a str, kind: &'a str, start_ms: u64) -> Self {
+    fn new(node: &'a str, kind: &'a str, start_ms: u64, journal_epoch: Option<i64>) -> Self {
         Self {
             node,
             kind,
@@ -63,6 +68,7 @@ impl<'a> Run<'a> {
             )
             .then(Vec::new),
             round_open: false,
+            journal_epoch,
         }
     }
 
@@ -101,6 +107,7 @@ fn parse(log: &[u8]) -> Result<Vec<Run<'_>>, String> {
     let mut confirmed = None;
     let mut active: Option<Run<'_>> = None;
     let mut high_water = 0;
+    let mut journal_epoch = None;
     for line in log.split_inclusive(|&byte| byte == b'\n') {
         let Some(line) = line.strip_suffix(b"\n") else {
             break;
@@ -127,6 +134,11 @@ fn parse(log: &[u8]) -> Result<Vec<Run<'_>>, String> {
             runs.extend(active.take());
             selected = None;
             confirmed = None;
+            journal_epoch = if event.starts_with("Sys [Diag]: Current time:") {
+                crate::mission_replay::utc_anchor(event, ms as f64 / 1000.0)
+            } else {
+                None
+            };
         } else if ms < high_water {
             continue;
         }
@@ -154,7 +166,7 @@ fn parse(log: &[u8]) -> Result<Vec<Run<'_>>, String> {
             }) {
                 runs.extend(active.take());
                 if let Some((_, node, kind)) = next {
-                    active = Some(Run::new(node, kind, ms));
+                    active = Some(Run::new(node, kind, ms, journal_epoch));
                 }
             }
         } else if let Some(run) = active.as_mut() {
@@ -195,7 +207,9 @@ pub(crate) async fn replay_arbitration_log(
         else {
             return Ok(None);
         };
-        Ok(Some(serde_json::json!({"rows": parse(&bytes)?})))
+        let rows = parse(&bytes)?;
+        let offer = archive::stage(&rows)?;
+        Ok(Some(serde_json::json!({"rows": rows, "offer": offer})))
     })
     .await
     .map_err(|_| "Rejeu des arbitrages interrompu.".to_owned())?

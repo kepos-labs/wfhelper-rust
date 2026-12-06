@@ -33,7 +33,7 @@ struct Session {
     journal_epoch: Option<i64>,
 }
 
-fn utc_anchor(event: &str, uptime: f64) -> Option<i64> {
+pub(crate) fn utc_anchor(event: &str, uptime: f64) -> Option<i64> {
     let (_, stamp) = event.split_once("[UTC: ")?;
     let mut fields = stamp.strip_suffix(']')?.split_whitespace();
     fields.next()?; // Weekday
