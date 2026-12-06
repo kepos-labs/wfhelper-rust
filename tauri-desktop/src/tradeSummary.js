@@ -40,6 +40,12 @@ export function summarizeTrades(rows) {
   return { received, spent, balance: received - spent, volume: received + spent, sales, purchases, swaps };
 }
 
+export function summarizeTradeMonth(rows, month) {
+  const included = rows.filter(row => Number.isSafeInteger(row.date) && row.date > 0
+    && row.date <= 8.64e15 && tradePeriod(row.date, 'month') === month);
+  return { ...summarizeTrades(included), transactions: included.length };
+}
+
 // Return tenths of a percentage point without rounding imported platinum to a Number.
 function percentageChange(current, previous) {
   if (previous === 0n) return null;
