@@ -31,7 +31,7 @@
   let linkedId = $state(null);
   let completionOpen = $state(false);
   const completionGroups = [
-    { title: 'Carte stellaire', rows: [
+    { title: 'Carte céleste', rows: [
       ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
       ['Nœuds de la Route de l’Acier', 'steel_nodes'], ['Jonctions de la Route de l’Acier', 'steel_junctions']
     ] },
@@ -208,9 +208,9 @@
   <details class="acquisition-details" bind:open={completionOpen}>
     <summary>Détail de la progression</summary>
     {#if !data?.completion?.nodes}
-      <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Charger la carte stellaire</button>
+      <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Charger la carte céleste</button>
     {/if}
-    {#if data?.completion_error}<p class="notice" role="status">Carte stellaire · {data.completion_error}</p>{/if}
+    {#if data?.completion_error}<p class="notice" role="status">Carte céleste · {data.completion_error}</p>{/if}
     <div class="completion-groups">
       {#each completionGroups as group (group.title)}
         <table class="completion-table">

@@ -82,6 +82,12 @@ export function progressAt(state, task, now, liveEnd) {
   return Math.max(0, Math.min(task.target, entry.count));
 }
 
+export function evidenceAt(rows, task, now, liveEnd) {
+  const evidence = rows?.[task.id];
+  if (!evidence || evidence.end <= now || evidence.end !== periodEnd(task.period, now, liveEnd)) return null;
+  return { ...evidence, count: Math.min(task.target, evidence.count) };
+}
+
 export function updateProgress(state, task, now, liveEnd, delta) {
   const count = progressAt(state, task, now, liveEnd);
   if (count === null) return state;

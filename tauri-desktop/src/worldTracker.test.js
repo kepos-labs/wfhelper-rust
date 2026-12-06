@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addTask, nightwaveTasks, periodEnd, progressAt, removeTask, restoreTracker, updateProgress } from './worldTracker.js';
+import { addTask, evidenceAt, nightwaveTasks, periodEnd, progressAt, removeTask, restoreTracker, updateProgress } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
+
+test('automatic progress expires and cannot complete a different live rotation', () => {
+  const task = { id: 'archonHunt', target: 1, period: 'live' };
+  const now = instant('2026-12-06T10:00:00Z');
+  const end = now + 30_000;
+  const rows = { archonHunt: { end, count: 2 } };
+  assert.deepEqual(evidenceAt(rows, task, now, end), { end, count: 1 });
+  assert.equal(evidenceAt(rows, task, now, end + 1000), null);
+  assert.equal(evidenceAt(rows, task, end, end), null);
+});
 
 test('Nightwave checkmarks survive closing without world state but expire with their act', () => {
   const now = instant('2026-12-06T10:00:00Z');

@@ -21,6 +21,9 @@ mod vendors;
 #[path = "world_circuit.rs"]
 mod circuit_calendar;
 
+#[path = "world_tracking.rs"]
+pub(crate) mod tracking;
+
 #[tauri::command]
 pub async fn nightwave_offerings() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -284,7 +287,11 @@ fn activities(payload: &Value, now: i64) -> Value {
                     }))
                 })
                 .collect();
-            Some(json!({"id": id, "name": name, "boss": text(&entry["boss"]), "end": end, "missions": missions}))
+            Some(json!({
+                "id": id, "name": name, "boss": text(&entry["boss"]), "end": end,
+                "start": time(&entry["activation"]), "occurrenceId": text(&entry["id"]),
+                "missions": missions,
+            }))
         })
         .collect();
     for entry in rows(&payload["archimedeas"]) {
@@ -303,7 +310,7 @@ fn activities(payload: &Value, now: i64) -> Value {
             "node": text(&row["faction"]),
             "modifier": text(&row["deviation"]["name"]),
         }))).collect();
-        resets.push(json!({"id": id, "name": name, "end": end, "missions": missions}));
+        resets.push(json!({"id": id, "name": name, "start": time(&entry["activation"]), "end": end, "missions": missions}));
     }
     let reward = &payload["steelPath"]["currentReward"];
     let steel = text(&reward["name"]).map(|name| json!({
@@ -431,7 +438,8 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle) -> Result<Value, String> 
                 }).collect::<Vec<_>>(),
             })).collect();
             json!({
-                "tag": row.tag, "name": row.name, "kind": kind, "level": row.level, "title": row.title,
+                "tag": row.tag, "name": row.name, "wikiPage": row.wiki_page,
+                "kind": kind, "level": row.level, "title": row.title,
                 "standing": row.standing_known.then_some(row.standing),
                 "next": row.next_level, "remaining": row.standing_to_next,
                 "daily": row.daily_remaining, "progress": row.progress_percent(),

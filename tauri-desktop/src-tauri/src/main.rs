@@ -696,6 +696,7 @@ fn main() {
             reward_live::reward_live_status,
             reward_live::set_reward_live,
             world_view::world_snapshot,
+            world_view::tracking::world_tracker_evidence,
             world_view::nightwave_offerings,
             world_view::arbitration_schedule,
             world_view::baro_catalog,

@@ -1,9 +1,9 @@
 <script>
-  import { addTask, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
+  import { addTask, evidenceAt, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
     removeTask, restoreTracker, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
 
-  let { activities, circuitSteel, now } = $props();
+  let { activities, circuitSteel, now, evidence, evidenceWarning, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
@@ -29,6 +29,8 @@
     ] },
   ];
   const builtInIds = groups.flatMap(group => group.tasks.map(task => task.id));
+  const weekIds = ['archonHunt', 'circuitNormal', 'circuitSteel', 'netracells', 'steel'];
+  const weekTasks = weekIds.map(id => groups[1].tasks.find(task => task.id === id));
   let tracker = $state.raw(load());
   let storageWarning = $state('');
   let formMessage = $state('');
@@ -64,7 +66,11 @@
 
   function change(task, delta) {
     const currentTime = Date.now();
-    const progress = updateProgress(tracker.progress, task, currentTime, task.end ?? liveData(task.id)?.end, delta);
+    const end = task.end ?? liveData(task.id)?.end;
+    const manual = progressAt(tracker.progress, task, currentTime, end);
+    const automatic = evidenceAt(evidence, task, currentTime, end)?.count ?? 0;
+    if (manual === null) return;
+    const progress = updateProgress(tracker.progress, task, currentTime, end, Math.max(manual, automatic) - manual + delta);
     if (progress !== tracker.progress) save({ ...tracker, progress });
   }
 
@@ -107,7 +113,37 @@
   }
 </script>
 
-<p>Progression cochée manuellement, enregistrée sur cet appareil.</p>
+{#if openTracker}
+  <section class="week-overview" aria-labelledby="week-overview-title">
+    <header>
+      <div>
+        <h2 id="week-overview-title">Cette semaine</h2>
+        <p>Réinitialisation quotidienne dans {remaining(periodEnd('daily', now), now)} · Hebdomadaire dans {remaining(periodEnd('weekly', now), now)}</p>
+      </div>
+      <button type="button" onclick={openTracker}>Ouvrir le suivi</button>
+    </header>
+    <ul class="week-tasks">
+      {#each weekTasks as row (row.id)}
+        {@const live = liveData(row.id)}
+        {@const end = periodEnd(row.period, now, live?.end)}
+        {@const manual = progressAt(tracker.progress, row, now, live?.end)}
+        {@const automatic = evidenceAt(evidence, row, now, live?.end)}
+        {@const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0)}
+        <li>
+          <strong>{row.name}</strong>
+          <span>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
+          {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
+          {#if live?.boss || (row.id === 'steel' && live?.name) || details(row.id)}
+            <p>{live?.boss ?? (row.id === 'steel' ? live?.name : details(row.id))}</p>
+          {/if}
+          <p>{end === null ? 'Rotation indisponible' : remaining(end, now)}</p>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{:else}
+<p>Le suivi combine les données de l’inventaire et les pointages enregistrés sur cet appareil.</p>
+{#if evidenceWarning}<p role="status">{evidenceWarning}</p>{/if}
 {#if storageWarning}<p role="status">{storageWarning}</p>{/if}
 <form class="tracker-form" aria-labelledby="tracker-add-title" onsubmit={submitTask}>
   <h2 id="tracker-add-title">Ajouter une tâche</h2>
@@ -133,17 +169,19 @@
       {#each [...group.tasks, ...tracker.tasks.filter(task => task.period === group.period)] as row (row.id)}
         {@const live = liveData(row.id)}
         {@const end = periodEnd(row.period, now, live?.end)}
-        {@const current = progressAt(tracker.progress, row, now, live?.end)}
+        {@const manual = progressAt(tracker.progress, row, now, live?.end)}
+        {@const automatic = evidenceAt(evidence, row, now, live?.end)}
+        {@const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0)}
         <li>
           <div class="tracker-control">
             {#if row.target === 1}
               <input id={'tracker-' + row.id} type="checkbox" checked={current === 1}
-                disabled={current === null} onchange={(event) => change(row, event.currentTarget.checked ? 1 : -1)}>
+                disabled={current === null || automatic?.count === 1} onchange={(event) => change(row, event.currentTarget.checked ? 1 : -1)}>
               <label for={'tracker-' + row.id}>{row.name}</label>
             {:else}
               <span>{row.name}</span>
               <div class="tracker-counter" role="group" aria-label={row.name}>
-                <button type="button" aria-label={'Diminuer · ' + row.name} onclick={() => change(row, -1)} disabled={!current}>−</button>
+                <button type="button" aria-label={'Diminuer · ' + row.name} onclick={() => change(row, -1)} disabled={!current || current <= (automatic?.count ?? 0)}>−</button>
                 <span aria-live="polite">{current ?? 0} / {row.target}</span>
                 <button type="button" aria-label={'Augmenter · ' + row.name} onclick={() => change(row, 1)} disabled={current === row.target}>+</button>
               </div>
@@ -154,6 +192,7 @@
             {/if}
           </div>
           {#if details(row.id)}<p>{details(row.id)}</p>{/if}
+          {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
           {#if row.period === 'live'}
             {#if end === null}
               <p>Rotation indisponible · actualise le relevé.</p>
@@ -199,8 +238,15 @@
     <p>Aucun défi actif dans le relevé disponible.</p>
   {/if}
 </section>
+{/if}
 
 <style>
+  .week-overview { margin-block: 1.25rem 1.5rem; }
+  .week-overview h2 { margin: 0; }
+  .week-overview p { margin-block: .35rem 0; }
+  .week-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .6rem; padding: 0; list-style: none; }
+  .week-tasks li { padding: .65rem .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
+  .week-tasks span { display: block; margin-block-start: .25rem; }
   .world-tracker { margin-block: 1.25rem; }
   .tracker-form { margin-block-start: 1.25rem; }
   .tracker-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }

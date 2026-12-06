@@ -1,5 +1,6 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import Arbitrations from './Arbitrations.svelte';
   import Baro from './Baro.svelte';
   import WorldTracker from './WorldTracker.svelte';
@@ -21,6 +22,44 @@
     row.end > now && (!mode || mode === row.mode) && (!era || era === row.tier)));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
+  const trackerVisible = $derived(tab === 'Cycles' || tab === 'Quotidien / Hebdo');
+  let evidence = $state.raw(null);
+  let evidenceWarning = $state('');
+  $effect(() => {
+    const resets = activities?.resets ?? [];
+    if (!trackerVisible) return;
+    let active = true;
+    let pending = false;
+    evidence = null;
+    evidenceWarning = '';
+    async function refreshEvidence() {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await invoke('world_tracker_evidence', { resets });
+        if (active) {
+          evidence = result.rows;
+          evidenceWarning = result.warning ?? '';
+        }
+      } catch {
+        if (active) {
+          evidence = null;
+          evidenceWarning = 'Progression automatique momentanément indisponible.';
+        }
+      } finally {
+        pending = false;
+      }
+    }
+    refreshEvidence();
+    const timer = setInterval(refreshEvidence, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  });
+  let trackerTab = $state(null);
+  async function openTracker() {
+    tab = 'Quotidien / Hebdo';
+    await tick();
+    trackerTab?.focus();
+  }
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 1000);
     return () => clearInterval(timer);
@@ -34,7 +73,11 @@
 <WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
   {#each ['Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
-    <button aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+    {#if label === 'Quotidien / Hebdo'}
+      <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+    {:else}
+      <button aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+    {/if}
   {/each}
 </div>
 {#if tab === 'Arbitrages'}
@@ -42,10 +85,13 @@
 {:else}
 {#if error}<p class="notice" role="status">{data ? 'Dernier relevé conservé · ' : ''}{error}</p>{/if}
 {#if busy && !data}<p role="status">Chargement du monde…</p>{/if}
+{#if tab === 'Cycles'}
+  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {openTracker} />
+{/if}
 {#if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
 {:else if tab === 'Quotidien / Hebdo'}
-  <WorldTracker {activities} circuitSteel={data?.circuit} {now} />
+  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} />
 {:else if tab === 'Ondes nocturnes'}
   <NightwaveShop />
 {:else if tab === 'Vendeurs'}

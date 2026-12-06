@@ -16,6 +16,7 @@
   let query = $state('');
   const goalKey = 'wfhelper-rust:syndicate-goals';
   let targets = $state({});
+  let wikiError = $state('');
   const rows = $derived((data?.rows ?? []).filter((row) =>
     (category === 'Tous' || row.kind === category) && row.name.toLowerCase().includes(query.trim().toLowerCase())));
   const pools = $derived(data ? dailyPools(data.rows, data.cap) : []);
@@ -25,6 +26,7 @@
     if (target == null || !row.steps.some((step) => step.level === target)) return [];
     return [{ row, target, steps: row.steps.filter((step) => step.level <= target) }];
   }));
+  const plansByTag = $derived(new Map(plans.map((plan) => [plan.row.tag, plan])));
   const totals = $derived.by(() => {
     let credits = 0;
     const items = new Map();
@@ -63,10 +65,15 @@
     return min === 0 ? `Aujourd’hui à ${dayCount(max)}`
       : `${count.format(min)} à ${dayCount(max)}`;
   }
-  function choose(tag, value) {
-    if (value === '') delete targets[tag];
-    else targets[tag] = Number(value);
+  function choose(tag, level) {
+    if (targets[tag] === level) delete targets[tag];
+    else targets[tag] = level;
     saveGoals();
+  }
+  async function openWiki(page) {
+    wikiError = '';
+    try { await invoke('wiki_open_page', { page }); }
+    catch (problem) { wikiError = String(problem); }
   }
   function saveGoals() {
     try { localStorage.setItem(goalKey, JSON.stringify(targets)); } catch {}
@@ -96,13 +103,17 @@
       <RelicImage image={item.image} fallback={item.fallback_image} size={24} />
       {item.name}
     </button>
-    <span>{count.format(item.owned)} / {count.format(item.count)} en stock{#if missing(item)} · {count.format(missing(item))} manquant(s){/if}</span>
+    <span>{count.format(item.owned)} / {count.format(item.count)} en stock{missing(item) ? ' · ' + count.format(missing(item)) + ' manquant(s)' : ''}</span>
   </li>
 {/snippet}
 
 <header>
   <div><h1>Syndicats</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
-  <button onclick={refresh} disabled={busy}>Actualiser</button>
+  <div class="syndicate-actions">
+    <button type="button" onclick={refresh} disabled={busy}>Actualiser</button>
+    <button type="button" disabled={!Object.keys(targets).length}
+      onclick={() => { targets = {}; saveGoals(); }}>Effacer les objectifs</button>
+  </div>
 </header>
 {#if data}
   <details class="daily-pools" open>
@@ -137,11 +148,20 @@
 </div>
 <div class="filters"><label class="search">Recherche<input type="search" bind:value={query}></label></div>
 {#if error}<p class="notice" role="status">{error}</p>{/if}
+{#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
 {#if data && !rows.length}<p>Aucun syndicat pour ces filtres.</p>{/if}
-<div class="cards">
+{#if data}
+<div class="syndicate-layout">
+<div class="syndicate-cards">
   {#each rows as row (row.tag)}
+    {@const plan = plansByTag.get(row.tag)}
+    {@const daily = poolsById.get(row.dailyBin)?.remaining}
     <article>
-      <h2>{row.name}</h2>
+      <div class="syndicate-heading">
+        <h2>{row.name}</h2>
+        {#if row.wikiPage}<button type="button" aria-label={'Wiki · ' + row.name}
+          onclick={() => openWiki(row.wikiPage)}>Wiki</button>{/if}
+      </div>
       {#if row.standing == null}
         <p>Rang et réputation inconnus</p>
       {:else}
@@ -151,26 +171,52 @@
         <progress aria-label={'Progression de ' + row.name} max="100" value={row.progress}></progress>
         <p>{count.format(row.remaining)} points jusqu’au rang {row.next}</p>
       {:else if row.standing != null}<p>Dernier palier</p>{/if}
-      {#if row.steps.length}
-        <label class="syndicate-target" for={'syndicate-target-' + row.tag}>Rang visé</label>
-        <select id={'syndicate-target-' + row.tag} name={'target-' + row.tag} value={targets[row.tag] ?? ''}
-          onchange={(event) => choose(row.tag, event.currentTarget.value)}>
-          <option value="">Aucun objectif</option>
-          {#each row.steps as step (step.level)}
-            <option value={step.level}>Rang {step.level}{step.title ? ' · ' + step.title : ''}</option>
+      {#if daily != null}
+        <p>{daily === 0 ? 'Plus de points aujourd’hui' : count.format(daily) + ' points disponibles aujourd’hui'}</p>
+      {/if}
+      {#if row.steps.some((step) => step.level > 0)}
+        <fieldset class="syndicate-targets">
+          <legend>Rang visé</legend>
+          <div class="syndicate-actions">
+            {#each row.steps.filter((step) => step.level > 0) as step (step.level)}
+              <button type="button" aria-pressed={plan?.target === step.level}
+                title={step.title ?? undefined} onclick={() => choose(row.tag, step.level)}>Rang {step.level}</button>
+            {/each}
+          </div>
+        </fieldset>
+      {/if}
+      {#if plan}
+        <ol class="syndicate-steps">
+          {#each plan.steps as step (step.level)}
+            <li>
+              <strong>Rang {step.level}{step.title ? ' · ' + step.title : step.level === 0 ? ' · Neutre' : ''}</strong>
+              <p>{count.format(step.standing)} points
+                {#if step.credits} · {count.format(step.credits)} crédits
+                  {#if data.credits != null && data.credits < step.credits}
+                    · {count.format(step.credits - data.credits)} crédit(s) manquant(s)
+                  {/if}
+                {/if}
+                {#if step.initiation} · Adhésion comprise{/if}
+              </p>
+              {#if step.items.length}
+                <ul class="syndicate-items">
+                  {#each step.items as item (item.id)}
+                    {@render sacrificeItem(item)}
+                  {/each}
+                </ul>
+              {/if}
+            </li>
           {/each}
-        </select>
+        </ol>
       {/if}
     </article>
   {/each}
 </div>
-{#if plans.length}
-  <section class="syndicate-plan" aria-labelledby="syndicate-plan-title">
-    <header>
-      <div><h2 id="syndicate-plan-title">Coûts des rangs visés</h2><p>{count.format(totals.credits)} crédits
-        {#if data.credits != null} · {count.format(Math.max(0, totals.credits - data.credits))} manquant(s){/if}</p></div>
-      <button onclick={() => { targets = {}; saveGoals(); }}>Effacer les objectifs</button>
-    </header>
+<section class="syndicate-plan" aria-labelledby="syndicate-plan-title">
+  <h2 id="syndicate-plan-title">Coûts des rangs visés</h2>
+  {#if plans.length}
+    <p>{count.format(totals.credits)} crédits
+      {#if data.credits != null} · {count.format(Math.max(0, totals.credits - data.credits))} manquant(s){/if}</p>
     {#each totals.pools as pool (pool.id)}
       {@const remaining = poolsById.get(pool.id)?.remaining ?? null}
       <p>{count.format(pool.standing)} points · {pool.names.join(', ')} · {estimate(pool.standing, remaining)}
@@ -187,40 +233,34 @@
         {/each}
       </ul>
     {/if}
-    {#each plans as plan (plan.row.tag)}
-      <details>
-        <summary>{plan.row.name} · Rang {plan.target}</summary>
-        <ol>
-          {#each plan.steps as step (step.level)}
-            <li>Rang {step.level}{step.title ? ' · ' + step.title : ''} · {count.format(step.standing)} points
-              {#if step.credits} · {count.format(step.credits)} crédits{/if}
-              {#if step.initiation} · Adhésion comprise{/if}
-              {#if step.items.length}
-                <ul class="syndicate-items">
-                  {#each step.items as item (item.id)}
-                    {@render sacrificeItem(item)}
-                  {/each}
-                </ul>
-              {/if}
-            </li>
-          {/each}
-        </ol>
-      </details>
-    {/each}
-  </section>
+  {:else}
+    <p>Aucun objectif de rang sélectionné.</p>
+  {/if}
+</section>
+</div>
 {/if}
 
 <style>
-  .syndicate-target { display: block; margin-block: .7rem .25rem; color: var(--muted); }
+  .syndicate-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .syndicate-layout { display: grid; grid-template-areas: "plan" "cards"; gap: 1rem; align-items: start; }
+  .syndicate-cards { grid-area: cards; display: grid; gap: .75rem; }
+  .syndicate-cards article { padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); min-inline-size: 0; }
+  .syndicate-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem; }
+  .syndicate-heading h2, .syndicate-plan h2 { margin: 0; }
+  .syndicate-targets { margin: .55rem 0 0; padding: 0; border: 0; min-inline-size: 0; }
+  .syndicate-targets legend { margin-block-end: .3rem; color: var(--muted); }
+  .syndicate-steps { margin: .65rem 0 0; padding: 0; list-style: none; }
+  .syndicate-steps > li { border-block-start: 1px solid var(--border); padding-block-start: .45rem; }
   .daily-pools { margin-block: 1rem; padding: .85rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .daily-pools summary { cursor: pointer; }
   .daily-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-block-start: .8rem; }
   .daily-grid section { border-inline-start: 2px solid var(--border); padding-inline: .65rem; }
   .daily-grid progress { accent-color: var(--accent); inline-size: 100%; }
-  article select { max-inline-size: 100%; }
-  .syndicate-plan { margin-block: 1.4rem; border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; background: var(--panel); }
-  .syndicate-plan details { margin-block: .45rem; }
-  .syndicate-plan summary { cursor: pointer; }
+  .syndicate-plan { grid-area: plan; border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; background: var(--panel); min-inline-size: 0; }
+  @media (min-width: 62rem) {
+    .syndicate-layout { grid-template-areas: "cards plan"; grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem); }
+    .syndicate-plan { position: sticky; inset-block-start: 1rem; max-block-size: calc(100dvh - 2rem); overflow: auto; }
+  }
   .syndicate-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .3rem .6rem; list-style: none; padding: 0; }
   .syndicate-items li { display: flex; flex-wrap: wrap; gap: .25rem .4rem; align-items: center; }
   .sacrifice-source { display: inline-flex; gap: .4rem; align-items: center; min-block-size: 24px; min-inline-size: 24px; text-align: start; }
