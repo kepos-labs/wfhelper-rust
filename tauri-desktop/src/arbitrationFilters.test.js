@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  filterArbitrations, readArbitrationPreferences, removeArbitrationPreset,
+  arbitrationSearch, filterArbitrations, readArbitrationPreferences, removeArbitrationPreset,
   saveArbitrationPreset, toggleArbitrationNode,
 } from './arbitrationFilters.js';
 
@@ -27,6 +27,22 @@ test('multi-node selection preserves all versus none and joins independent filte
     filterArbitrations(catalog, { ...filters, nodes: selected, favoritesOnly: true }, ['SolNode1', 'SolNode3'], now),
     [catalog[0]],
   );
+});
+
+test('arbitration search finds alternate node names and retains full names and qualifiers', () => {
+  const rows = [...catalog, {
+    epochMs: now + 10_800_000, nodeId: 'SolNode4', node: 'Îles d’Éris',
+    mission: 'Survival', faction: 'Corpus',
+  }];
+  const filters = { days: 7, nodes: null, query: '', mission: '', faction: '', favoritesOnly: false };
+  const search = query => filterArbitrations(rows, { ...filters, query }, [], now);
+  assert.deepEqual(search('Hydron, Iles d’Éris'), [rows[1], rows[2], rows[4]]);
+  assert.deepEqual(search('Hydron eris'), [rows[0], rows[1], rows[2], rows[4]]);
+  assert.deepEqual(search('Iles d’Éris'), [rows[4]], 'A full node name keeps its constituent words together');
+  assert.deepEqual(search('Hydron defense'), [rows[1]], 'A mission qualifier narrows matched nodes');
+  assert.deepEqual(search('Hydron, absent'), [rows[1], rows[2]]);
+  assert.deepEqual(arbitrationSearch(rows, 'Hydron, absent').unknown, ['absent']);
+  assert.deepEqual(search('inconnu seulement'), []);
 });
 
 test('preferences migrate legacy single-node presets, preserve empty sets, and remove only the chosen preset', () => {

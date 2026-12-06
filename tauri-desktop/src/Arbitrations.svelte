@@ -3,7 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { worldDate, remaining } from './worldDisplay.js';
   import {
-    ARBITRATION_DAYS as DAYS, ARBITRATION_HOUR as HOUR, filterArbitrations,
+    ARBITRATION_DAYS as DAYS, ARBITRATION_HOUR as HOUR, arbitrationSearch, filterArbitrations,
     readArbitrationPreferences, removeArbitrationPreset, saveArbitrationPreset, toggleArbitrationNode,
   } from './arbitrationFilters.js';
   import {
@@ -47,11 +47,14 @@
   const missions = $derived(options('mission'));
   const factions = $derived(options('faction'));
   const nodes = $derived([...new Map(catalog.map(row => [row.nodeId, row.node]))].sort((a, b) => collator.compare(a[1], b[1])));
-  const shownNodes = $derived(nodes.filter(([id, label]) => (label + ' ' + id).toLowerCase().includes(nodeQuery.trim().toLowerCase())));
+  const search = $derived(arbitrationSearch(catalog, query));
+  const nodeSearch = $derived(arbitrationSearch(catalog, nodeQuery));
+  const shownNodes = $derived(nodes.filter(([id]) => (search.nodes === null || search.nodes.has(id))
+    && (nodeSearch.nodes === null || nodeSearch.nodes.has(id))));
   const nodeSelection = $derived(selectedNodes === null ? null : new Set(selectedNodes));
   const starred = $derived(new Set(favorites));
   const filters = $derived({ query, mission, faction, nodes: selectedNodes, days, favoritesOnly });
-  const rows = $derived(filterArbitrations(catalog, filters, favorites, now));
+  const rows = $derived(filterArbitrations(catalog, filters, favorites, now, search));
   const exportRows = $derived(selectedArbitrationSlots(rows, exportSelection));
   const pages = $derived(Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = $derived(Math.min(page, Math.max(0, pages - 1)));
@@ -280,7 +283,7 @@
       </div>
       {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
     </details>
-    <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}</p>
+    <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}{#if search.unknown.length} · Termes non reconnus : {search.unknown.join(', ')}{/if}</p>
     <details class="node-filters">
       <summary>Rappels système</summary>
       <p>Les rappels sont envoyés avant le créneau pendant que WFHelper Rust est ouvert, y compris depuis un autre onglet.</p>

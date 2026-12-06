@@ -45,8 +45,40 @@ export function toggleArbitrationNode(selection, id, catalogIds) {
   return [...nodes];
 }
 
-export function filterArbitrations(catalog, filters, favorites, now) {
-  const terms = normalize(filters.query).split(/[\s,]+/).filter(Boolean);
+export function arbitrationSearch(catalog, query) {
+  const clauses = normalize(query).split(',').map(part => part.trim()).filter(Boolean);
+  if (!clauses.length) return { nodes: null, unknown: [] };
+  const entries = [...new Map(catalog.map(row => [row.nodeId, {
+    id: row.nodeId,
+    node: normalize(row.node),
+    idText: normalize(row.nodeId),
+    qualifiers: [normalize(row.mission), normalize(row.faction)],
+  }])).values()];
+  const unknown = new Set();
+  const matchNode = (entry, term) => entry.node.includes(term) || entry.idText.includes(term);
+  const matchField = (entry, term) => entry.qualifiers.some(field => field.includes(term));
+  const matches = clauses.map(clause => {
+    const entire = entries.filter(entry => matchNode(entry, clause) || matchField(entry, clause));
+    if (entire.length) return entire;
+
+    const terms = clause.split(/\s+/);
+    const qualifiers = terms.filter(term => entries.some(entry => matchField(entry, term)));
+    const nodes = terms.filter(term => !qualifiers.includes(term)
+      && entries.some(entry => matchNode(entry, term)));
+    for (const term of terms) {
+      if (!nodes.includes(term) && !qualifiers.includes(term)) unknown.add(term);
+    }
+    if (!nodes.length && !qualifiers.length) return [];
+    return entries.filter(entry => (!nodes.length || nodes.some(term => matchNode(entry, term)))
+      && qualifiers.every(term => matchField(entry, term)));
+  });
+  return {
+    nodes: new Set(matches.flat().map(entry => entry.id)),
+    unknown: [...unknown],
+  };
+}
+
+export function filterArbitrations(catalog, filters, favorites, now, search = arbitrationSearch(catalog, filters.query)) {
   const nodes = filters.nodes === null ? null : new Set(filters.nodes);
   const starred = new Set(favorites);
   const horizon = now + filters.days * 24 * ARBITRATION_HOUR;
@@ -55,9 +87,7 @@ export function filterArbitrations(catalog, filters, favorites, now) {
     && (!filters.favoritesOnly || starred.has(row.nodeId))
     && (!filters.mission || row.mission === filters.mission)
     && (!filters.faction || row.faction === filters.faction)
-    && (!terms.length || terms.every(term => normalize(
-      [row.node, row.nodeId, row.mission, row.faction].join(' '),
-    ).includes(term))));
+    && (search.nodes === null || search.nodes.has(row.nodeId)));
 }
 
 export function saveArbitrationPreset(presets, name, filters) {
