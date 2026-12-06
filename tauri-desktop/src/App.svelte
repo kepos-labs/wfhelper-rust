@@ -218,6 +218,14 @@
   let detailedRelic = $state(null);
   const detailRelic = $derived(relics.find(relic => relic.id === detailedRelic));
 
+  function lookupLoadedRelic(name) {
+    const key = value => value.trim().replace(/ relic$/i, '').toLowerCase();
+    const requested = key(name);
+    const matching = relics.filter(relic => key(relic.name) === requested);
+    if (matching.length !== 1) return null;
+    return { relic: matching[0], inventorySource: source };
+  }
+
   function showRelicSources(relic) {
     const name = / Relic$/i.test(relic.name) ? relic.name : relic.name + ' Relic';
     showItemSources({ name });
@@ -466,7 +474,9 @@
       <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
         onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
     {:else if view === 'Syndicats'}
-      <Syndicates onSources={showItemSources} onMarket={showMarket} />
+      <Syndicates onSources={showItemSources} onMarket={showMarket} {lookupLoadedRelic} {quoteFor}
+        quoteBusy={quoteJob !== null} {quoteIssue}
+        onLoadRelicQuotes={(relic, drops, force) => loadQuotes([relic], force, () => drops)} />
     {:else if view === 'Marché'}
       <Market initialItem={marketItem} />
     {:else if view === 'Rivens'}

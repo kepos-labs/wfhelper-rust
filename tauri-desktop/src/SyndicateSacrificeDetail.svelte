@@ -9,7 +9,8 @@
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
-  let { item, relicStock, onSources, onMarket, onClose } = $props();
+  let { item, relicStock, inventorySource, onSources, onMarket, onClose,
+    lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
   let dialog;
   const acquisition = $state({});
   let modalClosed = false;
@@ -38,7 +39,6 @@
   const inlineDepthLimit = 3;
   const refinements = [['Intact', 'Intacte'], ['Exceptional', 'Exceptionnelle'], ['Flawless', 'Impeccable'], ['Radiant', 'Éclatante']];
   const refinementLabels = refinements.map(([, label]) => label);
-  const noRelicQuotes = () => null;
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
@@ -133,15 +133,29 @@
   }
 
   function openDetailedSource(row, source, trigger) {
+    const loaded = lookupLoadedRelic?.(row.place_query);
+    const planner = loaded?.relic;
+    const sameInventory = inventorySource != null && loaded?.inventorySource === inventorySource;
     detailedSource = {
       trigger,
       grade: refinements.findIndex(([key]) => key === source.refinement),
       relic: {
         name: row.place_query,
-        counts: ownedRelic(row) ?? refinements.map(() => '?'),
-        variants: refinements.map(([key]) => source.rewards[key]?.length
-          ? { rewards: source.rewards[key].map(({ item, chance }) => ({ name: item, chance })) }
-          : null),
+        vaulted: planner?.vaulted,
+        counts: ownedRelic(row) ?? (sameInventory ? planner.counts : refinements.map(() => '?')),
+        variants: refinements.map(([key], index) => {
+          if (!source.rewards[key]?.length) return null;
+          const known = planner?.variants[index]?.rewards ?? [];
+          const rewards = source.rewards[key].map(({ item, chance }) => {
+            const matches = known.filter(reward => reward.name === item);
+            if (matches.length !== 1) return { name: item, chance };
+            const reward = matches[0];
+            return { ...reward, chance, ...(sameInventory ? {} : {
+              owned: null, goal_missing: null, mastery_missing: null,
+            }) };
+          });
+          return { rewards };
+        }),
       },
     };
   }
@@ -628,7 +642,10 @@
 
 {#if detailedSource}
   <RelicDetail relic={detailedSource.relic} grades={refinementLabels} initialGrade={detailedSource.grade}
-    initialSquad={1} quoteFor={noRelicQuotes} onClose={closeDetailedSource} />
+    initialSquad={1} {quoteFor} {quoteBusy} {quoteIssue}
+    onLoadQuotes={(drops, force) => onLoadRelicQuotes(detailedSource.relic, drops, force)}
+    onSources={(item) => navigate(onSources, item)} onMarket={(item) => navigate(onMarket, item)}
+    onClose={closeDetailedSource} />
 {/if}
 
 <style>
