@@ -70,6 +70,7 @@ fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, String> {
 pub(crate) struct Item {
     slug: String,
     name: String,
+    game_ref: Option<String>,
     max_rank: Option<u16>,
     subtypes: Vec<String>,
 }
@@ -79,6 +80,7 @@ impl From<&MarketItem> for Item {
         Self {
             slug: item.slug.clone(),
             name: item.name.clone(),
+            game_ref: item.game_ref.clone(),
             max_rank: item.max_rank,
             subtypes: item.subtypes.clone(),
         }

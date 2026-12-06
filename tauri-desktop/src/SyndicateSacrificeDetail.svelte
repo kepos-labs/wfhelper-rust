@@ -2,12 +2,16 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import { bestMarketOrder } from './marketFavorites.js';
 
-  let { item, onSources, onClose } = $props();
+  let { item, onSources, onMarket, onClose } = $props();
   let dialog;
   let result = $state.raw(null);
   let searchError = $state('');
   let wikiError = $state('');
+  let marketBusy = $state(false);
+  let market = $state.raw(null);
+  let marketStatus = $state('');
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const missing = $derived(Math.max(0, item.count - item.owned));
 
@@ -26,9 +30,32 @@
     catch (reason) { wikiError = String(reason); }
   }
 
-  function showAllSources() {
+  async function loadMarket() {
+    if (marketBusy) return;
+    marketBusy = true;
+    market = null;
+    marketStatus = '';
+    try {
+      const offers = await invoke('market_offers', {
+        key: { by: 'gameRef', value: item.id }, rank: null, subtype: null, full: false,
+      });
+      if (offers.item?.game_ref !== item.id) {
+        marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
+        return;
+      }
+      market = offers.item;
+      const order = bestMarketOrder(offers, 'buy');
+      marketStatus = order
+        ? `Offre de vente la plus basse · ${amount.format(order.platinum / order.per_trade)} platines par unité`
+        : 'Aucune offre de vente publique pour cet objet.';
+    } catch (reason) {
+      marketStatus = String(reason);
+    } finally { marketBusy = false; }
+  }
+
+  function navigate(action) {
     dialog.close();
-    onSources({ id: item.id, name: item.name });
+    action({ id: item.id, name: item.name });
   }
 </script>
 
@@ -70,8 +97,15 @@
       {/each}
     </ul>
   {/if}
+  <h3>warframe.market</h3>
+  <div class="detail-title">
+    <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les prix publics</button>
+    {#if market}<button type="button" onclick={() => navigate(onMarket)}>Voir les offres dans Marché</button>{/if}
+  </div>
+  {#if marketBusy}<p>Consultation des offres publiques…</p>{/if}
+  <p role="status">{marketStatus}</p>
   <footer>
-    {#if result?.rows.length}<button type="button" onclick={showAllSources}>Consulter les sources dans l’onglet Wiki</button>{/if}
+    {#if result?.rows.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
     <button type="button" onclick={openWiki}>Ouvrir sur le Wiki</button>
   </footer>
   {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
@@ -88,6 +122,7 @@
   dl { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; }
   dt, .sources span { color: var(--muted); }
   dd { margin: 0; }
+  [role="status"]:empty { margin: 0; }
   .sources { padding: 0; list-style: none; }
   .sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
     border-block-start: 1px solid var(--border); padding-block: .4rem; }

@@ -9,17 +9,22 @@ export function marketAlert(side, price) {
   return { side, price };
 }
 
-export function evaluatedMarketAlert(orderBook, alert) {
+export function bestMarketOrder(orderBook, side) {
   let best = null;
-  for (const order of orderBook?.[alert.side === 'buy' ? 'sell' : 'buy'] ?? []) {
+  for (const order of orderBook?.[side === 'buy' ? 'sell' : 'buy'] ?? []) {
     const { platinum, per_trade: lot, quantity } = order;
     if (![platinum, lot, quantity].every(Number.isSafeInteger) || platinum <= 0 || lot <= 0 || quantity < lot) continue;
     if (!best) best = order;
     else {
       const difference = BigInt(platinum) * BigInt(best.per_trade) - BigInt(best.platinum) * BigInt(lot);
-      if (alert.side === 'buy' ? difference < 0n : difference > 0n) best = order;
+      if (side === 'buy' ? difference < 0n : difference > 0n) best = order;
     }
   }
+  return best;
+}
+
+export function evaluatedMarketAlert(orderBook, alert) {
+  const best = bestMarketOrder(orderBook, alert.side);
   if (!best) return null;
   const [whole, cents = ''] = alert.price.split('.');
   const threshold = BigInt(whole) * 100n + BigInt(cents.padEnd(2, '0'));

@@ -405,7 +405,7 @@
     {:else if view === 'Monde'}
       <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab} />
     {:else if view === 'Syndicats'}
-      <Syndicates onSources={showItemSources} />
+      <Syndicates onSources={showItemSources} onMarket={showMarket} />
     {:else if view === 'Marché'}
       <Market initialItem={marketItem} />
     {:else if view === 'Rivens'}

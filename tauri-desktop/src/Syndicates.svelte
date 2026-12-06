@@ -6,7 +6,7 @@
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
   import { excludeFoundryClaims } from './syndicateSettings.js';
 
-  let { onSources } = $props();
+  let { onSources, onMarket } = $props();
 
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
@@ -287,7 +287,7 @@
 {/if}
 
 {#if selectedSacrifice}
-  <SyndicateSacrificeDetail item={selectedSacrifice} {onSources} onClose={() => { selectedSacrifice = null; }} />
+  <SyndicateSacrificeDetail item={selectedSacrifice} {onSources} {onMarket} onClose={() => { selectedSacrifice = null; }} />
 {/if}
 
 <style>
