@@ -362,6 +362,10 @@ pub(crate) async fn change_inventory_source(
         library.inventory_override = proposed;
         library.inventory_disabled = false;
         library.inventory_configured = true;
+        if let Some(recorder) = &mut library.inventory_stats {
+            recorder.reset_source();
+            recorder.accept(&inventory);
+        }
         library.inventory = inventory;
         Ok(source(&library, warning))
     })
@@ -381,6 +385,9 @@ pub(crate) async fn set_inventory_disabled(app: tauri::AppHandle, disabled: bool
         library.inventory_override = None;
         library.inventory_disabled = true;
         library.inventory_configured = true;
+        if let Some(recorder) = &mut library.inventory_stats {
+            recorder.reset_source();
+        }
         library.inventory = Inventory::default();
         Ok(source(&library, None))
     })

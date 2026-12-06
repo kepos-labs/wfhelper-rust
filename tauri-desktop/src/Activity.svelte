@@ -10,6 +10,8 @@
   import { profitTakerMetrics } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
   import MissionReplay from './MissionReplay.svelte';
+  import ProfitTakerReplay from './ProfitTakerReplay.svelte';
+  import ArbitrationReplay from './ArbitrationReplay.svelte';
 
   let { missionMode = false, histories = $bindable({}) } = $props();
   let runKind = $state('arbitrations');
@@ -259,6 +261,10 @@
 </div>
 {#if missionMode}
   <MissionReplay rewardReports={source?.rows ?? []} />
+{:else if kind === 'profit-taker'}
+  <ProfitTakerReplay />
+{:else if kind === 'arbitrations'}
+  <ArbitrationReplay />
 {/if}
 <section class="inventory-detail activity-follow" aria-labelledby="activity-follow-title">
   <div>

@@ -6,6 +6,12 @@
   let { rewardReports = [] } = $props();
 
   let replay = $state.raw(null);
+  let archived = $state.raw(null);
+  let archiveBusy = $state(false);
+  let archiveError = $state('');
+  let archiveMessage = $state('');
+  let archivePage = $state(0);
+  const localTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const matches = $derived(matchMissionRewards(replay?.rows ?? [], rewardReports));
   let busy = $state(false);
   let error = $state('');
@@ -52,7 +58,7 @@
   });
 
   async function changeFollow(stop) {
-    if (busy) return;
+    if (busy || archiveBusy) return;
     busy = true;
     revision++;
     error = '';
@@ -68,8 +74,28 @@
     finally { busy = false; }
   }
 
+  async function refreshArchive(importLog = false) {
+    if (archiveBusy || busy) return;
+    archiveBusy = true;
+    archiveError = archiveMessage = '';
+    try {
+      if (importLog) {
+        const report = await invoke('archive_mission_log');
+        if (!report || destroyed) return;
+        archiveMessage = `${report.added} ajoutées · ${report.duplicates} déjà présentes · ${report.undated} fins sans date ignorées`;
+      }
+      const result = await invoke('observed_missions');
+      if (!destroyed) {
+        archived = result;
+        if (importLog) archivePage = 0;
+      }
+    } catch (reason) {
+      if (!destroyed) archiveError = String(reason);
+    } finally { archiveBusy = false; }
+  }
+
   async function openReplay() {
-    if (busy) return;
+    if (busy || archiveBusy) return;
     busy = true;
     revision++;
     error = '';
@@ -91,9 +117,9 @@
     <div><h2 id="mission-replay-title">Rejeu du journal Warframe</h2>
       <p>Débuts, fins et abandons relevés dans le journal. Les temps sont relatifs à la session de jeu.</p></div>
     <div class="replay-actions">
-      <button type="button" disabled={busy} onclick={openReplay}>Choisir un journal…</button>
-      <button type="button" disabled={busy} onclick={() => changeFollow(false)}>{followed ? 'Changer le journal suivi…' : 'Suivre un journal…'}</button>
-      {#if followed}<button type="button" disabled={busy} onclick={() => changeFollow(true)}>Arrêter le suivi du journal</button>{/if}
+      <button type="button" disabled={busy || archiveBusy} onclick={openReplay}>Choisir un journal…</button>
+      <button type="button" disabled={busy || archiveBusy} onclick={() => changeFollow(false)}>{followed ? 'Changer le journal suivi…' : 'Suivre un journal…'}</button>
+      {#if followed}<button type="button" disabled={busy || archiveBusy} onclick={() => changeFollow(true)}>Arrêter le suivi du journal</button>{/if}
     </div>
   </div>
   {#if followed}<p>Suivi local · {followed} · Actualisation toutes les quatre secondes dans cet onglet</p>{/if}
@@ -131,6 +157,46 @@
     {:else}<p>Aucun début de mission reconnu dans ce fichier.</p>{/if}
   {/if}
 </section>
+
+<details class="inventory-detail replay">
+  <summary id="mission-archive-title">Historique local des fins de mission</summary>
+  <div class="replay-heading">
+    <p>Enregistre les fins datées d’un journal choisi. L’historique conserve le type et les heures, sans donnée de récompense.</p>
+    <div class="replay-actions">
+      <button type="button" disabled={busy || archiveBusy} onclick={() => refreshArchive(false)}>Afficher l’historique local</button>
+      <button type="button" disabled={busy || archiveBusy} onclick={() => refreshArchive(true)}>Importer les fins datées…</button>
+    </div>
+  </div>
+  <p role="status">{archiveBusy ? 'Traitement de l’historique…' : archiveMessage}</p>
+  {#if archiveError}<p class="notice" role="alert">{archiveError}</p>{/if}
+  {#if archived?.length}
+    <p>{format.format(archived.length)} fins de mission enregistrées</p>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (the overflow region must be keyboard-scrollable) -->
+    <div class="replay-table" tabindex="0" role="region" aria-labelledby="mission-archive-title">
+      <table>
+        <thead><tr><th scope="col">Type</th><th scope="col">Fin (heure locale)</th><th scope="col">Durée</th></tr></thead>
+        <tbody>
+          {#each archived.slice(archivePage * pageSize, (archivePage + 1) * pageSize) as item}
+            <tr>
+              <th scope="row">{item.kind}</th>
+              <td><time datetime={new Date(item.ended_at).toISOString()}>{localTime.format(item.ended_at)}</time></td>
+              <td>{format.format((item.ended_at - item.started_at) / 1000)} s</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if archived.length > pageSize}
+      <div class="replay-heading">
+        <button type="button" disabled={archivePage === 0} onclick={() => archivePage--}>Précédent</button>
+        <span>Page {archivePage + 1} sur {Math.ceil(archived.length / pageSize)}</span>
+        <button type="button" disabled={(archivePage + 1) * pageSize >= archived.length} onclick={() => archivePage++}>Suivant</button>
+      </div>
+    {/if}
+  {:else if archived}
+    <p>Aucune fin datée enregistrée.</p>
+  {/if}
+</details>
 
 <style>
   .replay { display: block; margin-block: 1rem; }

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity_log;
 mod activity_view;
+mod arbitration_replay;
 mod personal_loadouts;
 mod arbitration_reminders;
 mod foundry_view;
@@ -11,6 +13,7 @@ mod item_catalog;
 mod market_view;
 mod mastery_view;
 mod mission_replay;
+mod profit_taker_replay;
 mod overlay_view;
 mod reward_capture;
 #[cfg(any(windows, test))]
@@ -44,6 +47,7 @@ const BROWSE_EXPORT: &str = "https://browse.wf/warframe-public-export-plus";
 #[derive(Default)]
 struct Library {
     inventory: Inventory,
+    inventory_stats: Option<history_view::inventory::Recorder>,
     inventory_override: Option<PathBuf>,
     inventory_disabled: bool,
     inventory_configured: bool,
@@ -237,6 +241,9 @@ fn refresh_inventory(library: &mut Library) -> Result<bool, String> {
         .or_else(default_inventory_path)
         .ok_or("Chemin de l’inventaire indisponible")?;
     if let Some(new) = Inventory::load(&path, library.inventory.stamp_for(&path))? {
+        if let Some(recorder) = &mut library.inventory_stats {
+            recorder.accept(&new);
+        }
         library.inventory = new;
         Ok(true)
     } else {
@@ -739,6 +746,9 @@ fn main() {
             app.manage(reward_live::native::Session::default());
             let state = app.state::<Mutex<Library>>();
             let mut library = state.lock().map_err(|error| error.to_string())?;
+            library.inventory_stats = app.path().app_config_dir().ok().map(|directory| {
+                history_view::inventory::Recorder::new(directory.join("local-inventory-stats.json"))
+            });
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
             world_windows::restore_on_launch(app.handle().clone());
             Ok(())
@@ -754,6 +764,7 @@ fn main() {
             inventory_source::pick_aleca_inventory_file,
             inventory_source::export_inventory,
             history_view::import_stats,
+            history_view::local_inventory_stats,
             history_view::choose_stats_source,
             history_view::poll_stats_source,
             history_view::stop_stats_source,
@@ -764,10 +775,25 @@ fn main() {
             activity_view::poll_activity_source,
             activity_view::stop_activity_source,
             mission_replay::replay_mission_log,
-            mission_replay::choose_mission_log,
-            mission_replay::poll_mission_log,
-            mission_replay::stop_mission_log,
+            profit_taker_replay::replay_profit_taker_log,
+            profit_taker_replay::archive::saved_profit_taker_replays,
+            profit_taker_replay::archive::archive_profit_taker_replay,
+            profit_taker_replay::archive::discard_profit_taker_replay,
+            arbitration_replay::replay_arbitration_log,
+            arbitration_replay::archive::saved_arbitration_replays,
+            arbitration_replay::archive::archive_arbitration_replay,
+            arbitration_replay::archive::discard_arbitration_replay,
+            mission_replay::observed_missions,
+            mission_replay::archive_mission_log,
+            mission_replay::follow::choose_mission_log,
+            mission_replay::follow::poll_mission_log,
+            mission_replay::follow::stop_mission_log,
             history_view::import_trades,
+            history_view::trade_ledger_snapshot,
+            history_view::trade_ledger_preview,
+            history_view::trade_ledger_import,
+            history_view::trade_ledger_update,
+            history_view::trade_ledger_export,
             foundry_view::foundry_snapshot,
             foundry_view::load_foundry_catalog,
             foundry_view::import_recipes,
