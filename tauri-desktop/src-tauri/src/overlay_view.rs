@@ -58,29 +58,51 @@ impl OverlayLayout {
     }
 }
 
-fn layout_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|directory| directory.join("overlay-layout.json"))
-        .map_err(|error| error.to_string())
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum OverlayPanel {
+    Fissures,
+    Relics,
+    Rivens,
 }
 
-fn read_layout(file: &Path) -> OverlayLayout {
-    fn read(file: &Path) -> Option<OverlayLayout> {
-        let mut bytes = Vec::new();
-        fs::File::open(file)
-            .ok()?
-            .take(1024)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() == 1024 {
-            return None;
+impl OverlayPanel {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Fissures => "overlay-fissures.json",
+            Self::Relics => "overlay-relics.json",
+            Self::Rivens => "overlay-rivens.json",
         }
-        serde_json::from_slice::<OverlayLayout>(&bytes)
-            .ok()
-            .filter(|layout| layout.valid())
     }
-    read(file).unwrap_or_default()
+}
+
+const SHARED_LAYOUT_FILE: &str = "overlay-layout.json";
+
+fn read_valid_layout(file: &Path) -> Option<OverlayLayout> {
+    let mut bytes = Vec::new();
+    fs::File::open(file)
+        .ok()?
+        .take(1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() == 1024 {
+        return None;
+    }
+    serde_json::from_slice::<OverlayLayout>(&bytes)
+        .ok()
+        .filter(|layout| layout.valid())
+}
+
+fn read_panel_layout(directory: &Path, panel: Option<OverlayPanel>) -> OverlayLayout {
+    panel
+        .and_then(|panel| read_valid_layout(&directory.join(panel.file_name())))
+        .or_else(|| read_valid_layout(&directory.join(SHARED_LAYOUT_FILE)))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+fn read_layout(file: &Path) -> OverlayLayout {
+    read_valid_layout(file).unwrap_or_default()
 }
 
 fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
@@ -122,23 +144,41 @@ fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn overlay_layout(app: tauri::AppHandle) -> Result<OverlayLayout, String> {
-    tauri::async_runtime::spawn_blocking(move || layout_path(&app).map(|path| read_layout(&path)))
-        .await
-        .map_err(|error| error.to_string())?
+pub(crate) async fn overlay_layout(
+    app: tauri::AppHandle,
+    panel: Option<OverlayPanel>,
+) -> Result<OverlayLayout, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.path()
+            .app_config_dir()
+            .map(|directory| read_panel_layout(&directory, panel))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn save_overlay_layout(
     app: tauri::AppHandle,
     layout: OverlayLayout,
+    panel: Option<OverlayPanel>,
 ) -> Result<OverlayLayout, String> {
     let backend = app.clone();
-    tauri::async_runtime::spawn_blocking(move || write_layout(&layout_path(&backend)?, layout))
-        .await
-        .map_err(|error| error.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = backend
+            .path()
+            .app_config_dir()
+            .map_err(|error| error.to_string())?;
+        write_layout(
+            &directory.join(panel.map_or(SHARED_LAYOUT_FILE, OverlayPanel::file_name)),
+            layout,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     #[cfg(windows)]
-    {
+    if matches!(panel, Some(OverlayPanel::Relics) | None) {
         let native = layout.native();
         app.run_on_main_thread(move || {
             GAME.with(|game| {
@@ -251,6 +291,7 @@ pub(crate) async fn overlay_preview(
     show_native_preview(
         window,
         show.then(|| PanelContent::Text("Aperçu · Fissures actives".into(), text)),
+        OverlayPanel::Fissures,
     )
     .await
 }
@@ -266,7 +307,7 @@ pub(crate) async fn overlay_relic_preview(
             relic_preview_text(payload).map(|(title, body)| PanelContent::Text(title, body))
         })
         .transpose()?;
-    show_native_preview(window, content).await
+    show_native_preview(window, content, OverlayPanel::Relics).await
 }
 
 #[cfg(windows)]
@@ -279,7 +320,9 @@ pub(crate) async fn overlay_relic_shortcut(
     use wfhelper_rust::overlay::GameOverlay;
     let content = shortcut_content(payload, selection)?;
     let layout = if content.is_some() {
-        overlay_layout(window.app_handle().clone()).await?.native()
+        overlay_layout(window.app_handle().clone(), Some(OverlayPanel::Relics))
+            .await?
+            .native()
     } else {
         Default::default()
     };
@@ -519,7 +562,7 @@ pub(crate) async fn overlay_riven_preview(
         (None, None) => None,
         (None, Some(_)) => return Err("Sélectionne un jet de référence.".into()),
     };
-    show_scoped_preview(window, content, &RIVEN_PREVIEW).await
+    show_scoped_preview(window, content, &RIVEN_PREVIEW, OverlayPanel::Rivens).await
 }
 
 #[cfg(not(windows))]
@@ -565,8 +608,9 @@ thread_local! {
 pub(crate) async fn show_native_preview(
     window: tauri::Window,
     content: Option<PanelContent>,
+    panel: OverlayPanel,
 ) -> Result<(), String> {
-    show_scoped_preview(window, content.map(PreviewContent::Panel), &PREVIEW).await
+    show_scoped_preview(window, content.map(PreviewContent::Panel), &PREVIEW, panel).await
 }
 
 #[cfg(windows)]
@@ -574,10 +618,13 @@ async fn show_scoped_preview(
     window: tauri::Window,
     content: Option<PreviewContent>,
     slot: &'static std::thread::LocalKey<PreviewSlot>,
+    panel: OverlayPanel,
 ) -> Result<(), String> {
     use wfhelper_rust::overlay::Overlay;
     let layout = if content.is_some() {
-        overlay_layout(window.app_handle().clone()).await?.native()
+        overlay_layout(window.app_handle().clone(), Some(panel))
+            .await?
+            .native()
     } else {
         Default::default()
     };
@@ -713,6 +760,37 @@ mod tests {
         assert_eq!(title, "Reliques · 2 / 14 · 2 joueurs");
         assert_eq!(body, "Axi A1 · Éclatante · ×2\nLith A4 · Intacte · ×8");
         assert!(shortcut_content(None, Some(selection(0))).is_err());
+    }
+
+    #[test]
+    fn panel_layouts_inherit_shared_settings_until_individually_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        let common = OverlayLayout {
+            corner: OverlayCorner::BottomLeft,
+            percent: 110,
+            opacity: 60,
+        };
+        write_layout(&directory.join(SHARED_LAYOUT_FILE), common).unwrap();
+        let riven = OverlayLayout {
+            opacity: 90,
+            ..common
+        };
+        write_layout(&directory.join(OverlayPanel::Rivens.file_name()), riven).unwrap();
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Rivens)),
+            riven
+        );
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Relics)),
+            common
+        );
+        let fissures = directory.join(OverlayPanel::Fissures.file_name());
+        fs::write(fissures, b"{").unwrap();
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Fissures)),
+            common
+        );
     }
 
     #[test]

@@ -226,7 +226,7 @@ pub(crate) mod native {
         } else {
             None
         };
-        overlay_view::show_native_preview(window, content).await
+        overlay_view::show_native_preview(window, content, overlay_view::OverlayPanel::Relics).await
     }
 
     pub(super) fn status(window: &Window) -> Option<ScanStatus> {
@@ -346,7 +346,7 @@ pub(crate) mod native {
             stop(&window);
             return Ok(());
         }
-        let layout = overlay_view::overlay_layout(app.clone()).await?.native();
+        let layout = overlay_view::overlay_layout(app.clone(), Some(overlay_view::OverlayPanel::Relics)).await?.native();
         let path = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .ok_or("Dossier local de Warframe indisponible.")?

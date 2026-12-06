@@ -105,7 +105,12 @@ pub(crate) async fn reward_capture_preview(
         let content = slots
             .map(|slots| overlay_cards(slots).map(crate::overlay_view::PanelContent::Rewards))
             .transpose()?;
-        crate::overlay_view::show_native_preview(window, content).await
+        crate::overlay_view::show_native_preview(
+            window,
+            content,
+            crate::overlay_view::OverlayPanel::Relics,
+        )
+        .await
     }
     #[cfg(not(windows))]
     {

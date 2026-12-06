@@ -408,9 +408,9 @@ async function exerciseNativeRivenPreview() {
       payload: ${text(payload)}, comparison: ${text(comparison)}
     }).then(() => true)
   `);
-  const savedLayout = await evaluate("window.__TAURI_INTERNALS__.invoke('overlay_layout')");
+  const savedLayout = await evaluate("window.__TAURI_INTERNALS__.invoke('overlay_layout', { panel: 'rivens' })");
   const saveLayout = layout => evaluate(`
-    window.__TAURI_INTERNALS__.invoke('save_overlay_layout', { layout: ${text(layout)} })
+    window.__TAURI_INTERNALS__.invoke('save_overlay_layout', { panel: 'rivens', layout: ${text(layout)} })
   `);
   assert.equal(panels().length, 0, 'Expected a clean native preview before the Riven test.');
   try {

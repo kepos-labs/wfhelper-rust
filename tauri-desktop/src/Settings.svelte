@@ -28,6 +28,8 @@
   }
   let destroyed = false;
   const windows = navigator.userAgent.includes('Windows');
+  let overlayPanel = $state('fissures');
+  let overlayLoadRevision = 0;
   let overlayLayout = $state(null);
   let savedLayout = $state.raw(null);
   let layoutSaving = $state(false);
@@ -83,14 +85,7 @@
 
   onMount(async () => {
     invoke('about_versions').then((value) => { if (!destroyed) versions = value; }).catch(() => {});
-    if (windows) {
-      invoke('overlay_layout').then((value) => {
-        if (!destroyed) {
-          savedLayout = value;
-          overlayLayout = { ...value };
-        }
-      }).catch((reason) => { if (!destroyed) layoutError = String(reason); });
-    }
+    if (windows) void loadOverlayLayout(overlayPanel);
     await refreshInventorySource();
   });
 
@@ -203,6 +198,26 @@
     } finally { busy = false; }
   }
 
+  async function loadOverlayLayout(panel) {
+    const revision = ++overlayLoadRevision;
+    layoutError = layoutStatus = '';
+    try {
+      const value = await invoke('overlay_layout', { panel });
+      if (!destroyed && overlayLoadRevision === revision) {
+        savedLayout = value;
+        overlayLayout = { ...value };
+      }
+    } catch (reason) {
+      if (!destroyed && overlayLoadRevision === revision) layoutError = String(reason);
+    }
+  }
+
+  function chooseOverlayPanel(event) {
+    overlayPanel = event.currentTarget.value;
+    savedLayout = overlayLayout = null;
+    void loadOverlayLayout(overlayPanel);
+  }
+
   async function saveLayout(event) {
     event.preventDefault();
     if (!overlayLayout || !layoutDirty || layoutSaving || busy) return;
@@ -210,11 +225,11 @@
     layoutError = layoutStatus = '';
     try {
       const { corner, percent, opacity } = overlayLayout;
-      savedLayout = await invoke('save_overlay_layout', { layout: { corner, percent, opacity } });
+      savedLayout = await invoke('save_overlay_layout', { panel: overlayPanel, layout: { corner, percent, opacity } });
       if (!destroyed) {
         overlayLayout = { ...savedLayout };
         layoutStatus = 'Réglages d’overlay enregistrés.';
-        if (visible) await setPreview(true);
+        if (visible && overlayPanel === 'fissures') await setPreview(true);
       }
     } catch (reason) {
       if (!destroyed) layoutError = String(reason);
@@ -307,6 +322,16 @@
   <div>
     <h2 id="overlay-settings-title">Overlays</h2>
     <p>{windows ? 'Position, échelle et opacité des panneaux natifs.' : 'Les overlays natifs sont disponibles sous Windows.'}</p>
+    {#if windows}
+      <div class="filter-field">
+        <label for="overlay-panel">Panneau</label>
+        <select id="overlay-panel" value={overlayPanel} onchange={chooseOverlayPanel} disabled={layoutSaving}>
+          <option value="fissures">Fissures</option>
+          <option value="relics">Reliques</option>
+          <option value="rivens">Rivens</option>
+        </select>
+      </div>
+    {/if}
     {#if overlayLayout}
       <form class="overlay-layout" onsubmit={saveLayout}>
         <div class="filter-field">
