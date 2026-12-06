@@ -11,8 +11,14 @@
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const categories = ['Tous', 'Syndicats', 'Mondes ouverts', 'Autres'];
+  const groups = [
+    { id: 'factions', kind: 'Syndicats', title: 'Syndicats de faction' },
+    { id: 'open-worlds', kind: 'Mondes ouverts', title: 'Mondes ouverts' },
+    { id: 'other', kind: 'Autres', title: 'Autres syndicats' },
+  ];
   let data = $state.raw(null);
   let busy = $state(false);
+  let refreshing = false;
   let error = $state('');
   let category = $state(categories[0]);
   let query = $state('');
@@ -22,6 +28,9 @@
   let selectedSacrifice = $state.raw(null);
   const rows = $derived((data?.rows ?? []).filter((row) =>
     (category === 'Tous' || row.kind === category) && row.name.toLowerCase().includes(query.trim().toLowerCase())));
+  const visibleGroups = $derived(groups
+    .map((group) => ({ ...group, cards: rows.filter((row) => row.kind === group.kind) }))
+    .filter((group) => group.cards.length > 0));
   const pools = $derived(data ? dailyPools(data.rows, data.cap) : []);
   const poolsById = $derived(new Map(pools.map((pool) => [pool.id, pool])));
   const plans = $derived((data?.rows ?? []).flatMap((row) => {
@@ -81,14 +90,18 @@
   function saveGoals() {
     try { localStorage.setItem(goalKey, JSON.stringify(targets)); } catch {}
   }
-  async function refresh() {
-    if (busy) return;
-    busy = true;
+  async function refresh(silent = false) {
+    if (refreshing) return;
+    refreshing = true;
+    busy = !silent;
     try {
       data = await invoke('syndicate_snapshot', { excludePending: excludeFoundryClaims() });
       error = data.warning ?? '';
     } catch (problem) { error = String(problem); }
-    finally { busy = false; }
+    finally {
+      busy = false;
+      refreshing = false;
+    }
   }
   onMount(() => {
     try {
@@ -96,6 +109,10 @@
       if (stored && typeof stored === 'object' && !Array.isArray(stored)) targets = stored;
     } catch {}
     refresh();
+    const timer = setInterval(() => {
+      if (!document.hidden) refresh(true);
+    }, 15000);
+    return () => clearInterval(timer);
   });
 </script>
 
@@ -113,7 +130,7 @@
 <header>
   <div><h1>Syndicats</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <div class="syndicate-actions">
-    <button type="button" onclick={refresh} disabled={busy}>Actualiser</button>
+    <button type="button" onclick={() => refresh()} disabled={busy}>Actualiser</button>
     <button type="button" disabled={!Object.keys(targets).length}
       onclick={() => { targets = {}; saveGoals(); }}>Effacer les objectifs</button>
   </div>
@@ -156,12 +173,21 @@
 {#if data}
 <div class="syndicate-layout">
 <div class="syndicate-cards">
-  {#each rows as row (row.tag)}
+  {#each visibleGroups as group (group.id)}
+    <section class="syndicate-group" aria-labelledby={'syndicate-group-' + group.id}>
+      <h2 id={'syndicate-group-' + group.id}>{group.title}</h2>
+      {#each group.cards as row (row.tag)}
+        {@render syndicateCard(row)}
+      {/each}
+    </section>
+  {/each}
+</div>
+{#snippet syndicateCard(row)}
     {@const plan = plansByTag.get(row.tag)}
     {@const daily = poolsById.get(row.dailyBin)?.remaining}
     <article>
       <div class="syndicate-heading">
-        <h2>{row.name}</h2>
+        <h3>{row.name}</h3>
         {#if row.wikiPage}<button type="button" aria-label={'Wiki · ' + row.name}
           onclick={() => openWiki(row.wikiPage)}>Wiki</button>{/if}
       </div>
@@ -213,8 +239,7 @@
         </ol>
       {/if}
     </article>
-  {/each}
-</div>
+{/snippet}
 <section class="syndicate-plan" aria-labelledby="syndicate-plan-title">
   <h2 id="syndicate-plan-title">Coûts des rangs visés</h2>
   {#if plans.length}
@@ -251,9 +276,11 @@
   .syndicate-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
   .syndicate-layout { display: grid; grid-template-areas: "plan" "cards"; gap: 1rem; align-items: start; }
   .syndicate-cards { grid-area: cards; display: grid; gap: .75rem; }
+  .syndicate-group { display: grid; gap: .55rem; }
+  .syndicate-group h2 { margin: .15rem 0 0; font-size: .95rem; color: var(--muted); }
   .syndicate-cards article { padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); min-inline-size: 0; }
   .syndicate-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem; }
-  .syndicate-heading h2, .syndicate-plan h2 { margin: 0; }
+  .syndicate-heading h3, .syndicate-plan h2 { margin: 0; }
   .syndicate-targets { margin: .55rem 0 0; padding: 0; border: 0; min-inline-size: 0; }
   .syndicate-targets legend { margin-block-end: .3rem; color: var(--muted); }
   .syndicate-steps { margin: .65rem 0 0; padding: 0; list-style: none; }
