@@ -1,0 +1,70 @@
+name: QA Rust 0.1.1 Linux layout
+
+on:
+  push:
+    branches: [qa/rust-0.1.1-linux-layout]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  exact-packages:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [debian, appimage]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify the release candidate packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir packages
+          gh api repos/kepos-labs/wfhelper-rust/actions/artifacts/16008390929/zip > packages/candidate.zip
+          printf '%s  %s\n' 44d07643c9b2bb8389079c5ed694ee2b2308930826585a42c4e3d9fb7767a65e packages/candidate.zip | sha256sum --check
+          unzip -q packages/candidate.zip -d packages
+          mapfile -t debs < <(find packages -name '*.deb' -type f)
+          mapfile -t images < <(find packages -name '*.AppImage' -type f)
+          [[ ${#debs[@]} == 1 && ${#images[@]} == 1 ]]
+          printf '%s  %s\n' d0203077778506f9dcf394afdd158efa7d33cd4ab8b76ab4befe19b722a2d226 "${debs[0]}" | sha256sum --check
+          printf '%s  %s\n' 030faaaba82703fe22d2cddffbf15d84a59b96f697268a25d4d53a2fa7b29f09 "${images[0]}" | sha256sum --check
+          printf 'CANDIDATE_DEB=%s\nCANDIDATE_APPIMAGE=%s\n' "$PWD/${debs[0]}" "$PWD/${images[0]}" >> "$GITHUB_ENV"
+      - name: Install runtime and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2
+      - name: Verify the installed layout
+        env:
+          FORMAT: ${{ matrix.format }}
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        shell: bash
+        run: |
+          if [[ $FORMAT == debian ]]; then
+            sudo apt-get install -y "$CANDIDATE_DEB"
+            executable=/usr/bin/wfhelper-tauri
+          else
+            executable=$CANDIDATE_APPIMAGE
+            chmod +x "$executable"
+          fi
+          xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- /usr/bin/python3 tauri-desktop/scripts/qa-linux-world-layout.py "$executable" "$RUNNER_TEMP"
+      - name: Verify native AppImage notifications
+        if: matrix.format == 'appimage'
+        shell: bash
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/exact-candidate" HEAD^
+          bash tauri-desktop/scripts/qa-linux-appimage-notifications.sh "$CANDIDATE_APPIMAGE" "$RUNNER_TEMP/exact-candidate" "$RUNNER_TEMP"
+      - name: Save desktop diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-linux-layout-${{ matrix.format }}
+          path: |
+            ${{ runner.temp }}/world-layout-*/candidate.log
+            ${{ runner.temp }}/arbitration.*/notifications.log
+            ${{ runner.temp }}/baro.*/notifications.log
+          if-no-files-found: ignore
