@@ -1,5 +1,6 @@
 """Exercise the installed Linux WebKitGTK application through AT-SPI."""
 
+import subprocess
 import sys
 import time
 from collections import deque
@@ -28,14 +29,20 @@ def find(root, description, predicate, timeout=30):
             if predicate(role, name):
                 return node
         time.sleep(0.25)
-    raise RuntimeError(f"Timed out waiting for {description}")
+    visible = [(role, name) for _, role, name in descendants(root) if name]
+    raise RuntimeError(f"Timed out waiting for {description}; accessible content: {visible[:45]}")
 
 
 def button(window, name):
     node = find(window, f"button {name!r}", lambda role, label: role in {"push button", "toggle button"} and label == name)
-    action = node.queryAction()
-    if not action.doAction(0):
-        raise RuntimeError(f"Could not activate {name!r}")
+    bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+    if bounds.width <= 0 or bounds.height <= 0:
+        raise RuntimeError(f"Button {name!r} has no screen bounds")
+    subprocess.run([
+        "xdotool", "mousemove", "--sync",
+        str(bounds.x + bounds.width // 2), str(bounds.y + bounds.height // 2),
+        "click", "1",
+    ], check=True, timeout=5)
 
 
 def heading(window, text):
