@@ -108,6 +108,13 @@ struct Part {
     owned: String,
 }
 
+pub(crate) fn is_prime_part(id: &str) -> bool {
+    static PARTS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
+        DEFINITIONS.iter().flat_map(|definition| definition.2.iter().map(|(part, _)| *part)).collect()
+    });
+    PARTS.contains(id)
+}
+
 pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, false)
 }

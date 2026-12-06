@@ -5,6 +5,7 @@
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
+  import { inventoryValue } from './inventoryValue.js';
   import RelicImage from './RelicImage.svelte';
   let { onMarket, onSources, initialItem } = $props();
 
@@ -30,6 +31,18 @@
   let source = $state(null);
   let revision = null;
   let busy = $state(false);
+  let valueScope = $state('prime');
+  let valueFloor = $state(0);
+  let valuation = $state.raw({ items: {}, received: 0 });
+  let valuationClock = $state(0);
+  let valuationExpiry = null;
+  let valuationBusy = $state(false);
+  let valuationWarning = $state('');
+  let disposed = false;
+  const valuationAvailable = $derived(source != null && group !== 'resources' && group !== 'pets');
+  const currentValue = $derived(valuationAvailable ? inventoryValue(matches, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
+  const overallValue = $derived(valuationAvailable ? inventoryValue(rows, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
+
   let warning = $state('');
   let selected = $state(null);
   let query = $state('');
@@ -188,6 +201,35 @@
     page = 0;
   }
 
+  function trackValuationExpiry() {
+    clearTimeout(valuationExpiry);
+    valuationClock = performance.now();
+    const next = Object.values(valuation.items).reduce((next, item) => {
+      const expiration = valuation.received + item.ttl_ms;
+      return expiration > valuationClock ? Math.min(next, expiration) : next;
+    }, Infinity);
+    if (Number.isFinite(next)) valuationExpiry = setTimeout(trackValuationExpiry, Math.max(1, next - valuationClock));
+  }
+
+  async function readValuation(refresh = false) {
+    if (valuationBusy || source == null || disposed) return;
+    valuationBusy = true;
+    const requestedRevision = revision;
+    const received = performance.now();
+    try {
+      const report = await invoke('inventory_market_values', { refresh });
+      if (disposed || revision !== requestedRevision) return;
+      valuation = { items: report.items, received };
+      trackValuationExpiry();
+      valuationWarning = report.warning ?? '';
+    } catch (error) {
+      if (!disposed) valuationWarning = String(error);
+    } finally {
+      valuationBusy = false;
+      if (!disposed && revision !== requestedRevision) void readValuation();
+    }
+  }
+
   async function refresh(force) {
     if (busy) return;
     busy = true;
@@ -220,6 +262,7 @@
         source = snapshot.source;
         revision = snapshot.revision;
         warning = snapshot.warning ?? '';
+        void readValuation();
         if (category && !grouped.some((row) => row.category === category)) category = '';
       } else {
         warning = '';
@@ -253,7 +296,11 @@
       });
     } else refresh(true);
     const timer = setInterval(() => refresh(false), 3500);
-    return () => clearInterval(timer);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearTimeout(valuationExpiry);
+    };
   });
 </script>
 
@@ -309,6 +356,29 @@
 </search>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
+{/if}
+{#if valuationAvailable}
+  <section class="inventory-value" aria-label="Estimation du stock">
+    <div class="filters">
+      <label>Périmètre<select bind:value={valueScope}>
+        <option value="prime">Pièces Prime</option><option value="tradable">Objets répertoriés au Marché</option>
+      </select></label>
+      <label>Platine par exemplaire<select bind:value={valueFloor}>
+        {#each [0, 5, 10, 15] as floor}<option value={floor}>{floor ? floor + '+' : 'Sans minimum'}</option>{/each}
+      </select></label>
+      <button type="button" disabled={valuationBusy} onclick={() => readValuation(true)}>Charger les cotations groupées</button>
+    </div>
+    {#if valuationBusy}<p>Lecture des cotations…</p>{/if}
+    {#if valuationWarning}<p class="notice" role="status">{valuationWarning}</p>{/if}
+    {#if overallValue?.counted}
+      {#if currentValue?.counted}{@render valuationTotal('Dans cette vue', currentValue)}{/if}
+      {#if !currentValue?.counted || currentValue.counted < overallValue.counted}
+        {@render valuationTotal('Tout l’inventaire', overallValue)}
+      {/if}
+    {:else if !valuationBusy}
+      <p>Aucune estimation disponible pour ce périmètre.</p>
+    {/if}
+  </section>
 {/if}
 <span class="sr-only" role="status">{sortStatus}</span>
 {#if warning}<p class="notice" role="status">{warning}</p>{/if}
@@ -462,6 +532,14 @@
   </section>
 {/if}
 
+{#snippet valuationTotal(label, value)}
+  <p><strong>{label}</strong> · {value.platinumUnknown ? 'Au moins ' : ''}{number.format(value.platinum)} platines
+    {#if value.ducats || value.ducatsUnknown} · {value.ducatsUnknown ? 'Au moins ' : ''}{number.format(value.ducats)} ducats{/if}
+    {#if value.platinumUnknown} · {number.format(value.platinumUnknown)} sans prix en platine{/if}
+    {#if value.ducatsUnknown} · {number.format(value.ducatsUnknown)} sans valeur en ducats{/if}
+  </p>
+{/snippet}
+
 {#snippet setNeeds(label, plan)}
   {#if plan.possible !== null}<p>{label} · {number.format(plan.possible)} ensembles complets après réservation.</p>{/if}
   {#each plan.components.filter((part) => part.reserved > 0n) as part (part.id)}
@@ -470,6 +548,8 @@
 {/snippet}
 
 <style>
+  .inventory-value { margin-block: .7rem; }
+  .inventory-value p { margin-block: .35rem; }
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }
   .inventory-cards > button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
   .inventory-cards button[aria-pressed=true] { background: var(--selected); }

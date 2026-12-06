@@ -394,6 +394,78 @@ pub(crate) fn roadmap_prices(app: &tauri::AppHandle) -> (BTreeMap<String, Recent
     (prices, warning)
 }
 
+#[derive(Serialize)]
+pub(crate) struct InventoryEstimate {
+    prime_part: bool,
+    platinum: Option<f64>,
+    ducats: Option<u16>,
+    ttl_ms: u64,
+}
+
+fn inventory_estimates(
+    ids: impl IntoIterator<Item = String>,
+    quotes: &BTreeMap<String, RecentQuote>,
+    catalog: Option<&MarketCatalog>,
+) -> BTreeMap<String, InventoryEstimate> {
+    ids.into_iter().filter_map(|id| {
+        let listing = catalog.and_then(|catalog| catalog.by_game_ref(&id))
+            .filter(|item| item.slug != "vendor_relic" && !item.slug.ends_with("_scene") && !item.slug.ends_with("_set"));
+        let quote = quotes.get(&id);
+        let prime_part = crate::inventory_sets::is_prime_part(&id);
+        if listing.is_none() && (catalog.is_some() || !prime_part || quote.is_none()) {
+            return None;
+        }
+        // A base listing does not identify a ranked or refined inventory stack.
+        let quote = quote.filter(|_| listing.is_none_or(|item| item.max_rank.is_none() && item.subtypes.is_empty()));
+        Some((id, InventoryEstimate {
+            prime_part,
+            platinum: quote.and_then(|quote| quote.price),
+            ducats: listing.and_then(|item| item.ducats),
+            ttl_ms: quote.map_or(0, |quote| quote.ttl_ms),
+        }))
+    }).collect()
+}
+
+#[derive(Serialize, Default)]
+pub(crate) struct InventoryEstimates {
+    items: BTreeMap<String, InventoryEstimate>,
+    warning: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn inventory_market_values(
+    app: tauri::AppHandle,
+    refresh: bool,
+) -> Result<InventoryEstimates, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ids = {
+            let state = app.state::<Mutex<crate::Library>>();
+            let library = state.lock().map_err(|error| error.to_string())?;
+            library.inventory.rows.iter()
+                .filter(|(_, _, amount)| *amount > 0)
+                .map(|(_, id, _)| id.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        if ids.is_empty() {
+            return Ok(InventoryEstimates::default());
+        }
+        let catalog_warning = if refresh {
+            // One shared catalogue and one shared price snapshot, even after a warm restart.
+            let result = catalog(&app);
+            if result.is_ok() {
+                refresh_bulk_prices(&app);
+            }
+            result.err().map(|error| format!("Catalogue du Marché indisponible · {error}"))
+        } else {
+            None
+        };
+        let (quotes, warning) = roadmap_prices(&app);
+        let state = app.state::<Mutex<CatalogCache>>();
+        let catalog = state.lock().ok().and_then(|state| state.0.clone());
+        Ok(InventoryEstimates { items: inventory_estimates(ids, &quotes, catalog.as_deref()), warning: catalog_warning.or(warning) })
+    }).await.map_err(|error| error.to_string())?
+}
+
 pub(crate) fn refresh_bulk_prices(app: &tauri::AppHandle) {
     snapshot::refresh(app, true);
 }
@@ -549,6 +621,31 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_estimates_use_exact_catalog_ids_and_keep_ranked_prices_unknown() {
+        let prime = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint";
+        let catalog = MarketCatalog::parse(format!(r#"{{"data":[
+            {{"slug":"rhino_prime_neuroptics","gameRef":"{prime}","ducats":45}},
+            {{"slug":"native_mod","gameRef":"/Lotus/NativeMod","maxRank":10}},
+            {{"slug":"vendor_relic","gameRef":"/Lotus/Unlisted"}},
+            {{"slug":"same_set","gameRef":"/Lotus/Set"}},
+            {{"slug":"first","gameRef":"/Lotus/Ambiguous"}},
+            {{"slug":"second","gameRef":"/Lotus/Ambiguous"}}
+        ]}}"#).as_bytes()).unwrap();
+        let refs = [prime, "/Lotus/NativeMod", "/Lotus/Unlisted", "/Lotus/Set", "/Lotus/Ambiguous", "/Lotus/SameName"];
+        let quotes = refs.into_iter().map(|id| (id.into(), RecentQuote {
+            price: Some(17.5), observed_at: 4, ttl_ms: 20,
+        })).collect();
+        let values = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, Some(&catalog));
+        assert_eq!(values.len(), 2);
+        assert!(values[prime].prime_part);
+        assert_eq!((values[prime].platinum, values[prime].ducats), (Some(17.5), Some(45)));
+        assert_eq!(values["/Lotus/NativeMod"].platinum, None);
+        let cold = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, None);
+        assert_eq!(cold.len(), 1);
+        assert_eq!(cold[prime].platinum, Some(17.5));
+    }
 
     #[test]
     fn recent_roadmap_quotes_keep_exact_ids_and_the_original_expiry() {

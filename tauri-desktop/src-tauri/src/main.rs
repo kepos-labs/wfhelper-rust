@@ -721,6 +721,7 @@ fn main() {
         .invoke_handler(world_windows::scope(tauri::generate_handler![
             relic_snapshot,
             inventory_snapshot,
+            market_view::inventory_market_values,
             inventory_source::inventory_source,
             inventory_source::change_inventory_source,
             inventory_source::set_inventory_disabled,
