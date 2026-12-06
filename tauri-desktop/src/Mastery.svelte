@@ -316,15 +316,28 @@
   }
 
   async function showIncarnon(row, event) {
+    if (busy) return;
     incarnonTrigger = event.currentTarget;
     incarnonDetail = row.id ?? row.name;
+    detailId = collectionById.has(row.id) ? row.id : null;
     linkError = '';
     await tick();
     incarnonDetailHeading?.focus();
+    if (detailId) await refresh(false, true, true);
+  }
+
+  async function showIncarnonVariant(id) {
+    if (busy) return;
+    detailId = id;
+    linkError = '';
+    await tick();
+    incarnonDetailHeading?.focus();
+    await refresh(false, true, true);
   }
 
   function closeIncarnon() {
     incarnonDetail = null;
+    detailId = null;
     incarnonTrigger?.focus();
   }
 
@@ -1335,7 +1348,7 @@
           {#each group.rows as item (item.id ?? item.name)}
             {@const status = incarnonStatus(item)}
             <article class="incarnon-card">
-              <button type="button" class="equipment-link incarnon-link" aria-pressed={incarnonDetail === (item.id ?? item.name)}
+              <button type="button" class="equipment-link incarnon-link" aria-pressed={incarnonDetail === (item.id ?? item.name)} aria-disabled={busy}
                 onclick={(event) => showIncarnon(item, event)}>
                 <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
                 <strong>{item.name}</strong>
@@ -1359,36 +1372,49 @@
   {#if selectedIncarnon}
     <section class="equipment-detail" aria-labelledby="incarnon-detail-title">
       <div class="roadmap-heading">
-        <h3 id="incarnon-detail-title" tabindex="-1" bind:this={incarnonDetailHeading}>{selectedIncarnon.name}</h3>
+        <h3 id="incarnon-detail-title" tabindex="-1" bind:this={incarnonDetailHeading}>{selectedEquipment?.name ?? selectedIncarnon.name}</h3>
         <button type="button" onclick={closeIncarnon}>Fermer la fiche</button>
       </div>
       <p>{selectedIncarnon.owned === null ? 'Possession inconnue' : selectedIncarnon.owned ? 'Arme possédée' : 'Arme non possédée'}</p>
       {#if selectedIncarnon.kind === 'Genesis'}<p>Adaptateur Genesis pour la famille {selectedIncarnon.name}</p>{/if}
+      {#if BigInt(selectedIncarnon.adapters) > 0n}<p>Adaptateurs ×{count.format(BigInt(selectedIncarnon.adapters))}</p>{/if}
+      {#if selectedIncarnon.blueprint}<p>Schéma possédé</p>{/if}
+      {#if selectedIncarnon.evolution != null}<p>Évolution {selectedIncarnon.evolution} / 5</p>{/if}
+      {#if incarnonStatus(selectedIncarnon) === 'adapter' && selectedIncarnon.owned !== true}
+        <p>{selectedIncarnon.owned === false ? 'Arme de base manquante' : 'Possession de l’arme à confirmer'}</p>
+      {/if}
       {#if selectedIncarnon.installed_variants?.length}
         <h4>Adaptateur installé sur</h4>
         <ul>
           {#each selectedIncarnon.installed_variants as variant (variant.id)}
             <li>
               {#if collectionById.has(variant.id)}
-                <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(variant.id, event, true)}>{variant.name}</button>
+                <button type="button" class="equipment-link" aria-pressed={detailId === variant.id} aria-disabled={busy}
+                  onclick={() => showIncarnonVariant(variant.id)}>{variant.name}</button>
               {:else}{variant.name}{/if}
             </li>
           {/each}
         </ul>
       {/if}
-      {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
-      <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
-      {#if collectionById.has(selectedIncarnon.id)}
-        <button type="button" class="equipment-action" aria-disabled={busy} onclick={(event) => showEquipment(selectedIncarnon.id, event, true)}>Voir les recettes</button>
+      {#if selectedEquipment}
+        {@render equipmentContent()}
+      {:else}
+        {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+        <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
       {/if}
     </section>
   {/if}
 {/if}
 
-  {#if selectedEquipment}
+  {#if selectedEquipment && tab !== 'Incarnon'}
     <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
       <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
         <button type="button" onclick={closeEquipment}>Fermer la fiche</button></div>
+      {@render equipmentContent()}
+    </section>
+  {/if}
+
+  {#snippet equipmentContent()}
       <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
         selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
       <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
@@ -1444,8 +1470,7 @@
           </ul>
         </details>
       {/each}
-    </section>
-  {/if}
+  {/snippet}
 
 <style>
   .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
