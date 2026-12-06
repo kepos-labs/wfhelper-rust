@@ -4,10 +4,12 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
 use wfhelper_rust::market::{self, MarketCatalog, MarketItem, OfferFilters, Order};
+
+mod statistics;
 
 #[derive(Default)]
 pub(crate) struct CatalogCache(Option<Arc<MarketCatalog>>);
@@ -324,6 +326,82 @@ fn min_unit_price(orders: &[Order]) -> Option<f64> {
         .min_by(f64::total_cmp)
 }
 
+#[derive(Clone, Serialize)]
+pub(crate) struct MarketClosedAverage {
+    game_ref: String,
+    average: Option<f64>,
+    last_sale_ms: Option<i64>,
+}
+
+#[derive(Default)]
+struct ClosedAverageCache(BTreeMap<String, (i64, i64, MarketClosedAverage)>);
+
+impl ClosedAverageCache {
+    fn get(&self, id: &str, now: i64) -> Option<MarketClosedAverage> {
+        let (fetched, until, result) = self.0.get(id)?;
+        (*fetched..*until).contains(&now).then(|| result.clone())
+    }
+
+    fn insert(&mut self, now: i64, until: i64, result: MarketClosedAverage) {
+        self.0.retain(|_, (_, expiry, _)| *expiry > now);
+        if self.0.len() >= 64 {
+            if let Some(oldest) = self.0.iter()
+                .min_by_key(|(_, entry)| entry.0)
+                .map(|(key, _)| key.clone())
+            {
+                self.0.remove(&oldest);
+            }
+        }
+        self.0.insert(result.game_ref.clone(), (now, until.min(now.saturating_add(300_000)), result));
+    }
+}
+
+fn unix_now_ms() -> Result<i64, &'static str> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| i64::try_from(now.as_millis()).ok())
+        .ok_or("Horloge système invalide.")
+}
+
+#[tauri::command]
+pub(crate) async fn market_closed_average(
+    app: tauri::AppHandle,
+    game_ref: String,
+) -> Result<MarketClosedAverage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        static CACHE: std::sync::LazyLock<Mutex<ClosedAverageCache>> =
+            std::sync::LazyLock::new(|| Mutex::new(ClosedAverageCache::default()));
+        let now_ms = unix_now_ms()?;
+        if let Some(cached) = CACHE.lock().ok().and_then(|cache| cache.get(&game_ref, now_ms)) {
+            return Ok(cached);
+        }
+        let catalog = catalog(&app)?;
+        let item = catalog
+            .by_game_ref(&game_ref)
+            .ok_or("Correspondance exacte indisponible sur warframe.market.")?;
+        // Validate the catalog slug before placing it in the legacy statistics route.
+        market::item_page_url(&item.slug).ok_or("Identifiant du Marché invalide.")?;
+        let url = format!("https://api.warframe.market/v1/items/{}/statistics", item.slug);
+        let payload = serde_json::from_slice(&market_fetch(&url, 1024 * 1024)?)
+            .map_err(|_| "Statistiques de vente illisibles.")?;
+        let now_ms = unix_now_ms()?;
+        let stats = statistics::closed_average(&payload, now_ms)?;
+        let valid_until = stats.as_ref().map_or(i64::MAX, |stats| stats.valid_until_ms);
+        let result = MarketClosedAverage {
+            game_ref,
+            average: stats.as_ref().map(|stats| stats.average),
+            last_sale_ms: stats.map(|stats| stats.last_sale_ms),
+        };
+        if let Ok(mut cache) = CACHE.lock() {
+            cache.insert(now_ms, valid_until, result.clone());
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub(crate) async fn relic_quotes(
     app: tauri::AppHandle,
@@ -381,6 +459,20 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_average_cache_rejects_other_items_and_expires_at_the_window_boundary() {
+        let mut cache = ClosedAverageCache::default();
+        cache.insert(10_000, 10_010, MarketClosedAverage {
+            game_ref: "/Lotus/Items/One".into(),
+            average: Some(19.0),
+            last_sale_ms: Some(9_000),
+        });
+        assert_eq!(cache.get("/Lotus/Items/One", 10_009).unwrap().average, Some(19.0));
+        assert!(cache.get("/Lotus/Items/Other", 10_009).is_none());
+        assert!(cache.get("/Lotus/Items/One", 9_999).is_none());
+        assert!(cache.get("/Lotus/Items/One", 10_010).is_none());
+    }
 
     #[test]
     fn trading_details_keep_the_requested_member_and_only_documented_components() {

@@ -678,6 +678,7 @@ fn main() {
             mastery_view::mastery_snapshot,
             market_view::market_search,
             market_view::market_offers,
+            market_view::market_closed_average,
             market_view::market_item_set,
             market_view::relic_quotes,
             riven_view::riven_snapshot,

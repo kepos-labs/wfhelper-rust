@@ -12,7 +12,10 @@
   let marketBusy = $state(false);
   let market = $state.raw(null);
   let marketStatus = $state('');
+  let averageStatus = $state('');
+  let lastSale = $state(null);
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
+  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
 
   onMount(() => {
@@ -35,22 +38,31 @@
     marketBusy = true;
     market = null;
     marketStatus = '';
-    try {
-      const offers = await invoke('market_offers', {
+    averageStatus = '';
+    lastSale = null;
+    const [offers, history] = await Promise.allSettled([
+      invoke('market_offers', {
         key: { by: 'gameRef', value: item.id }, rank: null, subtype: null, full: false,
-      });
-      if (offers.item?.game_ref !== item.id) {
-        marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
-        return;
-      }
-      market = offers.item;
-      const order = bestMarketOrder(offers, 'buy');
+      }),
+      invoke('market_closed_average', { gameRef: item.id }),
+    ]);
+    if (offers.status === 'rejected') marketStatus = String(offers.reason);
+    else if (offers.value.item?.game_ref !== item.id) marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
+    else {
+      market = offers.value.item;
+      const order = bestMarketOrder(offers.value, 'buy');
       marketStatus = order
         ? `Offre de vente la plus basse · ${amount.format(order.platinum / order.per_trade)} platines par unité`
         : 'Aucune offre de vente publique pour cet objet.';
-    } catch (reason) {
-      marketStatus = String(reason);
-    } finally { marketBusy = false; }
+    }
+    if (history.status === 'rejected') averageStatus = 'Historique des ventes indisponible.';
+    else if (history.value.game_ref !== item.id) averageStatus = 'Correspondance exacte indisponible pour l’historique.';
+    else if (history.value.average == null) averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
+    else {
+      averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${amount.format(history.value.average)} platines`;
+      lastSale = history.value.last_sale_ms;
+    }
+    marketBusy = false;
   }
 
   function navigate(action) {
@@ -103,7 +115,11 @@
     {#if market}<button type="button" onclick={() => navigate(onMarket)}>Voir les offres dans Marché</button>{/if}
   </div>
   {#if marketBusy}<p>Consultation des offres publiques…</p>{/if}
-  <p role="status">{marketStatus}</p>
+  <div role="status">
+    {#if marketStatus}<p>{marketStatus}</p>{/if}
+    {#if averageStatus}<p>{averageStatus}</p>{/if}
+    {#if lastSale != null}<p>Dernière vente prise en compte · {date.format(lastSale)}</p>{/if}
+  </div>
   <footer>
     {#if result?.rows.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
     <button type="button" onclick={openWiki}>Ouvrir sur le Wiki</button>
@@ -122,7 +138,6 @@
   dl { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; }
   dt, .sources span { color: var(--muted); }
   dd { margin: 0; }
-  [role="status"]:empty { margin: 0; }
   .sources { padding: 0; list-style: none; }
   .sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
     border-block-start: 1px solid var(--border); padding-block: .4rem; }
