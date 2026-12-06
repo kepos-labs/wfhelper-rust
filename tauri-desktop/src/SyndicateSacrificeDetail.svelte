@@ -8,6 +8,7 @@
   import { excludeFoundryClaims } from './syndicateSettings.js';
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
+  import SyndicateReservations from './SyndicateReservations.svelte';
 
   let { item, relicStock, inventoryRevision, stockFresh, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
@@ -591,6 +592,7 @@
     <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
   </dl>
   {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
+  <SyndicateReservations {item} {inventoryRevision} {stockFresh} />
 
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}

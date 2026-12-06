@@ -9,7 +9,7 @@
   import { trackerWikiArticle } from './worldTrackerWiki.js';
 
   let { activities, baroVisit, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning,
-    rotations, openTracker = undefined } = $props();
+    rotations, onEquipment, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
@@ -429,7 +429,7 @@
     {#if !group.period}
       <details>
         <summary>Voir les armes et les bonus des vendeurs</summary>
-        <AdversaryVendors {rotations} {now} />
+        <AdversaryVendors {rotations} {now} {onEquipment} />
       </details>
     {/if}
   </section>

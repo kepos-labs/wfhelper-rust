@@ -111,6 +111,7 @@ struct Subcraft {
 #[derive(Serialize)]
 pub struct Snapshot {
     source: Option<u64>,
+    source_revision: Option<String>,
     orders: Vec<Order>,
     recipes: Vec<Recipe>,
     goals: Vec<Goal>,
@@ -761,6 +762,7 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
             .collect();
         Ok(Snapshot {
             source: source_time(&library.inventory),
+            source_revision: library.inventory.revision(),
             orders,
             recipes,
             goals,

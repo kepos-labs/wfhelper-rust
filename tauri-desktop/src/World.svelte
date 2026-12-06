@@ -358,7 +358,7 @@
   <Baro visit={data?.baro} {now} {onSources} />
 {:else if tab === 'Quotidien / Hebdo'}
   <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} {now} {evidence}
-    {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
+    {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} {onEquipment} />
 {:else if tab === 'Ondes nocturnes'}
   <NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
 {:else if tab === 'Vendeurs'}

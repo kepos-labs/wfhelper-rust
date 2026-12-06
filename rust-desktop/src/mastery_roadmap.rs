@@ -179,6 +179,7 @@ pub fn owned_candidates<'a>(snapshot: &'a Value, items: &[MasteryItem<'a>]) -> V
         for &collection in collections {
             for entry in snapshot[collection].as_array().into_iter().flatten() {
                 if let Some(id) = entry["ItemType"].as_str() {
+                    let id = crate::mastery::modular_mastery_id(collection, id, entry).unwrap_or(id);
                     rates
                         .entry(id)
                         .and_modify(|previous| {

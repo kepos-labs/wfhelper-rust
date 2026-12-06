@@ -1,9 +1,10 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
+  import { tick } from 'svelte';
   import RelicImage from './RelicImage.svelte';
   import { remaining } from './worldDisplay.js';
 
-  let { rotations, now } = $props();
+  let { rotations, now, onEquipment } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   const elements = {
     Impact: 'Impact', Puncture: 'Perforation', Slash: 'Tranchant', Heat: 'Feu',
@@ -15,12 +16,35 @@
     { id: 'tenet', name: 'Ergo Glast · Armes Principe', cost: '40 Holo-Clefs Corrompues' },
   ];
   let error = $state('');
+  let dialog = $state();
+  let selected = $state.raw(null);
+  const liveWeapon = $derived(selected && rotations?.[selected.seller.id]?.end > now
+    ? rotations[selected.seller.id].weapons.find(weapon => weapon.id === selected.weapon.id)
+    : null);
+
+  async function showWeapon(seller, weapon) {
+    selected = { seller, weapon };
+    error = '';
+    await tick();
+    if (!dialog?.isConnected || dialog.open) return;
+    dialog.showModal();
+  }
 
   async function openWiki(page) {
     error = '';
     try { await invoke('wiki_open_page', { page }); }
-    catch { error = 'Impossible d’ouvrir la fiche du Wiki.'; }
+    catch {
+      if (selected?.weapon.wikiName === page) error = 'Impossible d’ouvrir la fiche du Wiki.';
+    }
   }
+
+  function showMastery(weapon) {
+    dialog.close();
+    onEquipment({ id: weapon.id, name: weapon.name });
+  }
+
+  const bonusLabel = weapon => elements[weapon.element] ?? weapon.element;
+  const ownedLabel = value => value == null ? 'Inventaire indisponible' : value ? 'Possédée' : 'Non possédée';
 </script>
 
 {#each sellers as seller (seller.id)}
@@ -32,13 +56,14 @@
       <ul class="weapons">
         {#each rotation.weapons as weapon (weapon.id)}
           <li>
-            <button type="button" class="weapon" onclick={() => openWiki(weapon.wikiName)} aria-label={'Wiki · ' + weapon.name}>
+            <button type="button" class="weapon" onclick={() => showWeapon(seller, weapon)}
+              aria-haspopup="dialog" aria-label={'Voir la fiche de ' + weapon.name}>
               <span class="weapon-image"><RelicImage image={weapon.image} fallback={weapon.fallbackImage} size={48} /></span>
               <span class="weapon-name">{weapon.name}</span>
               {#if weapon.owned === true}<span class="owned">Possédée</span>{/if}
               {#if weapon.bonus != null}
                 <span class="weapon-bonus" class:strong={weapon.bonus >= 40}>
-                  {elements[weapon.element] ?? weapon.element} · {number.format(weapon.bonus)} %
+                  {bonusLabel(weapon)} · {number.format(weapon.bonus)} %
                 </span>
               {:else}<span class="weapon-bonus unavailable">Bonus indisponible</span>{/if}
             </button>
@@ -53,7 +78,36 @@
     {/if}
   </section>
 {/each}
-{#if error}<p role="status">{error}</p>{/if}
+
+<dialog bind:this={dialog} aria-labelledby="adversary-weapon-title" onclose={() => { selected = null; }}>
+  {#if selected}
+    <header>
+      <h1 id="adversary-weapon-title">{selected.weapon.name}</h1>
+      <form method="dialog"><button>Fermer</button></form>
+    </header>
+    <RelicImage image={selected.weapon.image} fallback={selected.weapon.fallbackImage} size={80} />
+    <dl>
+      <div><dt>Vendeur</dt><dd>{selected.seller.name}</dd></div>
+      <div><dt>Prix</dt><dd>{selected.seller.cost}</dd></div>
+      {#if liveWeapon}
+        <div><dt>Inventaire</dt><dd>{ownedLabel(liveWeapon.owned)}</dd></div>
+        <div><dt>Bonus de la rotation</dt><dd>{liveWeapon.bonus == null
+          ? 'Indisponible' : bonusLabel(liveWeapon) + ' · ' + number.format(liveWeapon.bonus) + ' %'}</dd></div>
+      {:else}
+        <div><dt>Rotation</dt><dd>Cette offre n’est plus confirmée.</dd></div>
+      {/if}
+    </dl>
+    <footer>
+      {#if onEquipment}
+        <button type="button" onclick={() => showMastery(selected.weapon)}>Fiche de maîtrise</button>
+      {/if}
+      <button type="button" onclick={() => openWiki(selected.weapon.wikiName)}>Ouvrir le Wiki</button>
+    </footer>
+    {#if error}<p role="status">{error}</p>{/if}
+  {:else}
+    <h1 id="adversary-weapon-title">Arme du vendeur</h1>
+  {/if}
+</dialog>
 
 <style>
   .vendor { margin-block: 1.25rem; }
@@ -64,4 +118,13 @@
   .weapon-bonus, .owned { font-size: .85em; }
   .weapon-bonus.strong { color: var(--accent); }
   .weapon-bonus.unavailable { color: var(--muted); }
+  dialog { box-sizing: border-box; inline-size: min(91vw, 29rem); border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); color: inherit; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { background: rgb(0 0 0 / .55); overflow: hidden; overscroll-behavior: contain; }
+  dialog header, dialog footer { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+  dialog header { justify-content: space-between; }
+  dialog h1 { font-size: 1.25rem; margin-block: .2rem .55rem; }
+  dialog dl { display: grid; gap: .5rem; }
+  dialog dt { color: var(--muted); }
+  dialog dd { margin-inline-start: 0; }
 </style>

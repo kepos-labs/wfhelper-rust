@@ -109,7 +109,7 @@
   {/if}
 </section>
 
-<AdversaryVendors {rotations} {now} />
+<AdversaryVendors {rotations} {now} {onEquipment} />
 
 <style>
   .vendor { margin-block: 1.25rem; }

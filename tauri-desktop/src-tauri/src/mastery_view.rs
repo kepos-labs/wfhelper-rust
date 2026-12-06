@@ -86,7 +86,7 @@ struct Account {
 
 fn observed_account_xp(tracked: &[mastery::MasteryItem<'_>], completion: &completion::AccountCompletion) -> Option<u64> {
     let gear = tracked.iter().filter_map(|item| {
-        let status = crate::inventory_sets::equipment_status(item.item_type);
+        let status = mastery_equipment_status(item.item_type);
         status.mastery_cap.zip(status.mastery_xp_per_rank)?;
         item.mastery_xp.map(u64::from)
     }).sum::<u64>();
@@ -261,7 +261,16 @@ struct Acquisition {
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 fn masterable_ids() -> impl Iterator<Item = &'static str> {
-    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
+    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS).chain(mastery::modular_weapon_ids())
+}
+
+fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
+    let mut status = crate::inventory_sets::equipment_status(id);
+    if mastery::modular_weapon_kind(id).is_some() {
+        status.mastery_cap = Some(30);
+        status.mastery_xp_per_rank = Some(100);
+    }
+    status
 }
 
 fn include_mastery_equipment(id: &str, hide_founder: bool) -> bool {
@@ -513,6 +522,11 @@ struct IncarnonVariant {
 fn category(id: &str, observed: Option<&str>) -> &'static str {
     if crate::inventory_sets::VENARI_MASTERY_IDS.contains(&id) {
         return "Compagnons";
+    }
+    match mastery::modular_weapon_kind(id) {
+        Some(mastery::ModularWeaponPart::AmpPrism) => return "Amplificateurs",
+        Some(mastery::ModularWeaponPart::KitgunChamber) => return "Secondaires",
+        None => {}
     }
     match observed {
         Some("Suits") => "Warframes",
@@ -1197,6 +1211,41 @@ mod tests {
     }
 
     #[test]
+    fn modular_weapons_credit_only_their_prisms_or_chambers_and_stay_on_the_roadmap() {
+        let amp = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
+        let mote = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel";
+        let brace = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingGrip";
+        let kitgun = "/Lotus/Weapons/SolarisUnited/Primary/LotusModularPrimaryBeam";
+        let vermisplicer = "/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelBeam/InfModularBarrelBeamPart";
+        let sporelacer = "/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelEgg/InfModularBarrelEggPart";
+        let sirocco = "/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon";
+        let snapshot = json!({
+            "OperatorAmps": [
+                {"ItemType":amp,"ModularParts":[brace,mote],"XP":450000,"Features":1,"Mastered":true},
+                {"ItemType":sirocco,"XP":450000,"Features":1}
+            ],
+            "LongGuns":[{"ItemType":kitgun,"ModularParts":[vermisplicer],"XP":50000,"Features":8}],
+            "Pistols":[{"ItemType":"/Lotus/KitgunFixture","ModularParts":[vermisplicer],"XP":405000,"Features":1}],
+            "XPInfo":[{"ItemType":sporelacer,"XP":450000}]
+        });
+        let tracked = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = crate::inventory_sets::equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let item = |id| tracked.iter().find(|row| row.item_type == id).unwrap();
+        assert!(masterable_ids().any(|id| id == mote));
+        assert_eq!(item(mote).mastery_xp, Some(0));
+        assert_eq!(item(vermisplicer).mastery_xp, Some(1000));
+        assert_eq!(item(sporelacer).mastery_xp, Some(3000));
+        assert_eq!(item(sirocco).mastery_xp, Some(3000));
+        assert!(!tracked.iter().any(|row| [amp, kitgun, brace, "/Lotus/KitgunFixture"].contains(&row.item_type)));
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(7000));
+        let routes = roadmap::owned_candidates(&snapshot, &tracked);
+        assert!(routes.iter().any(|row| row.item_type == mote && row.access == Some(roadmap::Access::Gild) && row.remaining_xp == Some(3000)));
+        assert!(routes.iter().any(|row| row.item_type == vermisplicer && row.access == Some(roadmap::Access::Owned) && row.remaining_xp == Some(2000)));
+    }
+
+    #[test]
     fn observed_account_xp_counts_modular_companion_heads_once() {
         let moa = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo";
         let hound = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA";
@@ -1483,7 +1532,7 @@ pub async fn mastery_snapshot(
             (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
         };
         let tracked = mastery::tracked_with_catalog(snapshot, |id| {
-            let equipment = crate::inventory_sets::equipment_status(id);
+            let equipment = mastery_equipment_status(id);
             (equipment.mastery_cap, equipment.mastery_xp_per_rank)
         });
         let masterable: BTreeSet<_> = masterable_ids().filter(|id| included(id)).collect();
@@ -1497,7 +1546,7 @@ pub async fn mastery_snapshot(
         };
         let mut collection: Vec<_> = tracked.iter().filter(|item| included(item.item_type)).map(|item| {
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, mastery_xp_per_rank, .. } =
-                crate::inventory_sets::equipment_status(item.item_type);
+                mastery_equipment_status(item.item_type);
             Equipment {
             name: item_name(item.item_type).into(),
             id: item.item_type.into(),
@@ -1528,7 +1577,7 @@ pub async fn mastery_snapshot(
         if source_time(inventory).is_some() {
             let history_available = warning.is_none() && has_mastery_history(snapshot);
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
-                let status = crate::inventory_sets::equipment_status(id);
+                let status = mastery_equipment_status(id);
                 let (maximum, remaining_xp) = untracked_mastery_xp(status, history_available);
                 Equipment {
                 name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,

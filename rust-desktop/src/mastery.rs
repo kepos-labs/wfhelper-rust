@@ -43,6 +43,46 @@ const HOUND_MODELS: [(&str, &str); 3] = [
     ),
 ];
 
+const MOTE_AMP: &str = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
+const AMP_PRISMS: [&str; 8] = [
+    "/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartA",
+    "/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartB",
+    "/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartC",
+    "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel",
+    "/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartA",
+    "/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartB",
+    "/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartC",
+    "/Lotus/Weapons/Sentients/OperatorAmplifiers/Set2/Barrel/SentAmpSet2BarrelPartA",
+];
+const KITGUN_CHAMBERS: [&str; 6] = [
+    "/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelBeam/InfModularBarrelBeamPart",
+    "/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelEgg/InfModularBarrelEggPart",
+    "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelAPart",
+    "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelBPart",
+    "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelCPart",
+    "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelDPart",
+];
+
+pub fn modular_weapon_ids() -> impl Iterator<Item = &'static str> {
+    AMP_PRISMS.into_iter().chain(KITGUN_CHAMBERS)
+}
+
+#[derive(Clone, Copy)]
+pub enum ModularWeaponPart {
+    AmpPrism,
+    KitgunChamber,
+}
+
+pub fn modular_weapon_kind(id: &str) -> Option<ModularWeaponPart> {
+    if AMP_PRISMS.contains(&id) {
+        Some(ModularWeaponPart::AmpPrism)
+    } else if KITGUN_CHAMBERS.contains(&id) {
+        Some(ModularWeaponPart::KitgunChamber)
+    } else {
+        None
+    }
+}
+
 fn hound_head(chassis: &str) -> Option<&'static str> {
     HOUND_MODELS.iter().find_map(|&(id, head)| (id == chassis).then_some(head))
 }
@@ -59,6 +99,20 @@ fn companion_head<'a>(chassis: &str, entry: &'a Value) -> Option<&'a str> {
                 || (hound.is_some() && HOUND_MODELS.iter().any(|&(_, head)| head == *part))
         })
         .or(hound)
+}
+
+pub(crate) fn modular_mastery_id<'a>(collection: &str, id: &str, entry: &'a Value) -> Option<&'a str> {
+    let allowed = match collection {
+        "MoaPets" | "KubrowPets" => return companion_head(id, entry),
+        "OperatorAmps" => AMP_PRISMS.as_slice(),
+        "LongGuns" | "Pistols" => KITGUN_CHAMBERS.as_slice(),
+        _ => return None,
+    };
+    entry["ModularParts"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|part| allowed.contains(part))
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +176,9 @@ fn entries<'a>(
 }
 
 fn history_affinity(id: &str) -> Option<Affinity> {
+    if modular_weapon_kind(id).is_some() {
+        return Some(Affinity::Weapon);
+    }
     if [
         "/SentinelWeapons/",
         "/SpaceGuns/",
@@ -233,22 +290,18 @@ pub fn tracked_with_catalog(
     ] {
         for &collection in collections {
             for (id, entry) in entries(snapshot, collection) {
-                let companion = if matches!(collection, "MoaPets" | "KubrowPets") {
-                    companion_head(id, entry)
-                } else {
-                    None
-                };
-                if id == MOA_CHASSIS && companion.is_none() {
+                let part = modular_mastery_id(collection, id, entry);
+                if matches!(id, MOA_CHASSIS | MOTE_AMP) && part.is_none() {
                     continue;
                 }
-                let id = companion.unwrap_or(id);
+                let id = part.unwrap_or(id);
                 let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
                 item.owned = true;
                 item.affinity.get_or_insert(affinity);
                 item.max_rank = item.max_rank.max(Some(cap));
                 let gilded = entry["Features"].as_u64().unwrap_or(0) & 8 != 0;
-                let current = if companion.is_some() && !gilded {
+                let current = if part.is_some() && !gilded {
                     item.needs_gilding = true;
                     item.credited_rank = item.credited_rank.max(Some(0));
                     Some(0)
@@ -256,11 +309,11 @@ pub fn tracked_with_catalog(
                     owned_rank(entry, affinity, cap)
                 };
                 item.current_rank = item.current_rank.max(current);
-                if companion.is_some() && !gilded {
+                if part.is_some() && !gilded {
                     continue;
                 }
 
-                let modular = companion.is_none()
+                let modular = part.is_none()
                     && (entry["ModularParts"].is_array() || collection == "MoaPets");
                 if modular {
                     item.has_unresolved_modular_copy = true;
@@ -286,7 +339,7 @@ pub fn tracked_with_catalog(
     }
 
     for (id, entry) in entries(snapshot, "XPInfo") {
-        if id == MOA_CHASSIS {
+        if matches!(id, MOA_CHASSIS | MOTE_AMP) {
             continue;
         }
         let id = hound_head(id).unwrap_or(id);
@@ -323,7 +376,8 @@ pub fn tracked_with_catalog(
                 .affinity
                 .zip(evidence.credited_rank)
                 .map(|(affinity, rank)| affinity.credit(rank)),
-            needs_gilding: evidence.needs_gilding && !evidence.has_eligible_copy,
+            needs_gilding: evidence.needs_gilding && !evidence.has_eligible_copy
+                && !evidence.credited_rank.zip(evidence.max_rank).is_some_and(|(rank, cap)| rank >= cap),
         })
         .collect()
 }
@@ -332,6 +386,32 @@ pub fn tracked_with_catalog(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gilded_mote_prism_uses_its_own_credit_and_ignores_the_generic_amp_history() {
+        let amp = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
+        let prism = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel";
+        let data = json!({
+            "OperatorAmps": [
+                {"ItemType":amp, "ModularParts":[prism], "XP":450000, "Features":9},
+                {"ItemType":amp, "ModularParts":[prism], "XP":450000, "Features":1}
+            ],
+            "XPInfo":[{"ItemType":amp, "XP":450000},{"ItemType":prism, "XP":405000}]
+        });
+        let rows = tracked(&data);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].item_type, rows[0].mastery_xp, rows[0].needs_gilding),
+            (prism, Some(3000), false));
+        let mut sold_then_rebuilt = data;
+        sold_then_rebuilt["OperatorAmps"].as_array_mut().unwrap().remove(0);
+        sold_then_rebuilt["XPInfo"][1]["XP"] = json!(450000);
+        let rows = tracked(&sold_then_rebuilt);
+        assert_eq!((rows[0].current_rank, rows[0].mastery_xp, rows[0].needs_gilding),
+            (Some(0), Some(3000), false));
+        assert!(crate::mastery_roadmap::recommend(
+            &crate::mastery_roadmap::owned_candidates(&sold_then_rebuilt, &rows)
+        ).easy.is_empty());
+    }
 
     #[test]
     fn modular_companions_credit_their_exact_heads_once_and_require_gilding() {
@@ -419,6 +499,7 @@ mod tests {
         let weapon = "/Lotus/Weapons/Tenno/LongGuns/PrimeAcceltra/PrimeAcceltraWeapon";
         let coda = "/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaBubonico/CodaBubonicoCannon";
         let amp = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
+        let prism = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel";
         let unknown = "/Lotus/Future/Example";
         let data = json!({
             "LongGuns": [
@@ -426,7 +507,7 @@ mod tests {
                 {"ItemType": weapon, "XP": 500 * 10 * 10, "Mastered": false}
             ],
             "OperatorAmps": [
-                {"ItemType": amp, "XP": 450000, "Mastered": true, "ModularParts": ["ExamplePrism"]}
+                {"ItemType": amp, "XP": 450000, "Mastered": true, "ModularParts": [prism]}
             ],
             "XPInfo": [
                 {"ItemType": coda, "IsComplete": 1},
@@ -443,8 +524,9 @@ mod tests {
         let historical = item(coda);
         assert_eq!((historical.owned, historical.current_rank, historical.mastery_rank, historical.mastery_xp),
             (false, None, Some(40), Some(4000)));
-        assert!(item(amp).needs_gilding);
-        assert_eq!(item(amp).mastery_xp, None);
+        assert!(item(prism).needs_gilding);
+        assert_eq!(item(prism).mastery_xp, Some(0));
+        assert!(!rows.iter().any(|row| row.item_type == amp));
         assert_eq!(item(unknown).mastery_xp, None);
     }
 
