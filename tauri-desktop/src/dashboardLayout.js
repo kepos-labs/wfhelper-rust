@@ -1,0 +1,73 @@
+export const DASHBOARD_WIDGETS = {
+  cycles: 'Cycles',
+  fissures: 'Fissures',
+  baro: 'Baro Ki’Teer',
+  foundry: 'Fabrications prêtes',
+  goals: 'Objectifs de fabrication',
+  masteryGoals: 'Objectifs de Maîtrise',
+  inventoryValue: 'Valeur du stock',
+  marketAlerts: 'Alertes du Marché',
+  trades: 'Résumé des échanges',
+  mission: 'Dernière mission',
+  arbitration: 'Arbitrages récents',
+};
+
+const ids = Object.keys(DASHBOARD_WIDGETS);
+const history = ['trades', 'mission', 'arbitration'];
+export const DASHBOARD_PRESETS = [
+  { id: 'daily', label: 'Quotidien', order: ids, hidden: [] },
+  {
+    id: 'relics', label: 'Reliques', order: ['fissures'],
+    hidden: ['foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...history],
+  },
+  {
+    id: 'foundry', label: 'Fabrication', order: ['foundry', 'goals', 'masteryGoals'],
+    hidden: ['fissures', 'marketAlerts', ...history],
+  },
+];
+
+export const dashboardSpans = id => id === 'arbitration' ? [2, 'full'] : [1, 2, 'full'];
+
+function knownIds(value) {
+  return Array.isArray(value) ? [...new Set(value.filter(id => ids.includes(id)))] : [];
+}
+
+function normalizeDashboardLayout(layout) {
+  const hidden = knownIds(layout?.hidden);
+  return {
+    order: [...new Set([...knownIds(layout?.order), ...ids])],
+    hidden: hidden.length < ids.length ? hidden : [],
+    spans: Object.fromEntries(ids.map(id => {
+      const span = layout?.spans?.[id];
+      return [id, dashboardSpans(id).includes(span) ? span : id === 'arbitration' ? 'full' : 1];
+    })),
+  };
+}
+
+export function normalizeDashboardLayouts(raw) {
+  const legacy = Array.isArray(raw?.order) && Array.isArray(raw.hidden) ? raw : null;
+  return { narrow: normalizeDashboardLayout(legacy ?? raw?.narrow), wide: normalizeDashboardLayout(legacy ?? raw?.wide) };
+}
+
+export function dashboardLayoutForPreset(id) {
+  return normalizeDashboardLayout(DASHBOARD_PRESETS.find(preset => preset.id === id));
+}
+
+export function updateDashboardLayout(layout, id, action) {
+  const index = layout.order.indexOf(id);
+  if (index < 0) return layout;
+
+  if (action === 'toggle') {
+    const hidden = layout.hidden.includes(id) ? layout.hidden.filter(item => item !== id) : [...layout.hidden, id];
+    return hidden.length < layout.order.length ? { ...layout, hidden } : layout;
+  }
+  if (dashboardSpans(id).includes(action)) {
+    return { ...layout, spans: { ...layout.spans, [id]: action } };
+  }
+  const offset = action === 'up' ? -1 : action === 'down' ? 1 : 0;
+  const target = index + offset;
+  if (!offset || target < 0 || target >= layout.order.length) return layout;
+  const order = layout.order.slice();
+  [order[index], order[target]] = [order[target], order[index]];
+  return { ...layout, order };
+}

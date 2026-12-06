@@ -4,6 +4,7 @@
   import DashboardMasteryGoals from './DashboardMasteryGoals.svelte';
   import DashboardMarketAlerts from './DashboardMarketAlerts.svelte';
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
+  import { DASHBOARD_PRESETS, DASHBOARD_WIDGETS as labels, dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, updateDashboardLayout } from './dashboardLayout.js';
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
@@ -12,51 +13,31 @@
     activityHistory = $bindable({}), openHistory, marketObservations, openMarket, openMasteryGoals } = $props();
 
   const preference = 'wfhelper-dashboard-layout-v1';
-  const labels = {
-    cycles: 'Cycles',
-    fissures: 'Fissures',
-    baro: 'Baro Ki’Teer',
-    foundry: 'Fabrications prêtes',
-    goals: 'Objectifs de fabrication',
-    masteryGoals: 'Objectifs de Maîtrise',
-    inventoryValue: 'Valeur du stock',
-    marketAlerts: 'Alertes du Marché',
-    trades: 'Résumé des échanges',
-    mission: 'Dernière mission',
-    arbitration: 'Arbitrages récents',
-  };
-  const historyModules = ['trades', 'mission', 'arbitration'];
   const destinations = {
     trades: ['Analyse des échanges', 'Voir les échanges'],
     mission: ['Missions', 'Voir les missions'],
     arbitration: ['Analyse de partie', 'Voir les arbitrages'],
   };
-  const presets = [
-    { label: 'Quotidien', order: ['cycles', 'fissures', 'baro', 'foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: [] },
-    { label: 'Reliques', order: ['fissures', 'cycles', 'baro', 'foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules] },
-    { label: 'Fabrication', order: ['foundry', 'goals', 'masteryGoals', 'cycles', 'baro', 'fissures', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['fissures', 'marketAlerts', ...historyModules] },
-  ];
   const number = new Intl.NumberFormat('fr-FR');
   const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
   const monthFormat = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 
-  function loadLayout() {
+  function loadLayouts() {
     try {
       const saved = JSON.parse(localStorage.getItem(preference) ?? 'null');
-      if (Array.isArray(saved?.order) && Array.isArray(saved.hidden)) {
-        const ids = presets[0].order;
-        const order = [...new Set([...saved.order.filter(id => ids.includes(id)), ...ids])];
-        const hidden = [...new Set(saved.hidden.filter(id => ids.includes(id)))];
-        if (hidden.length < ids.length) return { order, hidden };
-      }
+      if (saved) return normalizeDashboardLayouts(saved);
       if (localStorage.getItem('wfhelper-dashboard-fissures-first') === 'true') {
-        return { order: presets[1].order, hidden: [] };
+        return normalizeDashboardLayouts({ order: ['fissures'], hidden: [] });
       }
     } catch {}
-    return presets[0];
+    return normalizeDashboardLayouts(null);
   }
 
-  let layout = $state.raw(loadLayout());
+  let layouts = $state.raw(loadLayouts());
+  let breakpoint = $state('narrow');
+  let grid = $state(null);
+  const layout = $derived(layouts[breakpoint]);
+  const widthLabel = { 1: 'Une colonne', 2: 'Deux colonnes', full: 'Pleine largeur' };
   let layoutError = $state('');
   let now = $state(Date.now());
   let foundry = $state.raw(null);
@@ -85,27 +66,31 @@
   const duration = (seconds) => Number.isFinite(seconds) && seconds >= 0
     ? `${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s` : null;
 
-  function saveLayout(order, hidden) {
-    layout = { order, hidden };
+  function saveLayout(next) {
+    layouts = { ...layouts, [breakpoint]: next };
     try {
-      localStorage.setItem(preference, JSON.stringify(layout));
+      localStorage.setItem(preference, JSON.stringify(layouts));
       layoutError = '';
     } catch {
       layoutError = 'Disposition conservée pour cette session.';
     }
   }
 
-  function move(index, offset) {
-    const order = layout.order.slice();
-    const [id] = order.splice(index, 1);
-    order.splice(index + offset, 0, id);
-    saveLayout(order, layout.hidden);
+  function editLayout(id, action) {
+    saveLayout(updateDashboardLayout(layout, id, action));
   }
 
-  function toggle(id) {
-    const hidden = layout.hidden.includes(id) ? layout.hidden.filter(item => item !== id) : [...layout.hidden, id];
-    if (hidden.length < layout.order.length) saveLayout(layout.order, hidden);
-  }
+  $effect(() => {
+    const node = grid;
+    if (!node) return;
+    const sync = () => {
+      breakpoint = getComputedStyle(node).getPropertyValue('--dashboard-layout-mode').trim() === 'wide' ? 'wide' : 'narrow';
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  });
 
   async function loadFoundry() {
     if (foundryBusy) return;
@@ -182,27 +167,35 @@
 <details class="layout-options">
   <summary>Disposition</summary>
   <div class="presets" role="group" aria-label="Préréglages de disposition">
-    {#each presets as preset (preset.label)}
-      <button type="button" onclick={() => saveLayout(preset.order, preset.hidden)}>{preset.label}</button>
+    {#each DASHBOARD_PRESETS as preset (preset.id)}
+      <button type="button" onclick={() => saveLayout(dashboardLayoutForPreset(preset.id))}>{preset.label}</button>
     {/each}
   </div>
   <fieldset>
-    <legend>Modules du tableau de bord</legend>
+    <legend>Modules du tableau de bord · {breakpoint === 'wide' ? 'Large' : 'Compacte'}</legend>
     {#each layout.order as id, index (id)}
       <div class="module-option">
         <input id={'dashboard-show-' + id} type="checkbox" checked={!layout.hidden.includes(id)}
-          disabled={sections.length === 1 && sections[0] === id} onchange={() => toggle(id)}>
+          disabled={sections.length === 1 && sections[0] === id} onchange={() => editLayout(id, 'toggle')}>
         <label for={'dashboard-show-' + id}>{labels[id]}</label>
-        <button type="button" aria-label={'Monter ' + labels[id]} disabled={index === 0} onclick={() => move(index, -1)}>↑</button>
-        <button type="button" aria-label={'Descendre ' + labels[id]} disabled={index === layout.order.length - 1} onclick={() => move(index, 1)}>↓</button>
+        {#if breakpoint === 'wide'}
+          <select aria-label={'Largeur · ' + labels[id]} value={layout.spans[id]}
+            onchange={event => editLayout(id, event.currentTarget.value === 'full' ? 'full' : Number(event.currentTarget.value))}>
+            {#each dashboardSpans(id) as width}<option value={width}>{widthLabel[width]}</option>{/each}
+          </select>
+        {/if}
+        <button type="button" aria-label={'Monter ' + labels[id]} disabled={index === 0} onclick={() => editLayout(id, 'up')}>↑</button>
+        <button type="button" aria-label={'Descendre ' + labels[id]} disabled={index === layout.order.length - 1} onclick={() => editLayout(id, 'down')}>↓</button>
       </div>
     {/each}
   </fieldset>
   {#if layoutError}<p role="status">{layoutError}</p>{/if}
 </details>
 
+<div class="dashboard-width">
+<div class="dashboard-grid" bind:this={grid}>
 {#each sections as section (section)}
-  <section class="dashboard-block" aria-label={labels[section]}>
+  <section class="dashboard-block" data-span={layout.spans[section]} aria-label={labels[section]}>
     <header>
       <h2>{labels[section]}</h2>
       {#if section === 'cycles'}
@@ -328,17 +321,26 @@
     </div>
   </section>
 {/each}
+</div>
+</div>
 
 <style>
   .layout-options { margin-block-start: 1rem; }
   .layout-options summary { width: fit-content; color: var(--accent); cursor: pointer; }
   .presets { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
   .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; border: 1px solid var(--border); }
-  .module-option { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .45rem; }
+  .module-option { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(2, auto); align-items: center; gap: .45rem; }
+  .module-option:has(select) { grid-template-columns: auto minmax(0, 1fr) repeat(3, auto); }
   .module-option input { accent-color: var(--accent); margin: 0; }
   .module-option label { padding-block: .35rem; }
   .module-option button { min-inline-size: 2rem; }
-  .dashboard-block { margin-block-start: 1.4rem; }
+  .dashboard-width { container: dashboard / inline-size; }
+  .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.4rem 1rem; margin-block-start: 1.4rem; }
+  .dashboard-block { min-inline-size: 0; }
+  @container dashboard (inline-size >= 49rem) {
+    .dashboard-grid { --dashboard-layout-mode: wide; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .dashboard-block:not([data-span="1"]) { grid-column: 1 / -1; }
+  }
   .dashboard-block header { align-items: center; }
   .dashboard-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin-block-start: .6rem; }
   .trade-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .6rem; }
