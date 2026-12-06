@@ -2,8 +2,9 @@
   import { addTask, evidenceAt, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
     removeTask, restoreTracker, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
+  import AdversaryVendors from './AdversaryVendors.svelte';
 
-  let { activities, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning, openTracker = undefined } = $props();
+  let { activities, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning, rotations, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
@@ -26,6 +27,9 @@
       task('clem', 'Mission de Clem', 'weekly'),
       task('ayatan', 'Chasse au trésor Ayatan', 'weekly'),
       task('steel', 'Offre hebdomadaire de Teshin', 'live'),
+    ] },
+    { name: 'Vendeurs', tasks: [
+      task('coda', 'Armes Coda', 'live'), task('tenet', 'Armes Principe', 'live'),
     ] },
   ];
   const builtInIds = groups.flatMap(group => group.tasks.map(task => task.id));
@@ -55,6 +59,7 @@
 
   function liveData(id) {
     if (id === 'steel') return activities?.steel;
+    if (id === 'coda' || id === 'tenet') return rotations?.[id] ?? activities?.vendors?.adversary?.[id];
     return activities?.resets.find(row => row.id === id);
   }
 
@@ -164,7 +169,7 @@
 {#each groups as group (group.name)}
   <section class="world-tracker" aria-label={group.name}>
     <h2>{group.name}</h2>
-    <p>Réinitialisation UTC dans {remaining(periodEnd(group.period, now), now)}</p>
+    {#if group.period}<p>Réinitialisation UTC dans {remaining(periodEnd(group.period, now), now)}</p>{/if}
     <ul class="tracker-list">
       {#each [...group.tasks, ...tracker.tasks.filter(task => task.period === group.period)] as row (row.id)}
         {@const live = liveData(row.id)}
@@ -211,6 +216,12 @@
         </li>
       {/each}
     </ul>
+    {#if !group.period}
+      <details>
+        <summary>Voir les armes et les bonus des vendeurs</summary>
+        <AdversaryVendors {rotations} {now} />
+      </details>
+    {/if}
   </section>
 {/each}
 

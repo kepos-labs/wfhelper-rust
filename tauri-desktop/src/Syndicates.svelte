@@ -4,6 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import SyndicateSacrificeDetail from './SyndicateSacrificeDetail.svelte';
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
+  import { excludeFoundryClaims } from './syndicateSettings.js';
 
   let { onSources } = $props();
 
@@ -84,7 +85,7 @@
     if (busy) return;
     busy = true;
     try {
-      data = await invoke('syndicate_snapshot');
+      data = await invoke('syndicate_snapshot', { excludePending: excludeFoundryClaims() });
       error = data.warning ?? '';
     } catch (problem) { error = String(problem); }
     finally { busy = false; }

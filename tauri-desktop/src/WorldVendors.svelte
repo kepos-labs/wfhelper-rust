@@ -1,7 +1,8 @@
 <script>
   import { remaining, worldDate } from './worldDisplay.js';
+  import AdversaryVendors from './AdversaryVendors.svelte';
 
-  let { vendors, now } = $props();
+  let { vendors, rotations, now } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   let lookup = $state('');
   const deals = $derived((vendors?.darvo ?? []).filter(deal => deal.end > now));
@@ -83,6 +84,8 @@
     </details>
   {/if}
 </section>
+
+<AdversaryVendors {rotations} {now} />
 
 <style>
   .vendor { margin-block: 1.25rem; }

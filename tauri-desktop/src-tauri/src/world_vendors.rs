@@ -2,6 +2,9 @@ use super::{currently_available, rows, text, time};
 use crate::item_catalog;
 use serde_json::{json, Value};
 
+#[path = "adversary_vendors.rs"]
+pub(crate) mod adversary;
+
 fn named(entry: &Value) -> Option<String> {
     let source = text(&entry["item"]);
     let id = text(&entry["uniqueName"]).map(|raw| raw.replace("/Lotus/StoreItems/", "/Lotus/"));
@@ -65,7 +68,11 @@ pub(super) fn snapshot(payload: &Value, now: i64) -> Value {
         "end": time(&steel["expiry"]).filter(|_| active),
         "next": next, "permanent": permanent,
     });
-    json!({"darvo": darvo, "varzia": varzia, "teshin": teshin})
+    let (tenet_end, coda_end) = adversary::windows(now);
+    json!({
+        "darvo": darvo, "varzia": varzia, "teshin": teshin,
+        "adversary": {"tenet": {"end": tenet_end}, "coda": {"end": coda_end}},
+    })
 }
 
 fn upcoming(steel: &Value) -> Vec<Value> {

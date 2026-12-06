@@ -16,7 +16,7 @@ pub(crate) mod nightwave;
 mod bounty_stages;
 
 #[path = "world_vendors.rs"]
-mod vendors;
+pub(crate) mod vendors;
 
 #[path = "world_circuit.rs"]
 mod circuit_calendar;
@@ -339,6 +339,31 @@ fn activities(payload: &Value, now: i64) -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sacrifice_stock_excludes_only_consumed_recipe_copies_when_enabled() {
+        let snapshot = json!({
+            "Recipes": [
+                {"ItemType": "/Blueprint", "ItemCount": 1},
+                {"ItemType": "/Blueprint", "ItemCount": 3},
+                {"ItemType": "/Reusable"},
+                {"ItemType": "/Spent"}
+            ],
+            "MiscItems": [{"ItemType": "/Blueprint", "ItemCount": 2}],
+            "SpecialItems": [{"ItemType": "/Equipment", "ItemCount": 9}, {"ItemType": "/Equipment"}],
+            "PendingRecipes": [
+                {"ItemType": "/Blueprint"}, {"ItemType": "/Blueprint"},
+                {"ItemType": "/Reusable"}, {"ItemType": "/Spent"}, {"ItemType": "/Spent"}
+            ]
+        });
+        let visible = sacrifice_stock(&snapshot, false, |_| false);
+        let available = sacrifice_stock(&snapshot, true, |id| id == "/Reusable");
+        assert_eq!(visible["/Blueprint"], 6);
+        assert_eq!(available["/Blueprint"], 4);
+        assert_eq!(available["/Reusable"], 1);
+        assert_eq!(available["/Spent"], 0);
+        assert_eq!(available["/Equipment"], 2);
+    }
+
 
     #[test]
     fn activity_resets_use_live_windows_and_distinguish_the_two_archimedeas() {
@@ -399,29 +424,68 @@ mod tests {
     }
 }
 
+fn sacrifice_stock<'a>(
+    snapshot: &'a Value,
+    exclude_pending: bool,
+    reusable: impl Fn(&str) -> bool,
+) -> BTreeMap<&'a str, u64> {
+    let mut stock = BTreeMap::<&str, u64>::new();
+    let mut recipes = BTreeMap::<&str, u64>::new();
+    for (name, counts) in [("MiscItems", &mut stock), ("Recipes", &mut recipes)] {
+        for item in rows(&snapshot[name]) {
+            if let Some(id) = text(&item["ItemType"]) {
+                let quantity = match item.get("ItemCount") {
+                    Some(value) => value.as_u64().unwrap_or_default(),
+                    None => 1,
+                };
+                let count = counts.entry(id).or_default();
+                *count = count.saturating_add(quantity);
+            }
+        }
+    }
+    if exclude_pending {
+        for order in foundry::pending_orders(snapshot) {
+            if let Some(count) = recipes.get_mut(order.blueprint.as_str()) {
+                if !reusable(&order.blueprint) {
+                    *count = count.saturating_sub(1);
+                }
+            }
+        }
+    }
+    for (id, count) in recipes {
+        let owned = stock.entry(id).or_default();
+        *owned = owned.saturating_add(count);
+    }
+    for name in [
+        "Suits", "LongGuns", "Pistols", "Melee", "Sentinels", "SentinelWeapons",
+        "SpaceSuits", "SpaceGuns", "SpaceMelee", "OperatorAmps", "MechSuits",
+        "Hoverboards", "MoaPets", "KubrowPets", "SpecialItems",
+    ] {
+        for item in rows(&snapshot[name]) {
+            if let Some(id) = text(&item["ItemType"]) {
+                let count = stock.entry(id).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+    stock
+}
+
 #[tauri::command]
-pub async fn syndicate_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
+pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err();
+        let exclude_pending = exclude_pending.unwrap_or(true);
+        if exclude_pending {
+            let _ = crate::foundry_view::catalog(&mut library);
+        }
         let inventory = &library.inventory;
         let source = source_time(inventory).ok_or("Inventaire local indisponible")?;
         let report = syndicates::report(inventory.snapshot())?;
-        let pending: BTreeMap<_, u64> = foundry::pending_orders(inventory.snapshot())
-            .into_iter().fold(BTreeMap::new(), |mut counts, order| {
-                *counts.entry(order.blueprint).or_default() += 1;
-                counts
-            });
-        let stock = inventory.rows.iter().fold(BTreeMap::<&str, u64>::new(), |mut counts, (kind, id, quantity)| {
-            let usable = if kind == "Recipes" {
-                let reusable = library.recipes.as_ref().and_then(|book| book.get(id)).is_some_and(|recipe| recipe.reusable);
-                quantity.saturating_sub(if reusable { 0 } else { pending.get(id).copied().unwrap_or(0) })
-            } else {
-                *quantity
-            };
-            counts.entry(id).and_modify(|quantity| *quantity = (*quantity).max(usable)).or_insert(usable);
-            counts
+        let stock = sacrifice_stock(inventory.snapshot(), exclude_pending, |id| {
+            library.recipes.as_ref().and_then(|book| book.get(id)).is_some_and(|recipe| recipe.reusable)
         });
         let rows: Vec<_> = report.rows.into_iter().map(|row| {
             let kind = match row.kind {

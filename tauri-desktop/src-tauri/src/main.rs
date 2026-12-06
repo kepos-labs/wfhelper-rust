@@ -698,6 +698,7 @@ fn main() {
             world_view::world_snapshot,
             world_view::tracking::world_tracker_evidence,
             world_view::nightwave_offerings,
+            world_view::vendors::adversary::adversary_vendor_snapshot,
             world_view::nightwave::nightwave_tracker,
             world_view::arbitration_schedule,
             world_view::baro_catalog,

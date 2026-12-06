@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
+  import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
   import RewardCapture from './RewardCapture.svelte';
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
@@ -11,6 +12,19 @@
   let busy = $state(false);
   let error = $state('');
   let status = $state('');
+  let excludePendingSacrifices = $state(excludeFoundryClaims());
+  let sacrificePreferenceError = $state('');
+
+  function changeSacrificePreference(event) {
+    const checked = event.currentTarget.checked;
+    if (saveExcludeFoundryClaims(checked)) {
+      excludePendingSacrifices = checked;
+      sacrificePreferenceError = '';
+    } else {
+      event.currentTarget.checked = excludePendingSacrifices;
+      sacrificePreferenceError = 'Impossible d’enregistrer le réglage de stock.';
+    }
+  }
   let destroyed = false;
   const windows = navigator.userAgent.includes('Windows');
   let overlayLayout = $state(null);
@@ -234,6 +248,12 @@
 </section>
 <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
   <h2 id="inventory-source-title">Source d’inventaire</h2>
+  <div>
+    <input id="exclude-foundry-sacrifices" type="checkbox" checked={excludePendingSacrifices}
+      onchange={changeSacrificePreference}>
+    <label class="sacrifice-preference" for="exclude-foundry-sacrifices">Exclure les schémas engagés en Fonderie des sacrifices de Syndicats</label>
+    {#if sacrificePreferenceError}<p class="notice" role="alert">{sacrificePreferenceError}</p>{/if}
+  </div>
   {#if inventory}
     <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper' : 'Fichier JSON personnalisé'}</p>
     {#if !inventory.disabled}
@@ -337,6 +357,7 @@
   .text-scale-control { display: flex; align-items: center; gap: .5rem; inline-size: 100%; }
   .text-scale-control input { flex: 1; min-inline-size: 0; accent-color: var(--accent); }
   .source-settings { display: block; }
+  .sacrifice-preference { display: inline-flex; align-items: center; min-block-size: 44px; cursor: pointer; }
   .source-settings form { display: grid; gap: .35rem; margin-block: .8rem; }
   .source-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
   .overlay-layout { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; margin-block: .6rem; }

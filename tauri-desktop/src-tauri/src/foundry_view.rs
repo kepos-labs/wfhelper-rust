@@ -139,7 +139,7 @@ fn foundry_category(id: &str) -> Option<&'static str> {
     Some(FOUNDRY_CATEGORIES[index].1)
 }
 
-fn catalog(library: &mut Library) -> Result<(), String> {
+pub(crate) fn catalog(library: &mut Library) -> Result<(), String> {
     if library.recipes.is_some() {
         return Ok(());
     }

@@ -27,6 +27,27 @@
   let evidenceWarning = $state('');
   let nightwaveProgress = $state.raw(null);
   let nightwaveWarning = $state('');
+  let rotations = $state.raw(null);
+  $effect(() => {
+    if (tab !== 'Vendeurs' && tab !== 'Quotidien / Hebdo') return;
+    let active = true;
+    let pending = false;
+    async function refreshRotations() {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await invoke('adversary_vendor_snapshot');
+        if (active) rotations = result;
+      } catch {
+        if (active) rotations = null;
+      } finally {
+        pending = false;
+      }
+    }
+    refreshRotations();
+    const timer = setInterval(refreshRotations, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  });
   $effect(() => {
     const season = activities?.nightwaveSeason;
     const acts = (activities?.nightwave ?? []).filter(act => typeof act.id === 'string'
@@ -122,11 +143,11 @@
 {#if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
 {:else if tab === 'Quotidien / Hebdo'}
-  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {nightwaveProgress} {nightwaveWarning} />
+  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
 {:else if tab === 'Ondes nocturnes'}
   <NightwaveShop />
 {:else if tab === 'Vendeurs'}
-  <WorldVendors vendors={activities?.vendors} {now} />
+  <WorldVendors vendors={activities?.vendors} {rotations} {now} />
 {:else if tab === 'Circuit'}
   <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
 {:else if data}
