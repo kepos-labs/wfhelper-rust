@@ -40,6 +40,8 @@ export function readWorldAlerts(raw, now) {
     settings: {
       minutes: MINUTES.includes(values?.minutes) ? values.minutes : 15,
       baro: values?.baro === true,
+      baroArrival: values?.baroArrival === true,
+      varziaRotation: values?.varziaRotation === true,
       cycles: selected(values?.cycles, CYCLES),
       tiers: selected(values?.tiers, TIERS),
       rules: readRules(values?.rules),
@@ -49,7 +51,8 @@ export function readWorldAlerts(raw, now) {
 }
 
 export function alertsEnabled(settings) {
-  return settings.baro || settings.cycles.length > 0 || settings.tiers.length > 0 || (settings.rules?.length ?? 0) > 0;
+  return settings.baro || settings.baroArrival || settings.varziaRotation
+    || settings.cycles.length > 0 || settings.tiers.length > 0 || (settings.rules?.length ?? 0) > 0;
 }
 
 function fissureIdentity(row) {

@@ -74,8 +74,8 @@
   });
 
   const notificationSettings = $derived.by(() => {
-    const { minutes, baro, cycles, tiers, rules } = state.settings;
-    return JSON.stringify({ minutes, baro, cycles, tiers, rules });
+    const { minutes, baro, baroArrival, varziaRotation, cycles, tiers, rules } = state.settings;
+    return JSON.stringify({ minutes, baro, baroArrival, varziaRotation, cycles, tiers, rules });
   });
   let configuration = Promise.resolve();
   $effect(() => {
@@ -129,9 +129,13 @@
       {#each MINUTES as minutes}<option value={minutes}>{minutes} min avant la fin</option>{/each}
     </select>
     <fieldset>
-      <legend>Vendeur</legend>
+      <legend>Vendeurs</legend>
       <label><input type="checkbox" checked={state.settings.baro}
         onchange={(event) => setPreferences({ baro: event.currentTarget.checked })}> Départ de Baro</label>
+      <label><input type="checkbox" checked={state.settings.baroArrival}
+        onchange={(event) => setPreferences({ baroArrival: event.currentTarget.checked })}> Arrivée de Baro</label>
+      <label><input type="checkbox" checked={state.settings.varziaRotation}
+        onchange={(event) => setPreferences({ varziaRotation: event.currentTarget.checked })}> Nouvelle rotation de Varzia</label>
     </fieldset>
     <fieldset>
       <legend>Cycles · rappel avant la fin et nouvelle phase</legend>

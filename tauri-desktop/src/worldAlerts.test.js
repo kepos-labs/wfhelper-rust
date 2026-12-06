@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dueWorldAlerts, newFissureAlerts, readWorldAlerts } from './worldAlerts.js';
+import { alertsEnabled, dueWorldAlerts, newFissureAlerts, readWorldAlerts } from './worldAlerts.js';
 
 const now = Date.parse('2026-12-06T14:00:00Z');
 const minute = 60_000;
@@ -35,8 +35,17 @@ test('malformed local preferences start safely and expired deduplication entries
   const raw = { settings: { minutes: 2, baro: 'yes', cycles: ['Terre', 'Terre', 'other'], tiers: ['Axi', 'bad'] },
     seen: { 'cycle:test': now + 1, 'cycle:old': now, 'bad:1': now + 1 } };
   const clean = readWorldAlerts(raw, now);
-  assert.deepEqual(clean.settings, { minutes: 15, baro: false, cycles: ['Terre'], tiers: ['Axi'], rules: [] });
+  assert.deepEqual(clean.settings, { minutes: 15, baro: false, baroArrival: false, varziaRotation: false, cycles: ['Terre'], tiers: ['Axi'], rules: [] });
   assert.deepEqual(clean.seen, { 'cycle:test': now + 1 });
+});
+
+test('arrival and vendor rotation each enable monitoring independently of departure', () => {
+  for (const key of ['baroArrival', 'varziaRotation']) {
+    const { settings } = readWorldAlerts({ settings: { [key]: true } }, now);
+    assert.equal(settings.baro, false);
+    assert.equal(alertsEnabled(settings), true);
+  }
+  assert.equal(alertsEnabled(readWorldAlerts(null, now).settings), false);
 });
 
 test('new-fissure rules require all configured attributes and suppress baseline, duplicates and stale snapshots', () => {

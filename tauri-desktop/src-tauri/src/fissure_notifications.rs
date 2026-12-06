@@ -20,6 +20,10 @@ const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 pub(crate) struct AlertSettings {
     minutes: i64,
     baro: bool,
+    #[serde(default, rename = "baroArrival")]
+    baro_arrival: bool,
+    #[serde(default, rename = "varziaRotation")]
+    varzia_rotation: bool,
     cycles: BTreeSet<String>,
     tiers: BTreeSet<String>,
     rules: Vec<FissureRule>,
@@ -105,12 +109,21 @@ impl AlertSettings {
     }
 
     fn enabled(&self) -> bool {
-        self.baro || !self.cycles.is_empty() || !self.tiers.is_empty() || !self.rules.is_empty()
+        self.baro
+            || self.baro_arrival
+            || self.varzia_rotation
+            || !self.cycles.is_empty()
+            || !self.tiers.is_empty()
+            || !self.rules.is_empty()
     }
 
     fn matches(&self, rotation: &Rotation) -> bool {
         match &rotation.selection {
             Selection::Baro => self.baro,
+            Selection::VendorWindow(kind) | Selection::VendorTransition(kind) => match kind {
+                VendorKind::Baro => self.baro_arrival,
+                VendorKind::Varzia => self.varzia_rotation,
+            },
             Selection::Cycle(name, _) | Selection::CycleStart(name, _) => {
                 self.cycles.contains(*name)
             }
@@ -122,6 +135,8 @@ impl AlertSettings {
 
 enum Selection {
     Baro,
+    VendorWindow(VendorKind),
+    VendorTransition(VendorKind),
     Cycle(&'static str, Option<&'static str>),
     CycleStart(&'static str, &'static str),
     Fissure(String),
@@ -130,8 +145,17 @@ enum Selection {
 
 impl Selection {
     fn immediate(&self) -> bool {
-        matches!(self, Self::Appearance(_) | Self::CycleStart(..))
+        matches!(
+            self,
+            Self::Appearance(_) | Self::CycleStart(..) | Self::VendorTransition(_)
+        )
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VendorKind {
+    Baro,
+    Varzia,
 }
 
 struct Rotation {
@@ -160,16 +184,59 @@ struct WorldAlerts {
 }
 
 impl WorldAlerts {
-    fn cycle_boundary(&self, now: i64) -> Option<i64> {
+    fn refresh_boundary(&self, now: i64) -> Option<i64> {
         self.active
             .iter()
             .filter_map(|(entry, rotation)| {
-                (matches!(rotation.selection, Selection::Cycle(_, Some(_)))
-                    && self.settings.matches(rotation)
-                    && entry.end.saturating_add(5 * 60_000) > now)
-                    .then_some(entry.end)
+                if !self.settings.matches(rotation) {
+                    return None;
+                }
+                let boundary = match rotation.selection {
+                    Selection::VendorWindow(VendorKind::Baro) => rotation
+                        .start
+                        .filter(|start| self.source.is_some_and(|source| source < *start))?,
+                    Selection::Cycle(_, Some(_)) | Selection::VendorWindow(VendorKind::Varzia) => {
+                        entry.end
+                    }
+                    _ => return None,
+                };
+                (boundary.saturating_add(5 * 60_000) > now).then_some(boundary)
             })
             .min()
+    }
+
+    fn vendor_transitions(
+        &self,
+        data: &BTreeMap<Occurrence, Rotation>,
+        source: i64,
+        now: i64,
+    ) -> Vec<(Occurrence, Rotation)> {
+        data.iter().filter_map(|(entry, rotation)| {
+            let Selection::VendorWindow(kind) = rotation.selection else { return None };
+            let start = rotation.start?;
+            if entry.end <= now || start > now || start > source { return None }
+            let previous_source = self.source?;
+            let previous = self.active.iter().find(|(_, previous)| {
+                matches!(previous.selection, Selection::VendorWindow(previous_kind) if previous_kind == kind)
+            });
+            let (id, title) = match kind {
+                VendorKind::Baro => ("baro:arrival", "Arrivée de Baro Ki’Teer"),
+                VendorKind::Varzia => ("varzia:rotation", "Nouvelle rotation de la Résurgence Prime"),
+            };
+            let key = Occurrence { id: id.into(), end: entry.end };
+            let pending = self.active.contains_key(&key);
+            let changed = match kind {
+                VendorKind::Baro => previous_source < start && previous.is_none_or(|(previous, before)| {
+                    before.start == Some(start) || previous.end <= start
+                }),
+                VendorKind::Varzia => previous.is_some_and(|(previous, _)| {
+                    entry.end > previous.end && start >= previous.end
+                }),
+            };
+            (pending || changed).then(|| (key, Rotation {
+                selection: Selection::VendorTransition(kind), start: None, title, body: rotation.body.clone(),
+            }))
+        }).collect()
     }
 
     fn observe(&mut self, source: i64, mut data: BTreeMap<Occurrence, Rotation>, now: i64) {
@@ -211,6 +278,8 @@ impl WorldAlerts {
             })
             .collect();
         data.extend(cycle_starts);
+        let vendor_transitions = self.vendor_transitions(&data, source, now);
+        data.extend(vendor_transitions);
         self.appeared.retain(|entry| data.contains_key(entry));
         if self.source.is_some() {
             self.appeared
@@ -235,6 +304,7 @@ impl WorldAlerts {
             .iter()
             .filter(|(entry, rotation)| {
                 entry.end > now
+                    && !matches!(rotation.selection, Selection::VendorWindow(_))
                     && !self.claimed.contains(*entry)
                     && self.settings.matches(rotation)
                     && (!rotation.selection.immediate() || self.appeared.contains(*entry))
@@ -252,7 +322,7 @@ impl WorldAlerts {
             .unwrap_or(30_000);
         // Recheck the wall clock periodically for suspend, reconnect and clock jumps.
         let boundary = self
-            .cycle_boundary(now)
+            .refresh_boundary(now)
             .filter(|&end| end > now)
             .map_or(30_000, |end| end.saturating_sub(now));
         Duration::from_millis(next.min(boundary).clamp(1, 30_000) as u64)
@@ -262,7 +332,8 @@ impl WorldAlerts {
         let remaining = occurrence.end.saturating_sub(now);
         remaining > 0
             && self.active.get(occurrence).is_some_and(|rotation| {
-                self.settings.matches(rotation)
+                !matches!(rotation.selection, Selection::VendorWindow(_))
+                    && self.settings.matches(rotation)
                     && if rotation.selection.immediate() {
                         self.appeared.contains(occurrence)
                     } else {
@@ -294,12 +365,51 @@ static WORLD_ALERTS: std::sync::LazyLock<Mutex<WorldAlerts>> =
     std::sync::LazyLock::new(|| Mutex::new(WorldAlerts::default()));
 static WAKE: Condvar = Condvar::new();
 
-pub(super) fn observe_world_alerts(state: &world::WorldState, now: i64) {
+fn insert_vendor(
+    active: &mut BTreeMap<Occurrence, Rotation>,
+    kind: VendorKind,
+    start: i64,
+    end: i64,
+    location: &str,
+) {
+    let id = match kind {
+        VendorKind::Baro => "vendor:baro",
+        VendorKind::Varzia => "vendor:varzia",
+    };
+    if start <= 0 || start >= end {
+        return;
+    }
+    active.insert(
+        Occurrence { id: id.into(), end },
+        Rotation {
+            selection: Selection::VendorWindow(kind),
+            start: Some(start),
+            title: "",
+            body: location.into(),
+        },
+    );
+}
+
+pub(super) fn observe_world_alerts(
+    state: &world::WorldState,
+    payload: &serde_json::Value,
+    now: i64,
+) {
     let Some(source) = state.source_timestamp_ms else {
         return;
     };
+    if !(-120_000..=15 * 60_000).contains(&now.saturating_sub(source)) {
+        return;
+    }
     let mut active = BTreeMap::new();
     if let Some(baro) = &state.baro {
+        insert_vendor(
+            &mut active,
+            VendorKind::Baro,
+            baro.start_ms,
+            baro.end_ms,
+            &baro.location,
+        );
         active.insert(
             Occurrence {
                 id: "baro:departure".into(),
@@ -311,6 +421,18 @@ pub(super) fn observe_world_alerts(state: &world::WorldState, now: i64) {
                 title: "Départ de Baro Ki’Teer",
                 body: baro.location.clone(),
             },
+        );
+    }
+    let varzia = &payload["vaultTrader"];
+    if let Some((start, end)) =
+        super::time(&varzia["activation"]).zip(super::time(&varzia["expiry"]))
+    {
+        insert_vendor(
+            &mut active,
+            VendorKind::Varzia,
+            start,
+            end,
+            varzia["location"].as_str().unwrap_or("Varzia"),
         );
     }
     for cycle in &state.cycles {
@@ -406,7 +528,7 @@ fn refresh_world_alerts() {
     if let Ok(payload) = crate::fetch_json(world::PC_ENDPOINT) {
         let now = now_ms();
         if let Ok(state) = world::parse(&payload, now) {
-            observe_world_alerts(&state, now);
+            observe_world_alerts(&state, &payload, now);
         }
     }
 }
@@ -481,7 +603,7 @@ fn run_world_alerts(app: tauri::AppHandle, directory: std::path::PathBuf) {
             continue;
         }
         let now = now_ms();
-        let boundary_reached = state.cycle_boundary(now).is_some_and(|end| end <= now);
+        let boundary_reached = state.refresh_boundary(now).is_some_and(|end| end <= now);
         let refresh_due = (state
             .observed_at
             .is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL)
@@ -562,6 +684,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vendor_arrival_and_rotation_require_fresh_evidence_and_deduplicate() {
+        let now = 1_000_000;
+        let windows = |baro_start, baro_end, varzia_start, varzia_end| {
+            let mut rows = BTreeMap::new();
+            insert_vendor(&mut rows, VendorKind::Baro, baro_start, baro_end, "Larunda");
+            insert_vendor(
+                &mut rows,
+                VendorKind::Varzia,
+                varzia_start,
+                varzia_end,
+                "Bazar de Maroo",
+            );
+            rows
+        };
+        let mut state = WorldAlerts::default();
+        state.settings.baro_arrival = true;
+        state.settings.varzia_rotation = true;
+        let mut booted_during_visit = WorldAlerts::default();
+        booted_during_visit.settings.baro_arrival = true;
+        booted_during_visit.settings.varzia_rotation = true;
+        booted_during_visit.observe(now, windows(now, now + 600_000, now, now + 800_000), now);
+        assert!(booted_during_visit.due(now).is_empty());
+        state.observe(
+            now - 1,
+            windows(now, now + 600_000, now - 60_000, now),
+            now - 1,
+        );
+        assert!(state.due(now - 1).is_empty());
+        assert_eq!(state.refresh_boundary(now - 1), Some(now));
+        state.observe(
+            now - 2,
+            windows(now, now + 600_000, now, now + 800_000),
+            now,
+        );
+        assert!(state.due(now).is_empty());
+        state.observe(now, windows(now, now + 600_000, now, now + 800_000), now);
+        let due = state.due(now);
+        assert_eq!(
+            due.iter()
+                .map(|alert| alert.occurrence.id.as_str())
+                .collect::<Vec<_>>(),
+            ["baro:arrival", "varzia:rotation"]
+        );
+        state.observe(
+            now + 1,
+            windows(now, now + 600_000, now, now + 800_000),
+            now + 1,
+        );
+        assert!(state.due(now + 1).is_empty());
+        assert!(!state.still_due(&due[0].occurrence, now + 600_000));
+        let directory = std::env::temp_dir().join(format!(
+            "wfhelper-vendor-notices-{}-{}",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let departure = Occurrence {
+            id: "baro:departure".into(),
+            end: due[0].occurrence.end,
+        };
+        for occurrence in [&due[0].occurrence, &due[1].occurrence, &departure] {
+            assert!(claim_delivery(&directory, occurrence, now).unwrap());
+            assert!(!claim_delivery(&directory, occurrence, now + 1).unwrap());
+        }
+        std::fs::remove_file(directory.join("world-expirations.json")).unwrap();
+        std::fs::remove_file(directory.join("world-expirations.lock")).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
     fn cycle_start_and_expiration_are_independent_and_stale_phases_do_not_notify() {
         let mut state = WorldAlerts::default();
         state.settings.minutes = 3;
@@ -582,9 +773,9 @@ mod tests {
         };
         state.observe(10, cycle(Some("Jour"), 0, 300_000), 10);
         assert!(state.due(10).is_empty());
-        assert_eq!(state.cycle_boundary(298_000), Some(300_000));
-        assert_eq!(state.cycle_boundary(300_001), Some(300_000));
-        assert_eq!(state.cycle_boundary(600_000), None);
+        assert_eq!(state.refresh_boundary(298_000), Some(300_000));
+        assert_eq!(state.refresh_boundary(300_001), Some(300_000));
+        assert_eq!(state.refresh_boundary(600_000), None);
         let ending = state.due(120_000);
         assert_eq!(ending.len(), 1);
         assert!(!ending[0].immediate);
