@@ -15,6 +15,7 @@ const CARD: u32 = rgb(0x1b2230);
 const BEST_CARD: u32 = rgb(0x29272b);
 const EMPTY_CARD: u32 = rgb(0x141b29);
 const EMPTY_BORDER: u32 = rgb(0x2a3241);
+const SUMMARY: u32 = rgb(0x202c41);
 const CHIP: u32 = rgb(0x282f3e);
 const GOLD: u32 = rgb(0xd4a843);
 const BRIGHT_GOLD: u32 = rgb(0xf0c95c);
@@ -27,6 +28,7 @@ const HEADER: i32 = 32;
 const CARD_WIDTH: i32 = 186;
 const MIN_CARD_WIDTH: i32 = 160;
 const CARD_HEIGHT: i32 = 110;
+const FOOTER: i32 = 24;
 
 const fn rgb(hex: u32) -> u32 {
     ((hex & 0xff) << 16) | (hex & 0xff00) | (hex >> 16)
@@ -63,11 +65,11 @@ impl RewardCards {
             return None;
         }
         let mut best = None;
-        let mut highest = 0.0;
+        let mut highest = -1.0;
         for (index, card) in cards.iter_mut().enumerate() {
             card.platinum = card
                 .platinum
-                .filter(|value| card.name.is_some() && value.is_finite() && *value > 0.0);
+                .filter(|value| card.name.is_some() && value.is_finite() && *value >= 0.0);
             if let Some(value) = card.platinum {
                 if value > highest {
                     best = Some(index);
@@ -80,6 +82,22 @@ impl RewardCards {
             best,
             picker: None,
         })
+    }
+
+    fn vote_summary(&self) -> (String, bool) {
+        self.best
+            .and_then(|index| {
+                let card = &self.cards[index];
+                Some((
+                    format!(
+                        "{} · {} p",
+                        card.name.as_deref()?,
+                        platinum_amount(card.platinum?)
+                    ),
+                    true,
+                ))
+            })
+            .unwrap_or_else(|| ("Aucun prix disponible".into(), false))
     }
 
     pub fn relic_picker(subtitle: String, cards: Vec<RelicCard>) -> Self {
@@ -136,8 +154,14 @@ pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32, picker: b
     let height = layout.scale(HEADER)
         + rows * layout.scale(CARD_HEIGHT)
         + (rows - 1) * gap
-        + layout.scale(PADDING);
+        + layout.scale(PADDING + GAP + FOOTER);
     (width, height)
+}
+
+fn platinum_amount(price: f64) -> String {
+    format!("{price:.1}")
+        .trim_end_matches(".0")
+        .replace('.', ",")
 }
 
 unsafe fn label(
@@ -305,12 +329,7 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
 
         if card.name.is_some() {
             let value = match card.platinum {
-                Some(price) => format!(
-                    "≈ {} p",
-                    format!("{price:.1}")
-                        .trim_end_matches(".0")
-                        .replace('.', ",")
-                ),
+                Some(price) => format!("≈ {} p", platinum_amount(price)),
                 None => "Prix inconnu".into(),
             };
             let mut value_area = line(66, 84);
@@ -351,6 +370,35 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
             label(dc, stock, chip, px(10), 600, MUTED, single);
         }
     }
+
+    let footer = RECT {
+        left: padding,
+        top: area.bottom - px(PADDING + FOOTER),
+        right: width - padding,
+        bottom: area.bottom - padding,
+    };
+    rounded(dc, footer, px(8), SUMMARY);
+    let (summary, priced) = rewards.vote_summary();
+    let line = RECT {
+        left: footer.left + px(8),
+        top: footer.top + px(4),
+        right: footer.right - px(8),
+        bottom: footer.bottom,
+    };
+    let summary = if priced {
+        format!("Meilleur choix · {summary}")
+    } else {
+        summary
+    };
+    label(
+        dc,
+        &summary,
+        line,
+        px(12),
+        600,
+        if priced { BRIGHT_GOLD } else { MUTED },
+        single,
+    );
 
     SelectObject(dc, old_pen);
     SelectObject(dc, old_brush);
@@ -397,6 +445,11 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
             single,
         );
     }
+    let highest = cards
+        .iter()
+        .filter_map(|card| card.platinum)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .max_by(f64::total_cmp);
     for (index, card) in cards.iter().enumerate() {
         let col = index as i32 % cols;
         let row = index as i32 / cols;
@@ -409,7 +462,7 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
             right: right - px(inset),
             bottom: top + px(bottom),
         };
-        let best = index == 0 && card.platinum.is_some();
+        let best = highest.is_some() && card.platinum == highest;
         rounded(
             dc,
             box_at(0, 0, 54),
@@ -488,13 +541,47 @@ mod tests {
     }
 
     #[test]
+    fn vote_summary_uses_first_equal_price_and_does_not_replace_an_unknown_quote_with_zero() {
+        let card = |name: &str, platinum| RewardCard {
+            name: Some(name.into()),
+            platinum,
+            ducats: Some(100),
+            owned: Some(false),
+        };
+        let rewards = RewardCards::new(vec![
+            card("Unknown", None),
+            card("Free", Some(0.0)),
+            card("Part A", Some(12.5)),
+            card("Part B", Some(12.5)),
+        ])
+        .unwrap();
+        assert_eq!(rewards.vote_summary(), ("Part A · 12,5 p".into(), true));
+        assert_eq!(
+            RewardCards::new(vec![card("Unknown", None), card("Free", Some(0.0))])
+                .unwrap()
+                .vote_summary(),
+            ("Free · 0 p".into(), true)
+        );
+        assert_eq!(
+            RewardCards::new(vec![card("Unknown", None)])
+                .unwrap()
+                .vote_summary(),
+            ("Aucun prix disponible".into(), false)
+        );
+        assert_eq!(
+            offscreen_colors(&rewards, &[(762, 160), (410, 32), (601, 32)]),
+            [SUMMARY, GOLD, BORDER]
+        );
+    }
+
+    #[test]
     fn large_scale_wraps_four_cards_when_the_monitor_is_narrow() {
         let normal = Layout::default();
-        assert_eq!(panel_size(normal, 1, 1920, false), (202, 150));
-        assert_eq!(panel_size(normal, 4, 1920, false), (778, 150));
+        assert_eq!(panel_size(normal, 1, 1920, false), (202, 180));
+        assert_eq!(panel_size(normal, 4, 1920, false), (778, 180));
         let large = Layout::new(super::super::Corner::TopRight, 150).unwrap();
         assert_eq!(columns(large, 4, 800), 2);
-        assert_eq!(panel_size(large, 4, 800, false), (591, 399));
+        assert_eq!(panel_size(large, 4, 800, false), (591, 444));
         assert_eq!(panel_size(normal, 6, 1920, true), (492, 229));
         assert_eq!(panel_size(normal, 6, 380, true), (260, 406));
     }
@@ -520,22 +607,26 @@ mod tests {
     }
 
     #[test]
-    fn paints_picker_cards_in_two_columns_and_marks_the_first_estimated_profit() {
-        let rows = ["Lith A1", "Lith A2", "Lith A3"]
-            .into_iter()
-            .map(|name| RelicCard {
-                name: name.into(),
-                refinement: "Éclatante",
-                count: 2,
-                vaulted: Some(true),
-                platinum: Some(5.0),
-                ducats: Some(42.0),
-            })
-            .collect();
-        let picker = RewardCards::relic_picker("Lith · estimation solo".into(), rows);
+    fn paints_picker_cards_in_sort_order_and_marks_all_highest_platinum_values() {
+        let rows = [
+            ("Lith A1", Some(1.0)),
+            ("Lith A2", Some(5.0)),
+            ("Lith A3", Some(5.0)),
+        ]
+        .into_iter()
+        .map(|(name, platinum)| RelicCard {
+            name: name.into(),
+            refinement: "Éclatante",
+            count: 2,
+            vaulted: Some(true),
+            platinum,
+            ducats: Some(42.0),
+        })
+        .collect();
+        let picker = RewardCards::relic_picker("Lith · tri par quantité".into(), rows);
         assert_eq!(
             offscreen_colors(&picker, &[(0, 0), (230, 68), (476, 68), (230, 127)]),
-            [PANEL, BEST_CARD, CARD, CARD],
+            [PANEL, CARD, BEST_CARD, BEST_CARD],
         );
     }
 
