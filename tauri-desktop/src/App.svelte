@@ -22,6 +22,7 @@
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
   import { readRelicEra, writeRelicEra } from './relicEra.js';
   import { ducatsPerPlat, expectedValue, rewardChance } from './relicMath.js';
+  import { createWorldRefresh, WORLD_ALERT_REFRESH_MS, WORLD_POLL_MS } from './worldRefresh.js';
 
   const eras = ['Toutes', 'Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia', 'Vanguard'];
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
@@ -172,17 +173,20 @@
     } });
   }
 
-  async function refreshWorld() {
-    if (worldBusy) return;
-    worldBusy = true;
-    try {
-      world = await invoke('world_snapshot');
+  const updateWorld = createWorldRefresh(() => invoke('world_snapshot'), ({ data, busy, error }) => {
+    if (data !== world) {
+      world = data;
       checkBaroWishes(world);
-      worldError = '';
-    } catch (reason) {
-      worldError = String(reason);
-    } finally {
-      worldBusy = false;
+    }
+    worldBusy = busy;
+    worldError = error;
+  });
+  const refreshWorld = () => updateWorld(true);
+  const refreshWorldForAlerts = () => updateWorld(false, WORLD_ALERT_REFRESH_MS);
+
+  function refreshVisibleWorld() {
+    if (document.visibilityState === 'visible' && (view === 'Monde' || view === 'Tableau de bord')) {
+      void updateWorld(false);
     }
   }
 
@@ -201,7 +205,7 @@
     if (name !== 'Fonderie') foundryTab = null;
     view = name;
     if (name === 'Reliques') refresh(true);
-    if ((name === 'Monde' || name === 'Tableau de bord') && !world) refreshWorld();
+    refreshVisibleWorld();
   }
 
   function openWorld(tab) {
@@ -410,15 +414,18 @@
     checkBaroWishes();
     const updateWishes = () => {
       checkBaroWishes();
-      if (baroAlerts && (!world?.source || Date.now() - world.source >= 5 * 60_000)) refreshWorld();
+      if (baroAlerts) refreshWorldForAlerts();
     };
     const storageChanges = event => {
       if (event.key === null || [BARO_ALERTS_KEY, BARO_WISHES_KEY].includes(event.key)) updateWishes();
     };
     window.addEventListener(BARO_WISHES_EVENT, updateWishes);
     window.addEventListener('storage', storageChanges);
-    const baroTimer = setInterval(() => { if (baroAlerts) refreshWorld(); }, 5 * 60_000);
-    refreshWorld();
+    const baroTimer = setInterval(() => { if (baroAlerts) refreshWorldForAlerts(); }, WORLD_ALERT_REFRESH_MS);
+    const worldTimer = setInterval(refreshVisibleWorld, WORLD_POLL_MS);
+    document.addEventListener('visibilitychange', refreshVisibleWorld);
+    window.addEventListener('focus', refreshVisibleWorld);
+    refreshVisibleWorld();
     invoke('inventory_source').then((source) => {
       if (!source.configured) inventorySetup = 'first';
     }).catch(() => {});
@@ -431,6 +438,9 @@
     return () => {
       clearInterval(timer);
       clearInterval(baroTimer);
+      clearInterval(worldTimer);
+      document.removeEventListener('visibilitychange', refreshVisibleWorld);
+      window.removeEventListener('focus', refreshVisibleWorld);
       window.removeEventListener(BARO_WISHES_EVENT, updateWishes);
       window.removeEventListener('storage', storageChanges);
     };
@@ -453,7 +463,7 @@
     </nav>
   </aside>
   <main>
-    <WorldAlerts data={world} refresh={refreshWorld} navigateToSettings={() => openWorld('Fissures')}
+    <WorldAlerts data={world} refresh={refreshWorldForAlerts} navigateToSettings={() => openWorld('Fissures')}
       controls={view === 'Monde' && !inventorySetup} showMessages={!inventorySetup} />
     <p class="sr-only" role="status">{baroNotice && !inventorySetup
       ? 'Baro propose ' + baroNotice.matching.length + ' de tes objets favoris.' : ''}</p>

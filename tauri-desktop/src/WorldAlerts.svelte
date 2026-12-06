@@ -4,10 +4,10 @@
   import { alertsEnabled, CYCLES, DIFFICULTIES, dueWorldAlerts, fissureRuleKey, MAX_RULES, MINUTES, MISSIONS,
     newFissureAlerts, PLANETS, readWorldAlerts, TIERS } from './worldAlerts.js';
   import { worldDate } from './worldDisplay.js';
+  import { WORLD_ALERT_REFRESH_MS } from './worldRefresh.js';
 
   let { data, refresh, controls, showMessages, navigateToSettings } = $props();
   const key = 'wfhelper-rust:rotation-alerts-v1';
-  const refreshInterval = 5 * 60_000;
   let state = $state.raw(load());
   let pending = $state.raw([]);
   let warning = $state('');
@@ -88,10 +88,8 @@
   $effect(() => {
     if (!monitoring) return;
     now = Date.now();
-    if (!untrack(() => data?.source && Date.now() - data.source < refreshInterval)) {
-      untrack(() => refresh());
-    }
-    const interval = setInterval(refresh, refreshInterval);
+    untrack(() => refresh());
+    const interval = setInterval(refresh, WORLD_ALERT_REFRESH_MS);
     const timer = setInterval(() => { now = Date.now(); }, 1000);
     return () => { clearInterval(interval); clearInterval(timer); };
   });
