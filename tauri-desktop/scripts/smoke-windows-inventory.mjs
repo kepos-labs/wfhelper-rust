@@ -483,6 +483,12 @@ async function exerciseInventoryAndWorkspace() {
     `);
     return warning && await hasSyntheticStock(12);
   });
+  await clickView('Réglages');
+  await click('main button', 'Recharger la source automatique');
+  await waitFor('the retained inventory confirmation after reselecting automatic tracking', () =>
+    hasText('main [role=status]', 'Source enregistrée. Dernier inventaire valide conservé.'));
+  await clickView('Inventaire');
+  await waitFor('the same stock after reselecting the active automatic source', () => hasSyntheticStock(12));
   await writeSnapshot(stock(27, 8));
   await waitFor('the new stock after the provider replaces its file', () => hasSyntheticStock(27));
   await closeInstalledApp();

@@ -307,8 +307,8 @@
       <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy}
         onclick={() => browseInventory('pick_aleca_inventory_file')}>Choisir le cache AlecaFrame…</button>
       <button disabled={inventoryBusy || pickerOpen || exportBusy}>Charger ce fichier</button>
-      {#if inventory && !inventory.automatic}
-        <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>Revenir à la source automatique</button>
+        {#if inventory && (!inventory.automatic || windows)}
+          <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>{inventory.automatic ? 'Recharger la source automatique' : 'Revenir à la source automatique'}</button>
       {/if}
     </div>
   </form>
