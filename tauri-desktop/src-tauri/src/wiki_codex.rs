@@ -1,6 +1,7 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::LazyLock};
+use wfhelper_rust::drops::SearchMode;
 
 static CODEX: LazyLock<BTreeMap<String, Option<Enemy>>> = LazyLock::new(|| {
     let data: Value =
@@ -8,6 +9,41 @@ static CODEX: LazyLock<BTreeMap<String, Option<Enemy>>> = LazyLock::new(|| {
             .expect("catalogue Codex enregistré dans le dépôt");
     index(&data)
 });
+
+static SPAWNS: LazyLock<Spawns> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("wiki-spawns.json")).expect("catalogue des apparitions")
+});
+
+#[derive(Deserialize)]
+struct Spawns {
+    nodes: Vec<SpawnNode>,
+    enemies: BTreeMap<String, Vec<usize>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SpawnNode {
+    id: String,
+    node: String,
+    planet: String,
+    mission: String,
+    min_level: u16,
+    max_level: u16,
+    dark_sector: bool,
+}
+
+pub(super) fn spawn_nodes(name: &str, mode: SearchMode) -> Vec<&'static SpawnNode> {
+    if !matches!(mode, SearchMode::Place | SearchMode::Enemy) || enemy(name).is_none() {
+        return Vec::new();
+    }
+    SPAWNS
+        .enemies
+        .get(&name.trim().to_lowercase())
+        .into_iter()
+        .flatten()
+        .filter_map(|&index| SPAWNS.nodes.get(index))
+        .collect()
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +135,37 @@ pub(super) fn enemy(name: &str) -> Option<&'static Enemy> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn spawn_lookup_scopes_exact_enemy_identity_and_search_mode() {
+        let rows = spawn_nodes("  Swarm Mutalist Moa  ", SearchMode::Place);
+        assert!(rows.len() > 12);
+        for (id, name, mission) in [
+            ("SolNode162", "Isos", "Capture"),
+            ("SolNode153", "Brugia", "Sauvetage"),
+        ] {
+            let row = rows.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(
+                (row.planet.as_str(), row.node.as_str(), row.mission.as_str()),
+                ("Éris", name, mission)
+            );
+            assert_eq!(
+                (row.min_level, row.max_level, row.dark_sector),
+                (32, 36, false)
+            );
+        }
+        let enemy_mode = spawn_nodes("Swarm Mutalist MOA", SearchMode::Enemy);
+        assert_eq!(
+            rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+            enemy_mode.iter().map(|row| &row.id).collect::<Vec<_>>()
+        );
+        assert!(spawn_nodes("Swarm Mutalist MOA", SearchMode::Item).is_empty());
+        assert!(spawn_nodes("Brugia", SearchMode::Place).is_empty());
+        assert!(spawn_nodes("Mutalist MOA", SearchMode::Place).is_empty());
+        assert!(spawn_nodes("Deimos Swarm Mutalist MOA", SearchMode::Enemy)
+            .iter()
+            .all(|row| row.id != "SolNode162" && row.id != "SolNode153"));
+    }
 
     #[test]
     fn prefers_detailed_codex_entries_and_avoids_ambiguous_names() {

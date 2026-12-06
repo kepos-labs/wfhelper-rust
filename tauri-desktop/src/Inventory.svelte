@@ -5,6 +5,7 @@
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
+  import { inventoryValue } from './inventoryValue.js';
   import RelicImage from './RelicImage.svelte';
   let { onMarket, onSources, initialItem } = $props();
 
@@ -22,7 +23,7 @@
     MechSuits: 'Necramechs', Hoverboards: 'K-Drives', FusionTreasures: 'Trésors Ayatan',
   };
   const categoryName = (category) => labels[category] ?? category;
-  const displayCategory = (row) => row.group === 'arcanes' ? 'Arcanes' : categoryName(row.category);
+  const displayCategory = (row) => row.build?.kind ?? (row.group === 'arcanes' ? 'Arcanes' : categoryName(row.category));
   const normal = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
@@ -30,11 +31,26 @@
   let source = $state(null);
   let revision = null;
   let busy = $state(false);
+  let valueScope = $state('prime');
+  let valueFloor = $state(0);
+  let valuation = $state.raw({ items: {}, received: 0 });
+  let valuationClock = $state(0);
+  let valuationExpiry = null;
+  let valuationBusy = $state(false);
+  let valuationWarning = $state('');
+  let disposed = false;
+  const valuationAvailable = $derived(source != null && group !== 'resources' && group !== 'pets');
+  const currentValue = $derived(valuationAvailable ? inventoryValue(matches, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
+  const overallValue = $derived(valuationAvailable ? inventoryValue(rows, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
+
   let warning = $state('');
   let selected = $state(null);
   let query = $state('');
   let group = $state('all');
   let mode = $state('table');
+  let resourceSort = $state('quantity');
+  let resourceMinimum = $state('');
+  const minimumStock = $derived(/^\d+$/.test(resourceMinimum) ? BigInt(resourceMinimum) : 0n);
   let category = $state('');
   let sort = $state('name');
   let sortStatus = $state('');
@@ -62,19 +78,24 @@
     .sort((a, b) => collator.compare(categoryName(a), categoryName(b)) || collator.compare(a, b)));
   const matches = $derived.by(() => {
     const terms = normal(query.trim()).split(/\s+/).filter(Boolean);
+    const activeSort = group === 'resources' ? resourceSort : sort;
     return grouped.filter((row) => (!incomingId || incomingId === row.id) && (!category || category === row.category) &&
       (group !== 'sets' || !completeOnly || row.quantity > 0n) &&
+      (group !== 'resources' || row.quantity >= minimumStock) &&
       terms.every((term) => row.search.includes(term))).sort((a, b) => {
-        if (sort === 'quantity' && a.quantity !== b.quantity) return a.quantity > b.quantity ? -1 : 1;
-        if (sort === 'missing-parts') {
+        if ((activeSort === 'quantity' || activeSort === 'quantity-asc') && a.quantity !== b.quantity) {
+          return (a.quantity > b.quantity ? -1 : 1) * (activeSort === 'quantity' ? 1 : -1);
+        }
+        if (activeSort === 'missing-parts') {
           const order = compareInventorySetProgress(a, b);
           if (order) return order;
         }
-        if (sort === 'category') {
+        if (activeSort === 'category') {
           const order = collator.compare(displayCategory(a), displayCategory(b));
           if (order) return order;
         }
-        return collator.compare(a.name, b.name) || collator.compare(a.id, b.id);
+        const byName = collator.compare(a.name, b.name);
+        return (activeSort === 'name-desc' ? -byName : byName) || collator.compare(a.id, b.id);
       });
   });
   const pageCount = $derived(Math.max(1, Math.ceil(matches.length / pageSize)));
@@ -180,6 +201,35 @@
     page = 0;
   }
 
+  function trackValuationExpiry() {
+    clearTimeout(valuationExpiry);
+    valuationClock = performance.now();
+    const next = Object.values(valuation.items).reduce((next, item) => {
+      const expiration = valuation.received + item.ttl_ms;
+      return expiration > valuationClock ? Math.min(next, expiration) : next;
+    }, Infinity);
+    if (Number.isFinite(next)) valuationExpiry = setTimeout(trackValuationExpiry, Math.max(1, next - valuationClock));
+  }
+
+  async function readValuation(refresh = false) {
+    if (valuationBusy || source == null || disposed) return;
+    valuationBusy = true;
+    const requestedRevision = revision;
+    const received = performance.now();
+    try {
+      const report = await invoke('inventory_market_values', { refresh });
+      if (disposed || revision !== requestedRevision) return;
+      valuation = { items: report.items, received };
+      trackValuationExpiry();
+      valuationWarning = report.warning ?? '';
+    } catch (error) {
+      if (!disposed) valuationWarning = String(error);
+    } finally {
+      valuationBusy = false;
+      if (!disposed && revision !== requestedRevision) void readValuation();
+    }
+  }
+
   async function refresh(force) {
     if (busy) return;
     busy = true;
@@ -194,10 +244,11 @@
           const group = inventoryGroup(row);
           return {
             ...row,
-            key: prefix + occurrence,
+            key: row.build ? 'build:' + row.build.key : prefix + occurrence,
             group,
             quantity: BigInt(row.quantity),
-            search: normal([row.name, row.id, displayCategory({ ...row, group }), categoryName(row.category)].join(' ')),
+            search: normal([row.name, row.id, displayCategory({ ...row, group }), categoryName(row.category),
+              ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
           };
         });
         sets = (snapshot.sets ?? []).map((row) => ({
@@ -211,6 +262,7 @@
         source = snapshot.source;
         revision = snapshot.revision;
         warning = snapshot.warning ?? '';
+        void readValuation();
         if (category && !grouped.some((row) => row.category === category)) category = '';
       } else {
         warning = '';
@@ -233,6 +285,7 @@
         if (incomingId !== initialItem.id) return;
         const row = rows.find((row) => row.id === initialItem.id && row.quantity > 0n);
         if (row) {
+          if (row.group === 'resources') group = 'resources';
           selected = row.key;
           await tick();
           itemHeading?.focus();
@@ -243,7 +296,11 @@
       });
     } else refresh(true);
     const timer = setInterval(() => refresh(false), 3500);
-    return () => clearInterval(timer);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearTimeout(valuationExpiry);
+    };
   });
 </script>
 
@@ -255,6 +312,7 @@
   <button onclick={() => refresh(true)} disabled={busy}>Actualiser</button>
 </header>
 
+{#if group !== 'resources'}
 <details class="stock-reservations">
   <summary>Réserve globale</summary>
   <form class="protection-form" onsubmit={saveDefaultReserve}>
@@ -268,6 +326,7 @@
   {#if defaultReserveError}<p class="notice" role="alert">{defaultReserveError}</p>{/if}
   <p role="status">{defaultReserveStatus}</p>
 </details>
+{/if}
 
 <div class="eras" role="group" aria-label="Groupes de l’inventaire">
   {#each GROUPS as [value, label]}
@@ -277,6 +336,14 @@
 </div>
 <search class="filters inventory-filters" onchange={() => { page = 0; }}>
   <label class="search">Recherche<input type="search" name="inventory" bind:value={query} placeholder="Objet ou identifiant" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }}></label>
+  {#if group === 'resources'}
+  <label>Stock minimum<input type="text" name="resourceMinimum" inputmode="numeric" pattern="[0-9]*"
+    bind:value={resourceMinimum} oninput={() => { page = 0; }}></label>
+  <label>Tri<select bind:value={resourceSort}>
+    <option value="quantity">Quantité décroissante</option><option value="quantity-asc">Quantité croissante</option>
+    <option value="name">Nom croissant</option><option value="name-desc">Nom décroissant</option>
+  </select></label>
+  {:else}
   <label>Catégorie<select bind:value={category}><option value="">Toutes</option>
     {#each categories as code}<option value={code}>{categoryName(code)}{code === 'RawUpgrades' ? ' bruts' : ''}</option>{/each}
   </select></label>
@@ -285,9 +352,33 @@
     {#if showSetProgress}<option value="missing-parts">Pièces à compléter</option>{/if}
   </select></label>
   <label>Affichage<select bind:value={mode}><option value="table">Liste</option><option value="cards">Cartes</option></select></label>
+  {/if}
 </search>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
+{/if}
+{#if valuationAvailable}
+  <section class="inventory-value" aria-label="Estimation du stock">
+    <div class="filters">
+      <label>Périmètre<select bind:value={valueScope}>
+        <option value="prime">Pièces Prime</option><option value="tradable">Objets répertoriés au Marché</option>
+      </select></label>
+      <label>Platine par exemplaire<select bind:value={valueFloor}>
+        {#each [0, 5, 10, 15] as floor}<option value={floor}>{floor ? floor + '+' : 'Sans minimum'}</option>{/each}
+      </select></label>
+      <button type="button" disabled={valuationBusy} onclick={() => readValuation(true)}>Charger les cotations groupées</button>
+    </div>
+    {#if valuationBusy}<p>Lecture des cotations…</p>{/if}
+    {#if valuationWarning}<p class="notice" role="status">{valuationWarning}</p>{/if}
+    {#if overallValue?.counted}
+      {#if currentValue?.counted}{@render valuationTotal('Dans cette vue', currentValue)}{/if}
+      {#if !currentValue?.counted || currentValue.counted < overallValue.counted}
+        {@render valuationTotal('Tout l’inventaire', overallValue)}
+      {/if}
+    {:else if !valuationBusy}
+      <p>Aucune estimation disponible pour ce périmètre.</p>
+    {/if}
+  </section>
 {/if}
 <span class="sr-only" role="status">{sortStatus}</span>
 {#if warning}<p class="notice" role="status">{warning}</p>{/if}
@@ -298,7 +389,19 @@
 {#if !shown.length}
   <p class="empty" role="status">{busy ? 'Chargement de l’inventaire…' : 'Aucun objet pour ces filtres.'}</p>
 {:else}
-  {#if mode === 'cards'}
+  {#if group === 'resources'}
+    <section class="inventory-cards" aria-label="Ressources en stock">
+      {#each shown as row (row.id)}
+        <article class="resource-card">
+          <RelicImage image={row.image} fallback={row.fallback_image} size={44} />
+          <div>
+            <h2><button type="button" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>{row.name}</button></h2>
+            <b>{number.format(row.quantity)}</b>
+          </div>
+        </article>
+      {/each}
+    </section>
+  {:else if mode === 'cards'}
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
         <button aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>
@@ -343,77 +446,99 @@
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
     <code>{details.id}</code>
-    <button onclick={() => onMarket(details)}>Voir les offres du marché</button>
-    <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
     <button onclick={() => { selected = null; }}>Fermer le détail</button>
-    {#if details.parts}
-      <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
-        {#each details.parts as part (part.id)}
-          <li>
-            <span>{part.name}</span>
-            <strong>{number.format(part.owned)} / {number.format(part.required)}{#if part.missing > 0n}
-              <small> · {number.format(part.missing)} {part.missing === 1n ? 'manquant' : 'manquants'}</small>
-            {/if}</strong>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <details class="stock-reservations">
-      <summary>Stock réservé aux objectifs</summary>
-      <button type="button" disabled={reservationBusy || !source} onclick={loadReservations}>
-        {reservations ? 'Recalculer les réservations' : 'Calculer les réservations'}
-      </button>
-      {#if reservationBusy}<p role="status">Calcul des besoins…</p>{/if}
-      {#if reservationError}<p class="notice" role="alert">{reservationError}</p>{/if}
-      {#if reservations}
-        {#if foundryReport?.incomplete}<p>Fonderie · Le rapport est incomplet. Vérifie le catalogue de recettes et les objectifs.</p>
-        {:else if foundrySet}
-          {@render setNeeds('Fonderie', foundrySet)}
-        {:else if foundryReport}
-          <p>Fonderie · {number.format(foundryObject?.reserved ?? 0n)} réservés{foundryObject?.missing > 0n ? ' · ' + number.format(foundryObject.missing) + ' manquants' : ''}.
-            {#if exactStack && details.quantity >= (foundryObject?.reserved ?? 0n)}
-              {number.format(details.quantity - (foundryObject?.reserved ?? 0n))} hors besoins de fonderie.
-            {/if}
-          </p>
-        {/if}
-        {#if reservations.hasMasteryGoals}
-          {#if masteryReport?.incomplete}<p>Maîtrise · Rapport incomplet. Charge les recettes dans la feuille de route et vérifie les objectifs.</p>
-          {:else if masterySet}
-            {@render setNeeds('Maîtrise', masterySet)}
-          {:else if masteryReport && !details.parts}
-            <p>Maîtrise · {number.format(masteryObject?.reserved ?? 0n)} réservés{masteryObject?.missing > 0n ? ' · ' + number.format(masteryObject.missing) + ' manquants' : ''}.</p>
-          {/if}
-        {/if}
-        {#if (reservations.foundry && !foundryReport) || (reservations.mastery && !masteryReport)}
-          <p role="status">L’instantané a changé. Recalcule les réservations pour voir les quantités à jour.</p>
-        {/if}
-        {#if foundryReport && masteryReport}<p>Un même exemplaire peut figurer dans les deux rapports.</p>{/if}
+    {#if details.build}
+      {#if details.build.parts.length}
+        <ul class="set-parts" aria-label="Pièces montées">
+          {#each details.build.parts as part}
+            <li><span>{part.name}</span><code>{part.id}</code></li>
+          {/each}
+        </ul>
+      {:else}
+        <p>Pièces montées non renseignées dans l’inventaire.</p>
       {/if}
-    </details>
-    {#key protectionKey(details)}
+    {:else}
+      {#if details.group !== 'resources'}<button onclick={() => onMarket(details)}>Voir les offres du marché</button>{/if}
+      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
+      {#if details.parts}
+        <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
+          {#each details.parts as part (part.id)}
+            <li>
+              <span>{part.name}</span>
+              <strong>{number.format(part.owned)} / {number.format(part.required)}{#if part.missing > 0n}
+                <small> · {number.format(part.missing)} {part.missing === 1n ? 'manquant' : 'manquants'}</small>
+              {/if}</strong>
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <details class="stock-reservations">
-        <summary>Protection manuelle pour la revente</summary>
-        <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
-          <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
-          <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
-            aria-describedby="inventory-item-reserve-help"></label>
-          <button type="submit">Enregistrer</button>
-        </form>
-        <p id="inventory-item-reserve-help">Laisse le champ vide pour appliquer la réserve globale de {number.format(defaultReserve)}.</p>
-        {#if protectionError}<p class="notice" role="alert">{protectionError}</p>{/if}
-        <p role="status">{protectionStatus === protectionKey(details) ? 'Protection enregistrée.' : ''}</p>
-        {#if manual}
-          <p>{number.format(manual.reserved)} protégés · {number.format(manual.free)} hors protection manuelle.</p>
-        {:else if itemProtection?.locked}
-          <p>Toutes les piles de cet identifiant sont exclues.</p>
-        {:else if itemReserve}
-          <p>{number.format(itemReserve)} à conserver pour cet identifiant, sur l’ensemble de ses piles.</p>
+        <summary>Stock réservé aux objectifs</summary>
+        <button type="button" disabled={reservationBusy || !source} onclick={loadReservations}>
+          {reservations ? 'Recalculer les réservations' : 'Calculer les réservations'}
+        </button>
+        {#if reservationBusy}<p role="status">Calcul des besoins…</p>{/if}
+        {#if reservationError}<p class="notice" role="alert">{reservationError}</p>{/if}
+        {#if reservations}
+          {#if foundryReport?.incomplete}<p>Fonderie · Le rapport est incomplet. Vérifie le catalogue de recettes et les objectifs.</p>
+          {:else if foundrySet}
+            {@render setNeeds('Fonderie', foundrySet)}
+          {:else if foundryReport}
+            <p>Fonderie · {number.format(foundryObject?.reserved ?? 0n)} réservés{foundryObject?.missing > 0n ? ' · ' + number.format(foundryObject.missing) + ' manquants' : ''}.
+              {#if exactStack && details.quantity >= (foundryObject?.reserved ?? 0n)}
+                {number.format(details.quantity - (foundryObject?.reserved ?? 0n))} hors besoins de fonderie.
+              {/if}
+            </p>
+          {/if}
+          {#if reservations.hasMasteryGoals}
+            {#if masteryReport?.incomplete}<p>Maîtrise · Rapport incomplet. Charge les recettes dans la feuille de route et vérifie les objectifs.</p>
+            {:else if masterySet}
+              {@render setNeeds('Maîtrise', masterySet)}
+            {:else if masteryReport && !details.parts}
+              <p>Maîtrise · {number.format(masteryObject?.reserved ?? 0n)} réservés{masteryObject?.missing > 0n ? ' · ' + number.format(masteryObject.missing) + ' manquants' : ''}.</p>
+            {/if}
+          {/if}
+          {#if (reservations.foundry && !foundryReport) || (reservations.mastery && !masteryReport)}
+            <p role="status">L’instantané a changé. Recalcule les réservations pour voir les quantités à jour.</p>
+          {/if}
+          {#if foundryReport && masteryReport}<p>Un même exemplaire peut figurer dans les deux rapports.</p>{/if}
         {/if}
-        <p>Les objectifs de Fonderie et de Maîtrise ont leurs propres estimations ci-dessus.</p>
       </details>
-    {/key}
+      {#if details.group !== 'resources'}
+      {#key protectionKey(details)}
+        <details class="stock-reservations">
+          <summary>Protection manuelle pour la revente</summary>
+          <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
+            <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
+            <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
+              aria-describedby="inventory-item-reserve-help"></label>
+            <button type="submit">Enregistrer</button>
+          </form>
+          <p id="inventory-item-reserve-help">Laisse le champ vide pour appliquer la réserve globale de {number.format(defaultReserve)}.</p>
+          {#if protectionError}<p class="notice" role="alert">{protectionError}</p>{/if}
+          <p role="status">{protectionStatus === protectionKey(details) ? 'Protection enregistrée.' : ''}</p>
+          {#if manual}
+            <p>{number.format(manual.reserved)} protégés · {number.format(manual.free)} hors protection manuelle.</p>
+          {:else if itemProtection?.locked}
+            <p>Toutes les piles de cet identifiant sont exclues.</p>
+          {:else if itemReserve}
+            <p>{number.format(itemReserve)} à conserver pour cet identifiant, sur l’ensemble de ses piles.</p>
+          {/if}
+          <p>Les objectifs de Fonderie et de Maîtrise ont leurs propres estimations ci-dessus.</p>
+        </details>
+      {/key}
+      {/if}
+    {/if}
   </section>
 {/if}
+
+{#snippet valuationTotal(label, value)}
+  <p><strong>{label}</strong> · {value.platinumUnknown ? 'Au moins ' : ''}{number.format(value.platinum)} platines
+    {#if value.ducats || value.ducatsUnknown} · {value.ducatsUnknown ? 'Au moins ' : ''}{number.format(value.ducats)} ducats{/if}
+    {#if value.platinumUnknown} · {number.format(value.platinumUnknown)} sans prix en platine{/if}
+    {#if value.ducatsUnknown} · {number.format(value.ducatsUnknown)} sans valeur en ducats{/if}
+  </p>
+{/snippet}
 
 {#snippet setNeeds(label, plan)}
   {#if plan.possible !== null}<p>{label} · {number.format(plan.possible)} ensembles complets après réservation.</p>{/if}
@@ -423,9 +548,16 @@
 {/snippet}
 
 <style>
+  .inventory-value { margin-block: .7rem; }
+  .inventory-value p { margin-block: .35rem; }
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }
-  .inventory-cards button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
+  .inventory-cards > button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
   .inventory-cards button[aria-pressed=true] { background: var(--selected); }
+  .resource-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: .55rem;
+    padding: .65rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
+  .resource-card > div { grid-column: 2; }
+  .resource-card h2 { font-size: inherit; margin: 0 0 .25rem; }
+  .resource-card button { padding: .2rem .3rem; text-align: start; overflow-wrap: anywhere; }
   .card-name, .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
   .inventory-cards .card-name { color: inherit; font-size: inherit; }
   .row-name :global(img), .card-name :global(img), .detail-title :global(img) { flex-shrink: 0; }

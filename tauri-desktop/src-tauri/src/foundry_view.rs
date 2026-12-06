@@ -26,6 +26,7 @@ pub struct Recipe {
     duration_seconds: Option<String>,
     blueprints: Option<String>,
     ready: Option<bool>,
+    buildable_set: Option<bool>,
     materials: Vec<String>,
     reusable: bool,
     image: Option<String>,
@@ -232,6 +233,40 @@ fn ready_for_direct_build(
         })
 }
 
+fn buildable_sets<'a>(
+    book: &'a recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+) -> HashSet<&'a str> {
+    // The pinned item relationships distinguish loose components from full items.
+    // A material used by an unrelated recipe does not make that item a loose part.
+    static COMPONENTS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        let rows: Vec<(String, Vec<(String, u64)>)> =
+            serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
+                .expect("catalogue des composants");
+        rows.into_iter()
+            .flat_map(|(_, parts)| parts.into_iter().map(|(id, _)| id))
+            .collect()
+    });
+    book.iter()
+        .filter(|(id, recipe)| {
+            available_copies(book, stock, pending, id) > 0
+                && !COMPONENTS.contains(&recipe.product)
+        })
+        .filter(|(id, recipe)| {
+            ready_for_direct_build(book, stock, pending, id, recipe)
+                || recipes::plan_craft_chain(
+                    book,
+                    stock,
+                    pending,
+                    &recipes::Counts::from([((*id).clone(), 1)]),
+                )
+                .is_ok_and(|plan| plan.requirements.has_required_items())
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
 fn requirements(
     library: &Library,
     goals: &recipes::Counts,
@@ -354,6 +389,35 @@ pub(crate) async fn load_foundry_catalog(app: tauri::AppHandle) -> Result<(), St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn yareli_set_uses_owned_blueprints_to_complete_its_recipe_chain() {
+        // Scenario from v2.1.1 e2e/foundry-warframe-set-chain.spec.ts, with pinned recipe data.
+        let fixture = serde_json::from_str(include_str!("fixtures/yareli-foundry-recipes.json")).unwrap();
+        let book = recipes::parse_recipe_export(&fixture).unwrap();
+        let parent = "/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint";
+        let part = "/Lotus/Types/Recipes/WarframeRecipes/YareliChassisBlueprint";
+        let mut stock = recipes::Counts::new();
+        for id in book.keys() {
+            stock.insert(id.clone(), 1);
+        }
+        for recipe in book.values() {
+            for (ingredient, count) in &recipe.ingredients {
+                if !book.values().any(|entry| &entry.product == ingredient) {
+                    *stock.entry(ingredient.clone()).or_default() += count;
+                }
+            }
+        }
+        let clean = recipes::Counts::new();
+        assert!(!ready_for_direct_build(&book, &stock, &clean, parent, &book[parent]));
+        assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
+        let reserved = recipes::Counts::from([(part.into(), 1)]);
+        assert!(buildable_sets(&book, &stock, &reserved).is_empty());
+        stock.remove(part);
+        assert!(buildable_sets(&book, &stock, &clean).is_empty());
+        stock.insert(book[part].product.clone(), 1);
+        assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
+    }
 
     #[test]
     fn contextual_recipe_tree_matches_exact_ids_and_preserves_blueprint_and_batches() {
@@ -667,8 +731,11 @@ async fn with_library<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String> {
-    with_library(app, |library| {
+pub async fn foundry_snapshot(
+    app: tauri::AppHandle,
+    include_buildable_sets: Option<bool>,
+) -> Result<Snapshot, String> {
+    with_library(app, move |library| {
         let mut warnings = Vec::new();
         if let Err(error) = refresh_inventory(library) {
             warnings.push(format!("Inventaire local indisponible · {error}"));
@@ -730,6 +797,11 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
             .collect();
         let known_stock = library.inventory.modified().is_some();
         let (stock, pending) = craft_inventory(&library.inventory);
+        let sets = library
+            .recipes
+            .as_ref()
+            .filter(|_| known_stock && include_buildable_sets == Some(true))
+            .map(|book| buildable_sets(book, &stock, &pending));
         let recipes = library
             .recipes
             .as_ref()
@@ -753,6 +825,7 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
                     blueprints: known_stock.then(|| held.to_string()),
                     ready: known_stock
                         .then(|| ready_for_direct_build(book, &stock, &pending, id, recipe)),
+                    buildable_set: sets.as_ref().map(|ids| ids.contains(id.as_str())),
                     materials,
                     reusable: recipe.reusable,
                     image: metadata.image,

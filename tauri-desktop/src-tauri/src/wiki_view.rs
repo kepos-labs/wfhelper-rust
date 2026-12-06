@@ -203,6 +203,7 @@ struct Page<'a> {
     page: usize,
     pages: usize,
     enemy: Option<&'a codex::Enemy>,
+    spawn_nodes: Vec<&'a codex::SpawnNode>,
     relic: Option<&'a BTreeMap<Refinement, Vec<RelicReward>>>,
     has_relic_sources: bool,
     item_links: Option<ItemLinks<'a>>,
@@ -345,6 +346,7 @@ pub(crate) async fn wiki_search(
             page,
             pages,
             enemy,
+            spawn_nodes: codex::spawn_nodes(query, mode),
             relic,
             has_relic_sources,
             item_links: if mode == SearchMode::Item && exact == Some(true) {
