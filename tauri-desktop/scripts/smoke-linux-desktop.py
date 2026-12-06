@@ -365,10 +365,23 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
 if mode in {"upgrade-before", "upgrade-after"}:
     if mode == "upgrade-before":
         button(window, "Continuer sans inventaire")
+    button(window, "Réglages")
+    scale = find(window, "text scale slider",
+                 lambda role, name: role == "slider" and name == "Taille du texte",
+                 enabled=True)
+    if mode == "upgrade-before":
+        if not scale.queryComponent().grabFocus():
+            raise RuntimeError("Could not focus the text scale slider.")
+        subprocess.run(["xdotool", "key", "End"], check=True, timeout=5)
+    deadline = time.monotonic() + 5
+    while scale.queryValue().currentValue != scale.queryValue().maximumValue:
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"The text scale did not retain the chosen value ({mode}).")
+        time.sleep(0.1)
     button(window, "Syndicats")
     find(window, "persisted no-inventory guidance",
          lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
-    print(f"Verified the no-inventory preference ({mode}).")
+    print(f"Verified the no-inventory preference and chosen text scale ({mode}).")
     sys.exit(0)
 
 if mode == "world-workspace-restart":
