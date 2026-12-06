@@ -60,6 +60,14 @@ export async function launchElectronTestHarness(
   for (const [name, contents] of Object.entries(options.userDataFiles ?? {})) {
     fs.writeFileSync(path.join(userData, name), JSON.stringify(contents));
   }
+  // Fixture inventories must never be replaced by a scan of a game on the host.
+  fs.writeFileSync(
+    path.join(userData, "overlay-settings.json"),
+    JSON.stringify({
+      ...(options.userDataFiles?.["overlay-settings.json"] as object | undefined),
+      autoInventorySyncEnabled: false,
+    }),
+  );
 
   return startHarness(sandboxDir, options, true);
 }

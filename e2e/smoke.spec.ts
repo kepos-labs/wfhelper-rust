@@ -49,6 +49,11 @@ test.describe("Electron Smoke", () => {
     launchEnv.LOCALAPPDATA = localAppData;
     launchEnv.APPDATA = path.join(sandboxDir, "roaming");
     launchEnv.WFHELPER_USER_DATA = path.join(sandboxDir, "user-data");
+    fs.mkdirSync(launchEnv.WFHELPER_USER_DATA, { recursive: true });
+    fs.writeFileSync(
+      path.join(launchEnv.WFHELPER_USER_DATA, "overlay-settings.json"),
+      JSON.stringify({ autoInventorySyncEnabled: false }),
+    );
 
     app = await electron.launch({ args: ["--no-sandbox", "--lang=en-US", "."], env: launchEnv });
     page = await mainWindow(app);

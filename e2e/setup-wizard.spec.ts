@@ -33,6 +33,10 @@ async function launchWizard(inventory: unknown | null): Promise<Wizard> {
   const helperDir = path.join(userData, "api-helper");
   fs.mkdirSync(localAppData, { recursive: true });
   fs.mkdirSync(helperDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(userData, "overlay-settings.json"),
+    JSON.stringify({ autoInventorySyncEnabled: false }),
+  );
   const inventoryPath = path.join(helperDir, "inventory.json");
   if (inventory) fs.writeFileSync(inventoryPath, JSON.stringify(inventory));
 
