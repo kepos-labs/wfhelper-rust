@@ -691,6 +691,8 @@ fn main() {
             activity_view::poll_activity_source,
             activity_view::stop_activity_source,
             mission_replay::replay_mission_log,
+            mission_replay::observed_missions,
+            mission_replay::archive_mission_log,
             mission_replay::choose_mission_log,
             mission_replay::poll_mission_log,
             mission_replay::stop_mission_log,
