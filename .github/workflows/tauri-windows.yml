@@ -101,7 +101,7 @@ jobs:
           if ([version]$setupVersion -le [version]'0.1.0') {
             $override = Join-Path $env:RUNNER_TEMP 'wfhelper-upgrade.json'
             '{"version":"0.1.1"}' | Set-Content -LiteralPath $override -Encoding utf8
-            npm run tauri build -- --ci --no-sign --locked --config $override
+            npm run tauri build -- --ci --no-sign --config $override -- --locked
             if ($LASTEXITCODE -ne 0) { throw 'Tauri packaging for the upgrade test failed.' }
             $candidates = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*_0.1.1_*-setup.exe')
             if ($candidates.Count -ne 1) { throw 'Expected one NSIS setup at version 0.1.1.' }
