@@ -212,6 +212,13 @@ fn enrich_nodes(payload: &mut Value, nodes: &Value) {
             enrich_activity_node(invasion, nodes);
         }
     }
+    for rotation in ["sortie", "archonHunt"] {
+        if let Some(missions) = payload[rotation]["missions"].as_array_mut() {
+            for mission in missions {
+                enrich_activity_node(mission, nodes);
+            }
+        }
+    }
 }
 
 fn enrich_activity_node(activity: &mut Value, nodes: &Value) {
@@ -549,6 +556,98 @@ fn bounties(raw: &Value, now: i64) -> Vec<Value> {
     known.into_values().flatten().collect()
 }
 
+fn enum_label(value: &str, prefix: &str) -> String {
+    let tail = value.strip_prefix(prefix).unwrap_or(value);
+    tail.split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let word = word.to_ascii_lowercase();
+            let mut chars = word.chars();
+            chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(chars)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sortie_modifier(code: &str) -> String {
+    let name = match code.strip_prefix("SORTIE_MODIFIER_").unwrap_or(code) {
+        "ARMOR" => "Enhanced Enemy Armor",
+        "SHIELDS" => "Augmented Enemy Shields",
+        "HEALTH" => "Enhanced Enemy Health",
+        "EXIMUS" => "Eximus Stronghold",
+        "LOW_ENERGY" => "Energy Reduction",
+        "LOW_GRAVITY" => "Low Gravity",
+        "HIGH_GRAVITY" => "High Gravity",
+        "RADIATION" => "Enemy Elemental Enhancement: Radiation",
+        "VIRAL" => "Enemy Elemental Enhancement: Viral",
+        "CORROSIVE" => "Enemy Elemental Enhancement: Corrosive",
+        "MAGNETIC" => "Enemy Elemental Enhancement: Magnetic",
+        "GAS" => "Enemy Elemental Enhancement: Gas",
+        "EXPLOSION" => "Enemy Elemental Enhancement: Blast",
+        "FIRE" => "Enemy Elemental Enhancement: Heat",
+        "FREEZE" => "Enemy Elemental Enhancement: Cold",
+        "ELECTRICITY" => "Enemy Elemental Enhancement: Electricity",
+        "POISON" => "Enemy Elemental Enhancement: Toxin",
+        "IMPACT" => "Enemy Physical Enhancement: Impact",
+        "PUNCTURE" => "Enemy Physical Enhancement: Puncture",
+        "SLASH" => "Enemy Physical Enhancement: Slash",
+        "SECONDARY_ONLY" => "Secondary Only",
+        "RIFLE_ONLY" => "Assault Rifle Only",
+        "SHOTGUN_ONLY" => "Shotgun Only",
+        "SNIPER_ONLY" => "Sniper Only",
+        "BOW_ONLY" => "Bow Only",
+        "MELEE_ONLY" => "Melee Only",
+        "HAZARD_RADIATION" => "Radiation Hazard",
+        "HAZARD_MAGNETIC" => "Magnetic Anomaly",
+        "HAZARD_FIRE" => "Fire Hazard",
+        "HAZARD_ICE" | "HAZARD_COLD" => "Cryogenic Leakage",
+        "HAZARD_ELECTRICITY" => "Electromagnetic Anomalies",
+        "HAZARD_FOG" => "Dense Fog",
+        _ => return enum_label(code, "SORTIE_MODIFIER_"),
+    };
+    name.into()
+}
+
+fn sortie(raw: &Value, field: &str, missions: &str, now: i64) -> Option<Value> {
+    let entries = &raw[field];
+    let entries = entries
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(entries), Vec::as_slice);
+    let mut active = entries.iter().take(64).filter_map(|entry| {
+        let (start, end) = dates(entry)?;
+        (start..end).contains(&now).then_some((entry, start, end))
+    });
+    let (entry, start, end) = active.next()?;
+    if active.any(|(other, _, _)| other != entry) {
+        return None;
+    }
+    let id = text_field(&entry["_id"]["$oid"])?;
+    let boss = text_field(&entry["Boss"]).map(|code| {
+        let name = enum_label(code, "SORTIE_BOSS_");
+        if field == "LiteSorties" && matches!(name.as_str(), "Amar" | "Boreal" | "Nira") {
+            format!("Archon {name}")
+        } else {
+            name
+        }
+    });
+    let missions: Vec<_> = super::rows(&entry[missions])
+        .take(8)
+        .filter_map(|mission| {
+            Some(json!({
+                "node":text_field(&mission["node"])?,
+                "missionType":text_field(&mission["missionType"]).map(mission_type),
+                "modifier":text_field(&mission["modifierType"]).map(sortie_modifier),
+            }))
+        })
+        .collect();
+    Some(json!({"id":id,"activation":start,"expiry":end,"boss":boss,"missions":missions}))
+}
+
 fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
     let mut fissures = Vec::new();
     let mut incomplete = Vec::new();
@@ -591,6 +690,8 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
         "vaultTrader":vendor(&raw["PrimeVaultTraders"], "Varzia"),
         "nightwave":nightwave,
+        "sortie":sortie(raw, "Sorties", "Variants", now),
+        "archonHunt":sortie(raw, "LiteSorties", "Missions", now),
         "alerts":super::rows(&raw["Alerts"]).take(512).filter_map(|entry| alert(entry, now)).collect::<Vec<_>>(),
         "invasions":super::rows(&raw["Invasions"]).take(512).filter_map(|entry| invasion(entry, now)).collect::<Vec<_>>(),
         "syndicateMissions": bounties(raw, now),
@@ -609,6 +710,8 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "voidTrader",
         "vaultTrader",
         "nightwave",
+        "sortie",
+        "archonHunt",
         "cetusCycle",
         "cambionCycle",
     ]
@@ -627,6 +730,47 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn official_sorties_and_hunts_keep_their_occurrence_at_rollover() {
+        let now = 1_796_576_400_000_i64;
+        let raw = json!({
+            "Time": now / 1000, "ActiveMissions": [],
+            "Sorties":[
+                {"_id":{"$oid":"old-sortie"},"Activation":date(now-1000),"Expiry":date(now),
+                    "Boss":"SORTIE_BOSS_RAPTOR","Variants":[{"node":"SolNode212","missionType":"MT_RESCUE","modifierType":"SORTIE_MODIFIER_SLASH"}]},
+                {"_id":{"$oid":"new-sortie"},"Activation":date(now),"Expiry":date(now+1000),
+                    "Boss":"SORTIE_BOSS_RAPTOR","Variants":[{"node":"SolNode212","missionType":"MT_RESCUE","modifierType":"SORTIE_MODIFIER_SLASH"}]},
+                {"_id":{"$oid":"future-sortie"},"Activation":date(now+1000),"Expiry":date(now+2000)}
+            ],
+            "LiteSorties":[
+                {"_id":{"$oid":"weekly-hunt"},"Activation":date(now-1000),"Expiry":date(now+2000),
+                    "Boss":"SORTIE_BOSS_AMAR","Missions":[{"node":"SolNode45","missionType":"MT_EXTERMINATION"}]}
+            ]
+        });
+        for (clock, id) in [(now - 1, "old-sortie"), (now, "new-sortie")] {
+            let snapshot = load(clock, |url| match url {
+                OFFICIAL => Ok(raw.clone()),
+                NODES => Ok(json!({"SolNode212":{"value":"Paimon (Europa)"},"SolNode45":{"value":"Ara (Mars)"}})),
+                _ => Err("offline".into()),
+            }).unwrap();
+            let stock = super::super::baro::stock(None);
+            let shown = super::super::activities(&snapshot.payload, clock, &stock);
+            let rows = shown["resets"].as_array().unwrap();
+            assert!(snapshot.partial);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["occurrenceId"], id);
+            assert_eq!(rows[0]["missions"][0]["node"], "Paimon (Europa)");
+            assert_eq!(rows[0]["missions"][0]["type"], "Rescue");
+            assert_eq!(
+                rows[0]["missions"][0]["modifier"],
+                "Enemy Physical Enhancement: Slash"
+            );
+            assert_eq!(rows[1]["occurrenceId"], "weekly-hunt");
+            assert_eq!(rows[1]["reward"], "Éclat d’Archonte cramoisi");
+            assert_eq!(rows[1]["missions"][0]["node"], "Ara (Mars)");
+        }
     }
 
     #[test]
