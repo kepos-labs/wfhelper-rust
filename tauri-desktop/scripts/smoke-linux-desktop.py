@@ -338,6 +338,28 @@ if mode == "world-baro-wiki":
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
 
+if mode == "mastery-online-codex":
+    button(window, "Maîtrise")
+    button(window, "Codex")
+    summary = find(window, "manual Codex profile disclosure", lambda _, name:
+                   name == "Actualisation manuelle depuis Warframe · Expérimental")
+    click(summary, "Actualisation manuelle depuis Warframe")
+    submit = find(window, "manual Codex profile submit", lambda role, name:
+                  role in BUTTON_ROLES and name == "Consulter mon profil", enabled=True)
+    assert submit.queryComponent().grabFocus(), "Could not focus the Codex profile submit button."
+    subprocess.run(["xdotool", "key", "shift+Tab"], check=True, timeout=5)
+    subprocess.run(["xdotool", "type", "0123456789abcdef01234567"], check=True, timeout=5)
+    activate_button(submit, "Consulter mon profil")
+    includes_content(window, "Profil Warframe consulté · 2 relevés")
+    button(window, "Revenir à l’inventaire")
+    deadline = time.monotonic() + 10
+    while any(name and "Profil Warframe consulté" in name for _, _, name in descendants(window)):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The Codex kept showing the online profile after returning to inventory.")
+        time.sleep(0.25)
+    print("Verified the synthetic Codex network response and the return to local inventory.")
+    sys.exit(0)
+
 if mode == "without-inventory":
     button(window, "Continuer sans inventaire")
     verify_sidebar_modes(window)

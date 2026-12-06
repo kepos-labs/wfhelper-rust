@@ -203,7 +203,7 @@ jobs:
             -keyout "$test_root/ca.key" -out "$test_root/ca.crt" 2>/dev/null
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=api.warframestat.us' \
             -keyout "$test_root/server.key" -out "$test_root/server.csr" 2>/dev/null
-          printf 'subjectAltName=DNS:api.warframestat.us,DNS:drops.warframestat.us\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
+          printf 'subjectAltName=DNS:api.warframestat.us,DNS:drops.warframestat.us,DNS:api.warframe.com\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
           openssl x509 -req -in "$test_root/server.csr" -CA "$test_root/ca.crt" -CAkey "$test_root/ca.key" \
             -CAcreateserial -days 1 -extfile "$test_root/server.ext" -out "$test_root/server.crt"
 
@@ -260,6 +260,7 @@ jobs:
           test "$(grep -Fc 'member=Notify' "$log")" -eq 1
           echo 'The installed app delivered one World reminder to the Linux notification service.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex
           BASH
 
       - name: Exercise packaged World, Syndicates and Mastery
