@@ -363,6 +363,8 @@
     try {
       const report = await invoke('choose_codex_profile');
       if (!report || disposed || generation !== codexGeneration) return;
+      await invoke('forget_online_codex');
+      if (disposed || generation !== codexGeneration) return;
       applyCodexProfile(report);
       family = '';
       limit = 40;
@@ -386,11 +388,22 @@
       const report = await invoke('refresh_online_codex', { accountId });
       if (disposed || tab !== 'Codex' || codexProfile) return;
       onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at };
+      onlineCodexError = report.warning ? `Dernier relevé conservé · ${report.warning}` : '';
       family = '';
       limit = 40;
     } catch (reason) {
       if (!disposed) onlineCodexError = String(reason);
     } finally { onlineCodexBusy = false; }
+  }
+
+  async function clearOnlineCodex() {
+    try {
+      await invoke('forget_online_codex');
+      onlineCodex = null;
+      onlineCodexError = '';
+    } catch (reason) {
+      onlineCodexError = String(reason);
+    }
   }
 
   async function pollCodexProfile() {
@@ -1214,7 +1227,7 @@
     <div class="filters">
       <button type="button" disabled={codexImportBusy || onlineCodexBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
-      {#if onlineCodex}<button type="button" onclick={() => { onlineCodex = null; }}>Revenir à l’inventaire</button>{/if}
+      {#if onlineCodex}<button type="button" onclick={clearOnlineCodex}>Revenir à l’inventaire</button>{/if}
     </div>
     <details>
       <summary>Actualisation manuelle depuis Warframe · Expérimental</summary>

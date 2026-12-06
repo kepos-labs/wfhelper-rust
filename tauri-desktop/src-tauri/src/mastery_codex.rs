@@ -8,9 +8,41 @@ use std::{
 };
 
 static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
-static LAST_ONLINE_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+static ONLINE_CODEX: LazyLock<Mutex<OnlineCodexSession>> = LazyLock::new(Default::default);
 const EXIMUS_SUFFIX: &str = "#leader";
 const WILDLIFE_REQUIRED_SCANS: u64 = 20;
+
+#[derive(Default)]
+struct OnlineCodexSession {
+    last_attempt: Option<Instant>,
+    last_success: Option<(String, Value)>,
+    generation: u64,
+}
+
+impl OnlineCodexSession {
+    fn forget(&mut self) {
+        self.last_success = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn finish(&mut self, account: &str, result: Result<Value, String>) -> Result<Value, String> {
+        if self.last_success.as_ref().is_some_and(|(previous, _)| previous != account) {
+            self.last_success = None;
+        }
+        match result {
+            Ok(report) => {
+                self.last_success = Some((account.to_owned(), report.clone()));
+                Ok(report)
+            }
+            Err(warning) => {
+                let Some((_, report)) = &self.last_success else { return Err(warning) };
+                let mut stale = report.clone();
+                stale["warning"] = json!(warning);
+                Ok(stale)
+            }
+        }
+    }
+}
 
 fn valid_account_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
@@ -222,15 +254,27 @@ pub(crate) async fn refresh_online_codex(account_id: String) -> Result<Value, St
     if !valid_account_id(&account_id) {
         return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
     }
-    {
-        let mut last = LAST_ONLINE_ATTEMPT.lock().map_err(|_| "Codex occupé.")?;
-        if last.is_some_and(|attempt| attempt.elapsed() < Duration::from_secs(60)) {
-            return Err("Attends une minute entre deux requêtes Codex.".into());
+    let generation = {
+        let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        if session.last_attempt.is_some_and(|attempt| attempt.elapsed() < Duration::from_secs(60)) {
+            return session.finish(&account_id, Err("Attends une minute entre deux requêtes Codex.".into()));
         }
-        *last = Some(Instant::now());
-    }
-    tauri::async_runtime::spawn_blocking(move || load_online_scans(&account_id, fetch_public_profile))
+        session.last_attempt = Some(Instant::now());
+        session.generation
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = load_online_scans(&account_id, fetch_public_profile);
+        let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        if session.generation != generation { return Err("Consultation Codex annulée.".into()); }
+        session.finish(&account_id, result)
+    })
         .await.map_err(|_| "Actualisation Codex interrompue.")?
+}
+
+#[tauri::command]
+pub(crate) fn forget_online_codex() -> Result<(), String> {
+    ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?.forget();
+    Ok(())
 }
 
 #[tauri::command]
@@ -408,6 +452,25 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_failed_refresh_preserves_only_the_same_profiles_last_success() {
+        let account = "0123456789abcdef01234567";
+        let other = "1123456789abcdef01234567";
+        let mut session = OnlineCodexSession::default();
+        let current = json!({"scans":[["/Lotus/Enemy",9]],"fetched_at":1_710_000_000_123_u64});
+        assert_eq!(session.finish(account, Ok(current.clone())).unwrap(), current);
+        let stale = session.finish(account, Err("Warframe indisponible".into())).unwrap();
+        assert_eq!(stale["scans"], current["scans"]);
+        assert_eq!(stale["fetched_at"], current["fetched_at"]);
+        assert_eq!(stale["warning"], "Warframe indisponible");
+        assert!(!stale.to_string().contains(account));
+        assert!(session.finish(other, Err("Profil indisponible".into())).is_err());
+        assert!(session.finish(account, Err("Profil indisponible".into())).is_err());
+        session.finish(account, Ok(current)).unwrap();
+        session.forget();
+        assert!(session.finish(account, Err("Profil indisponible".into())).is_err());
+    }
 
     #[test]
     fn codex_images_use_allowlisted_catalogue_paths_and_survive_grouping() {

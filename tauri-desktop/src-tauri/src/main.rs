@@ -693,6 +693,7 @@ fn main() {
             mastery_view::mastery_snapshot,
             mastery_view::codex::choose_codex_profile,
             mastery_view::codex::refresh_online_codex,
+            mastery_view::codex::forget_online_codex,
             mastery_view::codex::poll_codex_profile,
             mastery_view::codex::stop_codex_profile,
             market_view::market_search,
