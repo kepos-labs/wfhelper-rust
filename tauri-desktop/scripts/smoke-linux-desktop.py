@@ -176,20 +176,25 @@ def syndicate_rank_flow(window):
     shared_syndicate_costs(window)
 
 
-def verify_sacrifice_wiki(window):
-    choose_syndicate_rank(window, "Cephalon Suda", 3)
-    title = "Catalyseur Orokin"
-    button(window, f"{title} · fiche de sacrifice")
-    modal = find(window, f"{title} sacrifice dialog", lambda role, name: role == "dialog" and name == title)
+def verify_wiki_destination(modal, action, item):
     destination = Path(os.environ["WFHELPER_SMOKE_WIKI_URL"])
-    expected = "https://wiki.warframe.com/w/Special:Search?search=Orokin%20Catalyst\n"
-    button(modal, "Ouvrir sur le Wiki")
+    destination.unlink(missing_ok=True)
+    expected = f"https://wiki.warframe.com/w/Special:Search?search={item}\n"
+    button(modal, action)
     for _ in range(40):
         if destination.exists() and destination.stat().st_size:
             break
         time.sleep(0.25)
     if not destination.exists() or destination.read_text(encoding="utf-8") != expected:
-        raise RuntimeError("The installed localized sacrifice did not open the exact Orokin Catalyst Wiki destination.")
+        raise RuntimeError(f"The installed sacrifice did not open the exact Wiki destination for {item}.")
+
+
+def verify_sacrifice_wiki(window):
+    choose_syndicate_rank(window, "Cephalon Suda", 3)
+    title = "Catalyseur Orokin"
+    button(window, f"{title} · fiche de sacrifice")
+    modal = find(window, f"{title} sacrifice dialog", lambda role, name: role == "dialog" and name == title)
+    verify_wiki_destination(modal, "Ouvrir sur le Wiki", "Orokin%20Catalyst")
     print("Verified the installed Catalyseur Orokin sacrifice opened its canonical Wiki destination.")
     button(modal, "Fermer")
 
@@ -200,6 +205,22 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode == "syndicate-offline-parent":
+    button(window, "Syndicats")
+    choose_syndicate_rank(window, "Entrati", 2)
+    blade = "Schéma · Keratinos - Lames"
+    button(window, f"{blade} · fiche de sacrifice")
+    modal = find(window, "Keratinos blade sacrifice dialog",
+                 lambda role, name: role == "dialog" and name == blade)
+    button(modal, "Objet parent · Keratinos")
+    visible_content(modal, "Keratinos")
+    verify_wiki_destination(modal, "Ouvrir cet objet sur le Wiki", "Keratinos")
+    button(modal, "Revenir à la fiche précédente")
+    visible_content(modal, blade)
+    button(modal, "Fermer")
+    print("Verified the exact Keratinos parent with the external sources unavailable.")
+    sys.exit(0)
+
 if mode == "mastery-offline-prices":
     button(window, "Maîtrise")
     button(window, "Feuille de route")
