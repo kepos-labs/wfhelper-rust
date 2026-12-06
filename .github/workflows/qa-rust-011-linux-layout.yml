@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 0
       - name: Fetch and verify the release candidate packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,6 +40,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2
       - name: Verify the installed layout
+        id: layout
         env:
           FORMAT: ${{ matrix.format }}
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -55,7 +56,7 @@ jobs:
           fi
           xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- /usr/bin/python3 tauri-desktop/scripts/qa-linux-world-layout.py "$executable" "$RUNNER_TEMP"
       - name: Verify native AppImage notifications
-        if: matrix.format == 'appimage'
+        if: "!cancelled() && matrix.format == 'appimage' && steps.layout.outcome != 'skipped'"
         shell: bash
         run: |
           git worktree add --detach "$RUNNER_TEMP/exact-candidate" c722c383d8d050e9a2a651a538c4654549b0f522

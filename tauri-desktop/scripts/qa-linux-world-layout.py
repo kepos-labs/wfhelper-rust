@@ -70,17 +70,70 @@ def click(node):
     result.check_returncode()
 
 
+def label_for(node, label):
+    if label.strip():
+        return label.strip()
+    for relation in node.getRelationSet():
+        if relation.getRelationType() != pyatspi.RELATION_LABELLED_BY:
+            continue
+        for index in range(relation.getNTargets()):
+            target = relation.getTarget(index)
+            text = target.name or (target.queryText().getText(0, -1) if "Text" in target.get_interfaces() else "")
+            if text.strip():
+                return text.strip()
+    parent = node.parent
+    if parent and parent.getRoleName() == "label":
+        return next((text.strip() for child, _, text in nodes(parent) if child != node and text.strip()), "")
+    return ""
+
+
 def panel_present(window, name):
-    return any(role == "heading" and text.strip() == name for _, role, text in nodes(window))
+    # The named section may be exposed as a region, or as an unnamed heading
+    # with a static-text child. A control in the editor is not panel evidence.
+    for node, role, text in nodes(window):
+        if role in {"region", "section", "landmark", "heading"}:
+            if text.strip() == name:
+                return True
+            if role == "heading" and any(child != node and label.strip() == name for child, _, label in nodes(node)):
+                return True
+        if name == CYCLES and role in BUTTON and text.strip() == "Ouvrir en fenêtre · " + CYCLES:
+            return True
+    return False
+
+
+def matching_checkbox(window, name):
+    return next((node for node, role, label in nodes(window)
+                 if role == "check box" and label_for(node, label) == name), None)
 
 
 def checkbox(window, name):
-    return find(window, name, {"check box"})
+    return until(lambda: matching_checkbox(window, name), "checkbox " + name)
+
+
+def diagnostic(window):
+    clues = []
+    for node, role, label in nodes(window):
+        text = label_for(node, label) if role == "check box" else label.strip()
+        if (role == "check box" and len(clues) < 18) or any(
+            term in text for term in (CYCLES, RESETS, "Disposition", "Colonne droite", "Blocs de la vue")
+        ):
+            state = node.getState()
+            clues.append((role, label.strip(), text, state.contains(pyatspi.STATE_CHECKED),
+                          state.contains(pyatspi.STATE_SHOWING)))
+    print("AT-SPI (role, name, resolved label, checked, showing):", clues[:45], flush=True)
 
 
 def verify(window, name, visible):
-    until(lambda: checkbox(window, name).getState().contains(pyatspi.STATE_CHECKED) == visible
-          and panel_present(window, name) == visible, f"{name}, checked and visible = {visible}")
+    def result():
+        control = matching_checkbox(window, name)
+        return (control is not None
+                and control.getState().contains(pyatspi.STATE_CHECKED) == visible
+                and panel_present(window, name) == visible)
+    try:
+        until(result, f"{name}, checked and visible = {visible}")
+    except RuntimeError:
+        diagnostic(window)
+        raise
 
 
 def resize(window, window_id, width, mode):
@@ -112,7 +165,11 @@ def verify_right(window):
             )
             for node, role, text in nodes(combo) if node != combo
         )
-    until(selected, "Colonne droite selected")
+    try:
+        until(selected, "Colonne droite selected")
+    except RuntimeError:
+        diagnostic(window)
+        raise
 
 
 def stop(process):
