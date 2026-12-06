@@ -179,15 +179,24 @@ pub fn project(
     let catalog = catalog.unwrap_or(&Value::Null);
     let mut rows = seed_rotation(hard_choices);
     let mut owned = BTreeMap::new();
+    let mut owned_ids = BTreeMap::new();
     let mut blueprints = BTreeSet::new();
     let mut installed = BTreeMap::new();
     let mut adapters = BTreeMap::<&str, u64>::new();
-    let mut has_unknown_weapons = false;
+    let mut observed_slots = BTreeSet::new();
+    let mut resolved_slots = BTreeSet::new();
 
     for (column, slot) in WEAPON_COLLECTIONS {
+        if snapshot[column].is_array() {
+            observed_slots.insert(slot);
+            resolved_slots.insert(slot);
+        }
         for (id, item) in collection(snapshot, column) {
             let name = non_empty(&catalog[id]["name"]);
-            has_unknown_weapons |= name.is_none();
+            if name.is_none() {
+                resolved_slots.remove(&slot);
+            }
+            owned_ids.insert(id, slot);
             let key = item_key(id, name);
             if item["Features"].as_u64().unwrap_or(0) & GENESIS_FEATURE != 0 {
                 installed.entry(key.clone()).or_insert((
@@ -293,16 +302,24 @@ pub fn project(
     }
     let mut output = Vec::with_capacity(rows.len());
     for (key, mut row) in rows {
-        let owned_slot = owned.get(&key).copied();
+        let owned_slot = match row.kind {
+            IncarnonKind::Native => row
+                .item_type
+                .as_deref()
+                .and_then(|id| owned_ids.get(id))
+                .copied(),
+            _ => owned.get(&key).copied(),
+        };
         row.weapon_owned = owned_slot.is_some();
-        row.ownership_known = row.weapon_owned
-            || (!key.starts_with("id:")
-                && !has_unknown_weapons
-                && !catalog.is_null()
-                && WEAPON_COLLECTIONS
-                    .iter()
-                    .all(|(column, _)| snapshot[column].is_array()));
         row.slot = row.slot.or(owned_slot);
+        row.ownership_known = row.weapon_owned
+            || row.slot.is_some_and(|slot| match row.kind {
+                IncarnonKind::Native => row.item_type.is_some() && observed_slots.contains(&slot),
+                IncarnonKind::Genesis => {
+                    row.item_type.is_some() && !key.starts_with("id:") && resolved_slots.contains(&slot)
+                }
+                IncarnonKind::Unknown => false,
+            });
         if row.kind == IncarnonKind::Native {
             row.unlocked = row.weapon_owned;
             row.blueprint_owned = !row.weapon_owned
@@ -398,6 +415,28 @@ mod tests {
         assert_eq!(unknown.evolution, Some(5));
         assert!(!unknown.unlocked);
         assert!(!rows.iter().any(|row| row.name == "Invalid"));
+    }
+
+    #[test]
+    fn ownership_is_proven_by_the_observed_slot_and_exact_native_id() {
+        let catalog = json!({
+            "/Lotus/Braton":{"name":"Braton","category":"Primary"},
+            "/Lotus/Lato":{"name":"Lato","category":"Secondary"},
+            "/Lotus/Laetum":{"name":"Laetum","category":"Secondary","incarnon":true},
+            "/Lotus/Skana":{"name":"Skana","category":"Melee"},
+            "/Lotus/FakeLaetum":{"name":"Laetum","category":"Secondary"}
+        });
+        let snapshot = json!({
+            "LongGuns":[],
+            "Pistols":[{"ItemType":"/Lotus/UnknownPistol"},{"ItemType":"/Lotus/FakeLaetum"}]
+        });
+        let rows = project(&snapshot, Some(&catalog), &[]);
+        let braton = by_name(&rows, "Braton");
+        assert!(braton.ownership_known && !braton.weapon_owned);
+        assert!(!by_name(&rows, "Lato").ownership_known);
+        assert!(!by_name(&rows, "Skana").ownership_known);
+        let laetum = by_name(&rows, "Laetum");
+        assert!(laetum.ownership_known && !laetum.weapon_owned && !laetum.unlocked);
     }
 
     #[test]
