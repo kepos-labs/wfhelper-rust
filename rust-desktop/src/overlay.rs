@@ -40,6 +40,7 @@ const GAME_HOTKEY: i32 = 1;
 const FOCUS_TIMER: usize = 1;
 const LAYOUT_SLOT: i32 = 0;
 const REWARDS_SLOT: i32 = size_of::<isize>() as i32;
+const COMPARISON_SLOT: i32 = 2 * size_of::<isize>() as i32;
 const CLASS: &[u16] = &[
     87, 70, 72, 101, 108, 112, 101, 114, 82, 117, 115, 116, 79, 118, 101, 114, 108, 97, 121, 0,
 ];
@@ -76,6 +77,7 @@ pub struct Overlay {
     window: HWND,
     owner: HWND,
     rewards: Option<Box<RewardCards>>,
+    comparison: Option<Box<[Vec<u16>; 2]>>,
 }
 
 pub struct GameOverlay(Overlay);
@@ -216,7 +218,7 @@ impl Overlay {
             let mut class: WNDCLASSW = std::mem::zeroed();
             class.lpfnWndProc = Some(window_proc);
             class.hInstance = instance;
-            class.cbWndExtra = 2 * size_of::<isize>() as i32;
+            class.cbWndExtra = 3 * size_of::<isize>() as i32;
             class.lpszClassName = CLASS.as_ptr();
             if RegisterClassW(&class) == 0 {
                 let error = OverlayError::last("Enregistrement de l’aperçu");
@@ -245,6 +247,7 @@ impl Overlay {
                 window,
                 owner,
                 rewards: None,
+                comparison: None,
             };
             if SetLayeredWindowAttributes(window, 0, 245, LWA_ALPHA) == 0 {
                 return Err(OverlayError::last("Activation de la transparence"));
@@ -261,6 +264,33 @@ impl Overlay {
 
     pub fn show_preview(&self, title: &str, body: &str) -> Result<(), OverlayError> {
         self.show_at(self.owner, HWND_NOTOPMOST, title, body)
+    }
+
+    pub fn show_comparison_preview(
+        &mut self,
+        title: &str,
+        left: &str,
+        right: &str,
+    ) -> Result<(), OverlayError> {
+        self.set_content(title, "")?;
+        let columns =
+            Box::new([left, right].map(|text| text.encode_utf16().take(BODY_LIMIT).collect()));
+        // The window procedure borrows these columns on this thread. Replace its
+        // pointer before dropping the previous box.
+        unsafe {
+            SetWindowLongPtrW(
+                self.window,
+                COMPARISON_SLOT,
+                &*columns as *const [Vec<u16>; 2] as isize,
+            );
+        }
+        self.comparison = Some(columns);
+        place(
+            self.window,
+            self.owner,
+            HWND_NOTOPMOST,
+            PanelSize::Comparison(left.lines().count().max(right.lines().count())),
+        )
     }
 
     pub fn show_in_game(&self, anchor: HWND, title: &str, body: &str) -> Result<(), OverlayError> {
@@ -303,6 +333,7 @@ impl Overlay {
         // The window and the box belong to this UI thread. Replace the callback's
         // pointer before dropping any previous box, and destroy the window first.
         unsafe {
+            SetWindowLongPtrW(self.window, COMPARISON_SLOT, 0);
             SetWindowLongPtrW(
                 self.window,
                 REWARDS_SLOT,
@@ -351,7 +382,10 @@ impl Overlay {
         if unsafe { SetWindowTextW(self.window, text.as_ptr()) } == 0 {
             return Err(OverlayError::last("Texte de l’aperçu"));
         }
-        unsafe { SetWindowLongPtrW(self.window, REWARDS_SLOT, 0) };
+        unsafe {
+            SetWindowLongPtrW(self.window, REWARDS_SLOT, 0);
+            SetWindowLongPtrW(self.window, COMPARISON_SLOT, 0);
+        }
         Ok(())
     }
 
@@ -367,6 +401,7 @@ impl Overlay {
 
 enum PanelSize {
     Text(usize),
+    Comparison(usize),
     Rewards(usize, bool),
 }
 
@@ -385,8 +420,14 @@ fn panel_bounds(
         })
         .unwrap_or((i32::MAX, i32::MAX));
     let (width, height) = match panel {
-        PanelSize::Text(lines) => (
-            layout.scale(WIDTH).min(max_width),
+        PanelSize::Text(lines) | PanelSize::Comparison(lines) => (
+            layout
+                .scale(if matches!(panel, PanelSize::Comparison(_)) {
+                    WIDTH * 2
+                } else {
+                    WIDTH
+                })
+                .min(max_width),
             layout.scale(HEIGHT.max(52 + lines.min(12) as i32 * 25)),
         ),
         PanelSize::Rewards(count, picker) => rewards::panel_size(layout, count, max_width, picker),
@@ -563,13 +604,52 @@ unsafe extern "system" fn window_proc(
                 bottom: area.bottom - layout.scale(12),
             };
             SetTextColor(dc, 0x00f6_f3ec);
-            DrawTextW(
-                dc,
-                body.as_ptr(),
-                body.len() as i32,
-                &mut body_area,
-                DT_WORDBREAK | DT_NOPREFIX,
-            );
+            let columns = GetWindowLongPtrW(window, COMPARISON_SLOT) as *const [Vec<u16>; 2];
+            if let Some([left, right]) = columns.as_ref() {
+                let center = area.right / 2;
+                let gap = layout.scale(9);
+                let divider = RECT {
+                    left: center,
+                    right: center + layout.scale(1),
+                    ..body_area
+                };
+                SetDCBrushColor(dc, 0x006a_6151);
+                FillRect(dc, &divider, brush);
+                for (column, mut bounds) in [
+                    (
+                        left,
+                        RECT {
+                            right: center - gap,
+                            ..body_area
+                        },
+                    ),
+                    (
+                        right,
+                        RECT {
+                            left: center + gap,
+                            ..body_area
+                        },
+                    ),
+                ] {
+                    if bounds.left < bounds.right {
+                        DrawTextW(
+                            dc,
+                            column.as_ptr(),
+                            column.len() as i32,
+                            &mut bounds,
+                            DT_WORDBREAK | DT_NOPREFIX,
+                        );
+                    }
+                }
+            } else {
+                DrawTextW(
+                    dc,
+                    body.as_ptr(),
+                    body.len() as i32,
+                    &mut body_area,
+                    DT_WORDBREAK | DT_NOPREFIX,
+                );
+            }
             SelectObject(dc, old);
             if !font.is_null() {
                 DeleteObject(font);
@@ -679,9 +759,27 @@ mod tests {
             assert_eq!(bounds.right, 394);
             assert_eq!(bounds.bottom, 180);
             overlay
+                .show_comparison_preview("Riven", "Référence\nA+", "Comparé\nB-")
+                .unwrap();
+            let columns =
+                GetWindowLongPtrW(overlay.window, COMPARISON_SLOT) as *const [Vec<u16>; 2];
+            let [left, right] = columns.as_ref().unwrap();
+            assert_eq!(String::from_utf16(left).unwrap(), "Référence\nA+");
+            assert_eq!(String::from_utf16(right).unwrap(), "Comparé\nB-");
+            assert_eq!(GetWindowLongPtrW(overlay.window, REWARDS_SLOT), 0);
+            assert_ne!(GetClientRect(overlay.window, &mut bounds), 0);
+            assert!(bounds.right > 394);
+            SendMessageW(overlay.window, WM_PAINT, 0, 0);
+            assert_eq!(
+                SendMessageW(overlay.window, WM_NCHITTEST, 0, 0),
+                HTTRANSPARENT as isize
+            );
+            assert_ne!(GetForegroundWindow(), overlay.window);
+            overlay
                 .show_preview("Aperçu", "Récompenses de relique")
                 .unwrap();
             assert_eq!(GetWindowLongPtrW(overlay.window, REWARDS_SLOT), 0);
+            assert_eq!(GetWindowLongPtrW(overlay.window, COMPARISON_SLOT), 0);
             assert!(overlay.is_visible());
             assert_ne!(GetForegroundWindow(), overlay.window);
             assert_ne!(foreground, overlay.window);
