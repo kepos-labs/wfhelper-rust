@@ -1,0 +1,66 @@
+name: QA Rust 0.1.1 Windows benchmark
+
+on:
+  push:
+    branches: [qa/rust-0.1.1-benchmark]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install both verified packages on the disposable runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'wfhelper-benchmark'
+          New-Item -ItemType Directory -Path $root
+          $zip = Join-Path $root 'candidate.zip'
+          Invoke-WebRequest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri 'https://api.github.com/repos/kepos-labs/wfhelper-rust/actions/artifacts/16008445299/zip' -OutFile $zip
+          function Confirm-Sha256($path, $expected) {
+            if ((Get-FileHash -LiteralPath $path).Hash -ne $expected) { throw "SHA-256 mismatch for $path" }
+          }
+          Confirm-Sha256 $zip 'b5015afabfba9bf65a71076c3dd5f30885957f9223f9392e7ef9c625758a0920'
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          $rustSetups = @(Get-ChildItem -LiteralPath $root -Recurse -Filter '*setup.exe')
+          if ($rustSetups.Count -ne 1) { throw 'Expected one Tauri candidate installer.' }
+          $rustSetup = $rustSetups[0].FullName
+          $electronSetup = Join-Path $root 'electron-setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/WFHelper/WFHelper/releases/download/v2.1.1/WFHelper-2.1.1-Setup.exe' -OutFile $electronSetup
+          Confirm-Sha256 $rustSetup 'df2d53560fd7a2c4ef477a5348dac8dc196ecc5ef911420c6e81f22b7c5df7fd'
+          Confirm-Sha256 $electronSetup '6fc889f5ad3764149022852de7f6af183c1d6182b667341c4e61bc6fc4608d45'
+          $rust = Join-Path $root 'rust'
+          $electron = Join-Path $root 'electron'
+          $packages = @(@{ Setup = $rustSetup; Path = $rust }, @{ Setup = $electronSetup; Path = $electron })
+          foreach ($pair in $packages) {
+            $installed = Start-Process -FilePath $pair.Setup -ArgumentList "/S /D=$($pair.Path)" -WindowStyle Hidden -PassThru -Wait
+            if ($installed.ExitCode -ne 0) { throw 'Benchmark installer failed.' }
+          }
+          if (!(Test-Path -LiteralPath "$rust/wfhelper-tauri.exe") -or !(Test-Path -LiteralPath "$electron/WFHelper.exe")) { throw 'Benchmark executable missing.' }
+          "WF_BENCH_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Measure both installed process trees
+        shell: pwsh
+        run: |
+          Set-Location $env:WF_BENCH_ROOT
+          npm install --no-audit --no-fund --save-exact playwright@1.58.2
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright installation failed.' }
+          $scripts = Join-Path $env:GITHUB_WORKSPACE 'tauri-desktop/scripts'
+          Copy-Item -LiteralPath "$scripts/qa-windows-benchmark.cjs","$scripts/qa-windows-benchmark-memory.ps1" -Destination $env:WF_BENCH_ROOT
+          node qa-windows-benchmark.cjs "$env:WF_BENCH_ROOT/rust/wfhelper-tauri.exe" "$env:WF_BENCH_ROOT/electron/WFHelper.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Benchmark did not complete.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-windows-benchmark
+          path: ${{ runner.temp }}/wfhelper-benchmark/runs/evidence.json
+          if-no-files-found: warn
