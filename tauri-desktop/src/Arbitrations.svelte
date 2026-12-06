@@ -6,6 +6,9 @@
     ARBITRATION_DAYS as DAYS, ARBITRATION_HOUR as HOUR, filterArbitrations,
     readArbitrationPreferences, removeArbitrationPreset, saveArbitrationPreset, toggleArbitrationNode,
   } from './arbitrationFilters.js';
+  import {
+    arbitrationSlotKey, MAX_ARBITRATION_EXPORT_SLOTS, renderArbitrationPng, selectedArbitrationSlots,
+  } from './arbitrationExport.js';
 
   let { now } = $props();
   const PAGE_SIZE = 70;
@@ -31,6 +34,9 @@
   let presetName = $state('');
   let selected = $state('');
   let presetStatus = $state('');
+  let exportSelection = $state.raw(new Set());
+  let exportBusy = $state(false);
+  let exportStatus = $state('');
   let table = $state(null);
   const catalog = $derived(data?.rows ?? []);
   const options = (key) => [...new Set(catalog.map(row => row[key]).filter(Boolean))].sort(collator.compare);
@@ -42,6 +48,7 @@
   const starred = $derived(new Set(favorites));
   const filters = $derived({ query, mission, faction, nodes: selectedNodes, days, favoritesOnly });
   const rows = $derived(filterArbitrations(catalog, filters, favorites, now));
+  const exportRows = $derived(selectedArbitrationSlots(rows, exportSelection));
   const pages = $derived(Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = $derived(Math.min(page, Math.max(0, pages - 1)));
   const paged = $derived(rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE));
@@ -112,6 +119,47 @@
     selected = '';
     presetStatus = 'Préréglage supprimé.';
     persist();
+  }
+
+  function toggleExport(row) {
+    const key = arbitrationSlotKey(row);
+    const selection = new Set(exportSelection);
+    if (selection.has(key)) selection.delete(key);
+    else if (exportRows.length >= MAX_ARBITRATION_EXPORT_SLOTS) {
+      exportStatus = 'Sélection limitée à ' + MAX_ARBITRATION_EXPORT_SLOTS + ' créneaux par image.';
+      return;
+    } else selection.add(key);
+    exportSelection = selection;
+    exportStatus = '';
+  }
+
+  async function shareImage(download = false) {
+    if (exportBusy || !exportRows.length) return;
+    exportBusy = true;
+    exportStatus = '';
+    try {
+      if (download) {
+        const url = URL.createObjectURL(await renderArbitrationPng(exportRows));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'wfhelper-arbitrages.png';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        exportStatus = 'Téléchargement de l’image demandé.';
+      } else {
+        if (!navigator.clipboard?.write || !globalThis.ClipboardItem
+          || ClipboardItem.supports?.('image/png') === false) {
+          throw new Error('Copie PNG indisponible.');
+        }
+        // Start the write within the click, passing the encoder promise to keep
+        // clipboard user activation even on strict webviews.
+        const image = renderArbitrationPng(exportRows);
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+        exportStatus = 'Image copiée dans le presse-papiers.';
+      }
+    } catch {
+      exportStatus = download ? 'Impossible d’enregistrer l’image.' : 'Copie indisponible. Utilise « Enregistrer le PNG ».';
+    } finally { exportBusy = false; }
   }
 
   function read(key) {
@@ -190,16 +238,27 @@
       {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
     </details>
     <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}</p>
+    <div class="arbitration-export" aria-label="Partager les créneaux">
+      <button type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage()}>
+        Copier l’image ({exportRows.length})
+      </button>
+      <button type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage(true)}>Enregistrer le PNG</button>
+      <button type="button" disabled={!exportSelection.size} onclick={() => { exportSelection = new Set(); exportStatus = ''; }}>Effacer la sélection</button>
+      <span role="status">{exportStatus}</span>
+    </div>
     {#if paged.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable results need a keyboard focus target.) -->
       <div class="inventory-table arbitration-table" bind:this={table} tabindex="0" role="region" aria-labelledby="arbitration-results">
         <table>
-          <thead><tr><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th><th scope="col">Heure locale</th><th scope="col">Créneau</th></tr></thead>
+          <thead><tr><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th><th scope="col">Heure locale</th><th scope="col">Créneau</th><th scope="col">Image</th></tr></thead>
           <tbody>
-            {#each paged as row (row.epochMs + ':' + row.nodeId)}
+            {#each paged as row (arbitrationSlotKey(row))}
               <tr><th scope="row">{row.node}</th><td>{row.mission ?? '—'}</td><td>{row.faction ?? '—'}</td>
                 <td>{day.format(row.epochMs)} · {time.format(row.epochMs)}</td>
                 <td>{row.epochMs <= now ? 'En cours · ' + remaining(row.epochMs + HOUR, now) : 'Dans ' + remaining(row.epochMs, now)}</td>
+                <td><input type="checkbox" checked={exportSelection.has(arbitrationSlotKey(row))}
+                  aria-label={'Inclure ' + row.node + ' · ' + day.format(row.epochMs) + ' · ' + time.format(row.epochMs)}
+                  onchange={() => toggleExport(row)}></td>
               </tr>
             {/each}
           </tbody>
@@ -221,6 +280,7 @@
     display: flex; flex-wrap: wrap; align-items: end; gap: .55rem;
     margin-block: .8rem;
   }
+  .arbitration-export { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; margin-block: .8rem; }
   label { display: grid; gap: .25rem; min-inline-size: 0; color: var(--muted); }
   select, input { max-inline-size: 100%; }
   summary { cursor: pointer; }
