@@ -332,7 +332,8 @@
 {:else if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
 {:else if tab === 'Quotidien / Hebdo'}
-  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
+  <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} {now} {evidence}
+    {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
 {:else if tab === 'Ondes nocturnes'}
   <NightwaveShop />
 {:else if tab === 'Vendeurs'}

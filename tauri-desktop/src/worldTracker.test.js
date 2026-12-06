@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addTask, alertTasks, evidenceAt, matchesTrackerStatus, nightwaveAccountAt, nightwaveTasks, periodEnd, progressAt, removeTask, setNightwaveVisible,
-  resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
+  resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress,
+  bird3Shard, vendorVisit } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
 
@@ -194,4 +195,32 @@ test('alert checkmarks restore by id and expiry, preserving a same-node alert as
   const [renewed] = alertTasks([{ ...feed[0], end: end + 1_000 }], end);
   assert.equal(progressAt(reopened.progress, renewed, end, renewed.end), 0);
   assert.deepEqual(restoreTracker(reopened, [], {}, end).progress, {});
+});
+
+test('a vendor visit rolls its countdown from arrival to departure while preserving the visit check', () => {
+  const task = { id: 'baro', period: 'live', target: 1 };
+  const start = instant('2026-12-11T14:00:00Z');
+  const end = instant('2026-12-13T14:00:00Z');
+  const entry = { start, end, inventory: [{ name: 'Example' }] };
+  const before = vendorVisit(entry, start - 1);
+  assert.equal(before.countdownEnd, start);
+  assert.equal(before.offerCount, null);
+  const progress = updateProgress({}, task, start - 1, before.end, 1);
+  const during = vendorVisit(entry, start);
+  assert.equal(during.countdownEnd, end);
+  assert.equal(during.offerCount, 1);
+  assert.equal(progressAt(progress, task, start, during.end), 1);
+  assert.equal(vendorVisit(entry, end), null);
+  const next = vendorVisit({ start: end + 100, end: end + 200, inventory: [] }, end);
+  assert.equal(progressAt(progress, task, end, next.end), 0);
+});
+
+test('Bird 3 shard colors advance on Monday UTC from the upstream anchor', () => {
+  const start = instant('2022-09-12T00:00:00Z');
+  const week = 7 * 86_400_000;
+  assert.equal(bird3Shard(start - 1), 'cramoisi');
+  assert.equal(bird3Shard(start), 'azur');
+  assert.equal(bird3Shard(start + week), 'ambre');
+  assert.equal(bird3Shard(start + 2 * week), 'cramoisi');
+  assert.equal(bird3Shard(start + 3 * week), 'azur');
 });

@@ -1,4 +1,6 @@
 const DAY = 86_400_000;
+const BIRD3_ANCHOR = Date.UTC(2022, 8, 12);
+const WEEK = 7 * DAY;
 export const MAX_TASKS = 30;
 export const MAX_TASK_NAME = 60;
 export const MAX_TASK_TARGET = 99;
@@ -104,6 +106,20 @@ export function matchesTrackerStatus(status, count, target) {
   if (status === 'all') return true;
   if (status === 'unavailable') return count === null;
   return count !== null && (status === 'completed' ? count >= target : count < target);
+}
+
+export function vendorVisit(visit, now) {
+  if (!Number.isSafeInteger(visit?.start) || !Number.isSafeInteger(visit.end)
+      || visit.start >= visit.end || visit.end <= now) return null;
+  const active = visit.start <= now;
+  const offers = visit.inventory ?? visit.offerings;
+  return { ...visit, active, countdownEnd: active ? visit.end : visit.start,
+    offerCount: active && Array.isArray(offers) ? offers.length : null };
+}
+
+export function bird3Shard(now) {
+  const weeks = Math.floor((now - BIRD3_ANCHOR) / WEEK);
+  return ['azur', 'ambre', 'cramoisi'][((weeks % 3) + 3) % 3];
 }
 
 export function trackerTask(state, task) {

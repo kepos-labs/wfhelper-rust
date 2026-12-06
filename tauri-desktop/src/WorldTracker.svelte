@@ -1,12 +1,13 @@
 <script>
-  import { addTask, alertTasks, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
+  import { addTask, alertTasks, bird3Shard, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
     nightwaveTasks, periodEnd, progressAt, removeTask, resetTrackerCustomization, restoreTracker, setNightwaveVisible,
-    setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
+    setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress, vendorVisit } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
 
-  let { activities, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning, rotations, openTracker = undefined } = $props();
+  let { activities, baroVisit, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning,
+    rotations, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
@@ -34,11 +35,15 @@
       task('steel', 'Offre hebdomadaire de Teshin', 'live'),
     ] },
     { name: 'Vendeurs', tasks: [
+      task('palladino', 'Palladino', 'weekly'), task('acrithis', 'Acrithis', 'weekly'),
+      task('bird3', 'Oiseau 3', 'weekly'), task('yonta', 'Archimédienne Yonta', 'weekly'),
+      task('baro', 'Baro Ki’Teer', 'live'), task('varzia', 'Varzia', 'live'), task('darvo', 'Darvo', 'live'),
       task('coda', 'Armes Coda', 'live'), task('tenet', 'Armes Principe', 'live'),
     ] },
   ];
   const builtIn = groups.flatMap(group => group.tasks);
   const builtInIds = builtIn.map(task => task.id);
+  const vendorGroup = groups.find(group => !group.period);
   const sections = [
     ...groups.map(group => ({ id: 'section:' + (group.period ?? 'vendors'), name: group.name, group })),
     { id: 'section:nightwave', name: 'Ondes nocturnes' },
@@ -83,8 +88,12 @@
     return restoreTracker(read(storageKey), builtInIds, read(legacyStorageKey));
   }
 
-  function liveData(id) {
+  function liveData(id, time = now) {
     if (id === 'steel') return activities?.steel;
+    if (id === 'baro' || id === 'varzia') {
+      return vendorVisit(id === 'baro' ? baroVisit : activities?.vendors?.varzia, time);
+    }
+    if (id === 'darvo') return activities?.vendors?.darvo?.find(row => row.end > time);
     if (id.startsWith('descendia') || id === 'calendar1999') {
       return activities?.weeklyRotations?.find(row => row.id === (id === 'calendar1999' ? id : 'descendia'));
     }
@@ -126,8 +135,10 @@
   }
 
   function tasksFor(group) {
-    return [...builtIn, ...tracker.tasks].map(task => trackerTask(tracker, task)).filter(row =>
-      row.period === 'live' ? group.tasks.some(task => task.id === row.id) : row.period === group.period);
+    return [...builtIn, ...tracker.tasks].map(task => trackerTask(tracker, task)).filter(row => {
+      if (vendorGroup.tasks.some(task => task.id === row.id)) return group === vendorGroup;
+      return row.period === 'live' ? group.tasks.some(task => task.id === row.id) : row.period === group.period;
+    });
   }
 
   function rowsFor(group, rows = tasksFor(group), filter = true) {
@@ -146,6 +157,12 @@
     if (id === 'circuitNormal') return activities?.circuitNormal?.join(' · ');
     if (id === 'circuitSteel') return circuitSteel?.join(' · ');
     if (id === 'netracells') return 'Impulsions de recherche partagées avec les deux Archimédées.';
+    if (id === 'bird3') return 'Éclat d’Archonte ' + bird3Shard(now);
+    if (vendorGroup.tasks.some(task => task.id === id && task.period === 'weekly')) {
+      const row = trackerTask(tracker, builtIn.find(task => task.id === id));
+      return (row.period === 'daily' ? 'Rappel quotidien dans ' : 'Réinitialisation hebdomadaire dans ') +
+        remaining(periodEnd(row.period, now), now);
+    }
   }
 
   function change(task, delta) {
@@ -157,7 +174,7 @@
       if (!task) return;
     }
     const currentTime = Date.now();
-    const end = task.end ?? liveData(task.id)?.end;
+    const end = task.end ?? liveData(task.id, currentTime)?.end;
     const manual = progressAt(tracker.progress, task, currentTime, end);
     const automatic = evidenceAt(evidence, task, currentTime, end)?.count ?? 0;
     if (manual === null) return;
@@ -364,8 +381,19 @@
             {#if end === null}
               <p>Rotation indisponible · actualise le relevé.</p>
             {:else}
-              <p>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward,
-                live?.season, remaining(end, now)].filter(Boolean).join(' · ')}</p>
+              {#if row.id === 'baro' || row.id === 'varzia'}
+                <p>{[live.location, live.offerCount == null ? null :
+                  number.format(live.offerCount) + (live.offerCount > 1 ? ' offres' : ' offre'),
+                  (live.active ? 'Fin dans ' : 'Arrivée dans ') + remaining(live.countdownEnd, now)].filter(Boolean).join(' · ')}</p>
+              {:else if row.id === 'darvo'}
+                <p>{[live.name, live.salePrice == null ? null : number.format(live.salePrice) + ' platinum',
+                  live.discount == null ? null : '−' + number.format(live.discount) + ' %',
+                  live.remainingStock == null ? null : number.format(live.remainingStock) + ' en stock',
+                  'Fin dans ' + remaining(end, now)].filter(Boolean).join(' · ')}</p>
+              {:else}
+                <p>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward,
+                  live?.season, remaining(end, now)].filter(Boolean).join(' · ')}</p>
+              {/if}
               {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} />{/if}
               {#if live?.missions?.length}
                 <details>
