@@ -198,6 +198,12 @@ pub(crate) async fn about_open_link(key: String) -> Result<(), String> {
     open_in_browser(url.to_owned()).await
 }
 
+#[tauri::command]
+pub(crate) async fn about_open_release(version: String) -> Result<(), String> {
+    release_version(&version).ok_or("Version de publication invalide.")?;
+    open_in_browser(format!("{RELEASES_PAGE}/tag/rust-v{version}")).await
+}
+
 pub(crate) async fn open_in_browser(url: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]

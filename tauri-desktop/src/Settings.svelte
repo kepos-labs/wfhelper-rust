@@ -55,6 +55,7 @@
   let updateBusy = $state(false);
   let updateStatus = $state('');
   let updateError = $state('');
+  let updateReleaseVersion = $state(null);
   const credits = [
     ['project', 'Code source de WFHelper Rust', 'Kêpos Labs · GitHub'],
     ['upstream', 'Projet d’origine', 'WFHelper v2.1.1 · GitHub'],
@@ -112,9 +113,11 @@
     if (updateBusy) return;
     updateBusy = true;
     updateError = '';
+    updateReleaseVersion = null;
     updateStatus = 'Vérification des versions publiées…';
     try {
       const { installed, status, release } = await invoke('about_check_update');
+      if (status === 'available') updateReleaseVersion = release.version;
       updateStatus = {
         available: () => `${release.prerelease ? 'Préversion' : 'Version'} ${release.version} disponible. Version installée ${installed}.`,
         current: () => `Aucune version plus récente pour cette plateforme. Version installée ${installed}.`,
@@ -125,6 +128,12 @@
       updateStatus = '';
       updateError = String(reason);
     } finally { updateBusy = false; }
+  }
+
+  async function openUpdateRelease() {
+    if (!updateReleaseVersion) return;
+    try { await invoke('about_open_release', { version: updateReleaseVersion }); }
+    catch (reason) { updateError = String(reason); }
   }
 
   async function changeSource(value) {
@@ -341,6 +350,9 @@
     <button type="button" onclick={() => openAboutLink('releases')}>Voir les versions sur GitHub</button>
   </div>
   <p role="status">{updateStatus}</p>
+  {#if updateReleaseVersion}
+    <button type="button" onclick={openUpdateRelease}>Ouvrir cette version sur GitHub</button>
+  {/if}
   {#if updateError}<p class="notice" role="alert">{updateError}</p>{/if}
   <h3>Sources et crédits</h3>
   <dl>

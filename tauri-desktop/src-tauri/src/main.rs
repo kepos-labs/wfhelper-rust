@@ -814,6 +814,7 @@ fn main() {
             market_view::relic_quotes,
             riven_view::riven_snapshot,
             settings_about::about_open_link,
+            settings_about::about_open_release,
             settings_about::about_versions,
             settings_about::about_check_update,
             riven_view::riven_market_offers,
