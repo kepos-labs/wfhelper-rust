@@ -30,6 +30,8 @@ struct VisibleAct {
 
 #[derive(Serialize)]
 pub(crate) struct TrackerProgress {
+    number: i64,
+    start: i64,
     end: i64,
     standing: Option<i64>,
     acts: BTreeMap<String, ActProgress>,
@@ -56,9 +58,10 @@ fn tracker_progress(
     let date = |row: &Value, key: &str| integer(&row[key]["$date"]);
     let start = date(season, "Activation")?;
     let end = date(season, "Expiry")?;
+    let number = integer(&season["Season"])?;
     if Some(start) != visible.start
         || Some(end) != visible.end
-        || Some(integer(&season["Season"])?) != visible.number
+        || Some(number) != visible.number
         || !(start..end).contains(&now)
         || !(start..=now).contains(&modified)
     {
@@ -117,6 +120,8 @@ fn tracker_progress(
         })
         .collect();
     Some(TrackerProgress {
+        number,
+        start,
         end,
         standing,
         acts,
@@ -305,6 +310,10 @@ mod tests {
             }],
         };
         let report = tracker_progress(&raw, &catalog, &inventory, now - 1, &active, now).unwrap();
+        assert_eq!(
+            (report.number, report.start, report.end),
+            (18, season_start, season_end)
+        );
         assert_eq!(report.standing, Some(0));
         assert_eq!(report.acts["nw:4000seasondailyexample"].current, 25);
         assert_eq!(report.acts["nw:4000seasondailyexample"].required, 150);

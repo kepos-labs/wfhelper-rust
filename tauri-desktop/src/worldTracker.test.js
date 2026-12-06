@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addTask, evidenceAt, matchesTrackerStatus, nightwaveTasks, periodEnd, progressAt, removeTask,
+import { addTask, evidenceAt, matchesTrackerStatus, nightwaveAccountAt, nightwaveTasks, periodEnd, progressAt, removeTask, setNightwaveVisible,
   resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
@@ -150,4 +150,27 @@ test('only custom targets can be edited, preserving the recorded count and retai
   state = restoreTracker(JSON.parse(JSON.stringify(resetTrackerCustomization(state))), []);
   assert.deepEqual(state.tasks[0], { ...task, period: 'weekly', target: 8 });
   assert.equal(progressAt(state.progress, state.tasks[0], now), 0);
+});
+
+test('Nightwave opt-out is scoped to the current occurrence and cannot hide a rerun', () => {
+  const end = instant('2026-12-07T00:00:00Z');
+  const task = { id: 'nw:example', period: 'live', target: 1, end };
+  const original = restoreTracker(null, [], {}, end - 1);
+  const hidden = setNightwaveVisible(original, task, false, end - 1);
+  assert.deepEqual(restoreTracker(hidden, [], {}, end - 1).hiddenActs, { [task.id]: end });
+  assert.deepEqual(restoreTracker(hidden, [], {}, end).hiddenActs, {});
+  assert.equal(setNightwaveVisible(hidden, task, false, end), hidden);
+  assert.deepEqual(nightwaveTasks([{ id: 'later', start: end + 1, end: end + 5 }], end), []);
+  assert.deepEqual(resetTrackerCustomization(hidden).hiddenActs, {});
+  assert.deepEqual(setNightwaveVisible(hidden, task, true, end - 1).hiddenActs, {});
+});
+
+test('standing and partial counts require the exact active season and accept zero standing', () => {
+  const season = { number: 18, start: 1000, end: 5000 };
+  const report = { ...season, standing: 0, acts: { 'nw:example': {end: 4000, current: 2, required: 3} } };
+  assert.equal(nightwaveAccountAt(report, season, 3999).standing, 0);
+  assert.equal(nightwaveAccountAt(report, {...season, number: 19}, 3999), null);
+  assert.equal(nightwaveAccountAt(report, {...season, start: 2000}, 3999), null);
+  assert.equal(nightwaveAccountAt(report, season, season.end), null);
+  assert.equal(nightwaveAccountAt(null, season, 3999), null);
 });

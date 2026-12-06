@@ -1,6 +1,7 @@
 <script>
-  import { addTask, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
-    removeTask, resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
+  import { addTask, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
+    nightwaveTasks, periodEnd, progressAt, removeTask, resetTrackerCustomization, restoreTracker, setNightwaveVisible,
+    setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
 
@@ -47,9 +48,17 @@
   let status = $state('all');
   let search = $state('');
   const acts = $derived(nightwaveTasks(activities?.nightwave, now));
+  const season = $derived(activities?.nightwaveSeason);
+  const account = $derived(nightwaveAccountAt(nightwaveProgress, season, now));
+  const actCategories = ['Quotidiens', 'Hebdomadaires', 'Hebdomadaires élite'];
   const visibleWeek = $derived(rowsFor(groups[1], weekTasks.map(row => trackerTask(tracker, row))
     .filter(row => row.period !== 'daily'), false));
-  const visibleActs = $derived(acts.filter(act => matchesRow(act, progressAt(tracker.progress, act, now, act.end))));
+  const displayedActs = $derived(acts.filter(act => !actHidden(act)));
+  const groupedActs = $derived(actCategories.map((name, category) => ({
+    name,
+    acts: displayedActs.filter(act => (act.daily ? 0 : act.elite ? 2 : 1) === category
+      && matchesRow(act, progressAt(tracker.progress, act, now, act.end))),
+  })).filter(group => group.acts.length));
   const actPoints = $derived(acts.reduce((sum, act) =>
     sum + (progressAt(tracker.progress, act, now, act.end) === 1 ? act.points ?? 0 : 0), 0));
   const number = new Intl.NumberFormat('fr-FR');
@@ -90,6 +99,15 @@
     const hidden = tracker.hidden.filter(entry => entry !== id);
     if (!visible) hidden.push(id);
     save({ ...tracker, hidden });
+  }
+
+  function actHidden(act) {
+    return tracker.hiddenActs[act.id] === act.end;
+  }
+
+  function changeActVisibility(act, visible) {
+    syncBeforeEdit();
+    save(setNightwaveVisible(tracker, act, visible, Date.now()));
   }
 
   function matchesRow(row, current) {
@@ -257,7 +275,7 @@
 </div>
 <details class="tracker-customize">
   <summary>Personnaliser le suivi</summary>
-  <button type="button" disabled={!tracker.hidden.length && !Object.keys(tracker.periods).length}
+  <button type="button" disabled={!tracker.hidden.length && !Object.keys(tracker.periods).length && !acts.some(actHidden)}
     onclick={resetCustomization}>Rétablir la visibilité et les fréquences par défaut</button>
   <div class="tracker-fields">
     {#each sections as section (section.id)}
@@ -287,6 +305,14 @@
                 <input id={'target-' + row.id} type="number" min="1" max={MAX_TASK_TARGET} value={row.target}
                   onchange={(event) => changeTarget(row, event.currentTarget)}>
               {/if}
+            </div>
+          {/each}
+        {:else}
+          {#each acts as act (act.id)}
+            <div class="tracker-custom-row">
+              <input id={'visibility-' + act.id} type="checkbox" checked={!actHidden(act)}
+                onchange={(event) => changeActVisibility(act, event.currentTarget.checked)}>
+              <label for={'visibility-' + act.id}>{act.name}</label>
             </div>
           {/each}
         {/if}
@@ -356,16 +382,20 @@
 {#if isVisible('section:nightwave')}
 <section class="world-tracker" aria-labelledby="tracker-nightwave">
   <h2 id="tracker-nightwave">Ondes nocturnes</h2>
-  {#if nightwaveProgress?.end > now && nightwaveProgress.end === activities?.nightwaveSeason?.end && nightwaveProgress.standing != null}
-    <p>{number.format(nightwaveProgress.standing)} points de réputation relevés dans l’inventaire</p>
+  {#if season?.start <= now && now < season.end}
+    <p>Saison {season.number} · Fin dans {remaining(season.end, now)}</p>
+  {/if}
+  {#if account?.standing != null}
+    <p>{number.format(account.standing)} points de réputation relevés dans l’inventaire</p>
   {/if}
   {#if nightwaveWarning}<p role="status">{nightwaveWarning}</p>{/if}
   {#if acts.length}
-    <p role="status">{number.format(actPoints)} points dans les défis cochés
-      {#if activities?.nightwaveSeason?.number != null} · Saison {activities.nightwaveSeason.number}{/if}</p>
-    <ul class="tracker-list">
-      {#each visibleActs as act (act.id)}
-        {@const partial = nightwaveProgress?.acts[act.id]}
+    <p role="status">{number.format(actPoints)} points dans les défis cochés</p>
+    {#each groupedActs as group (group.name)}
+      <h3>{group.name}</h3>
+      <ul class="tracker-list">
+      {#each group.acts as act (act.id)}
+        {@const partial = account?.acts?.[act.id]}
         <li>
           <div class="tracker-control">
             <input id={'tracker-' + act.id} type="checkbox"
@@ -377,13 +407,14 @@
           {#if partial?.end === act.end && partial.end > now}
             <p>Progression relevée · {number.format(partial.current)} / {number.format(partial.required)}</p>
           {/if}
-          <p>{act.daily ? 'Quotidien' : act.elite ? 'Hebdomadaire élite' : 'Hebdomadaire'} · {remaining(act.end, now)}
+          <p>{remaining(act.end, now)}
             {#if act.points != null} · {number.format(act.points)} points{/if}</p>
         </li>
-      {:else}
-        <li>Aucun défi ne correspond aux filtres.</li>
       {/each}
-    </ul>
+      </ul>
+    {:else}
+      <p>{displayedActs.length ? 'Aucun défi ne correspond aux filtres.' : 'Tous les défis actifs sont masqués.'}</p>
+    {/each}
   {:else}
     <p>Aucun défi actif dans le relevé disponible.</p>
   {/if}

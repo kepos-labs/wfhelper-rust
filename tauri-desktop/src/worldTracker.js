@@ -22,11 +22,17 @@ export function nightwaveTasks(rows, now) {
   const acts = new Map();
   for (const row of rows ?? []) {
     const id = 'nw:' + row.id;
-    if (NIGHTWAVE_ID.test(id) && Number.isSafeInteger(row.end) && row.end > now && acts.size < 100) {
+    if (NIGHTWAVE_ID.test(id) && Number.isSafeInteger(row.end) && row.end > now &&
+        (row.start == null || row.start <= now) && acts.size < 100) {
       acts.set(id, { ...row, id, target: 1, period: 'live' });
     }
   }
   return [...acts.values()].sort((a, b) => a.end - b.end);
+}
+
+export function nightwaveAccountAt(report, season, now) {
+  return report && season?.start <= now && now < season.end && report.number === season.number
+    && report.start === season.start && report.end === season.end ? report : null;
 }
 
 export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.now()) {
@@ -47,6 +53,8 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
   }
   const visibilityIds = new Set([...ids, ...SECTIONS]);
   const hidden = [...new Set((Array.isArray(raw?.hidden) ? raw.hidden : []).filter(id => visibilityIds.has(id)))];
+  const hiddenActs = Object.fromEntries(Object.entries(raw?.hiddenActs ?? {})
+    .filter(([id, end]) => NIGHTWAVE_ID.test(id) && Number.isSafeInteger(end) && end > now).slice(0, 100));
   const periods = Object.fromEntries(builtInIds
     .filter(id => clockPeriod(raw?.periods?.[id]))
     .map(id => [id, raw.periods[id]]));
@@ -59,7 +67,7 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
       Number.isInteger(entry.count) && entry.count >= 0 && entry.count <= MAX_TASK_TARGET
       ? [[id, { end: entry.end, count: entry.count, ...(clockPeriod(entry.period) ? { period: entry.period } : {}) }]] : [];
   }));
-  return { tasks, sequence, progress, hidden, periods };
+  return { tasks, sequence, progress, hidden, periods, hiddenActs };
 }
 
 export function addTask(state, name, period, target) {
@@ -110,7 +118,15 @@ export function setTrackerTarget(state, id, target) {
 }
 
 export function resetTrackerCustomization(state) {
-  return { ...state, hidden: [], periods: {} };
+  return { ...state, hidden: [], periods: {}, hiddenActs: {} };
+}
+
+export function setNightwaveVisible(state, act, visible, now) {
+  if (!NIGHTWAVE_ID.test(act.id) || !Number.isSafeInteger(act.end) || act.end <= now) return state;
+  const hiddenActs = { ...state.hiddenActs };
+  if (visible) delete hiddenActs[act.id];
+  else hiddenActs[act.id] = act.end;
+  return { ...state, hiddenActs };
 }
 
 export function periodEnd(period, now, liveEnd) {
