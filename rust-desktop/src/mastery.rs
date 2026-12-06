@@ -148,6 +148,25 @@ fn owned_rank(entry: &Value, affinity: Affinity, cap: u8) -> Option<u8> {
     xp_rank.max(feature_rank)
 }
 
+fn mastered_flag(entry: &Value) -> bool {
+    [
+        "Mastered", "mastered", "IsMastered", "isMastered",
+        "Completed", "completed", "IsComplete", "isComplete",
+    ]
+    .into_iter()
+    .find_map(|key| {
+        let value = &entry[key];
+        value.as_bool()
+            .or_else(|| value.as_f64().map(|number| number != 0.0))
+            .or_else(|| match value.as_str()?.trim().to_ascii_lowercase().as_str() {
+                "true" | "yes" | "1" => Some(true),
+                "false" | "no" | "0" => Some(false),
+                _ => None,
+            })
+    })
+    .unwrap_or(false)
+}
+
 /// Tracks observed equipment and historical evidence, with separate live and banked ranks.
 ///
 /// The full catalog is needed for missing items, canonical modular model identities, and some
@@ -200,7 +219,8 @@ pub fn tracked_with_catalog(
                     continue;
                 }
                 item.has_eligible_copy = true;
-                item.credited_rank = item.credited_rank.max(current);
+                let credited = if mastered_flag(entry) { Some(cap) } else { current };
+                item.credited_rank = item.credited_rank.max(credited);
             }
         }
     }
@@ -219,7 +239,11 @@ pub fn tracked_with_catalog(
         };
         let cap = *item.max_rank.get_or_insert_with(|| cap_for(id, ""));
         item.affinity = Some(affinity);
-        let rank = entry["XP"].as_u64().map(|xp| affinity.rank(xp, cap));
+        let rank = if mastered_flag(entry) {
+            Some(cap)
+        } else {
+            entry["XP"].as_u64().map(|xp| affinity.rank(xp, cap))
+        };
         item.credited_rank = item.credited_rank.max(rank);
     }
 
@@ -288,6 +312,40 @@ mod tests {
                 needs_gilding: false,
             }]
         );
+    }
+
+    #[test]
+    fn a_confirmed_mastered_flag_banks_xp_without_changing_live_rank_or_crediting_an_ungilded_amp() {
+        let weapon = "/Lotus/Weapons/Tenno/LongGuns/PrimeAcceltra/PrimeAcceltraWeapon";
+        let coda = "/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaBubonico/CodaBubonicoCannon";
+        let amp = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
+        let unknown = "/Lotus/Future/Example";
+        let data = json!({
+            "LongGuns": [
+                {"ItemType": weapon, "XP": 0, "IsMastered": " YES "},
+                {"ItemType": weapon, "XP": 500 * 10 * 10, "Mastered": false}
+            ],
+            "OperatorAmps": [
+                {"ItemType": amp, "XP": 450000, "Mastered": true, "ModularParts": ["ExamplePrism"]}
+            ],
+            "XPInfo": [
+                {"ItemType": coda, "IsComplete": 1},
+                {"ItemType": coda, "XP": 500 * 29 * 29, "Completed": false},
+                {"ItemType": amp, "Mastered": true},
+                {"ItemType": unknown, "Mastered": true}
+            ]
+        });
+        let rows = tracked(&data);
+        let item = |id| rows.iter().find(|row| row.item_type == id).unwrap();
+        let regular = item(weapon);
+        assert_eq!((regular.current_rank, regular.mastery_rank, regular.mastery_xp),
+            (Some(10), Some(30), Some(3000)));
+        let historical = item(coda);
+        assert_eq!((historical.owned, historical.current_rank, historical.mastery_rank, historical.mastery_xp),
+            (false, None, Some(40), Some(4000)));
+        assert!(item(amp).needs_gilding);
+        assert_eq!(item(amp).mastery_xp, None);
+        assert_eq!(item(unknown).mastery_xp, None);
     }
 
     #[test]
