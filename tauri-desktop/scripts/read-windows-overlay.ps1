@@ -13,6 +13,7 @@ public static class WfHelperOverlayProbe {
         public bool Visible;
         public long ExtendedStyle;
         public int Width;
+        public int? Alpha;
     }
 
     private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
@@ -23,6 +24,7 @@ public static class WfHelperOverlayProbe {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, IntPtr color, out byte alpha, out uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
 
     public static Panel[] Read(uint owner) {
@@ -38,11 +40,16 @@ public static class WfHelperOverlayProbe {
             GetWindowText(hwnd, text, text.Capacity);
             Rect bounds;
             GetWindowRect(hwnd, out bounds);
+            byte alpha;
+            uint flags;
+            bool hasAlpha = GetLayeredWindowAttributes(hwnd, IntPtr.Zero, out alpha, out flags)
+                && (flags & 2) != 0;
             matches.Add(new Panel {
                 Text = text.ToString(),
                 Visible = IsWindowVisible(hwnd),
                 ExtendedStyle = GetWindowLongPtr(hwnd, -20).ToInt64(),
                 Width = bounds.Right - bounds.Left,
+                Alpha = hasAlpha ? (int?)alpha : null,
             });
             return true;
         }, IntPtr.Zero);
