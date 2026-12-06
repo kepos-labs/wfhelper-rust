@@ -33,6 +33,7 @@ use windows_sys::Win32::{
 const STYLE: u32 = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
 const WIDTH: i32 = 360;
 const HEIGHT: i32 = 110;
+const DEFAULT_ALPHA: u8 = 245;
 const MARGIN: i32 = 12;
 const TITLE_LIMIT: usize = 96;
 const BODY_LIMIT: usize = 1024;
@@ -95,6 +96,7 @@ pub enum Corner {
 pub struct Layout {
     corner: Corner,
     percent: i32,
+    alpha: u8,
 }
 
 impl Default for Layout {
@@ -102,6 +104,7 @@ impl Default for Layout {
         Self {
             corner: Corner::TopRight,
             percent: 100,
+            alpha: DEFAULT_ALPHA,
         }
     }
 }
@@ -111,6 +114,14 @@ impl Layout {
         (75..=150).contains(&percent).then_some(Self {
             corner,
             percent: i32::from(percent),
+            alpha: DEFAULT_ALPHA,
+        })
+    }
+
+    pub fn with_opacity(self, opacity: u8) -> Option<Self> {
+        (25..=100).contains(&opacity).then_some(Self {
+            alpha: ((u16::from(opacity) * 255 + 50) / 100) as u8,
+            ..self
         })
     }
 
@@ -163,8 +174,8 @@ impl GameOverlay {
         Ok(())
     }
 
-    pub fn set_layout(&self, layout: Layout) {
-        self.0.set_layout(layout);
+    pub fn set_layout(&self, layout: Layout) -> Result<(), OverlayError> {
+        self.0.set_layout(layout)
     }
 }
 
@@ -249,7 +260,7 @@ impl Overlay {
                 rewards: None,
                 comparison: None,
             };
-            if SetLayeredWindowAttributes(window, 0, 245, LWA_ALPHA) == 0 {
+            if SetLayeredWindowAttributes(window, 0, DEFAULT_ALPHA, LWA_ALPHA) == 0 {
                 return Err(OverlayError::last("Activation de la transparence"));
             }
             Ok(overlay)
@@ -257,9 +268,14 @@ impl Overlay {
     }
 
     /// Move and show the localized panel above its owner without taking focus.
-    pub fn set_layout(&self, layout: Layout) {
+    pub fn set_layout(&self, layout: Layout) -> Result<(), OverlayError> {
+        // SAFETY: this live layered window belongs to the calling UI thread.
+        if unsafe { SetLayeredWindowAttributes(self.window, 0, layout.alpha, LWA_ALPHA) } == 0 {
+            return Err(OverlayError::last("Réglage de l’opacité"));
+        }
         // SAFETY: this window class reserves a pointer-sized slot exclusively for the layout.
         unsafe { SetWindowLongPtrW(self.window, LAYOUT_SLOT, layout.packed()) };
+        Ok(())
     }
 
     pub fn show_preview(&self, title: &str, body: &str) -> Result<(), OverlayError> {
@@ -732,6 +748,15 @@ mod tests {
                 needed
             );
             assert!(!overlay.is_visible());
+            overlay
+                .set_layout(Layout::default().with_opacity(60).unwrap())
+                .unwrap();
+            let mut alpha = 0;
+            assert_ne!(
+                GetLayeredWindowAttributes(overlay.window, null_mut(), &mut alpha, null_mut()),
+                0
+            );
+            assert_eq!(alpha, 153);
             let cards = RewardCards::new(vec![
                 RewardCard {
                     name: Some("Récompense A".into()),

@@ -308,7 +308,9 @@ pub(crate) mod native {
                 let mut panel = panel.borrow_mut();
                 if let Ok(hwnd) = owner.hwnd() {
                     if let Ok(mut overlay) = Overlay::new(hwnd.0) {
-                        overlay.set_layout(layout);
+                        if overlay.set_layout(layout).is_err() {
+                            return false;
+                        }
                         let result = match content {
                             PanelContent::Text(title, body) => {
                                 overlay.show_in_game(anchor as _, &title, &body)

@@ -20,6 +20,12 @@ enum OverlayCorner {
 pub(crate) struct OverlayLayout {
     corner: OverlayCorner,
     percent: u8,
+    #[serde(default = "default_opacity")]
+    opacity: u8,
+}
+
+const fn default_opacity() -> u8 {
+    96
 }
 
 impl Default for OverlayLayout {
@@ -27,13 +33,14 @@ impl Default for OverlayLayout {
         Self {
             corner: OverlayCorner::TopRight,
             percent: 100,
+            opacity: default_opacity(),
         }
     }
 }
 
 impl OverlayLayout {
     fn valid(self) -> bool {
-        (75..=150).contains(&self.percent)
+        (75..=150).contains(&self.percent) && (25..=100).contains(&self.opacity)
     }
 
     #[cfg(windows)]
@@ -45,7 +52,9 @@ impl OverlayLayout {
             OverlayCorner::BottomLeft => Corner::BottomLeft,
             OverlayCorner::BottomRight => Corner::BottomRight,
         };
-        Layout::new(corner, self.percent).unwrap_or_default()
+        Layout::new(corner, self.percent)
+            .and_then(|layout| layout.with_opacity(self.opacity))
+            .unwrap_or_default()
     }
 }
 
@@ -76,7 +85,9 @@ fn read_layout(file: &Path) -> OverlayLayout {
 
 fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
     if !layout.valid() {
-        return Err("L’échelle doit être comprise entre 75 et 150 %.".into());
+        return Err(
+            "L’échelle doit être comprise entre 75 et 150 % et l’opacité entre 25 et 100 %.".into(),
+        );
     }
     let dir = file.parent().ok_or("Dossier des réglages indisponible.")?;
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -132,7 +143,7 @@ pub(crate) async fn save_overlay_layout(
         app.run_on_main_thread(move || {
             GAME.with(|game| {
                 if let Some(game) = game.borrow().as_ref() {
-                    game.set_layout(native);
+                    let _ = game.set_layout(native);
                 }
             })
         })
@@ -283,7 +294,9 @@ pub(crate) async fn overlay_relic_shortcut(
                     return Ok(());
                 };
                 if let Some(overlay) = game.as_ref() {
-                    overlay.set_layout(layout);
+                    overlay
+                        .set_layout(layout)
+                        .map_err(|error| error.to_string())?;
                     return overlay
                         .set_content(&title, &body)
                         .map_err(|error| error.to_string());
@@ -291,7 +304,9 @@ pub(crate) async fn overlay_relic_shortcut(
                 let hwnd = owner.hwnd().map_err(|error| error.to_string())?;
                 let overlay =
                     GameOverlay::new(hwnd.0, &title, &body).map_err(|error| error.to_string())?;
-                overlay.set_layout(layout);
+                overlay
+                    .set_layout(layout)
+                    .map_err(|error| error.to_string())?;
                 *game = Some(overlay);
                 Ok(())
             });
@@ -581,7 +596,9 @@ async fn show_scoped_preview(
                     *preview = Some(Overlay::new(hwnd.0).map_err(|error| error.to_string())?);
                 }
                 let preview = preview.as_mut().unwrap();
-                preview.set_layout(layout);
+                preview
+                    .set_layout(layout)
+                    .map_err(|error| error.to_string())?;
                 match content {
                     PreviewContent::Panel(PanelContent::Text(title, body)) => {
                         preview.show_preview(&title, &body)
@@ -710,9 +727,15 @@ mod tests {
         }
         let file = Scratch(dir.join(format!("overlay-layout-test-{}.json", std::process::id())));
         assert_eq!(read_layout(&file.0), OverlayLayout::default());
+        fs::write(&file.0, br#"{"corner":"bottom-right","percent":110}"#).unwrap();
+        let legacy = read_layout(&file.0);
+        assert_eq!(legacy.corner, OverlayCorner::BottomRight);
+        assert_eq!(legacy.percent, 110);
+        assert_eq!(legacy.opacity, 96);
         let layout = OverlayLayout {
             corner: OverlayCorner::BottomLeft,
             percent: 125,
+            opacity: 60,
         };
         write_layout(&file.0, layout).unwrap();
         assert_eq!(read_layout(&file.0), layout);
@@ -725,9 +748,19 @@ mod tests {
         )
         .is_err());
         assert_eq!(read_layout(&file.0), layout);
+        assert!(write_layout(
+            &file.0,
+            OverlayLayout {
+                opacity: 24,
+                ..layout
+            }
+        )
+        .is_err());
+        assert_eq!(read_layout(&file.0), layout);
         let next = OverlayLayout {
             corner: OverlayCorner::TopLeft,
             percent: 75,
+            opacity: 100,
         };
         write_layout(&file.0, next).unwrap();
         assert_eq!(read_layout(&file.0), next);

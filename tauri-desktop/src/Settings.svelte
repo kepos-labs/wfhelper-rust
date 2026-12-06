@@ -36,7 +36,8 @@
   const overlayCorners = [['top-left', 'En haut à gauche'], ['top-right', 'En haut à droite'],
     ['bottom-left', 'En bas à gauche'], ['bottom-right', 'En bas à droite']];
   const scales = [75, 90, 100, 110, 125, 150];
-  const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner || overlayLayout?.percent !== savedLayout?.percent);
+  const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner
+    || overlayLayout?.percent !== savedLayout?.percent || overlayLayout?.opacity !== savedLayout?.opacity);
   let inventory = $state.raw(null);
   let path = $state('');
   let inventoryBusy = $state(false);
@@ -208,11 +209,11 @@
     layoutSaving = true;
     layoutError = layoutStatus = '';
     try {
-      const { corner, percent } = overlayLayout;
-      savedLayout = await invoke('save_overlay_layout', { layout: { corner, percent } });
+      const { corner, percent, opacity } = overlayLayout;
+      savedLayout = await invoke('save_overlay_layout', { layout: { corner, percent, opacity } });
       if (!destroyed) {
         overlayLayout = { ...savedLayout };
-        layoutStatus = 'Position et échelle enregistrées.';
+        layoutStatus = 'Réglages d’overlay enregistrés.';
         if (visible) await setPreview(true);
       }
     } catch (reason) {
@@ -305,7 +306,7 @@
 <section class="inventory-detail settings-overlay" aria-labelledby="overlay-settings-title">
   <div>
     <h2 id="overlay-settings-title">Overlays</h2>
-    <p>{windows ? 'Position et échelle communes aux panneaux Fissures et Reliques.' : 'Les overlays natifs sont disponibles sous Windows.'}</p>
+    <p>{windows ? 'Position, échelle et opacité des panneaux natifs.' : 'Les overlays natifs sont disponibles sous Windows.'}</p>
     {#if overlayLayout}
       <form class="overlay-layout" onsubmit={saveLayout}>
         <div class="filter-field">
@@ -319,6 +320,10 @@
           <select id="overlay-scale" bind:value={overlayLayout.percent} disabled={layoutSaving}>
             {#each scales as value (value)}<option {value}>{value} %</option>{/each}
           </select>
+        </div>
+        <div class="filter-field">
+          <label for="overlay-opacity">Opacité · {overlayLayout.opacity} %</label>
+          <input id="overlay-opacity" type="range" min="25" max="100" bind:value={overlayLayout.opacity} disabled={layoutSaving} />
         </div>
         <button disabled={!layoutDirty || layoutSaving || busy}>Enregistrer</button>
       </form>
