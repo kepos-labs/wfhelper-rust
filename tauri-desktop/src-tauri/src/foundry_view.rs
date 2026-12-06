@@ -366,6 +366,8 @@ mod tests {
                 {"ItemType": "/Lotus/Final"}
             ]},
             "/Lotus/ResourceBp": {"resultType": "/Lotus/Types/Items/MiscItems/Resource", "ingredients": []},
+            "/Lotus/ConsumerBp": {"resultType": "/Lotus/Consumer", "ingredients": [{"ItemType": "/Lotus/Final"}]},
+            "/Lotus/OtherConsumerBp": {"resultType": "/Lotus/OtherConsumer", "ingredients": [{"ItemType": "/Lotus/final"}]},
             "/Lotus/AmbiguousA": {"resultType": "/Lotus/Ambiguous", "ingredients": []},
             "/Lotus/AmbiguousB": {"resultType": "/Lotus/Ambiguous", "ingredients": []}
         })).unwrap();
@@ -377,6 +379,11 @@ mod tests {
         let from_blueprint = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/FinalBp").unwrap().unwrap();
         assert!(!from_product.requested_is_blueprint);
         assert!(from_blueprint.requested_is_blueprint);
+        assert_eq!(
+            from_product.used_for.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["/Lotus/Consumer", "/Lotus/Part"],
+        );
+        assert_eq!(from_blueprint.used_for.len(), 2);
         let root = from_blueprint.root;
         assert_eq!((root.id.as_str(), root.output.as_deref()), ("/Lotus/Final", Some("10")));
         assert_eq!((root.children[0].is_blueprint, root.children[0].owned.as_str()), (true, "0"));
@@ -782,6 +789,15 @@ pub async fn recipe_plan(
 pub(crate) struct ItemRecipeTree {
     requested_is_blueprint: bool,
     root: RecipeNode,
+    used_for: Vec<RecipeConsumer>,
+}
+
+#[derive(Serialize)]
+struct RecipeConsumer {
+    id: String,
+    name: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -827,10 +843,23 @@ fn contextual_recipe_tree(
     let Some(recipe) = exact.or_else(|| by_product.get(id).copied().flatten()) else {
         return Ok(None);
     };
+    let product = &recipe.1.product;
+    let mut consumers = HashSet::new();
+    let mut used_for: Vec<_> = book.values()
+        .filter(|candidate| candidate.product != *product && candidate.ingredients.contains_key(product))
+        .filter(|candidate| consumers.insert(candidate.product.as_str()))
+        .map(|candidate| {
+            let metadata = item_catalog::presentation(&candidate.product);
+            RecipeConsumer { id: candidate.product.clone(), name: metadata.name.into(),
+                image: metadata.image, fallback_image: metadata.fallback_image }
+        })
+        .collect();
+    used_for.sort_unstable_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
     Ok(Some(ItemRecipeTree {
         requested_is_blueprint: exact.is_some(),
-        root: tree.node(&recipe.1.product, 1, Some(recipe), false, &mut Vec::new())?,
+        root: tree.node(product, 1, Some(recipe), false, &mut Vec::new())?,
+        used_for,
     }))
 }
 

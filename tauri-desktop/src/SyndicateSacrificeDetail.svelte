@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
@@ -18,6 +18,9 @@
   let recipeTree = $state.raw(null);
   let recipeBusy = $state(false);
   let recipeStatus = $state('');
+  let recipeHistory = $state.raw([]);
+  let recipeHeading = $state(null);
+  const consumerButtons = new Map();
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
@@ -76,24 +79,48 @@
     action({ id: item.id, name: item.name });
   }
 
-  async function loadRecipe() {
+  async function loadRecipe(id = item.id) {
     if (recipeBusy) return;
     recipeBusy = true;
     recipeStatus = '';
     try {
-      recipeTree = await invoke('item_recipe_tree', { itemId: item.id });
-      if (!recipeTree) recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
+      const next = await invoke('item_recipe_tree', { itemId: id });
+      if (!next) {
+        recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
+        return;
+      }
+      if (recipeTree) {
+        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id }];
+      }
+      recipeTree = next;
+      await tick();
+      recipeHeading?.focus();
     } catch (reason) {
       recipeStatus = String(reason);
     } finally { recipeBusy = false; }
   }
+
+  async function previousRecipe() {
+    const previous = recipeHistory.at(-1);
+    if (!previous || recipeBusy) return;
+    recipeHistory = recipeHistory.slice(0, -1);
+    recipeTree = previous.tree;
+    recipeStatus = '';
+    await tick();
+    (consumerButtons.get(previous.consumer) ?? recipeHeading)?.focus();
+  }
+
+  function rememberConsumer(button, id) {
+    consumerButtons.set(id, button);
+    return { destroy: () => { if (consumerButtons.get(id) === button) consumerButtons.delete(id); } };
+  }
 </script>
 
-{#snippet recipeNode(node)}
+{#snippet recipeNode(node, showName = true)}
   <li>
     <div class="detail-title">
       <RelicImage image={node.image} fallback={node.fallback_image} size={24} />
-      <strong>{node.name}</strong>
+      {#if showName}<strong>{node.name}</strong>{/if}
       {#if node.is_blueprint}<span>Schéma</span>{/if}
       <span>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</span>
     </div>
@@ -153,16 +180,32 @@
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
   {#if recipeTree}
     <section aria-labelledby="sacrifice-recipe-title">
+      {#if recipeHistory.length}
+        <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
+      {/if}
+      <h4 tabindex="-1" bind:this={recipeHeading}>{recipeTree.root.name}</h4>
       {#if recipeTree.requested_is_blueprint}
         <p>Ce schéma permet de fabriquer {recipeTree.root.name}. Le sacrifice demande le schéma lui-même.</p>
       {/if}
-      <ul class="recipe-tree">{@render recipeNode(recipeTree.root)}</ul>
+      <ul class="recipe-tree">{@render recipeNode(recipeTree.root, false)}</ul>
+      {#if recipeTree.used_for?.length}
+        <h4>Utilisé pour fabriquer</h4>
+        <ul class="recipe-consumers">
+          {#each recipeTree.used_for as consumer (consumer.id)}
+            <li><button type="button" aria-disabled={recipeBusy} use:rememberConsumer={consumer.id}
+              onclick={() => loadRecipe(consumer.id)}>
+              <RelicImage image={consumer.image} fallback={consumer.fallback_image} size={24} />
+              {consumer.name}
+            </button></li>
+          {/each}
+        </ul>
+      {/if}
     </section>
   {:else}
-    <button type="button" aria-disabled={recipeBusy} onclick={loadRecipe}>Afficher l’arbre de fabrication</button>
-    {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
-    <p role="status">{recipeStatus}</p>
+    <button type="button" aria-disabled={recipeBusy} onclick={() => loadRecipe()}>Afficher l’arbre de fabrication</button>
   {/if}
+  {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
+  <p role="status">{recipeStatus}</p>
   <h3>warframe.market</h3>
   <div class="detail-title">
     <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les prix publics</button>
@@ -198,5 +241,7 @@
   .recipe-tree { list-style: none; padding-inline-start: .65rem; }
   .recipe-tree li { border-inline-start: 1px solid var(--border); padding: .3rem 0 .3rem .6rem; }
   .recipe-tree p { margin: .25rem 0; color: var(--muted); }
+  .recipe-consumers { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; list-style: none; }
+  .recipe-consumers button { display: inline-flex; gap: .35rem; align-items: center; }
   [role="status"]:empty { margin: 0; }
 </style>
