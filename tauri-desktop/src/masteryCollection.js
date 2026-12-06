@@ -28,8 +28,9 @@ export function matchesEquipmentAvailability(equipment, prime, vault) {
 
 const nameOrder = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
 
-export function sortMasteryCollection(rows, sort, equipment = new Map()) {
+export function sortMasteryCollection(rows, sort, equipment = new Map(), quotes = new Map()) {
   const score = row => {
+    if (sort === 'platinum') return validCollectionPrice(quotes.get(row.id));
     const item = equipment.get(row.id) ?? row;
     if (sort === 'parts') return row.parts_owned ?? item.parts_owned;
     if (sort === 'xp') return item.remaining_xp;
@@ -38,6 +39,16 @@ export function sortMasteryCollection(rows, sort, equipment = new Map()) {
     return null;
   };
   return [...rows].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || nameOrder.compare(a.name, b.name));
+}
+
+export function validCollectionPrice(value) {
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+export function collectionQuoteBatch(rows, quotes, refresh = false) {
+  const ids = new Set(rows.map(row => row.id).filter(id => id.startsWith('/Lotus/') && id.length <= 240
+    && (refresh || !quotes.has(id))));
+  return [...ids].slice(0, 16);
 }
 
 export function summarizeCollection(rows, observed) {

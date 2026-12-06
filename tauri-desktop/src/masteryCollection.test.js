@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { collectionStatus, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
+import { collectionStatus, collectionQuoteBatch, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
 
 test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
   const rows = [
@@ -54,4 +54,13 @@ test('collection sorting distinguishes measured zero from unknown and uses the s
   deepEqual(sortMasteryCollection(rows, 'parts', collection).map(row => row.id), ['a', 'b', 'c']);
   deepEqual(sortMasteryCollection(rows, 'xp', collection).map(row => row.id), ['c', 'b', 'a']);
   deepEqual(rows.map(row => row.id), ['a', 'b', 'c']);
+});
+
+test('Platine sorts exact confirmed prices and never re-requests a failed quote in the next batch', () => {
+  const rows = ['A', 'B', 'C', 'D'].map(name => ({ name, id: '/Lotus/' + name }));
+  const quotes = new Map([['/Lotus/A', null], ['/Lotus/B', 12], ['/Lotus/C', 26], ['/Lotus/DPart', 999]]);
+  deepEqual(sortMasteryCollection(rows, 'platinum', new Map(), quotes).map(row => row.name), ['C', 'B', 'A', 'D']);
+  deepEqual(collectionQuoteBatch([...rows, ...rows], quotes), ['/Lotus/D']);
+  deepEqual(collectionQuoteBatch(rows, quotes, true), ['/Lotus/A', '/Lotus/B', '/Lotus/C', '/Lotus/D']);
+  deepEqual(collectionQuoteBatch(Array.from({ length: 20 }, (_, i) => ({ id: '/Lotus/' + i })), new Map()).length, 16);
 });

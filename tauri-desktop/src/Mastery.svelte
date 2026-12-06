@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
-  import { collectionStatus, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
+  import { collectionStatus, collectionQuoteBatch, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection, validCollectionPrice } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
@@ -124,7 +124,7 @@
       (filter === 'history' && row.owned === false) || (filter === 'untracked' && collectionStatus(row) === 'untracked') ||
       (filter === 'progress' && collectionStatus(row) === 'progress') ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
-      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort));
+      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes));
   const setCategory = 'incomplete-sets';
   const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
   const incompleteSets = $derived(sortMasteryCollection((data?.incomplete_sets ?? []).filter(set => {
@@ -138,7 +138,10 @@
         (filter === 'history' && equipment?.owned === false) ||
         (filter === 'progress' && equipment && collectionStatus(equipment) === 'progress') ||
         (filter === 'untracked' && (!equipment || collectionStatus(equipment) === 'untracked')));
-  }), sort, collectionById));
+  }), sort, collectionById, platinumQuotes));
+  const collectionQuotes = $derived(family === setCategory ? incompleteSets : collection);
+  const nextCollectionQuotes = $derived(collectionQuoteBatch(collectionQuotes, platinumQuotes));
+  const visibleCollectionQuotes = $derived(collectionQuoteBatch(collectionQuotes.slice(0, limit), platinumQuotes, true));
   const easyCategories = $derived([...new Set((data?.roadmap ?? []).map(row => collectionById.get(row.id)?.category)
     .filter(Boolean))].sort(collator.compare));
   const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
@@ -461,6 +464,13 @@
   {/if}
 {/snippet}
 
+{#snippet collectionPrice(id)}
+  {@const price = validCollectionPrice(platinumQuotes.get(id))}
+  <span class="mastery-upgrade">
+    {price != null ? platinumNumber.format(price) + ' platines' : platinumQuotes.has(id) ? 'Sans cotation' : 'À coter'}
+  </span>
+{/snippet}
+
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
@@ -522,6 +532,7 @@
     <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}>
       <option value="name">Nom</option><option value="rank">Rang crédité</option>
       <option value="owned">Équipements possédés</option><option value="parts">Pièces détenues</option><option value="xp">XP restants</option>
+      <option value="platinum">Platine</option>
     </select></label>
     <label>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
       foundryFilter = event.currentTarget.value;
@@ -548,6 +559,16 @@
 {/if}
 
 {#if tab === 'Collection'}
+  {#if sort === 'platinum'}
+    <div class="roadmap-heading">
+      <p>Offres publiques pour l’équipement ou l’ensemble complet, classées du prix le plus élevé au plus bas.</p>
+      <div>
+        <button type="button" disabled={platinumBusy || !nextCollectionQuotes.length} onclick={() => quotePlatinum(nextCollectionQuotes)}>Coter les suivants</button>
+        <button type="button" disabled={platinumBusy || !visibleCollectionQuotes.length} onclick={() => quotePlatinum(visibleCollectionQuotes, true)}>Recoter les premiers</button>
+      </div>
+    </div>
+    {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
+  {/if}
   {#if data?.catalog_warning && !data?.foundry_states_available}
     <p class="notice" role="status">{data.catalog_warning}</p>
   {/if}
@@ -668,6 +689,7 @@
                 <h2>{set.name}</h2>
                 <p>{equipment?.mastered ? 'Maîtrisé' : equipment?.owned ? 'Équipement possédé' : 'Maîtrise inconnue ou incomplète'}</p>
                 {#if set.parts_total != null}<p>{count.format(set.parts_owned)} / {count.format(set.parts_total)} types de pièces réunis</p>{/if}
+                {#if sort === 'platinum'}{@render collectionPrice(set.id)}{/if}
                 {#if set.vaulted}<p>En voûte</p>{/if}
               </div>
             </div>
@@ -702,6 +724,7 @@
               {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
               {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} types de pièces fabriqués ou détenus</span>{/if}
               {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
+              {#if sort === 'platinum'}{@render collectionPrice(row.id)}{/if}
               {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
             </td>
             <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>
