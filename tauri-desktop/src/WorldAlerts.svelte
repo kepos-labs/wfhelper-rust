@@ -1,6 +1,7 @@
 <script>
   import { untrack } from 'svelte';
-  import { alertsEnabled, CYCLES, dueWorldAlerts, MINUTES, readWorldAlerts, TIERS } from './worldAlerts.js';
+  import { alertsEnabled, CYCLES, DIFFICULTIES, dueWorldAlerts, fissureRuleKey, MAX_RULES, MINUTES, MISSIONS,
+    newFissureAlerts, PLANETS, readWorldAlerts, TIERS } from './worldAlerts.js';
   import { worldDate } from './worldDisplay.js';
 
   let { data, now, refresh } = $props();
@@ -11,6 +12,14 @@
   let warning = $state('');
   let announcement = $state('');
   let settingsControl = $state(null);
+  let rule = $state({ tier: 'any', mission: 'any', mode: 'any', planet: 'any' });
+  let previous = null;
+  const fields = [
+    { key: 'tier', label: 'Ère', any: 'Toutes les ères', choices: TIERS },
+    { key: 'mission', label: 'Type de mission', any: 'Toutes les missions', choices: MISSIONS },
+    { key: 'mode', label: 'Difficulté', any: DIFFICULTIES.any, choices: ['normal', 'steel'] },
+    { key: 'planet', label: 'Planète', any: 'Toutes les planètes', choices: PLANETS },
+  ];
 
   function load() {
     try {
@@ -40,7 +49,9 @@
   }
 
   function evaluate(world, current, time) {
-    const due = dueWorldAlerts(world, current.settings, current.seen, time);
+    const due = [...dueWorldAlerts(world, current.settings, current.seen, time),
+      ...newFissureAlerts(previous, world, current.settings, current.seen, time)];
+    if (Number.isSafeInteger(world?.source) && (previous?.source ?? 0) < world.source) previous = world;
     if (!due.length) return;
     const seen = Object.fromEntries(Object.entries(current.seen).filter(([, end]) => end > time));
     for (const entry of due) seen[entry.id] = entry.end;
@@ -54,7 +65,7 @@
     const world = data;
     const current = state;
     const time = now;
-    if (alertsEnabled(current.settings)) untrack(() => evaluate(world, current, time));
+    untrack(() => evaluate(world, current, time));
   });
 
   const monitoring = $derived(alertsEnabled(state.settings));
@@ -71,6 +82,20 @@
     pending = [];
     announcement = 'Alertes effacées.';
     settingsControl?.focus();
+  }
+
+  function addRule(event) {
+    event.preventDefault();
+    if (state.settings.rules.length >= MAX_RULES || state.settings.rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))) return;
+    setPreferences({ rules: [...state.settings.rules, { ...rule }] });
+  }
+
+  function removeRule(id) {
+    setPreferences({ rules: state.settings.rules.filter(row => fissureRuleKey(row) !== id) });
+  }
+
+  function fieldLabel(field, value) {
+    return value === 'any' ? field.any : field.key === 'mode' ? DIFFICULTIES[value] : value;
   }
 </script>
 
@@ -98,6 +123,31 @@
       {#each TIERS as tier}<label><input type="checkbox" checked={state.settings.tiers.includes(tier)}
         onchange={(event) => toggle('tiers', tier, event.currentTarget.checked)}> {tier}</label>{/each}
     </fieldset>
+    <form onsubmit={addRule}>
+      <fieldset>
+        <legend>Apparition de fissures</legend>
+        {#each fields as field (field.key)}
+          <div class="rule-field">
+            <label for={'appearance-' + field.key}>{field.label}</label>
+            <select id={'appearance-' + field.key} bind:value={rule[field.key]}>
+              <option value="any">{field.any}</option>
+              {#each field.choices as value}<option {value}>{fieldLabel(field, value)}</option>{/each}
+            </select>
+          </div>
+        {/each}
+        <button type="submit" disabled={state.settings.rules.length >= MAX_RULES ||
+          state.settings.rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))}>Ajouter la règle</button>
+      </fieldset>
+    </form>
+    {#if state.settings.rules.length}
+      <ul class="appearance-rules">
+        {#each state.settings.rules as entry (fissureRuleKey(entry))}
+          {@const label = fields.map(field => fieldLabel(field, entry[field.key])).join(' · ')}
+          <li>{label} <button type="button" aria-label={'Retirer la règle ' + label}
+            onclick={() => removeRule(fissureRuleKey(entry))}>Retirer</button></li>
+        {/each}
+      </ul>
+    {/if}
     {#if warning}<p role="status">{warning}</p>{/if}
   </details>
   <span class="sr-only" role="status">{announcement}</span>
@@ -105,7 +155,7 @@
     <div class="rotation-messages">
       <ul>
         {#each pending as entry (entry.id)}
-          <li>{entry.label} · <time datetime={new Date(entry.end).toISOString()}>{worldDate.format(entry.end)}</time></li>
+          <li>{entry.label} · {entry.kind === 'appearance' ? 'Fin à ' : ''}<time datetime={new Date(entry.end).toISOString()}>{worldDate.format(entry.end)}</time></li>
         {/each}
       </ul>
       <button type="button" onclick={dismiss}>Effacer les alertes affichées</button>
@@ -118,6 +168,7 @@
   .world-alerts summary { cursor: pointer; color: var(--accent); }
   .world-alerts fieldset { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-block: .55rem; border: 1px solid var(--border); }
   .world-alerts input { accent-color: var(--accent); }
+  .rule-field { display: grid; align-content: end; gap: .25rem; }
   .rotation-messages { margin-block-start: .55rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; padding: .55rem .8rem; }
   .rotation-messages ul { margin-block: .3rem .55rem; padding-inline-start: 1.15rem; }
 </style>

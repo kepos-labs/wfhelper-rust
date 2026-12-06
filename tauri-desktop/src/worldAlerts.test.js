@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dueWorldAlerts, readWorldAlerts } from './worldAlerts.js';
+import { dueWorldAlerts, newFissureAlerts, readWorldAlerts } from './worldAlerts.js';
 
 const now = Date.parse('2026-12-06T14:00:00Z');
 const minute = 60_000;
@@ -34,6 +34,25 @@ test('malformed local preferences start safely and expired deduplication entries
   const raw = { settings: { minutes: 2, baro: 'yes', cycles: ['Terre', 'Terre', 'other'], tiers: ['Axi', 'bad'] },
     seen: { 'cycle:test': now + 1, 'cycle:old': now, 'bad:1': now + 1 } };
   const clean = readWorldAlerts(raw, now);
-  assert.deepEqual(clean.settings, { minutes: 15, baro: false, cycles: ['Terre'], tiers: ['Axi'] });
+  assert.deepEqual(clean.settings, { minutes: 15, baro: false, cycles: ['Terre'], tiers: ['Axi'], rules: [] });
   assert.deepEqual(clean.seen, { 'cycle:test': now + 1 });
+});
+
+test('new-fissure rules require all configured attributes and suppress baseline, duplicates and stale snapshots', () => {
+  const end = now + 60 * minute;
+  const make = (node, mission = 'Extermination', mode = 'Tempête · Route de l’Acier', tier = 'Axi') =>
+    ({ node, mission, mode, tier, end });
+  const baseline = { source: now, fissures: [make('First (Void)')] };
+  const next = { source: now + 1, fissures: [
+    ...baseline.fissures, make('Second (Void)'), make('Second (Void)'), make('Wrong (Mars)'),
+    make('Wrong (Void)', 'Defense'), make('Normal (Void)', 'Exterminate', 'Normale'), make('Lith (Void)', 'Exterminate', 'Route de l’Acier', 'Lith'),
+  ] };
+  const settings = { rules: [{ tier: 'Axi', mode: 'steel', mission: 'Exterminate', planet: 'Void' }] };
+  assert.deepEqual(newFissureAlerts(null, baseline, settings, {}, now), []);
+  const notices = newFissureAlerts(baseline, next, settings, {}, now + 1);
+  assert.deepEqual(notices.map(row => row.label), ['Nouvelle fissure Axi · Second (Void) · Tempête · Route de l’Acier']);
+  const seen = Object.fromEntries(notices.map(row => [row.id, row.end]));
+  assert.deepEqual(newFissureAlerts(baseline, next, settings, seen, now + 1), []);
+  assert.deepEqual(newFissureAlerts(next, baseline, settings, {}, now + 2), []);
+  assert.deepEqual(newFissureAlerts(baseline, next, settings, {}, end), []);
 });
