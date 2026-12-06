@@ -3,7 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { localSession } from './historySession.js';
-  import { compareTradeYears, groupTradeFlows, summarizeTrades, tradePeriod } from './tradeSummary.js';
+  import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import HistoryChart from './HistoryChart.svelte';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, summarizeTradeItems } from './tradeItems.js';
@@ -96,6 +96,8 @@
   const activePage = $derived(Math.min(page, pages - 1));
   const visible = $derived(rows.slice(activePage * pageSize, (activePage + 1) * pageSize));
   const tradeTotals = $derived(trading ? summarizeTrades(rows) : null);
+  const recentDays = $derived(trading && activeData ? recentTradeDays(activeData.rows, localClock) : []);
+  const todayTrades = $derived(recentDays.at(-1));
   const yearComparison = $derived(trading && activeData?.rows.length ? compareTradeYears(activeData.rows) : null);
   const tradeItems = $derived(trading ? summarizeTradeItems(rows) : null);
   const matchingItems = $derived.by(() => {
@@ -109,8 +111,8 @@
   const activityRows = $derived(trading ? [] : (activeData?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
   const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
 
-  function flowLabel(period) {
-    return granularity === 'month' ? tradeMonth.format(new Date(period + '-01T00:00:00Z'))
+  function flowLabel(period, grouping = granularity) {
+    return grouping === 'month' ? tradeMonth.format(new Date(period + '-01T00:00:00Z'))
       : tradeDay.format(new Date(period + 'T00:00:00Z'));
   }
 
@@ -218,7 +220,8 @@
   onMount(() => {
     if (trading) {
       void loadLedger();
-      return () => { unmounted = true; };
+      const clock = setInterval(() => { localClock = new Date(); }, 60_000);
+      return () => { unmounted = true; clearInterval(clock); };
     }
     void pollStats();
     void pollLocalStats();
@@ -558,6 +561,42 @@
   </details>
 {/if}
 
+{#if todayTrades}
+  <section class="inventory-detail recent-trades" aria-labelledby="recent-trades-title">
+    <h2 id="recent-trades-title">Échanges des dix derniers jours</h2>
+    <p>{usingLedger ? 'Registre local' : 'Archive en lecture seule'} · Tous les échanges de cette source sur la période.</p>
+    <dl class="trade-totals" aria-label="Échanges d’aujourd’hui">
+      <div><dt>Ventes aujourd’hui</dt><dd>{count.format(todayTrades.sales)}</dd></div>
+      <div><dt>Achats aujourd’hui</dt><dd>{count.format(todayTrades.purchases)}</dd></div>
+      <div><dt>Trocs aujourd’hui</dt><dd>{count.format(todayTrades.swaps)}</dd></div>
+      <div><dt>Solde de platine aujourd’hui</dt><dd>{display(todayTrades.balance, signed)}</dd></div>
+    </dl>
+    <details class="trade-flow">
+      <summary id="recent-trades-detail">Détail jour par jour</summary>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+      <div class="inventory-table trade-years-table" role="region" aria-labelledby="recent-trades-detail" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Jour</th><th scope="col">Platine reçu</th><th scope="col">Platine dépensé</th>
+            <th scope="col">Solde</th><th scope="col">Transactions</th></tr></thead>
+          <tbody>
+            {#each recentDays as day (day.period)}
+              <tr>
+                <th scope="row"><time datetime={day.period}>{flowLabel(day.period, 'day')}</time></th>
+                {#if day.transactions}
+                  <td>{display(day.received)}</td><td>{display(day.spent)}</td>
+                  <td>{display(day.balance, signed)}</td><td>{count.format(day.transactions)}</td>
+                {:else}
+                  <td colspan="4">Aucune transaction dans cette source</td>
+                {/if}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+{/if}
+
 {#if activeData}
   <fieldset class="history-dates">
     <legend>Période</legend>
@@ -803,6 +842,7 @@
   .history-boundaries { margin-top: .65rem; }
   .history-boundaries > div { display: grid; gap: .25rem; }
   .history-boundaries label { font-size: .86rem; color: var(--muted); }
+  .recent-trades { display: block; margin-block: 1rem; }
   .trade-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; }
   .trade-totals > div { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem; }
   .trade-totals dt { color: var(--muted); }

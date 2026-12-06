@@ -40,6 +40,22 @@ export function summarizeTrades(rows) {
   return { received, spent, balance: received - spent, volume: received + spent, sales, purchases, swaps };
 }
 
+export function recentTradeDays(rows, now = new Date()) {
+  const { from, to } = historyRange(10, now);
+  const recent = rows.filter(row => {
+    const day = tradePeriod(row.date);
+    return day >= from && day <= to;
+  });
+  const grouped = new Map(groupTradeFlows(recent).map(day => [day.period, day]));
+  const first = new Date(from + 'T00:00:00Z');
+  return Array.from({ length: 10 }, (_, offset) => {
+    const date = new Date(first);
+    date.setUTCDate(date.getUTCDate() + offset);
+    const period = dayKey(date, true);
+    return grouped.get(period) ?? { period, transactions: 0, ...summarizeTrades([]) };
+  });
+}
+
 // Return tenths of a percentage point without rounding imported platinum to a Number.
 function percentageChange(current, previous) {
   if (previous === 0n) return null;
