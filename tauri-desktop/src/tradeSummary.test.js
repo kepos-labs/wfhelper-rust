@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareTradeYears, groupTradeFlows, summarizeTrades } from './tradeSummary.js';
+import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades } from './tradeSummary.js';
 
 test('Trade totals preserve exact platinum and do not count swaps as sales', () => {
   const totals = summarizeTrades([
@@ -63,4 +63,28 @@ test('Annual percentage remains unavailable without transactions in either span 
   assert.equal(compareTradeYears([received, swap], now).balanceChange, null);
   assert.equal(compareTradeYears([received], now).volumeChange, null);
   assert.equal(compareTradeYears([previous], now).volumeChange, null);
+});
+
+test('Recent local days cover the ten-day window across a year boundary and distinguish a swap-only day', () => {
+  const now = new Date(2026, 0, 3, 10);
+  const local = (year, month, day, hour) => new Date(year, month - 1, day, hour).toISOString();
+  const sources = [
+    { date: local(2025, 12, 24, 23), kind: 'Vente', platinum: '7' },
+    { date: local(2025, 12, 25, 0), kind: 'Achat', platinum: '9007199254740993' },
+    { date: local(2026, 1, 2, 23), kind: 'Échange', platinum: '99' },
+    { date: local(2026, 1, 3, 0), kind: 'Vente', platinum: '40' },
+    { date: local(2026, 1, 3, 8), kind: 'Achat', platinum: '10' },
+    { date: local(2026, 1, 4, 0), kind: 'Vente', platinum: '20' },
+  ];
+  const days = recentTradeDays(sources, now);
+  assert.equal(days.length, 10);
+  assert.deepEqual(days.map(({ period, transactions, balance }) => [period, transactions, balance]), [
+    ['2025-12-25', 1, -9007199254740993n],
+    ['2025-12-26', 0, 0n], ['2025-12-27', 0, 0n], ['2025-12-28', 0, 0n], ['2025-12-29', 0, 0n],
+    ['2025-12-30', 0, 0n], ['2025-12-31', 0, 0n], ['2026-01-01', 0, 0n], ['2026-01-02', 1, 0n],
+    ['2026-01-03', 2, 30n],
+  ]);
+  assert.equal(days[8].swaps, 1);
+  assert.equal(days[9].sales, 1);
+  assert.equal(days[9].purchases, 1);
 });
