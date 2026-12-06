@@ -1,4 +1,15 @@
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{PhysicalPosition, PhysicalSize, WindowEvent};
+
+#[path = "world_window_state.rs"]
+mod state;
+use state::{Bounds, WorkArea};
+
+const MIN_WIDTH: f64 = 520.0;
+const MIN_HEIGHT: f64 = 360.0;
+const GEOMETRY_DELAY: Duration = Duration::from_millis(450);
 use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const PANELS: &[(&str, &str, &[&str])] = &[
@@ -27,13 +38,155 @@ const PANELS: &[(&str, &str, &[&str])] = &[
 
 fn allowed(label: &str, command: &str) -> bool {
     if label == "main" {
-        return true;
+        return command != "world_window_pin";
     }
-    label.strip_prefix("world-").is_some_and(|id| {
-        PANELS
-            .iter()
-            .any(|(panel, _, commands)| *panel == id && commands.contains(&command))
+    panel_for_label(label).is_some_and(|(_, _, commands)| {
+        command == "world_window_pin" || commands.contains(&command)
     })
+}
+
+fn panel_for_label(
+    label: &str,
+) -> Option<&'static (&'static str, &'static str, &'static [&'static str])> {
+    let id = label.strip_prefix("world-")?;
+    PANELS.iter().find(|(panel, _, _)| *panel == id)
+}
+
+fn state_path(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("world-windows").join(format!("{id}.json")))
+        .map_err(|error| error.to_string())
+}
+
+fn bounds(window: &WebviewWindow) -> Option<Bounds> {
+    if window.is_minimized().ok()? || window.is_maximized().ok()? || window.is_fullscreen().ok()? {
+        return None;
+    }
+    let position = window.outer_position().ok()?;
+    let inner = window.inner_size().ok()?;
+    let outer = window.outer_size().ok()?;
+    if inner.width == 0 || inner.height == 0 {
+        return None;
+    }
+    let rect = Bounds {
+        x: position.x,
+        y: position.y,
+        width: outer.width,
+        height: outer.height,
+    };
+    rect.sane().then_some(rect)
+}
+
+fn restore_bounds(window: &WebviewWindow, saved: Bounds) -> Result<(), String> {
+    let outer = window.outer_size().map_err(|error| error.to_string())?;
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let frame_width = outer.width.saturating_sub(inner.width);
+    let frame_height = outer.height.saturating_sub(inner.height);
+    let work_areas = window
+        .available_monitors()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|monitor| {
+            let area = monitor.work_area();
+            let scale = monitor.scale_factor();
+            WorkArea {
+                bounds: Bounds {
+                    x: area.position.x,
+                    y: area.position.y,
+                    width: area.size.width,
+                    height: area.size.height,
+                },
+                min_width: (MIN_WIDTH * scale).ceil() as u32 + frame_width,
+                min_height: (MIN_HEIGHT * scale).ceil() as u32 + frame_height,
+            }
+        })
+        .collect::<Vec<_>>();
+    if let Some(rect) = saved.restore(&work_areas) {
+        window
+            .set_position(PhysicalPosition::new(rect.x, rect.y))
+            .map_err(|error| error.to_string())?;
+        // Use the physical size measured in the window, without scaling it twice.
+        window
+            .set_size(PhysicalSize::new(
+                rect.width.saturating_sub(frame_width).max(1),
+                rect.height.saturating_sub(frame_height).max(1),
+            ))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+enum GeometryEvent {
+    Changed(Bounds),
+    Scaled,
+    Closed(mpsc::SyncSender<()>),
+}
+
+fn follow_geometry(window: &WebviewWindow, path: PathBuf) {
+    let (sender, receiver) = mpsc::channel();
+    if std::thread::Builder::new()
+        .name("world-window-position".into())
+        .spawn(move || {
+            let mut pending = None;
+            let mut scaled_at = None::<Instant>;
+            loop {
+                let event = if pending.is_some() {
+                    receiver.recv_timeout(GEOMETRY_DELAY)
+                } else {
+                    receiver
+                        .recv()
+                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                };
+                match event {
+                    Ok(GeometryEvent::Changed(bounds)) => {
+                        if scaled_at.is_none_or(|at| at.elapsed() >= GEOMETRY_DELAY) {
+                            pending = Some(bounds);
+                        }
+                    }
+                    Ok(GeometryEvent::Scaled) => {
+                        pending = None;
+                        scaled_at = Some(Instant::now());
+                    }
+                    Ok(GeometryEvent::Closed(done)) => {
+                        if let Some(bounds) = pending.take() {
+                            let _ = state::patch(&path, |state| state.bounds = Some(bounds));
+                        }
+                        let _ = done.try_send(());
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(bounds) = pending.take() {
+                            let _ = state::patch(&path, |state| state.bounds = Some(bounds));
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        })
+        .is_err()
+    {
+        return;
+    }
+    let target = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            if let Some(rect) = bounds(&target) {
+                let _ = sender.send(GeometryEvent::Changed(rect));
+            }
+        }
+        WindowEvent::ScaleFactorChanged { .. } => {
+            let _ = sender.send(GeometryEvent::Scaled);
+        }
+        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+            let (done, finished) = mpsc::sync_channel(1);
+            if sender.send(GeometryEvent::Closed(done)).is_ok() {
+                // Persistence runs on a worker that never calls back into the event loop.
+                let _ = finished.recv_timeout(GEOMETRY_DELAY);
+            }
+        }
+        _ => {}
+    });
 }
 
 pub(crate) fn scope<F: Fn(Invoke) -> bool>(handler: F) -> impl Fn(Invoke) -> bool {
@@ -70,21 +223,60 @@ pub(crate) async fn open_world_window(parent: WebviewWindow, panel: String) -> R
             window.unminimize().map_err(|error| error.to_string())?;
             return window.set_focus().map_err(|error| error.to_string());
         }
-        let center = WebviewWindowBuilder::new(
+        let path = state_path(&app, id)?;
+        let saved = state::read(&path);
+        let window = WebviewWindowBuilder::new(
             &app,
             label,
             WebviewUrl::App(format!("index.html?world-panel={id}").into()),
         )
         .title(format!("WFHelper Rust · {title}"))
         .inner_size(900., 650.)
-        .min_inner_size(520., 360.)
-        .center();
-        center.build().map_err(|error| error.to_string())?;
+        .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+        .always_on_top(saved.pinned)
+        .visible(false)
+        .center()
+        .build()
+        .map_err(|error| error.to_string())?;
+        if let Some(rect) = saved.bounds {
+            let _ = restore_bounds(&window, rect);
+        }
+        follow_geometry(&window, path);
         // A close racing an asynchronous creation must not orphan a window.
         if app.get_webview_window("main").is_none() {
             close_world_windows(&app);
+        } else {
+            window.show().map_err(|error| error.to_string())?;
         }
         Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn world_window_pin(
+    window: WebviewWindow,
+    pinned: Option<bool>,
+) -> Result<bool, String> {
+    let (id, _, _) = panel_for_label(window.label())
+        .ok_or("Ce réglage est réservé aux panneaux Monde détachés.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pinned) = pinned else {
+            return window.is_always_on_top().map_err(|error| error.to_string());
+        };
+        let path = state_path(window.app_handle(), id)?;
+        let previous = window
+            .is_always_on_top()
+            .map_err(|error| error.to_string())?;
+        window
+            .set_always_on_top(pinned)
+            .map_err(|error| error.to_string())?;
+        if let Err(error) = state::patch(&path, |state| state.pinned = pinned) {
+            let _ = window.set_always_on_top(previous);
+            return Err(error.to_string());
+        }
+        Ok(pinned)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -105,6 +297,10 @@ mod tests {
     #[test]
     fn detached_permissions_only_cover_the_matching_panel() {
         assert!(allowed("main", "export_inventory"));
+        assert!(!allowed("main", "world_window_pin"));
+        assert!(allowed("world-tracker", "world_window_pin"));
+        assert!(allowed("world-arbitrations", "world_window_pin"));
+        assert!(!allowed("world-unknown", "world_window_pin"));
         assert!(allowed("world-tracker", "world_tracker_evidence"));
         assert!(allowed("world-arbitrations", "arbitration_reminders"));
         assert!(!allowed("world-tracker", "arbitration_reminders"));

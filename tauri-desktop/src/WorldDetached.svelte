@@ -8,6 +8,21 @@
   let busy = $state(false);
   let error = $state('');
   let mounted = false;
+  let pinned = $state(false);
+  let pinBusy = $state(true);
+  let pinError = $state('');
+
+  async function setPin(next) {
+    if (pinBusy) return;
+    pinBusy = true;
+    pinError = '';
+    try {
+      const current = await invoke('world_window_pin', { pinned: next });
+      if (mounted) pinned = current;
+    } catch {
+      if (mounted) pinError = 'Impossible de modifier l’épinglage du panneau.';
+    } finally { if (mounted) pinBusy = false; }
+  }
 
   async function refresh() {
     if (busy || panel.id === 'arbitrations') return;
@@ -25,6 +40,11 @@
 
   onMount(() => {
     mounted = true;
+    invoke('world_window_pin', { pinned: null }).then(value => {
+      if (mounted) pinned = value;
+    }).catch(() => {
+      if (mounted) pinError = 'Épinglage du panneau indisponible.';
+    }).finally(() => { if (mounted) pinBusy = false; });
     refresh();
     const timer = panel.id === 'arbitrations' ? null : setInterval(refresh, 60_000);
     return () => { mounted = false; clearInterval(timer); };
@@ -32,9 +52,21 @@
 </script>
 
 <main class="detached">
+  <div class="detached-pin">
+    <label for="detached-pin">Toujours au premier plan</label>
+    <input id="detached-pin" type="checkbox" checked={pinned} disabled={pinBusy}
+      onchange={(event) => {
+        const next = event.currentTarget.checked;
+        event.currentTarget.checked = pinned;
+        void setPin(next);
+      }}>
+  </div>
+  {#if pinError}<p class="notice" role="status">{pinError}</p>{/if}
   <World {data} {busy} {error} {refresh} tab={panel.tab} detached={panel} />
 </main>
 
 <style>
   .detached { max-inline-size: 80rem; margin-inline: auto; padding: 1.1rem; }
+  .detached-pin { display: flex; justify-content: flex-end; align-items: center; gap: .4rem; margin-block-end: .5rem; }
+  .detached-pin input { accent-color: var(--accent); }
 </style>
