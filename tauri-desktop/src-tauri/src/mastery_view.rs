@@ -321,6 +321,27 @@ fn action_label(access: roadmap::Access) -> &'static str {
 
 static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
 
+fn seed_native_incarnons(entries: &mut serde_json::Map<String, Value>) {
+    // WFCD Items 1.1276.6 marks these exact weapon rows with the Incarnon tag.
+    // Public Export Plus supplies their recipes and images but omits the tag.
+    const NATIVE: [(&str, &str, &str); 8] = [
+        ("/Lotus/Weapons/Tenno/Zariman/LongGuns/PumpShotgun/ZarimanPumpShotgun", "Felarx", "LongGuns"),
+        ("/Lotus/Weapons/Tenno/Zariman/LongGuns/SemiAutoRifle/ZarimanSemiAutoRifle", "Phenmor", "LongGuns"),
+        ("/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol", "Laetum", "Pistols"),
+        ("/Lotus/Weapons/Thanotech/EntratiWristGun/EntratiWristGunWeapon", "Onos", "Pistols"),
+        ("/Lotus/Weapons/Tenno/Zariman/Melee/Dagger/ZarimanDaggerWeapon", "Innodem", "Melee"),
+        ("/Lotus/Weapons/Tenno/Zariman/Melee/Tonfas/ZarimanTonfaWeapon", "Praedos", "Melee"),
+        ("/Lotus/Weapons/Thanotech/EntFistIncarnon/EntFistIncarnon", "Ruvox", "Melee"),
+        ("/Lotus/Weapons/Tenno/Zariman/Melee/HeavyScythe/ZarimanHeavyScythe/ZarimanHeavyScytheWeapon", "Thalys", "Melee"),
+    ];
+    for (id, name, category) in NATIVE {
+        let entry = entries.entry(id).or_insert_with(|| json!({
+            "name": name, "productCategory": category,
+        }));
+        entry["incarnon"] = Value::Bool(true);
+    }
+}
+
 fn catalog() -> Result<&'static Value, String> {
     if let Some(value) = INCARNON_CATALOG.get() {
         return Ok(value);
@@ -349,8 +370,15 @@ fn catalog() -> Result<&'static Value, String> {
             }));
         }
     }
+    seed_native_incarnons(&mut entries);
     Ok(INCARNON_CATALOG.get_or_init(|| Value::Object(entries)))
 }
+
+static OFFLINE_INCARNON_CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    let mut entries = serde_json::Map::new();
+    seed_native_incarnons(&mut entries);
+    Value::Object(entries)
+});
 
 fn foundry_suggestions(
     inventory: &wfhelper_rust::Inventory,
@@ -529,6 +557,26 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_incarnons_are_seeded_without_inventory_or_export_tags() {
+        let mut entries = serde_json::Map::new();
+        entries.insert(
+            "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol".into(),
+            json!({"name":"Laetum","productCategory":"Pistols","incarnon":false}),
+        );
+        seed_native_incarnons(&mut entries);
+        let rows = incarnon::project(&Value::Null, Some(&Value::Object(entries)), &[]);
+        let mut names: Vec<_> = rows.iter()
+            .filter(|item| item.kind == incarnon::IncarnonKind::Native)
+            .map(|item| item.name.as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Felarx", "Innodem", "Laetum", "Onos", "Phenmor", "Praedos", "Ruvox", "Thalys"]);
+        let laetum = rows.iter().find(|item| item.name == "Laetum").unwrap();
+        assert_eq!(laetum.slot, Some(incarnon::IncarnonSlot::Secondary));
+        assert!(!laetum.unlocked && !laetum.ownership_known);
+    }
 
     #[test]
     fn account_completion_counts_unique_mastery_nodes_and_preserves_missing_fields() {
@@ -830,7 +878,8 @@ pub async fn mastery_snapshot(
             }
         });
         let hard: Vec<_> = circuit.iter().map(String::as_str).collect();
-        let incarnons = incarnon::project(snapshot, incarnon_catalog, &hard).into_iter().map(|item| {
+        let known_incarnons = incarnon_catalog.unwrap_or(&OFFLINE_INCARNON_CATALOG);
+        let incarnons = incarnon::project(snapshot, Some(known_incarnons), &hard).into_iter().map(|item| {
             let (image, fallback_image) = item.item_type.as_deref().map(|id| {
                 let metadata = crate::item_catalog::presentation(id);
                 (metadata.image, metadata.fallback_image)

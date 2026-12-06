@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
-  import { incarnonFilters, incarnonStatus, incarnonSummary, validIncarnonFilter } from './masteryIncarnon.js';
+  import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, parseProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   let { initialItem } = $props();
 
@@ -114,6 +114,7 @@
   const incarnons = $derived(incarnonRows.filter(row =>
     (!family || row.slot === family) && (match(row.name) || match(row.id)) &&
     (incarnonFilter === 'all' || (incarnonFilter === 'upcoming' ? row.weeks != null : incarnonStatus(row) === incarnonFilter))));
+  const incarnonPages = $derived(paginateIncarnonGroups(incarnons, incarnonGroups, limit));
   const selectedIncarnon = $derived(incarnonRows.find(row => (row.id ?? row.name) === incarnonDetail));
   const mastered = $derived((data?.collection ?? []).filter((row) => row.mastered).length);
   const objectives = $derived.by(() => {
@@ -658,13 +659,11 @@
     {/each}
   </div>
   {#if data && !incarnons.length}<p class="empty">Aucune arme pour ces filtres.</p>{/if}
-  {#each incarnonGroups as group (group.key)}
-    {@const groupRows = incarnons.slice(0, limit).filter(row => row.kind === group.key)}
-    {#if groupRows.length}
+  {#each incarnonPages as group (group.key)}
       <section>
         <h3>{group.label}</h3>
         <div class="cards">
-          {#each groupRows as item (item.id ?? item.name)}
+          {#each group.rows as item (item.id ?? item.name)}
             {@const status = incarnonStatus(item)}
             <article class="incarnon-card">
               <button type="button" class="equipment-link incarnon-link" aria-pressed={incarnonDetail === (item.id ?? item.name)}
@@ -686,9 +685,8 @@
           {/each}
         </div>
       </section>
-    {/if}
   {/each}
-  {#if limit < incarnons.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  {#if incarnonPages.some(group => group.total > limit)}<button class="more" onclick={() => { limit += 40; }}>Afficher plus d’armes</button>{/if}
   {#if selectedIncarnon}
     <section class="equipment-detail" aria-labelledby="incarnon-detail-title">
       <div class="roadmap-heading">

@@ -26,3 +26,10 @@ export function incarnonSummary(rows) {
     unknown: known.filter(row => incarnonStatus(row) === 'unknown').length,
   };
 }
+
+export function paginateIncarnonGroups(rows, groups, limit) {
+  return groups.flatMap(group => {
+    const matches = rows.filter(row => row.kind === group.key);
+    return matches.length ? [{ ...group, rows: matches.slice(0, limit), total: matches.length }] : [];
+  });
+}

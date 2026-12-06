@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { incarnonStatus, incarnonSummary, validIncarnonFilter } from './masteryIncarnon.js';
+import { incarnonStatus, incarnonSummary, validIncarnonFilter, paginateIncarnonGroups } from './masteryIncarnon.js';
 
 test('missing means a known weapon family with no upgrade or adapter', () => {
   const rows = [
@@ -20,4 +20,16 @@ test('persisted Incarnon selection accepts only current filter keys', () => {
   equal(validIncarnonFilter('upcoming'), 'upcoming');
   equal(validIncarnonFilter('stale-key'), 'all');
   equal(validIncarnonFilter(null), 'all');
+});
+
+test('more than one page of Genesis rows never hides native and unknown groups', () => {
+  const rows = [
+    ...Array.from({ length: 45 }, (_, i) => ({ kind: 'Genesis', id: 'g' + i })),
+    { kind: 'Natif', id: 'n1' }, { kind: 'Type inconnu', id: 'u1' },
+  ];
+  const groups = [{ key: 'Genesis' }, { key: 'Natif' }, { key: 'Type inconnu' }];
+  const pages = paginateIncarnonGroups(rows, groups, 40);
+  deepEqual(pages.map(page => [page.key, page.rows.length, page.total]), [
+    ['Genesis', 40, 45], ['Natif', 1, 1], ['Type inconnu', 1, 1],
+  ]);
 });
