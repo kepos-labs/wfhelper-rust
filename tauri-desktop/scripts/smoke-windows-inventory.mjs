@@ -223,7 +223,11 @@ async function exerciseInventoryAndWorkspace() {
 }
 
 async function exerciseBaro() {
+  // The upgrade fixture can contain a BOM from PowerShell. Use canonical JSON
+  // for this independent launch and restore the original bytes in finally.
+  await writeFile(preference, JSON.stringify({ disabled: true }));
   await openInstalledApp();
+  await waitFor('startup without inventory configuration', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Monde');
   await click('summary', 'Alertes de rotation');
   await waitFor('the Baro departure checkbox', () => evaluate(`
