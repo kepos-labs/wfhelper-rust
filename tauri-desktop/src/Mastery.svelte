@@ -9,7 +9,7 @@
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
-  import { roadmapRankRequirement, selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
+  import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -58,6 +58,8 @@
   let platinumCategory = $state('');
   let platinumSort = $state('efficiency');
   let platinumQuotes = $state.raw(new Map());
+  let roadmapRelicSnapshot = $state.raw(null);
+  let roadmapPlatinumSnapshot = $state.raw(null);
   let platinumBusy = $state(false);
   let platinumWarning = $state('');
   let detailId = $state(null);
@@ -183,7 +185,16 @@
   const unknownXp = $derived(objectiveXp.unknown);
   const trustedAccount = $derived(data?.source != null && !data?.warning);
   const earnedRank = $derived(trustedAccount ? data?.account?.rank ?? null : null);
-  const easyXp = $derived(sumMasteryXp((data?.roadmap ?? []).map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
+  const cachedRelicRoutes = $derived(trustedAccount && roadmapRelicSnapshot && roadmapRelicSnapshot.revision === data?.source_revision
+    ? roadmapRelicSnapshot.rows : null);
+  const cachedPlatinumRoutes = $derived(trustedAccount && roadmapPlatinumSnapshot && roadmapPlatinumSnapshot.revision === data?.source_revision
+    ? rankMasteryPlatinum(roadmapPlatinumSnapshot.rows, platinumQuotes, 'efficiency') : null);
+  const easyXp = $derived(trustedAccount ? summarizeRoadmapRoute((data?.roadmap ?? []).map(item => ({
+    xp: item.xp ?? collectionById.get(item.id)?.remaining_xp,
+  }))) : null);
+  const relicXp = $derived(summarizeRoadmapRoute(cachedRelicRoutes));
+  const pricedXp = $derived(summarizeRoadmapRoute(cachedPlatinumRoutes, item => item.estimate != null));
+  const bestPlatinum = $derived(cachedPlatinumRoutes?.find(item => item.efficiency != null));
   const readyItems = $derived((data?.roadmap ?? []).filter(item => item.ready));
   const readyXp = $derived(sumMasteryXp(readyItems.map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
   const easyProjection = $derived(masteryProjection(data?.account, data?.account?.easy_rank, trustedAccount));
@@ -406,9 +417,14 @@
     busy = true;
     try {
       const objectiveIds = [...pins];
+      const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
+      const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
       data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion,
-        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes: tab === 'Feuille de route' && roadmapMode === 'relics',
-        loadPlatinumRoutes: tab === 'Feuille de route' && roadmapMode === 'platinum' });
+        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
+      if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
+      if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
+      if (loadRelicRoutes) roadmapRelicSnapshot = data.relic_routes ? { revision: data.source_revision, rows: data.relic_routes.rows } : null;
+      if (loadPlatinumRoutes) roadmapPlatinumSnapshot = data.platinum_routes ? { revision: data.source_revision, rows: data.platinum_routes } : null;
       const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
         incarnonRotation = {
@@ -816,6 +832,28 @@
       {#if readyProjection?.projected != null} · Rang {readyProjection.projected} {readyXp.unknown ? 'au moins' : 'atteignable'}{/if}
     </p>
   {/if}
+  {#snippet routeXp(title, details, unavailable)}
+    <article>
+      <h3>{title}</h3>
+      {#if details}
+        <p><strong>{count.format(details.known)} XP connus</strong> · {count.format(details.total)}
+          {details.total === 1 ? 'équipement' : 'équipements'}
+          {#if details.unknown} · {count.format(details.unknown)} sans estimation{/if}</p>
+      {:else}<p>{unavailable}</p>{/if}
+    </article>
+  {/snippet}
+  <section class="cards" aria-label="Résumé des parcours de maîtrise">
+    {@render routeXp('Actions accessibles', easyXp, 'Inventaire nécessaire')}
+    {@render routeXp('Avec les reliques possédées', relicXp, 'Ouvre Reliques possédées pour calculer')}
+    {@render routeXp('Acquisitions avec une cotation', pricedXp, 'Ouvre Platine pour consulter les offres')}
+    <article>
+      <h3>Meilleur gain par platine</h3>
+      {#if bestPlatinum}
+        <p><strong>{bestPlatinum.name}</strong> · {platinumNumber.format(bestPlatinum.efficiency)} XP par platine
+          · {platinumNumber.format(bestPlatinum.estimate.cost)} platines</p>
+      {:else}<p>Aucun gain coté pour le moment.</p>{/if}
+    </article>
+  </section>
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
@@ -915,11 +953,8 @@
     {/if}
   {:else}
   <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>
-  {#if data?.roadmap?.length && trustedAccount}
-    <p>{count.format(easyXp.known)} XP connus parmi les actions accessibles
-      {#if easyXp.unknown} · {count.format(easyXp.unknown)} sans estimation{/if}
-      {#if easyProjection?.projected != null} · Rang {easyProjection.projected} {easyXp.unknown ? 'au moins' : 'atteignable'}{/if}
-    </p>
+  {#if easyProjection?.projected != null && easyXp}
+    <p>Rang {easyProjection.projected} {easyXp.unknown ? 'au moins' : 'atteignable'} avec les actions accessibles.</p>
   {/if}
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
   {@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}

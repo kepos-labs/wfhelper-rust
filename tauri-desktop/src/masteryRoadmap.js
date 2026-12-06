@@ -1,3 +1,5 @@
+import { sumMasteryXp } from './masteryProjection.js';
+
 const nameOrder = new Intl.Collator('fr-FR', { sensitivity: 'base', numeric: true });
 
 export function validRoadmapMode(value) {
@@ -7,6 +9,12 @@ export function validRoadmapMode(value) {
 export function roadmapRankRequirement(required, currentRank) {
   if (!Number.isInteger(required) || required <= 0) return null;
   return { rank: required, locked: Number.isInteger(currentRank) && currentRank < required };
+}
+
+export function summarizeRoadmapRoute(rows, include = () => true) {
+  if (rows == null) return null;
+  const included = rows.filter(include);
+  return { total: included.length, ...sumMasteryXp(included.map(row => row.xp)) };
 }
 
 export function selectRoadmap(rows, collection, category, sort) {
