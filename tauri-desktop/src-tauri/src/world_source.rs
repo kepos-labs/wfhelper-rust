@@ -423,18 +423,7 @@ fn circuit_choices(raw: &Value, now: i64) -> Vec<Value> {
             let labels: Vec<_> = choices
                 .iter()
                 .filter_map(text_field)
-                .map(|name| {
-                    let mut result = String::new();
-                    let mut was_lower_or_digit = false;
-                    for ch in name.chars() {
-                        if was_lower_or_digit && ch.is_ascii_uppercase() {
-                            result.push(' ');
-                        }
-                        result.push(ch);
-                        was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
-                    }
-                    result
-                })
+                .map(split_internal_name)
                 .collect();
             let unique: std::collections::BTreeSet<_> = labels
                 .iter()
@@ -444,6 +433,108 @@ fn circuit_choices(raw: &Value, now: i64) -> Vec<Value> {
                 .then_some(json!({"category":name, "categoryKey":key,"choices":labels}))
         })
         .collect()
+}
+
+fn split_internal_name(name: &str) -> String {
+    let mut result = String::new();
+    let mut was_lower_or_digit = false;
+    for ch in name.chars() {
+        if was_lower_or_digit && ch.is_ascii_uppercase() {
+            result.push(' ');
+        }
+        result.push(ch);
+        was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    result
+}
+
+fn bounty_job(job: &Value, tag: &str, start: i64, end: i64) -> Option<Value> {
+    let min = job["minEnemyLevel"].as_u64()?;
+    let max = job["maxEnemyLevel"].as_u64()?;
+    if min == 0 || min > max {
+        return None;
+    }
+    let deck = text_field(&job["rewards"])
+        .filter(|path| path.starts_with("/Lotus/Types/Game/MissionDecks/"));
+    let (identity, name) = if let Some(path) =
+        text_field(&job["jobType"]).filter(|path| path.starts_with("/Lotus/"))
+    {
+        let slug = path.rsplit('/').next().filter(|slug| !slug.is_empty())?;
+        (path, split_internal_name(slug))
+    } else if tag == "EntratiSyndicate" && job["isVault"] == true {
+        let chamber = match job["locationTag"].as_str()? {
+            "ChamberA" => "A",
+            "ChamberB" => "B",
+            "ChamberC" => "C",
+            _ => return None,
+        };
+        (chamber, format!("Soute d’isolement · Chambre {chamber}"))
+    } else {
+        return None;
+    };
+    let mut detail =
+        String::from("Récompenses détaillées indisponibles dans le relevé de secours.");
+    if let Some(rank) = job["masteryReq"].as_u64().filter(|rank| *rank > 0) {
+        detail.push_str(&format!(" Requiert le rang de maîtrise {rank}."));
+    }
+    if let Some(labels) = job["xpAmounts"]
+        .as_array()
+        .filter(|rows| (1..=16).contains(&rows.len()))
+        .and_then(|rows| {
+            rows.iter()
+                .map(|value| value.as_u64().map(|number| number.to_string()))
+                .collect::<Option<Vec<_>>>()
+        })
+    {
+        detail.push_str(&format!(" Réputation par étape · {}.", labels.join(" / ")));
+    }
+    Some(json!({
+        "id":format!("{tag}:{identity}:{min}:{max}"),
+        "type":name, "activation":start, "expiry":end, "challengeDesc":detail,
+        "enemyLevels":[min,max], "uniqueName":deck,
+    }))
+}
+
+fn bounties(raw: &Value, now: i64) -> Vec<Value> {
+    let mut known = std::collections::BTreeMap::<&str, Option<Value>>::new();
+    for entry in super::rows(&raw["SyndicateMissions"]).take(128) {
+        let Some(tag) = text_field(&entry["Tag"]) else {
+            continue;
+        };
+        let name = match tag {
+            "CetusSyndicate" => "Ostrons",
+            "SolarisSyndicate" => "Solaris Unis",
+            "EntratiSyndicate" => "Entrati",
+            _ => continue,
+        };
+        let Some((start, end)) = dates(entry).filter(|&(start, end)| (start..end).contains(&now))
+        else {
+            continue;
+        };
+        let mut unique = std::collections::BTreeSet::new();
+        let jobs: Vec<_> = super::rows(&entry["Jobs"])
+            .take(64)
+            .filter_map(|job| bounty_job(job, tag, start, end))
+            .filter(|job| {
+                job["id"]
+                    .as_str()
+                    .is_some_and(|id| unique.insert(id.to_owned()))
+            })
+            .collect();
+        if jobs.is_empty() {
+            continue;
+        }
+        let group = json!({"syndicate":name,"syndicateKey":tag,"activation":start,"expiry":end,"jobs":jobs});
+        known
+            .entry(tag)
+            .and_modify(|previous| {
+                if previous.as_ref().is_some_and(|previous| previous != &group) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(group));
+    }
+    known.into_values().flatten().collect()
 }
 
 fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
@@ -482,6 +573,7 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "nightwave":nightwave,
         "alerts":super::rows(&raw["Alerts"]).take(512).filter_map(|entry| alert(entry, now)).collect::<Vec<_>>(),
         "invasions":super::rows(&raw["Invasions"]).take(512).filter_map(|entry| invasion(entry, now)).collect::<Vec<_>>(),
+        "syndicateMissions": bounties(raw, now),
         "cetusCycle": bounty_cycle(raw, "CetusSyndicate", now, "day", "night"),
         "cambionCycle": bounty_cycle(raw, "EntratiSyndicate", now, "fass", "vome"),
         "vallisCycle": vallis_cycle(now),
@@ -496,6 +588,54 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn official_bounties_show_exact_active_levels_without_inventing_rewards() {
+        let now = 1_796_575_580_000_i64;
+        let raw = json!({"ActiveMissions": [], "SyndicateMissions": [
+            {"Tag":"CetusSyndicate","Activation":date(now),"Expiry":date(now+100),"Jobs":[
+                {"jobType":"/Lotus/Types/Gameplay/Eidolon/Jobs/AttritionBountyExt",
+                    "rewards":"/Lotus/Types/Game/MissionDecks/EidolonJobMissionRewards/TierATableCRewards",
+                    "minEnemyLevel":5,"maxEnemyLevel":15,"masteryReq":0,"xpAmounts":[500,500,500]},
+                {"jobType":"/Lotus/Types/Gameplay/Eidolon/Jobs/AttritionBountyLib","minEnemyLevel":100,"maxEnemyLevel":100},
+                {"jobType":"/Lotus/Types/Gameplay/Eidolon/Jobs/Invalid","minEnemyLevel":99,"maxEnemyLevel":1}
+            ]},
+            {"Tag":"EntratiSyndicate","Activation":date(now-1000),"Expiry":date(now+100),"Jobs":[
+                {"isVault":true,"locationTag":"ChamberC","minEnemyLevel":50,"maxEnemyLevel":60,"masteryReq":5}
+            ]},
+            {"Tag":"SolarisSyndicate","Activation":date(now+1),"Expiry":date(now+100),"Jobs":[
+                {"jobType":"/Lotus/Types/Gameplay/Venus/Jobs/VenusChaosJobAssassinate","minEnemyLevel":5,"maxEnemyLevel":15}
+            ]}
+        ]});
+        let payload = project(&raw, now, now).unwrap();
+        let stock = super::super::baro::stock(None);
+        let shown = super::super::activities(&payload, now, &stock);
+        let bounties = shown["bounties"].as_array().unwrap();
+        assert_eq!(bounties.len(), 2);
+        assert_eq!(bounties[0]["id"], "CetusSyndicate");
+        assert_eq!(bounties[0]["end"], now + 100);
+        assert_eq!(bounties[0]["jobs"].as_array().unwrap().len(), 2);
+        assert_eq!(bounties[0]["jobs"][0]["levels"], json!([5, 15]));
+        assert_eq!(bounties[0]["jobs"][0]["name"], "Attrition Bounty Ext");
+        assert_eq!(bounties[0]["jobs"][0]["end"], now + 100);
+        assert!(bounties[0]["jobs"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Récompenses"));
+        assert_eq!(bounties[0]["jobs"][0]["rewards"], json!([]));
+        assert!(bounties[0]["jobs"][0]["stages"].is_null());
+        assert_ne!(bounties[0]["jobs"][0]["id"], bounties[0]["jobs"][1]["id"]);
+        assert_eq!(
+            bounties[1]["jobs"][0]["name"],
+            "Soute d’isolement · Chambre C"
+        );
+        assert!(bounties[1]["jobs"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("rang de maîtrise 5"));
+        let ended = project(&raw, now + 100, now + 100).unwrap();
+        assert_eq!(ended["syndicateMissions"], json!([]));
     }
 
     #[test]
