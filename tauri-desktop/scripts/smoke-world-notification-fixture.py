@@ -1,0 +1,54 @@
+"""Loopback HTTPS fixture for the installed Linux world notification smoke."""
+
+import datetime
+import http.server
+import json
+from pathlib import Path
+import ssl
+import sys
+
+
+class WorldFixture(http.server.BaseHTTPRequestHandler):
+    def do_CONNECT(self):
+        if self.path != "api.warframestat.us:443":
+            self.send_error(403)
+            return
+        self.send_response_only(200, "Connection established")
+        self.end_headers()
+        with self.server.tls.wrap_socket(self.connection, server_side=True) as tunnel:
+            # One request per tunnel. No traffic is forwarded beyond this fixture.
+            with tunnel.makefile("rb") as reader, tunnel.makefile("wb", buffering=0) as writer:
+                self.rfile, self.wfile = reader, writer
+                self.handle_one_request()
+
+    def do_GET(self):
+        if self.path != "/pc":
+            self.send_error(404)
+            return
+        body = json.dumps(self.server.payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    directory = Path(sys.argv[1])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), WorldFixture) as server:
+        server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.tls.load_cert_chain(directory / "server.crt", directory / "server.key")
+        server.payload = {
+            "timestamp": now.isoformat(),
+            "voidTrader": {
+                "activation": (now - datetime.timedelta(hours=1)).isoformat(),
+                "expiry": (now + datetime.timedelta(minutes=8)).isoformat(),
+                "character": "Baro Ki'Teer",
+                "location": "Relais test CI Monde",
+                "inventory": [],
+            },
+        }
+        (directory / "proxy-port").write_text(str(server.server_port), encoding="ascii")
+        server.serve_forever()

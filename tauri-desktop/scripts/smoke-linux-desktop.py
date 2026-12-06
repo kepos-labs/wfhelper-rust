@@ -116,6 +116,16 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode == "world-notification":
+    button(window, "Continuer sans inventaire")
+    button(window, "Monde")
+    heading = find(window, "rotation alert settings", lambda _, name: name == "Alertes de rotation")
+    click(heading, "Alertes de rotation")
+    baro = find(window, "Baro reminder checkbox", lambda role, name: role == "check box" and name == "Départ de Baro")
+    click(baro, "Départ de Baro")
+    button(window, "Syndicats")
+    sys.exit(0)
+
 if mode == "without-inventory":
     button(window, "Continuer sans inventaire")
 
