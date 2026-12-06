@@ -38,6 +38,11 @@
     ] },
     { title: 'Inhérences', rows: [['Railjack', 'railjack'], ['Duviri', 'drifter']] },
   ];
+  const shardColors = {
+    crimson: 'Écarlate', amber: 'Ambre', azure: 'Azur',
+    emerald: 'Émeraude', topaz: 'Topaze', violet: 'Violet',
+  };
+  const shardLabel = (kind, tauforged) => `${shardColors[kind] ?? 'Couleur inconnue'}${tauforged ? ' · Tauforgé' : ''}`;
   const codexFactions = {
     grineer: 'Grineer', corpus: 'Corpus', infestation: 'Infestation', orokin: 'Orokin', sentient: 'Sentients',
     narmer: 'Narmer', themurmur: 'Les Murmures', techrot: 'Techrot', scaldra: 'Scaldra', anarchs: 'Anarques',
@@ -57,7 +62,9 @@
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     (match(row.name) || match(row.id)) && (filter === 'all' ||
       (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
-      (filter === 'history' && row.owned === false) || (filter === 'untracked' && row.owned === null)))
+      (filter === 'history' && row.owned === false) || (filter === 'untracked' && row.owned === null) ||
+      (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
+      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length)))
     .sort((a, b) => sort === 'rank'
       ? (b.credited ?? -1) - (a.credited ?? -1) || collator.compare(a.name, b.name)
       : collator.compare(a.name, b.name)));
@@ -97,6 +104,7 @@
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
   const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
+  const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
 
   async function showEquipment(id, event) {
     if (busy) return;
@@ -126,6 +134,7 @@
 
   function chooseFamily(value) {
     family = value;
+    if (value === setCategory && ['subsumed', 'not-subsumed', 'shards'].includes(filter)) filter = 'all';
     limit = 40;
     linkedId = null;
     detailId = null;
@@ -201,6 +210,10 @@
       <option value="all">Tous</option>
       {#if tab === 'Collection'}
         <option value="mastered">Maîtrisés</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
+        {#if family !== setCategory}
+          <option value="subsumed">Absorbés par le Helminth</option><option value="not-subsumed">À absorber par le Helminth</option>
+          <option value="shards">Avec éclats d’Archonte</option>
+        {/if}
       {:else if tab === 'Codex'}
         <option value="observed">Scans renseignés localement</option>
       {:else}
@@ -252,6 +265,42 @@
       {/each}
     </div>
   </details>
+  {#if data?.archon_shards && (data.archon_shards.installed || data.archon_shards.stock.length)}
+    {@const shards = data.archon_shards}
+    <details class="acquisition-details">
+      <summary>Éclats d’Archonte</summary>
+      <p>{count.format(shards.installed)} installés sur {count.format(shards.suits_with_shards)} exemplaires
+        · {count.format(BigInt(shards.unsocketed))} disponibles
+        {#if shards.unknown_installed} · {count.format(shards.unknown_installed)} installés de couleur inconnue{/if}</p>
+      {#if shards.stock.length}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+        <div class="inventory-table" role="region" aria-label="Stock d’éclats d’Archonte" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Éclat</th><th scope="col">Installés</th><th scope="col">Disponibles</th><th scope="col">Total</th><th scope="col">Équipés sur</th></tr></thead>
+            <tbody>
+              {#each shards.stock as row (`${row.kind}-${row.tauforged}`)}
+                <tr>
+                  <th scope="row"><span class="shard-kind"><RelicImage image={row.image} fallback={row.fallback_image} size={26} />{shardLabel(row.kind, row.tauforged)}</span></th>
+                  <td>{count.format(row.installed)}</td><td>{count.format(BigInt(row.unsocketed))}</td><td>{count.format(BigInt(row.total))}</td>
+                  <td>
+                    {#each row.holders as holder (`${holder.item_type}-${holder.copy}`)}
+                      {#if collectionById.has(holder.item_type)}
+                        <button class="equipment-link" type="button" disabled={busy} onclick={(event) => showEquipment(holder.item_type, event)}>
+                          {holder.name} · exemplaire {holder.copy} · ×{holder.count}
+                        </button>
+                      {:else}
+                        <span>{holder.name} · exemplaire {holder.copy} · ×{holder.count}</span>
+                      {/if}
+                    {:else}—{/each}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </details>
+  {/if}
   {#if linkedId}<p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { linkedId = null; }}>Afficher toute la collection</button></p>{/if}
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
     <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
@@ -296,7 +345,10 @@
           <tr><th scope="row"><button class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
             <button type="button" class="equipment-link" aria-pressed={detailId === row.id} disabled={busy}
               onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
-            <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}</td>
+            <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}
+              {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
+              {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
+            </td>
             <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>
             <td>{row.xp === null ? '—' : count.format(row.xp)}</td></tr>
         {/each}
@@ -314,6 +366,24 @@
         selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
       <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
         selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
+      {#if selectedEquipment.subsumed != null}<p>Helminth · {selectedEquipment.subsumed ? 'Absorbé' : 'À absorber'}</p>{/if}
+      {#if selectedShardCopies.length}
+        <h3>Éclats implantés</h3>
+        <div class="completion-groups">
+          {#each selectedShardCopies as copy, copyIndex}
+            <section>
+              <h4>Exemplaire {copyIndex + 1}</h4>
+              <ol>
+                {#each copy.slots as slot}
+                  <li>{slot ? shardLabel(slot.kind, slot.tauforged) : 'Emplacement vide'}
+                    {#if slot?.effect} · {slot.effect}{/if}</li>
+                {/each}
+                {#each { length: Math.max(0, 5 - copy.slots.length) } as _}<li>Emplacement vide</li>{/each}
+              </ol>
+            </section>
+          {/each}
+        </div>
+      {/if}
       <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
@@ -495,6 +565,8 @@
   .completion-table { inline-size: 100%; }
   .completion-table caption { color: var(--accent); font-weight: 600; text-align: start; padding: .5rem; }
   .completion-table th { text-align: start; }
+  .shard-kind { display: flex; align-items: center; gap: .35rem; }
+  .mastery-upgrade { display: block; color: var(--muted); font-size: .85em; }
   .mastery-table { overflow: auto; }
   .mastery-table table { min-inline-size: 46rem; }
   .pin { padding: .2rem .4rem; min-block-size: 24px; color: var(--accent); }

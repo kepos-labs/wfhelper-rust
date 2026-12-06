@@ -15,6 +15,9 @@ mod codex;
 #[path = "mastery_completion.rs"]
 mod completion;
 
+#[path = "mastery_upgrades.rs"]
+mod upgrades;
+
 #[derive(Serialize)]
 pub struct Snapshot {
     source: Option<u64>,
@@ -32,6 +35,7 @@ pub struct Snapshot {
     acquisitions: Option<Vec<Acquisition>>,
     equipment_detail: Option<EquipmentDetail>,
     codex: Option<codex::Codex>,
+    archon_shards: Option<upgrades::ShardSummary>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +51,7 @@ struct Equipment {
     xp: Option<u16>,
     remaining_xp: Option<u64>,
     gilding: bool,
+    subsumed: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -727,6 +732,10 @@ pub async fn mastery_snapshot(
         }
         let inventory = &library.inventory;
         let snapshot = inventory.snapshot();
+        let consumed_suits = upgrades::consumed_suits(snapshot);
+        let subsumed = |id, name, category| {
+            (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
+        };
         let tracked = mastery::tracked(snapshot);
         let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
@@ -749,12 +758,14 @@ pub async fn mastery_snapshot(
                     (rank > 0).then(|| (u64::from(maximum) - u64::from(rank)) * u64::from(banked / u16::from(rank)))
                 }),
             gilding: item.needs_gilding,
+            subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
         }).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
         if source_time(inventory).is_some() {
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| Equipment {
                 name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum: None, xp: None, remaining_xp: None, gilding: false,
+                subsumed: subsumed(id, item_name(id), category(id, None)),
             }));
         }
         let account = roadmap::account_progress(snapshot).map(|progress| Account {
@@ -846,6 +857,7 @@ pub async fn mastery_snapshot(
         let completion = completion::project(snapshot, regions);
         let incomplete_sets = (load_sets == Some(true))
             .then(|| crate::inventory_sets::incomplete_prime_sets(inventory));
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
+        let archon_shards = upgrades::shard_summary(snapshot);
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards })
     }).await.map_err(|error| error.to_string())?
 }
