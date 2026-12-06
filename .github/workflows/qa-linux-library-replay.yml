@@ -1,0 +1,50 @@
+name: QA Linux Mastery and Syndicates replay
+
+on:
+  push:
+    branches: [qa/rust-linux-library-replay]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the exact tested packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          run=47709583378
+          sha=0b60ca178f03112123f8213e350059ca0b9db376
+          archive=16012903851
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = "$sha"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$archive" --jq .workflow_run.id)" = "$run"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$archive/zip" > candidate.zip
+          printf '%s  %s\n' ffcf5a1a6a5d3a00687a7a0bd38be97fe8a9624d10397ef77e4a0d0bd2ff4595 candidate.zip | sha256sum --check
+          unzip -q candidate.zip -d packages
+      - name: Install runtime and display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi python3-yaml dunst libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2
+      - name: Replay the installed package scenarios
+        shell: bash
+        run: |
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          path = Path(".github/workflows/tauri-linux.yml")
+          steps = {step.get("name"): step for step in yaml.safe_load(path.read_text())["jobs"]["launch"]["steps"]}
+          for name in (
+              "Open each packaged application in a virtual display",
+              "Exercise packaged World, Syndicates and Mastery",
+          ):
+              print(f"Replaying {name}", flush=True)
+              subprocess.run(["bash", "-euo", "pipefail", "-c", steps[name]["run"]], check=True)
+          PY
