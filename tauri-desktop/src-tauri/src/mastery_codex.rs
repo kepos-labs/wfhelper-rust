@@ -21,6 +21,7 @@ struct Entry {
     required: Option<u64>,
     scans: Option<u64>,
     planets: Vec<String>,
+    wiki_page: Option<String>,
 }
 
 pub(super) fn project(snapshot: Option<&Value>) -> Codex {
@@ -80,6 +81,7 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                         .flatten()
                         .filter_map(|row| row.as_str().map(str::to_owned))
                         .collect(),
+                    wiki_page: info["link"].as_str().filter(|link| !link.is_empty()).map(str::to_owned),
                 },
             );
         }

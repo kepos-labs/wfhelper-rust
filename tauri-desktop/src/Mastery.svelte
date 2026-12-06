@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, validIncarnonFilter } from './masteryIncarnon.js';
+  import { mergeProfileScans, parseProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -39,6 +40,10 @@
   let incarnonDetail = $state(null);
   let incarnonDetailHeading = $state(null);
   let incarnonTrigger;
+  let codexProfile = $state.raw(null);
+  let codexSort = $state('name');
+  let codexImportError = $state('');
+  let codexImportBusy = $state(false);
   const completionGroups = [
     { title: 'Carte céleste', rows: [
       ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
@@ -54,14 +59,18 @@
   const codexFactions = {
     grineer: 'Grineer', corpus: 'Corpus', infestation: 'Infestation', orokin: 'Orokin', sentient: 'Sentients',
     narmer: 'Narmer', themurmur: 'Les Murmures', techrot: 'Techrot', scaldra: 'Scaldra', anarchs: 'Anarques',
-    stalker: 'Stalker', unaffiliated: 'Sans faction', wildlife: 'Faune', objects: 'Objets', lore: 'Fragments'
+    stalker: 'Stalker', unaffiliated: 'Sans faction', wildlife: 'Faune', objects: 'Objets', lore: 'Fragments',
+    unknown: 'Faction inconnue',
   };
   const factionLabel = (id) => codexFactions[id] ?? id ?? 'Inconnue';
-  const codexGroups = $derived([...new Set((data?.codex?.rows ?? []).map((row) => row.faction).filter(Boolean))]
-    .sort((a, b) => collator.compare(factionLabel(a), factionLabel(b))));
-  const codexRows = $derived((data?.codex?.rows ?? []).filter((row) =>
-    (!family || row.faction === family) && (filter === 'all' || row.scans !== null) &&
-    (match(row.name) || match(row.id) || row.planets.some(match))).sort((a, b) => collator.compare(a.name, b.name)));
+  const codexAvailable = $derived(mergeProfileScans(data?.codex?.rows ?? [], codexProfile?.scans));
+  const codexGroups = $derived.by(() => {
+    const present = new Set(codexAvailable.map(row => row.faction ?? 'unknown'));
+    return Object.keys(codexFactions).filter(faction => present.has(faction));
+  });
+  const codexRows = $derived(selectCodexRows(codexAvailable, { faction: family, filter, query, sort: codexSort }));
+  const codexKnown = $derived(codexAvailable.filter(row => scanProgress(row) != null).length);
+  const codexComplete = $derived(codexAvailable.filter(row => scanProgress(row) === 1).length);
 
   const match = (text) => fold(text ?? '').includes(fold(query.trim()));
   const categories = $derived([...new Set((data?.collection ?? []).map((row) => row.category))].sort(collator.compare));
@@ -188,6 +197,33 @@
     if (value === setCategory && data?.incomplete_sets == null) refresh();
   }
 
+  async function importCodex(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file || codexImportBusy) return;
+    codexImportBusy = true;
+    codexImportError = '';
+    try {
+      if (file.size > 40_000_000) throw new Error('Cet export dépasse la limite de 40 Mo.');
+      const scans = parseProfileScans(JSON.parse(await file.text()));
+      codexProfile = { name: file.name, scans };
+      family = '';
+      limit = 40;
+    } catch (reason) {
+      codexImportError = reason instanceof SyntaxError ? 'Cet export ne contient pas de JSON lisible.' : String(reason.message ?? reason);
+    } finally {
+      input.value = '';
+      codexImportBusy = false;
+    }
+  }
+
+  function clearCodexProfile() {
+    codexProfile = null;
+    codexImportError = '';
+    family = '';
+    limit = 40;
+  }
+
   async function openWiki(page) {
     linkError = '';
     try { await invoke('wiki_open_page', { page }); }
@@ -275,7 +311,9 @@
           <option value="shards">Avec éclats d’Archonte</option>
         {/if}
       {:else if tab === 'Codex'}
-        <option value="observed">Scans renseignés localement</option>
+        <option value="incomplete">Incomplets seulement</option>
+        <option value="complete">Complets</option>
+        <option value="observed">Nombre de scans connu</option>
       {/if}
     </select></label>
   {/if}
@@ -292,8 +330,8 @@
       <option>Principale</option><option>Secondaire</option><option>Mêlée</option>
     </select></label>
   {:else if tab === 'Codex'}
-    <label>Faction<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Toutes</option>
-      {#each codexGroups as faction (faction)}<option value={faction}>{factionLabel(faction)}</option>{/each}
+    <label>Tri<select bind:value={codexSort} onchange={() => { limit = 40; }}>
+      <option value="name">Nom</option><option value="scans">Nombre de scans</option><option value="progress">Progression</option>
     </select></label>
   {/if}
 </div>
@@ -566,17 +604,36 @@
 {:else if tab === 'Codex'}
   <section class="codex-section" aria-labelledby="codex-heading">
     <div class="roadmap-heading"><h2 id="codex-heading">Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
-    <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
+    {#if codexProfile}
+      <p>Source des scans · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés</p>
+    {:else}
+      <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
+    {/if}
+    <div class="filters">
+      <label>Importer les scans d’un profil JSON<input type="file" accept=".json,application/json" disabled={codexImportBusy} onchange={importCodex}></label>
+      {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
+    </div>
+    {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
     {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
     {#if data?.codex}
-      <p>{count.format(codexRows.length)} entrées · {count.format(data.codex.reported)} fragments renseignés dans le catalogue</p>
+      <div class="eras" role="group" aria-label="Factions du Codex">
+        <button type="button" aria-pressed={!family} onclick={() => chooseFamily('')}>Toutes</button>
+        {#each codexGroups as faction (faction)}
+          <button type="button" aria-pressed={family === faction} onclick={() => chooseFamily(faction)}>{factionLabel(faction)}</button>
+        {/each}
+      </div>
+      <p>{count.format(codexComplete)} entrées complètes sur {count.format(codexKnown)} à progression connue
+        · {count.format(codexRows.length)} résultats</p>
       {#if codexRows.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
         <div class="inventory-table codex-table" role="region" aria-labelledby="codex-heading" tabindex="0">
-          <table><thead><tr><th scope="col">Entrée</th><th scope="col">Faction</th><th scope="col">Scans locaux</th><th scope="col">Scans requis</th><th scope="col">Planètes</th></tr></thead>
+          <table><thead><tr><th scope="col">Entrée</th><th scope="col">Faction</th><th scope="col">Scans</th><th scope="col">Scans requis</th><th scope="col">Planètes</th></tr></thead>
             <tbody>
               {#each codexRows.slice(0, limit) as row (row.id)}
-                <tr><th scope="row">{row.name}</th><td>{factionLabel(row.faction)}</td>
+                <tr><th scope="row">
+                  {#if row.wiki_page}<button type="button" class="equipment-link" aria-label={'Wiki · ' + row.name} onclick={() => openWiki(row.wiki_page)}>{row.name}</button>
+                  {:else}{row.name}{/if}
+                </th><td>{factionLabel(row.faction)}</td>
                   <td>{row.scans == null ? 'Inconnus' : count.format(row.scans)}{row.scans != null && row.required != null && row.scans >= row.required ? ' · Complet' : ''}</td>
                   <td>{row.required == null ? 'Inconnus' : count.format(row.required)}</td><td>{row.planets.join(', ') || '—'}</td></tr>
               {/each}
