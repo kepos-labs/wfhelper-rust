@@ -38,7 +38,7 @@ jobs:
           cache-dependency-path: tauri-desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - name: Build, launch and reinstall the Windows x64 setup
+      - name: Build and verify Windows x64 setup
         shell: pwsh
         run: |
           npm run tauri build -- --ci --no-sign -- --locked
@@ -46,6 +46,7 @@ jobs:
           $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
           if ($setups.Count -ne 1) { throw 'Expected one NSIS setup.' }
           $setup = $setups[0].FullName
+          $setupVersion = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
           $installDir = Join-Path $env:RUNNER_TEMP "wfhelper-install-$env:GITHUB_RUN_ID"
           $app = Join-Path $installDir 'wfhelper-tauri.exe'
           $uninstaller = Join-Path $installDir 'uninstall.exe'
@@ -74,20 +75,64 @@ jobs:
             }
           }
 
-          foreach ($phase in @('install', 'reinstall')) {
-            $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$installDir" -WindowStyle Hidden -PassThru -Wait
+          function Install-Setup([string]$path, [string]$phase) {
+            $installer = Start-Process -FilePath $path -ArgumentList "/S /D=$installDir" -WindowStyle Hidden -PassThru -Wait
             if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstaller)) {
               throw "WFHelper Rust $phase failed. Installer exit code: $($installer.ExitCode)."
             }
             Test-InstalledWindow
           }
 
-          $removal = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$installDir" -WindowStyle Hidden -PassThru -Wait
-          if ($removal.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) {
-            throw "WFHelper Rust removal failed. Uninstaller exit code: $($removal.ExitCode)."
+          function Uninstall-Setup {
+            $removal = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$installDir" -WindowStyle Hidden -PassThru -Wait
+            if ($removal.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) {
+              throw "WFHelper Rust removal failed. Uninstaller exit code: $($removal.ExitCode)."
+            }
           }
+
+          Install-Setup $setup 'install'
+          Install-Setup $setup 'reinstall'
+          Uninstall-Setup
+
+          # Keep the downloadable CI artifact at the repository version. Until the
+          # next version bump, build a second installer solely for the upgrade test.
+          "WFHELPER_SETUP_ARTIFACT=$setup" >> $env:GITHUB_ENV
+          $upgradeSetup = $setup
+          if ([version]$setupVersion -le [version]'0.1.0') {
+            $override = Join-Path $env:RUNNER_TEMP 'wfhelper-upgrade.json'
+            '{"version":"0.1.1"}' | Set-Content -LiteralPath $override -Encoding utf8
+            npm run tauri build -- --ci --no-sign --locked --config $override
+            if ($LASTEXITCODE -ne 0) { throw 'Tauri packaging for the upgrade test failed.' }
+            $candidates = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*_0.1.1_*-setup.exe')
+            if ($candidates.Count -ne 1) { throw 'Expected one NSIS setup at version 0.1.1.' }
+            $upgradeSetup = $candidates[0].FullName
+          }
+
+          $previous = Join-Path $env:RUNNER_TEMP 'WFHelper-Rust-0.1.0-windows-x64-setup.exe'
+          $previousUrl = 'https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.0/WFHelper-Rust-0.1.0-windows-x64-setup.exe'
+          Invoke-WebRequest -Uri $previousUrl -OutFile $previous
+          if ((Get-FileHash -LiteralPath $previous).Hash -ne '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849') {
+            throw 'The downloaded 0.1.0 installer does not match the published SHA-256.'
+          }
+          Install-Setup $previous 'install from public release'
+          $previousExeHash = (Get-FileHash -LiteralPath $app).Hash
+          $configDir = Join-Path $env:APPDATA 'lab.kepos.wfhelper'
+          $preference = Join-Path $configDir 'inventory-source.json'
+          New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+          '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
+          $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
+
+          Install-Setup $upgradeSetup 'upgrade from 0.1.0'
+          if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
+            throw 'The upgrade left the original executable in place.'
+          }
+          if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
+            throw 'The upgrade changed the saved inventory preference.'
+          }
+          Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
+          Uninstall-Setup
       - uses: actions/upload-artifact@v4
         with:
           name: wfhelper-rust-windows-x64
-          path: tauri-desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          path: ${{ env.WFHELPER_SETUP_ARTIFACT }}
           if-no-files-found: error
