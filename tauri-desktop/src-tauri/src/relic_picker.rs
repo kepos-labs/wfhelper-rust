@@ -92,20 +92,42 @@ pub(crate) fn reward_prices(
         .collect()
 }
 
-fn expected(rewards: &[Reward], value: impl Fn(&Reward) -> Option<f64>) -> Option<f64> {
+fn expected(
+    rewards: &[Reward],
+    players: u8,
+    value: impl Fn(&Reward) -> Option<f64>,
+) -> Option<f64> {
     let total: f64 = rewards.iter().map(|reward| reward.chance).sum();
-    if !total.is_finite() || (total - 100.0).abs() > 0.1 {
+    if !total.is_finite() || (total - 100.0).abs() > 0.1 || !(1..=4).contains(&players) {
         return None;
     }
-    rewards.iter().try_fold(0.0, |sum, reward| {
-        Some(sum + value(reward)? * reward.chance / total)
-    })
+    let mut outcomes = rewards
+        .iter()
+        .map(|reward| {
+            Some((
+                value(reward).filter(|amount| amount.is_finite() && *amount >= 0.0)?,
+                reward.chance,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    outcomes.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let mut cumulative = 0.0;
+    let mut previous = 0.0;
+    let mut mean = 0.0;
+    for (amount, chance) in outcomes {
+        cumulative += chance;
+        let probability = (cumulative.min(total) / total).powi(i32::from(players));
+        mean += amount * (probability - previous);
+        previous = probability;
+    }
+    Some(mean)
 }
 
 #[cfg(windows)]
 pub(crate) fn cards(
     app: &tauri::AppHandle,
     era: Option<&str>,
+    players: u8,
 ) -> Result<wfhelper_rust::overlay::RewardCards, String> {
     use wfhelper_rust::overlay::{RelicCard, RewardCards};
     let state = app.state::<Mutex<crate::Library>>();
@@ -122,7 +144,7 @@ pub(crate) fn cards(
     let bulk = PRICES.lock().map_err(|error| error.to_string())?;
     let now = now_ms();
     let scores = |entry: &relics::Entry| {
-        let platinum = expected(&entry.rewards, |reward| {
+        let platinum = expected(&entry.rewards, players, |reward| {
             let id = reward.item_id.as_deref()?;
             if id == crate::FORMA_BLUEPRINT {
                 return Some(0.0);
@@ -130,7 +152,7 @@ pub(crate) fn cards(
             let slug = &market.as_ref()?.by_game_ref(id)?.slug;
             recent_price(&bulk, slug, now)
         });
-        let ducats = expected(&entry.rewards, |reward| {
+        let ducats = expected(&entry.rewards, players, |reward| {
             let id = reward.item_id.as_deref();
             if id == Some(crate::FORMA_BLUEPRINT) {
                 return Some(0.0);
@@ -143,10 +165,13 @@ pub(crate) fn cards(
         (platinum, ducats)
     };
     let rows = recommendations(&library.inventory.rows, catalog, era, scores);
-    let subtitle = era.map_or_else(
-        || format!("Ère indéterminée · {} types · estimation solo", rows.len()),
-        |era| format!("{era} · {} types · estimation solo", rows.len()),
-    );
+    let scope = if players == 1 {
+        "solo".into()
+    } else {
+        format!("{players} joueurs")
+    };
+    let era = era.unwrap_or("Ère indéterminée");
+    let subtitle = format!("{era} · {} types · estimation {scope}", rows.len());
     let cards = rows
         .into_iter()
         .take(6)
@@ -238,7 +263,7 @@ mod tests {
         };
         let rewards = [make("Forma", 75.0), make("Pièce", 25.0)];
         assert_eq!(
-            expected(&rewards, |row| Some(if row.name == "Forma" {
+            expected(&rewards, 1, |row| Some(if row.name == "Forma" {
                 0.0
             } else {
                 40.0
@@ -246,10 +271,19 @@ mod tests {
             Some(10.0)
         );
         assert_eq!(
-            expected(&rewards, |row| (row.name == "Forma").then_some(0.0)),
+            expected(&rewards, 4, |row| (row.name == "Forma").then_some(0.0)),
             None
         );
-        assert_eq!(expected(&rewards[1..], |_| Some(40.0)), None);
+        assert_eq!(expected(&rewards[1..], 1, |_| Some(40.0)), None);
+        assert_eq!(
+            expected(&rewards, 4, |row| Some(if row.name == "Forma" {
+                0.0
+            } else {
+                40.0
+            })),
+            Some(27.34375)
+        );
+        assert_eq!(expected(&rewards, 0, |_| Some(40.0)), None);
     }
 
     #[test]

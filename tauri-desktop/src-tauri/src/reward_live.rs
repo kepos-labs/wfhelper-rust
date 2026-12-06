@@ -53,6 +53,18 @@ pub(crate) async fn set_reward_live(window: Window, enabled: bool) -> Result<(),
     }
 }
 
+#[tauri::command]
+pub(crate) fn set_relic_picker_players(window: Window, players: u8) -> Result<(), String> {
+    if !(1..=4).contains(&players) {
+        return Err("Indique entre un et quatre joueurs.".into());
+    }
+    #[cfg(windows)]
+    native::set_picker_players(&window, players);
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
 #[cfg(any(windows, test))]
 mod scan_schedule {
     use std::time::{Duration, Instant};
@@ -132,7 +144,7 @@ pub(crate) mod native {
         cell::RefCell,
         path::PathBuf,
         sync::{
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU8, Ordering},
             Arc, Mutex,
         },
         time::{Duration, Instant, SystemTime},
@@ -144,7 +156,22 @@ pub(crate) mod native {
     };
 
     #[derive(Default)]
-    pub(crate) struct Session(Mutex<Option<Arc<AtomicBool>>>, Mutex<Option<ScanStatus>>);
+    pub(crate) struct Session(
+        Mutex<Option<Arc<AtomicBool>>>,
+        Mutex<Option<ScanStatus>>,
+        AtomicU8,
+    );
+
+    pub(super) fn set_picker_players(window: &Window, players: u8) {
+        window
+            .state::<Session>()
+            .2
+            .store(players, Ordering::Relaxed);
+    }
+
+    fn picker_players(window: &Window) -> u8 {
+        window.state::<Session>().2.load(Ordering::Relaxed).max(1)
+    }
 
     pub(super) fn status(window: &Window) -> Option<ScanStatus> {
         *window.state::<Session>().1.lock().ok()?
@@ -423,7 +450,11 @@ pub(crate) mod native {
                         {
                             continue;
                         }
-                        match relic_picker::cards(window.app_handle(), picker_era) {
+                        match relic_picker::cards(
+                            window.app_handle(),
+                            picker_era,
+                            picker_players(&window),
+                        ) {
                             Ok(cards) => {
                                 let expires = now + Duration::from_secs(90);
                                 picker_cards = Some(cards.clone());
@@ -464,7 +495,11 @@ pub(crate) mod native {
             if picker_visible && Instant::now() >= picker_check {
                 picker_check = Instant::now() + Duration::from_secs(2);
                 if let Some((anchor, expires)) = visible {
-                    if let Ok(cards) = relic_picker::cards(window.app_handle(), picker_era) {
+                    if let Ok(cards) = relic_picker::cards(
+                        window.app_handle(),
+                        picker_era,
+                        picker_players(&window),
+                    ) {
                         if picker_cards.as_ref() != Some(&cards) {
                             picker_cards = Some(cards.clone());
                             show(

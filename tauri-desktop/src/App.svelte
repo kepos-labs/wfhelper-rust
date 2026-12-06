@@ -84,6 +84,13 @@
   let vault = $state('any');
   let copies = $state('any');
   let squad = $state(1);
+  let pickerSquadSync = Promise.resolve();
+  $effect(() => {
+    const players = squad;
+    pickerSquadSync = pickerSquadSync
+      .then(() => invoke('set_relic_picker_players', { players }))
+      .catch(() => {});
+  });
   const sortOptions = [
     ['tier', 'Ère puis nom'], ['name', 'Nom'], ['count', 'Quantité'],
     ['ducats', 'Ducats moyens'], ['platinum', 'Platines estimés'], ['ratio', 'Ducats par platine'],

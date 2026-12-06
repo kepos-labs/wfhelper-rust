@@ -723,6 +723,7 @@ fn main() {
             reward_live::reward_live_active,
             reward_live::reward_live_status,
             reward_live::set_reward_live,
+            reward_live::set_relic_picker_players,
             world_view::world_snapshot,
             world_view::fissure_notifications::configure_world_alerts,
             world_windows::open_world_window,
