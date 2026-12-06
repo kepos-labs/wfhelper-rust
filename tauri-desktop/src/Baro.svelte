@@ -4,7 +4,9 @@
   import { worldDate, remaining } from './worldDisplay.js';
   import { baroOffersForVisit } from './baroVisits.js';
   import RelicImage from './RelicImage.svelte';
-  import { BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
+  import {
+    BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY, changeBaroWish, normalizeBaroWishes,
+  } from './baroWishlistAlerts.js';
 
   let { visit, now } = $props();
 
@@ -97,19 +99,20 @@
     finally { busy = false; }
   }
 
-  function setFavorite(offer, quantity) {
-    if (quantity > 0) {
-      if (!favorites[offer.id] && Object.keys(favorites).length >= 500) {
-        error = 'La limite de 500 favoris est atteinte.';
-        return;
+  async function setFavorite(offer, quantity) {
+    const mutate = () => {
+      const result = changeBaroWish(localStorage, favorites, offer, quantity);
+      favorites = result.wishes;
+      if (!result.accepted) {
+        error = 'Impossible d’ajouter cet objet. La liste accepte jusqu’à 500 favoris.';
+      } else if (!result.persisted) {
+        error = 'Les favoris sont conservés pour cette session.';
+      } else {
+        window.dispatchEvent(new Event(BARO_WISHES_EVENT));
       }
-      favorites[offer.id] = { name: offer.name, quantity };
-    } else {
-      delete favorites[offer.id];
-    }
-    try { localStorage.setItem(BARO_WISHES_KEY, JSON.stringify(favorites)); }
-    catch { error = 'Les favoris sont conservés pour cette session.'; }
-    window.dispatchEvent(new Event(BARO_WISHES_EVENT));
+      return result.accepted;
+    };
+    return navigator.locks?.request ? navigator.locks.request(BARO_WISHES_KEY, mutate) : mutate();
   }
 
   function setWishAlerts(checked) {
@@ -133,8 +136,8 @@
     wishLimit = 100;
   }
 
-  function addCatalogFavorite(item) {
-    setFavorite(item, 1);
+  async function addCatalogFavorite(item) {
+    if (!await setFavorite(item, 1)) return;
     wishQuery = '';
     query = '';
     unowned = false;
@@ -147,9 +150,7 @@
     try {
       wishAlerts = localStorage.getItem(BARO_ALERTS_KEY) === '1';
       const saved = JSON.parse(localStorage.getItem(BARO_WISHES_KEY) ?? '{}');
-      favorites = Object.fromEntries(Object.entries(saved)
-        .filter(([id, item]) => id.startsWith('/Lotus/') && item && typeof item.name === 'string'
-          && Number.isInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 99));
+      favorites = normalizeBaroWishes(saved);
     } catch {}
   }
 
