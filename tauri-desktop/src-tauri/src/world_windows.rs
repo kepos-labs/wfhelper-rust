@@ -109,8 +109,7 @@ mod tests {
         assert!(allowed("world-arbitrations", "arbitration_reminders"));
         assert!(!allowed("world-tracker", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "nightwave_tracker"));
-        assert!(!allowed("world-fissures", "notify_new_fissure"));
-        assert!(!allowed("world-fissures", "configure_world_expirations"));
+        assert!(!allowed("world-fissures", "configure_world_alerts"));
         assert!(allowed("world-invasions", "world_snapshot"));
         assert!(!allowed("world-invasions", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "export_inventory"));

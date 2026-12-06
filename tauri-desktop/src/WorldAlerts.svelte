@@ -61,12 +61,6 @@
     for (const entry of due) seen[entry.id] = entry.end;
     save({ ...current, seen });
     pending = [...pending, ...due].slice(-30);
-    for (const entry of due) {
-      if (entry.kind !== 'appearance' || !entry.nativeId) continue;
-      invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end }).catch(() => {
-        notificationWarning = 'Notification système indisponible. L’alerte reste visible ici.';
-      });
-    }
     announcement = due.length === 1 ? due[0].label + ' à ' + worldDate.format(due[0].end)
       : due.length + ' nouvelles alertes de rotation.';
   }
@@ -78,15 +72,15 @@
     untrack(() => evaluate(world, current, time));
   });
 
-  const expirationSettings = $derived.by(() => {
-    const { minutes, baro, cycles, tiers } = state.settings;
-    return JSON.stringify({ minutes, baro, cycles, tiers });
+  const notificationSettings = $derived.by(() => {
+    const { minutes, baro, cycles, tiers, rules } = state.settings;
+    return JSON.stringify({ minutes, baro, cycles, tiers, rules });
   });
   let configuration = Promise.resolve();
   $effect(() => {
-    const settings = JSON.parse(expirationSettings);
+    const settings = JSON.parse(notificationSettings);
     // Keep rapid preference changes in order even if earlier invocations take longer.
-    configuration = configuration.then(() => invoke('configure_world_expirations', { settings }))
+    configuration = configuration.then(() => invoke('configure_world_alerts', { settings }))
       .catch(() => { notificationWarning = 'Rappels système indisponibles. Les alertes restent visibles ici.'; });
   });
 

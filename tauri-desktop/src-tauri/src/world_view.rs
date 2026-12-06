@@ -132,8 +132,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
         if window.label() == "main" {
-            fissure_notifications::observe(state.source_timestamp_ms, &state.fissures, now);
-            fissure_notifications::observe_expirations(&state, now);
+            fissure_notifications::observe_world_alerts(&state, now);
         }
         let cycles: Vec<_> = state.cycles.iter().map(|cycle| cycle_row(cycle, &payload)).collect();
         let fissures: Vec<_> = state.fissures.into_iter().map(|fissure| {
