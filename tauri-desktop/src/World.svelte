@@ -34,6 +34,7 @@
   let windowStatus = $state('');
   let windowBusy = $state(false);
   const currentPanel = $derived(Object.keys(WORLD_DETACHED_PANELS).find(id => WORLD_DETACHED_PANELS[id].tab === tab));
+  const fullWorld = $derived(!detached || detached.full);
   const overview = $derived(tab === 'Vue d’ensemble');
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
@@ -249,18 +250,28 @@
   });
 </script>
 
-<svelte:window onstorage={syncFissureMode} />
+<svelte:window onstorage={(event) => {
+  syncFissureMode(event);
+  if (event.storageArea === localStorage && (event.key === layoutKey || event.key === null)) {
+    layout = readLayout();
+    previousLayout = null;
+  }
+  if (event.storageArea === localStorage && (event.key === presetsKey || event.key === null)) customPresets = readPresets();
+}} />
 <header>
   <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
   <div class="world-actions">
     {#if detached?.id !== 'arbitrations'}<button type="button" onclick={refresh} disabled={busy}>Actualiser</button>{/if}
-    {#if !detached && currentPanel}<button type="button" disabled={windowBusy} onclick={() => openWindow(currentPanel)}>Ouvrir en fenêtre</button>{/if}
+    {#if !detached}
+      <button type="button" disabled={windowBusy} onclick={() => openWindow('overview')}>Ouvrir Monde en fenêtre</button>
+      {#if currentPanel && currentPanel !== 'overview'}<button type="button" disabled={windowBusy} onclick={() => openWindow(currentPanel)}>Ouvrir en fenêtre</button>{/if}
+    {/if}
   </div>
 </header>
 {#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
-{#if !detached}
-<WorldWorkspaces />
+{#if fullWorld}
+{#if !detached}<WorldWorkspaces />{/if}
 <div class="eras" aria-label="Vues du monde">
   {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}
@@ -331,7 +342,7 @@
         {:else}
           <div class="world-actions panel-heading">
             {#if !['baro', 'nightwave', 'resurgence'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
-            {#if Object.hasOwn(WORLD_DETACHED_PANELS, id)}
+            {#if !detached && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
               <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
                 onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
             {/if}
@@ -353,7 +364,7 @@
     {/each}
   </div>
 {:else if tab === 'Cycles'}
-  {#if !detached}{@render weekBlock()}{/if}
+  {#if fullWorld}{@render weekBlock()}{/if}
   {@render cycleBlock()}
 {:else if tab === 'Baro'}
   <Baro visit={data?.baro} {now} {onSources} />

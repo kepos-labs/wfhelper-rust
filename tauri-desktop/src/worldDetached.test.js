@@ -18,3 +18,11 @@ test('fissure alert controls have a dedicated detached window label', () => {
   assert.equal(detachedWorldPanel(search, 'world-fissure-alerts')?.name, 'Réglages des alertes de rotation');
   assert.equal(detachedWorldPanel(search, 'world-fissures'), null);
 });
+
+test('the full World window has its own exact label and starts on the overview', () => {
+  const search = '?world-panel=overview';
+  assert.deepEqual(detachedWorldPanel(search, 'world-overview'), {
+    id: 'overview', name: 'Monde', tab: 'Vue d’ensemble', full: true,
+  });
+  assert.equal(detachedWorldPanel(search, 'world-cycles'), null);
+});

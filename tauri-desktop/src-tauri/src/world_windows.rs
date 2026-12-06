@@ -21,6 +21,21 @@ use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilde
 
 type Panel = (&'static str, &'static str, &'static [&'static str]);
 const PANELS: &[Panel] = &[
+    (
+        "overview",
+        "Monde",
+        &[
+            "world_snapshot",
+            "adversary_vendor_snapshot",
+            "nightwave_tracker",
+            "nightwave_offerings",
+            "baro_catalog",
+            "world_tracker_evidence",
+            "arbitration_schedule",
+            "arbitration_reminders",
+            "wiki_open_page",
+        ],
+    ),
     ("cycles", "Cycles planétaires", &["world_snapshot"]),
     ("fissures", "Fissures", &["world_snapshot"]),
     ("fissure-alerts", "Réglages des alertes de rotation", &[]),
@@ -535,5 +550,11 @@ mod tests {
         assert!(!allowed("world-fissures", "export_inventory"));
         assert!(!allowed("world-baro", "open_world_window"));
         assert!(!allowed("world-unknown", "world_snapshot"));
+        assert!(allowed("world-overview", "nightwave_offerings"));
+        assert!(allowed("world-overview", "arbitration_schedule"));
+        assert!(allowed("world-overview", "world_tracker_evidence"));
+        assert!(!allowed("world-overview", "open_world_window"));
+        assert!(!allowed("world-overview", "export_inventory"));
+        assert!(!allowed("world-overview", "configure_world_alerts"));
     }
 }

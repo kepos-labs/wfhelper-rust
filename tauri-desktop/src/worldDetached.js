@@ -1,4 +1,5 @@
 export const WORLD_DETACHED_PANELS = {
+  overview: { name: 'Monde', tab: 'Vue d’ensemble', full: true },
   cycles: { name: 'Cycles planétaires', tab: 'Cycles' },
   fissures: { name: 'Fissures', tab: 'Fissures' },
   'fissure-alerts': { name: 'Réglages des alertes de rotation' },

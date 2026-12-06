@@ -397,6 +397,7 @@ async function exerciseInventoryAndWorkspace() {
   assert(await readFile(snapshot, 'utf8') === lastSnapshot, 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
   await exerciseDetachedAlertSettings();
+  await exerciseDetachedWorld();
 
   await closeInstalledApp();
   await writeFile(workspaces, JSON.stringify({
@@ -445,6 +446,30 @@ async function exerciseDetachedAlertSettings() {
     console.log('Installed Windows rotation alert settings synchronized between the main and detached windows.');
   } finally {
     alerts.close();
+  }
+}
+
+async function exerciseDetachedWorld() {
+  await click('main header button', 'Ouvrir Monde en fenêtre');
+  const world = await connectToPage('the complete detached World window', url =>
+    url.searchParams.get('world-panel') === 'overview');
+  try {
+    await waitFor('navigation in the detached World window', () => evaluate(`
+      (() => {
+        const tab = [...document.querySelectorAll('[aria-label="Vues du monde"] button')]
+          .find(button => button.textContent.trim() === 'Arbitrages');
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()
+    `, world));
+    await waitFor('the Arbitrages sub-view mounted in the detached World window', () => evaluate(`
+      document.querySelector('[aria-label="Vues du monde"] button[aria-pressed="true"]')?.textContent.trim() === 'Arbitrages'
+      && [...document.querySelectorAll('h2')].some(heading => heading.textContent.trim().includes('Arbitrages'))
+    `, world));
+    console.log('Installed Windows detached the complete World view and switched to Arbitrages.');
+  } finally {
+    world.close();
   }
 }
 
