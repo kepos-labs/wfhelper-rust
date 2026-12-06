@@ -10,7 +10,7 @@ mod arbitrations;
 mod baro;
 
 #[path = "nightwave.rs"]
-mod nightwave;
+pub(crate) mod nightwave;
 
 #[path = "bounty_stages.rs"]
 mod bounty_stages;
@@ -258,6 +258,7 @@ fn activities(payload: &Value, now: i64) -> Value {
                 "name": text(&row["title"])?,
                 "detail": text(&row["desc"]),
                 "points": row["reputation"].as_u64(),
+                "start": time(&row["activation"]),
                 "end": time(&row["expiry"]),
                 "daily": row["isDaily"].as_bool(),
                 "elite": row["isElite"].as_bool(),
@@ -325,7 +326,11 @@ fn activities(payload: &Value, now: i64) -> Value {
         "nightwave": nightwave,
         "vendors": vendors::snapshot(payload, now),
         "circuitCalendar": circuit_calendar::plan(payload),
-        "nightwaveSeason": {"number": payload["nightwave"]["season"].as_u64()},
+        "nightwaveSeason": {
+            "number": payload["nightwave"]["season"].as_u64(),
+            "start": time(&payload["nightwave"]["activation"]),
+            "end": time(&payload["nightwave"]["expiry"]),
+        },
         "resets": resets, "steel": steel, "circuitNormal": circuit,
     })
 }

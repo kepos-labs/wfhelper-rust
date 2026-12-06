@@ -25,6 +25,37 @@
   const trackerVisible = $derived(tab === 'Cycles' || tab === 'Quotidien / Hebdo');
   let evidence = $state.raw(null);
   let evidenceWarning = $state('');
+  let nightwaveProgress = $state.raw(null);
+  let nightwaveWarning = $state('');
+  $effect(() => {
+    const season = activities?.nightwaveSeason;
+    const acts = (activities?.nightwave ?? []).filter(act => typeof act.id === 'string'
+      && Number.isSafeInteger(act.start) && Number.isSafeInteger(act.end));
+    const visible = tab === 'Quotidien / Hebdo' ? season : null;
+    nightwaveProgress = null;
+    nightwaveWarning = '';
+    if (!visible?.number) return;
+    let active = true;
+    let pending = false;
+    async function refreshNightwaveProgress() {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await invoke('nightwave_tracker', { visible: { ...visible, acts } });
+        if (active) {
+          nightwaveProgress = result;
+          nightwaveWarning = '';
+        }
+      } catch {
+        if (active) nightwaveWarning = 'Progression des Ondes nocturnes momentanément indisponible.';
+      } finally {
+        pending = false;
+      }
+    }
+    refreshNightwaveProgress();
+    const timer = setInterval(refreshNightwaveProgress, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  });
   $effect(() => {
     const resets = activities?.resets ?? [];
     if (!trackerVisible) return;
@@ -91,7 +122,7 @@
 {#if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
 {:else if tab === 'Quotidien / Hebdo'}
-  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} />
+  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {nightwaveProgress} {nightwaveWarning} />
 {:else if tab === 'Ondes nocturnes'}
   <NightwaveShop />
 {:else if tab === 'Vendeurs'}

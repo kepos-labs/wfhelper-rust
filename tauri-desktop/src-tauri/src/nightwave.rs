@@ -1,4 +1,206 @@
+use crate::{fetch_bytes, refresh_inventory, Library};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    sync::Mutex,
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+use tauri::Manager;
+
+const DE_WORLD: &str = "https://api.warframe.com/cdn/worldState.php";
+const LEGACY_DE_WORLD: &str = "https://content.warframe.com/dynamic/worldState.php";
+const ORACLE_WORLD: &str = "https://oracle.browse.wf/worldState.json";
+const CHALLENGES: &str = "https://browse.wf/warframe-public-export-plus/ExportChallenges.json";
+
+#[derive(Deserialize)]
+pub(crate) struct VisibleNightwave {
+    number: Option<i64>,
+    start: Option<i64>,
+    end: Option<i64>,
+    acts: Vec<VisibleAct>,
+}
+
+#[derive(Deserialize)]
+struct VisibleAct {
+    id: String,
+    start: i64,
+    end: i64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TrackerProgress {
+    end: i64,
+    standing: Option<i64>,
+    acts: BTreeMap<String, ActProgress>,
+}
+
+#[derive(Serialize)]
+struct ActProgress {
+    end: i64,
+    current: i64,
+    required: i64,
+}
+
+fn tracker_progress(
+    raw: &Value,
+    catalog: &Value,
+    inventory: &Value,
+    modified: i64,
+    visible: &VisibleNightwave,
+    now: i64,
+) -> Option<TrackerProgress> {
+    use super::tracking::{integer, rows};
+
+    let season = &raw["SeasonInfo"];
+    let date = |row: &Value, key: &str| integer(&row[key]["$date"]);
+    let start = date(season, "Activation")?;
+    let end = date(season, "Expiry")?;
+    if Some(start) != visible.start
+        || Some(end) != visible.end
+        || Some(integer(&season["Season"])?) != visible.number
+        || !(start..end).contains(&now)
+        || !(start..=now).contains(&modified)
+    {
+        return None;
+    }
+
+    let tag = season["AffiliationTag"]
+        .as_str()
+        .filter(|tag| !tag.is_empty());
+    let standing = tag.and_then(|tag| {
+        rows(&inventory["Affiliations"])
+            .find(|row| row["Tag"].as_str() == Some(tag))
+            .and_then(|row| integer(&row["Standing"]))
+            .filter(|&value| value >= 0)
+    });
+
+    let acts = rows(&season["ActiveChallenges"])
+        .take(100)
+        .filter_map(|row| {
+            let act_start = date(row, "Activation")?;
+            let act_end = date(row, "Expiry")?;
+            if !(act_start..act_end).contains(&now) || act_start > modified {
+                return None;
+            }
+            row["_id"]["$oid"].as_str().filter(|id| !id.is_empty())?;
+            let path = row["Challenge"]
+                .as_str()?
+                .strip_prefix("/Lotus/Types/Challenges/Seasons/")?;
+            let name = path.rsplit_once('/')?.1;
+            let id = format!("{act_end}{}", name.to_ascii_lowercase());
+            // WarframeStat generates the display ID from expiry and the path tail.
+            // Keep it as the checklist key, joining only where the dates also agree.
+            if !visible
+                .acts
+                .iter()
+                .take(100)
+                .any(|act| act.id == id && act.start == act_start && act.end == act_end)
+            {
+                return None;
+            }
+            let path = row["Challenge"].as_str()?;
+            let required = integer(&catalog[path]["requiredCount"])?;
+            let current = rows(&inventory["ChallengeProgress"])
+                .find(|row| row["Name"].as_str() == Some(name))
+                .and_then(|row| integer(&row["Progress"]))?;
+            // A recurring act can keep a prior counter, including a zero after
+            // completion. Only show partial progress and keep completion manual.
+            (current > 0 && current < required).then_some((
+                format!("nw:{id}"),
+                ActProgress {
+                    end: act_end,
+                    current,
+                    required,
+                },
+            ))
+        })
+        .collect();
+    Some(TrackerProgress {
+        end,
+        standing,
+        acts,
+    })
+}
+
+struct CachedFeed {
+    checked: Instant,
+    raw: Value,
+    catalog: Value,
+}
+
+fn public_document(url: &str, max_bytes: u64) -> Result<Value, String> {
+    let bytes = fetch_bytes(url, max_bytes)?;
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+}
+
+fn update_feed(cache: &mut Option<CachedFeed>) -> Result<&CachedFeed, String> {
+    if !cache
+        .as_ref()
+        .is_some_and(|entry| entry.checked.elapsed() < Duration::from_secs(120))
+    {
+        let world = |url| -> Result<Value, String> {
+            let raw = public_document(url, 4 * 1024 * 1024)?;
+            if !raw["SeasonInfo"].is_object() {
+                return Err("Saison des Ondes nocturnes absente du flux public.".into());
+            }
+            Ok(raw)
+        };
+        let raw = world(DE_WORLD)
+            .or_else(|_| world(LEGACY_DE_WORLD))
+            .or_else(|_| world(ORACLE_WORLD))?;
+        // Standing uses the exact affiliation from the season itself and remains
+        // available during a temporary challenge catalogue outage.
+        let catalog = cache
+            .take()
+            .map(|prior| prior.catalog)
+            .filter(Value::is_object)
+            .unwrap_or_else(|| public_document(CHALLENGES, 1024 * 1024).unwrap_or(Value::Null));
+        *cache = Some(CachedFeed {
+            checked: Instant::now(),
+            raw,
+            catalog,
+        });
+    }
+    cache
+        .as_ref()
+        .ok_or_else(|| "Saison des Ondes nocturnes indisponible.".into())
+}
+
+#[tauri::command]
+pub(crate) async fn nightwave_tracker(
+    app: tauri::AppHandle,
+    visible: VisibleNightwave,
+) -> Result<Option<TrackerProgress>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        static CACHE: Mutex<Option<CachedFeed>> = Mutex::new(None);
+        let state = app.state::<Mutex<Library>>();
+        {
+            let mut library = state.lock().map_err(|error| error.to_string())?;
+            let _ = refresh_inventory(&mut library);
+            if visible.number.is_none() || library.inventory.modified().is_none() {
+                return Ok(None);
+            }
+        }
+        let mut cache = CACHE.lock().map_err(|error| error.to_string())?;
+        let feed = update_feed(&mut cache)?;
+        let library = state.lock().map_err(|error| error.to_string())?;
+        let inventory = &library.inventory;
+        let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+        Ok(inventory.modified().and_then(|modified| {
+            tracker_progress(
+                &feed.raw,
+                &feed.catalog,
+                inventory.snapshot(),
+                modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64,
+                &visible,
+                now,
+            )
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 
 pub(super) fn offerings(value: &Value) -> Result<Value, String> {
     let invalid = "Catalogue des Ondes nocturnes indisponible.";
@@ -63,6 +265,82 @@ fn credits(value: &Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracker_joins_exact_current_season_and_act_without_inferring_completion() {
+        let season_start = 1_000;
+        let act_start = 2_000;
+        let now = 3_000;
+        let act_end = 4_000;
+        let season_end = 5_000;
+        let path = "/Lotus/Types/Challenges/Seasons/Daily/SeasonDailyExample";
+        let raw = json!({"SeasonInfo": {
+            "Season": 18, "AffiliationTag": "RadioLegionIntermission16Syndicate",
+            "Activation": {"$date": {"$numberLong": season_start.to_string()}},
+            "Expiry": {"$date": {"$numberLong": season_end.to_string()}},
+            "ActiveChallenges": [{
+                "_id": {"$oid":"001900170000000000000236"},
+                "Challenge": path,
+                "Activation": {"$date": {"$numberLong": act_start.to_string()}},
+                "Expiry": {"$date": {"$numberLong": act_end.to_string()}}
+            }]
+        }});
+        let catalog = json!({ (path): { "requiredCount": 150 } });
+        let mut inventory = json!({
+            "Affiliations": [
+                {"Tag":"RadioLegionIntermission15Syndicate","Standing":5000},
+                {"Tag":"RadioLegionIntermission16Syndicate","Standing":{"$numberLong":"0"}}
+            ],
+            "ChallengeProgress":[{"Name":"SeasonDailyExample","Progress":25}],
+            "SeasonChallengeHistory":[{"Name":"SeasonDailyExample","ChallengeProgress":150}]
+        });
+        let active = VisibleNightwave {
+            number: Some(18),
+            start: Some(season_start),
+            end: Some(season_end),
+            acts: vec![VisibleAct {
+                id: String::from("4000seasondailyexample"),
+                start: act_start,
+                end: act_end,
+            }],
+        };
+        let report = tracker_progress(&raw, &catalog, &inventory, now - 1, &active, now).unwrap();
+        assert_eq!(report.standing, Some(0));
+        assert_eq!(report.acts["nw:4000seasondailyexample"].current, 25);
+        assert_eq!(report.acts["nw:4000seasondailyexample"].required, 150);
+        assert!(
+            tracker_progress(&raw, &catalog, &inventory, act_start - 1, &active, now)
+                .unwrap()
+                .acts
+                .is_empty()
+        );
+        assert!(
+            tracker_progress(&raw, &catalog, &inventory, now - 1, &active, act_end)
+                .unwrap()
+                .acts
+                .is_empty()
+        );
+        assert!(
+            tracker_progress(&raw, &catalog, &inventory, now - 1, &active, season_end).is_none()
+        );
+        inventory["ChallengeProgress"][0]["Progress"] = Value::from(150);
+        assert!(
+            tracker_progress(&raw, &catalog, &inventory, now - 1, &active, now)
+                .unwrap()
+                .acts
+                .is_empty()
+        );
+        let mut mismatched = active;
+        mismatched.acts[0].id = String::from("4000notthesameact");
+        assert!(
+            tracker_progress(&raw, &catalog, &inventory, now - 1, &mismatched, now)
+                .unwrap()
+                .acts
+                .is_empty()
+        );
+        mismatched.number = Some(19);
+        assert!(tracker_progress(&raw, &catalog, &inventory, now - 1, &mismatched, now).is_none());
+    }
 
     #[test]
     fn offering_pool_keeps_category_cost_and_unknown_availability() {

@@ -36,11 +36,11 @@ pub(crate) struct ProjectedEvidence {
     warning: Option<String>,
 }
 
-fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn rows(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-fn integer(value: &Value) -> Option<i64> {
+pub(super) fn integer(value: &Value) -> Option<i64> {
     let value = [
         "$numberLong",
         "$numberInt",

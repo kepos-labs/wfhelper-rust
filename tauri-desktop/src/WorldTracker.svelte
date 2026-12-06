@@ -3,7 +3,7 @@
     removeTask, restoreTracker, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
 
-  let { activities, circuitSteel, now, evidence, evidenceWarning, openTracker = undefined } = $props();
+  let { activities, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
@@ -216,11 +216,16 @@
 
 <section class="world-tracker" aria-labelledby="tracker-nightwave">
   <h2 id="tracker-nightwave">Ondes nocturnes</h2>
+  {#if nightwaveProgress?.end > now && nightwaveProgress.end === activities?.nightwaveSeason?.end && nightwaveProgress.standing != null}
+    <p>{number.format(nightwaveProgress.standing)} points de réputation relevés dans l’inventaire</p>
+  {/if}
+  {#if nightwaveWarning}<p role="status">{nightwaveWarning}</p>{/if}
   {#if acts.length}
     <p role="status">{number.format(actPoints)} points dans les défis cochés
       {#if activities?.nightwaveSeason?.number != null} · Saison {activities.nightwaveSeason.number}{/if}</p>
     <ul class="tracker-list">
       {#each acts as act (act.id)}
+        {@const partial = nightwaveProgress?.acts[act.id]}
         <li>
           <div class="tracker-control">
             <input id={'tracker-' + act.id} type="checkbox"
@@ -229,6 +234,9 @@
             <label for={'tracker-' + act.id}>{act.name}</label>
           </div>
           {#if act.detail}<p>{act.detail}</p>{/if}
+          {#if partial?.end === act.end && partial.end > now}
+            <p>Progression relevée · {number.format(partial.current)} / {number.format(partial.required)}</p>
+          {/if}
           <p>{act.daily ? 'Quotidien' : act.elite ? 'Hebdomadaire élite' : 'Hebdomadaire'} · {remaining(act.end, now)}
             {#if act.points != null} · {number.format(act.points)} points{/if}</p>
         </li>
