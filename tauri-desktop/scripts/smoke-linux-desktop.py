@@ -33,9 +33,10 @@ def find(root, description, predicate, timeout=30):
     raise RuntimeError(f"Timed out waiting for {description}; accessible content: {visible[:45]}")
 
 
-def button(window, name):
-    node = find(window, f"button {name!r}", lambda role, label: role in {"push button", "toggle button"} and label == name)
-    bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+def click(node, name):
+    component = node.queryComponent()
+    component.grabFocus()  # Scroll a native control into view before clicking it.
+    bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
     if bounds.width <= 0 or bounds.height <= 0:
         raise RuntimeError(f"Button {name!r} has no screen bounds")
     subprocess.run([
@@ -43,6 +44,11 @@ def button(window, name):
         str(bounds.x + bounds.width // 2), str(bounds.y + bounds.height // 2),
         "click", "1",
     ], check=True, timeout=5)
+
+
+def button(window, name):
+    node = find(window, f"button {name!r}", lambda role, label: role in {"push button", "toggle button"} and label == name)
+    click(node, name)
 
 
 def visible_content(window, text):
@@ -53,6 +59,41 @@ def visible_content(window, text):
         lambda role, name: name == text
         and role not in {"push button", "toggle button", "link", "menu item"},
     )
+
+
+def includes_content(window, text):
+    # French thousands separators can be regular, non-breaking or thin spaces.
+    def contains(role, name):
+        return role not in {"push button", "toggle button", "link"} and bool(name) and text in " ".join(name.split())
+
+    return find(window, f"content containing {text!r}", contains)
+
+
+def syndicate_rank_flow(window):
+    query = find(
+        window, "Syndicate search field",
+        lambda role, name: role in {"entry", "text", "search box"} and name == "Recherche",
+    )
+    click(query, "Recherche")
+    subprocess.run(["xdotool", "type", "Arbiters"], check=True, timeout=5)
+    visible_content(window, "Arbiters of Hexis")
+    button(window, "Rang 1")
+    includes_content(window, "Rang 0 · Neutre")
+    includes_content(window, "Adhésion comprise")
+    includes_content(window, "90 000 crédits · 10 000 manquant(s)")
+    includes_content(window, "25 000 points · Arbiters of Hexis · 1 j après aujourd’hui")
+
+    button(window, "Forma · fiche de sacrifice")
+    modal = find(window, "Forma sacrifice dialog", lambda role, name: role == "dialog" and name == "Forma")
+    for label in ("En stock", "Nécessaire", "Manquant"):
+        visible_content(modal, label)
+    button(modal, "Fermer")
+
+    button(window, "Tableau de bord")
+    button(window, "Syndicats")
+    includes_content(window, "90 000 crédits · 10 000 manquant(s)")
+    button(window, "Effacer les objectifs")
+    visible_content(window, "Aucun objectif de rang sélectionné.")
 
 
 desktop = pyatspi.Registry.getDesktop(0)
@@ -69,6 +110,7 @@ visible_content(window, "Syndicats")
 if mode == "with-inventory":
     visible_content(window, "Ostron")
     visible_content(window, "Entrati")
+    syndicate_rank_flow(window)
 elif mode == "without-inventory":
     find(window, "no-inventory guidance",
          lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)

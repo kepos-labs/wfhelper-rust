@@ -195,11 +195,17 @@ jobs:
           with open(sys.argv[1], "w") as file:
               json.dump({
                   "PlayerLevel": 15,
+                  "RegularCredits": 80000,
+                  "DailyAffiliation": 4000,
                   "Affiliations": [
+                      {"Tag": "ArbitersSyndicate", "Standing": -20000, "Title": -1},
                       {"Tag": "CetusSyndicate", "Standing": 25000, "Title": 1, "Initiated": True},
                       {"Tag": "EntratiSyndicate", "Standing": 20000, "Title": 1, "Initiated": True},
                   ],
-                  "MiscItems": [{"ItemType": "/Lotus/Types/Items/MiscItems/Ferrite", "ItemCount": 500}],
+                  "MiscItems": [
+                      {"ItemType": "/Lotus/Types/Items/MiscItems/Ferrite", "ItemCount": 500},
+                      {"ItemType": "/Lotus/Types/Items/MiscItems/Forma", "ItemCount": 1},
+                  ],
               }, file)
           PY
 
