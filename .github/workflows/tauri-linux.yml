@@ -255,25 +255,31 @@ jobs:
           HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
             setsid /usr/bin/wfhelper-tauri &
           app=$!
-          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification
-          for ((attempt=0; attempt<80; attempt++)); do
-            if grep -Fq 'Relais test CI Monde' "$log"; then break; fi
-            kill -0 "$app"
-            sleep 0.25
-          done
-          grep -Fq 'Départ de Baro Ki’Teer' "$log"
-          grep -Fq 'Relais test CI Monde · dans ' "$log"
-          ledger="$root/config/lab.kepos.wfhelper/world-expirations.json"
-          python3 - "$ledger" <<'PY'
+          result=0
+          verify_world_reminder() {
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification || return 1
+            for ((attempt=0; attempt<80; attempt++)); do
+              if grep -Fq 'Relais test CI Monde' "$log"; then break; fi
+              kill -0 "$app" || return 1
+              sleep 0.25
+            done
+            grep -Fq 'Départ de Baro Ki’Teer' "$log" || return 1
+            grep -Fq 'Relais test CI Monde · dans ' "$log" || return 1
+            ledger="$root/config/lab.kepos.wfhelper/world-expirations.json"
+            python3 - "$ledger" <<'PY' || return 1
           import json, sys
 
           with open(sys.argv[1]) as file:
               claims = json.load(file)
           assert len(claims) == 1 and claims[0]["id"] == "baro:departure", claims
           PY
-          test "$(grep -Fc 'member=Notify' "$log")" -eq 1
-          echo 'The installed app delivered one World reminder to the Linux notification service.'
-          result=0
+            test "$(grep -Fc 'member=Notify' "$log")" -eq 1 || return 1
+            echo 'The installed app delivered one World reminder to the Linux notification service.'
+          }
+          if ! verify_world_reminder; then
+            echo "The packaged World reminder check failed. Continuing with Wiki and Codex." >&2
+            result=1
+          fi
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki || result=1
           echo 'Checking the online Codex fixture in the Debian package.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
