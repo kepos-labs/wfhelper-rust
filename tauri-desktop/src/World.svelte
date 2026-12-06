@@ -10,6 +10,7 @@
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
+  import { cycleDisplay } from './worldCycles.js';
   import {
     DEFAULT_WORLD_LAYOUT, MAX_WORLD_PRESET_NAME, normalizeWorldLayout, normalizeWorldPresets,
     saveWorldPreset, updateWorldLayout, WORLD_LAYOUT_PRESETS, WORLD_MODULES,
@@ -354,7 +355,18 @@
   {#if data}
     <div class="cards">
       {#each data.cycles as cycle (cycle.name)}
-        <article><h2>{cycle.name}</h2><p>{cycle.end > now ? cycle.phase + ' · ' : ''}{remaining(cycle.end, now)}</p></article>
+        {@const display = cycleDisplay(cycle, now)}
+        <article>
+          <h2>{cycle.name}</h2>
+          {#if display}
+            <p><strong>{display.phase ?? 'Phase inconnue'}</strong></p>
+            <p class:cycle-urgent={display.urgent}>
+              {display.next ? display.next + ' dans ' : 'Fin de la phase dans '}<time role="timer">{display.time}</time>
+            </p>
+          {:else}
+            <p>Cycle expiré · actualise le relevé.</p>
+          {/if}
+        </article>
       {/each}
       {#if activities?.circuitNormal?.length}
         <article><h2>Circuit · Normal</h2><p>{activities.circuitNormal.join(' · ')}</p></article>
@@ -437,6 +449,7 @@
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
+  .cycle-urgent { font-weight: 700; color: var(--warn, #eab54d); }
   .layout-options { margin-block: .75rem; }
   .layout-options summary { cursor: pointer; }
   .layout-presets { margin-block: .65rem; }

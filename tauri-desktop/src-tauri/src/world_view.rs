@@ -116,16 +116,7 @@ pub async fn world_snapshot() -> Result<Value, String> {
         let payload = fetch_json(world::PC_ENDPOINT)?;
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
-        let cycles: Vec<_> = state.cycles.into_iter().map(|cycle| {
-            let name = match cycle.kind {
-                world::CycleKind::Earth => "Terre",
-                world::CycleKind::Cetus => "Cetus",
-                world::CycleKind::OrbVallis => "Vallée Orbis",
-                world::CycleKind::Cambion => "Puy de Cambion",
-                world::CycleKind::Duviri => "Duviri",
-            };
-            json!({"name": name, "phase": cycle.state, "end": cycle.end_ms})
-        }).collect();
+        let cycles: Vec<_> = state.cycles.iter().map(|cycle| cycle_row(cycle, &payload)).collect();
         let fissures: Vec<_> = state.fissures.into_iter().map(|fissure| {
             let mode = match fissure.mode {
                 world::FissureMode::Normal => "Normale",
@@ -145,6 +136,23 @@ pub async fn world_snapshot() -> Result<Value, String> {
             "activities": activities(&payload, now),
         }))
     }).await.map_err(|error| error.to_string())?
+}
+
+fn cycle_row(cycle: &world::Cycle, payload: &Value) -> Value {
+    let (kind, name) = match cycle.kind {
+        world::CycleKind::Earth => ("earth", "Terre"),
+        world::CycleKind::Cetus => ("cetus", "Cetus"),
+        world::CycleKind::OrbVallis => ("vallis", "Vallée Orbis"),
+        world::CycleKind::Cambion => ("cambion", "Puy de Cambion"),
+        world::CycleKind::Duviri => ("duviri", "Duviri"),
+    };
+    let next_phase = if cycle.kind == world::CycleKind::Duviri {
+        text(&payload["duviriCycle"]["nextState"])
+    } else {
+        None
+    };
+    json!({"kind": kind, "name": name, "phase": cycle.state, "nextPhase": next_phase,
+        "start": cycle.start_ms, "end": cycle.end_ms})
 }
 
 fn text(value: &Value) -> Option<&str> {
@@ -346,6 +354,22 @@ fn activities(payload: &Value, now: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cycle_projection_keeps_the_game_transition_and_time_window() {
+        let payload = json!({
+            "duviriCycle": {"state":"Joy","nextState":"Anger",
+                "activation":"2026-12-06T09:00:00Z","expiry":"2026-12-06T11:00:00Z"}
+        });
+        let start = world::parse_time("2026-12-06T09:00:00Z").unwrap();
+        let end = world::parse_time("2026-12-06T11:00:00Z").unwrap();
+        let state = world::parse(&payload, end - 1).unwrap();
+        assert_eq!(
+            cycle_row(&state.cycles[0], &payload),
+            json!({"kind":"duviri","name":"Duviri","phase":"Joy","nextPhase":"Anger","start":start,"end":end}),
+        );
+        assert!(world::parse(&payload, end).unwrap().cycles.is_empty());
+    }
 
     #[test]
     fn sacrifice_stock_excludes_only_consumed_recipe_copies_when_enabled() {
