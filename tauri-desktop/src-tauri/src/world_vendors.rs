@@ -19,6 +19,7 @@ fn named(entry: &Value) -> Option<String> {
 
 fn featured_primes(inventory: &Value, stock: &Stock) -> Vec<Value> {
     let mut featured = BTreeSet::new();
+    let masterable = crate::mastery_view::MASTERABLE_IDS;
     rows(inventory)
         .take(500)
         .filter_map(|row| {
@@ -42,7 +43,7 @@ fn featured_primes(inventory: &Value, stock: &Stock) -> Vec<Value> {
             Some(json!({
                 "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
                 "aya": row["credits"].as_u64(), "regalAya": row["ducats"].as_u64(),
-                "owned": stock.owns(&id),
+                "owned": stock.owns(&id), "masterable": masterable.lines().any(|entry| entry == id),
             }))
         })
         .take(9)
@@ -158,6 +159,7 @@ mod tests {
         assert_eq!(featured[0]["id"], "/Lotus/Powersuits/Wraith/SevagothPrime");
         assert_eq!(featured[0]["regalAya"], 3);
         assert!(featured[0]["image"].is_string());
+        assert_eq!(featured[0]["masterable"], true);
         assert!(featured[0]["owned"].is_null());
         assert!(snapshot(&payload, end, &stock)["varzia"].is_null());
 

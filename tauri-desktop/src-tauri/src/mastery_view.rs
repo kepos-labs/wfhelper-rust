@@ -150,7 +150,7 @@ struct Acquisition {
     sources: AcquisitionSources,
 }
 
-const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 struct AcquisitionCatalog {
     by_blueprint: BTreeMap<String, String>,

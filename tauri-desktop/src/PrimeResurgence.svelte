@@ -1,7 +1,7 @@
 <script>
   import { remaining, worldDate } from './worldDisplay.js';
 
-  let { rotation, now } = $props();
+  let { rotation, now, onEquipment, onSources } = $props();
   const active = $derived(rotation?.start <= now && now < rotation.end);
   const announced = $derived((rotation?.announced ?? []).filter(entry => entry.end > now));
   const number = new Intl.NumberFormat('fr-FR');
@@ -34,6 +34,16 @@
           {:else}
             <p>Coût indisponible.</p>
           {/if}
+          <div class="equipment-actions">
+            {#if item.masterable && onEquipment}
+              <button type="button" aria-label={'Voir la fiche de ' + item.name}
+                onclick={() => onEquipment(item)}>Fiche de maîtrise</button>
+            {/if}
+            {#if onSources}
+              <button type="button" aria-label={'Voir les sources de ' + item.name}
+                onclick={() => onSources(item)}>Sources dans le Wiki</button>
+            {/if}
+          </div>
         </details>
       {:else}
         <p>Aucun équipement Prime identifié dans cette rotation.</p>
@@ -63,6 +73,7 @@
   .resurgence-grid summary { display: grid; gap: .35rem; justify-items: center; text-align: center; cursor: pointer; }
   .resurgence-grid img { object-fit: contain; }
   .resurgence-grid p { margin-block-end: 0; }
+  .equipment-actions { display: grid; gap: .35rem; margin-block-start: .45rem; }
   .resurgence-grid span { font-size: .82rem; }
   .announced { margin-block-start: .65rem; }
   .announced summary { cursor: pointer; }

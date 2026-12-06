@@ -460,7 +460,8 @@
     {:else if view === 'Maîtrise'}
       <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} />
     {:else if view === 'Monde'}
-      <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab} />
+      <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
+        onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
     {:else if view === 'Syndicats'}
       <Syndicates onSources={showItemSources} onMarket={showMarket} />
     {:else if view === 'Marché'}

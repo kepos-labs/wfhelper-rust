@@ -18,7 +18,7 @@
   } from './worldLayout.js';
   import { WORLD_DETACHED_PANELS } from './worldDetached.js';
 
-  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null } = $props();
+  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
   let layout = $state.raw(readLayout());
@@ -313,7 +313,7 @@
           {#if id === 'cycles'}{@render cycleBlock()}
           {:else if id === 'resets'}{@render resetBlock()}
           {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} />
-          {:else if id === 'resurgence'}<PrimeResurgence rotation={activities?.vendors?.varzia} {now} />
+          {:else if id === 'resurgence'}<PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
           {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
           {:else if id === 'fissures'}{@render fissureBlock()}
           {:else if id === 'activities'}{@render activityBlock()}
@@ -337,7 +337,7 @@
 {:else if tab === 'Vendeurs'}
   <WorldVendors vendors={activities?.vendors} {rotations} {now} />
 {:else if tab === 'Résurgence Prime'}
-  <PrimeResurgence rotation={activities?.vendors?.varzia} {now} />
+  <PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
 {:else if tab === 'Circuit'}
   <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
 {:else if tab === 'Fissures'}

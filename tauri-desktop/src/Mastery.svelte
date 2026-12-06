@@ -431,7 +431,7 @@
     if (initialItem) {
       linkedId = initialItem.id;
       detailId = initialItem.id;
-      refresh().then(async () => {
+      refresh(false, true, true).then(async () => {
         if (detailId !== initialItem.id) return;
         await tick();
         detailHeading?.focus();
