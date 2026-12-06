@@ -141,16 +141,19 @@ elif mode == "without-inventory":
 else:
     raise RuntimeError(f"Unknown smoke mode: {mode}")
 
-button(window, "Monde")
-visible_content(window, "Monde")
-button(window, "Cycles")
-find(window, "cycle window action",
-     lambda role, name: role == "push button" and name == "Ouvrir en fenêtre")
-
 button(window, "Maîtrise")
 button(window, "Incarnon")
 visible_content(window, "Armes Incarnon")
 visible_content(window, "Armes Incarnon natives")
 find(window, "Laetum in the native catalogue",
      lambda role, name: role in {"push button", "toggle button"} and name == "Laetum")
+
+button(window, "Monde")
+visible_content(window, "Monde")
+button(window, "Cycles")
+button(window, "Ouvrir en fenêtre")
+cycles = find(desktop, "detached planet cycles window",
+              lambda role, name: role in {"frame", "window"}
+              and name == "WFHelper Rust · Cycles planétaires")
+visible_content(cycles, "Cycles planétaires")
 print(f"Verified Syndicates, World and Mastery in the installed app ({mode}).")

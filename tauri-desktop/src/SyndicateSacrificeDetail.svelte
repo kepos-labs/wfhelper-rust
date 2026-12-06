@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import RelicDetail from './RelicDetail.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
   import { excludeFoundryClaims } from './syndicateSettings.js';
@@ -15,6 +16,7 @@
   let wikiError = $state('');
   const prices = $state({});
   const relicSources = $state({});
+  let detailedSource = $state.raw(null);
   let recipeTree = $state.raw(null);
   let recipeVisible = $state(false);
   let recipeBusy = $state(false);
@@ -35,6 +37,8 @@
   const recipeButtons = new Map();
   const inlineDepthLimit = 3;
   const refinements = [['Intact', 'Intacte'], ['Exceptional', 'Exceptionnelle'], ['Flawless', 'Impeccable'], ['Radiant', 'Éclatante']];
+  const refinementLabels = refinements.map(([, label]) => label);
+  const noRelicQuotes = () => null;
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
@@ -126,6 +130,27 @@
     } catch {
       source.error = 'Les récompenses de cette relique sont indisponibles.';
     } finally { source.busy = false; }
+  }
+
+  function openDetailedSource(row, source, trigger) {
+    detailedSource = {
+      trigger,
+      grade: refinements.findIndex(([key]) => key === source.refinement),
+      relic: {
+        name: row.place_query,
+        counts: ownedRelic(row) ?? refinements.map(() => '?'),
+        variants: refinements.map(([key]) => source.rewards[key]?.length
+          ? { rewards: source.rewards[key].map(({ item, chance }) => ({ name: item, chance })) }
+          : null),
+      },
+    };
+  }
+
+  async function closeDetailedSource() {
+    const trigger = detailedSource?.trigger;
+    detailedSource = null;
+    await tick();
+    if (trigger?.isConnected && dialog.open) trigger.focus();
   }
 
   async function loadMarket(id) {
@@ -406,6 +431,11 @@
                   {/each}
                 </ul>
               {/if}
+              {#if source?.refinement}
+                <button type="button" onclick={(event) => openDetailedSource(row, source, event.currentTarget)}>
+                  Ouvrir le détail de la relique
+                </button>
+              {/if}
               <button type="button" onclick={() => navigate(onSources, {
                 name: row.place_query, mode: 'place', refinement: source?.refinement,
               })}>Détail de cette relique dans l’onglet Wiki</button>
@@ -595,6 +625,11 @@
   </footer>
   {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
 </dialog>
+
+{#if detailedSource}
+  <RelicDetail relic={detailedSource.relic} grades={refinementLabels} initialGrade={detailedSource.grade}
+    initialSquad={1} quoteFor={noRelicQuotes} onClose={closeDetailedSource} />
+{/if}
 
 <style>
   dialog { inline-size: min(36rem, calc(100% - 2rem)); max-block-size: calc(100% - 2rem); overflow: auto;

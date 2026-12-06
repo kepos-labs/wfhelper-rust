@@ -4,23 +4,28 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
+static LAST_ONLINE_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn valid_account_id(id: &str) -> bool {
+    id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn profile_scan_rows(profile: &Value) -> Option<&Value> {
+    profile.pointer("/Stats/Scans").filter(|row| !row.is_null())
+        .or_else(|| profile.pointer("/Results/0/Stats/Scans"))
+}
 
 fn parse_profile(content: &str) -> Result<Value, String> {
     let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|_| "Cet export ne contient pas de JSON lisible.")?;
-    let profile_rows = profile
-        .pointer("/Stats/Scans")
-        .filter(|row| !row.is_null())
-        .or_else(|| profile.pointer("/Results/0/Stats/Scans"));
-    let (rows, count_key, fetched_at) = if let Some(rows) = profile_rows {
+    let (rows, count_key, fetched_at) = if let Some(rows) = profile_scan_rows(&profile) {
         (rows, "scans", None)
     } else {
-        let account_valid = profile["accountId"].as_str().is_some_and(|id| {
-            id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        });
+        let account_valid = profile["accountId"].as_str().is_some_and(valid_account_id);
         if !account_valid {
             return Err("Choisis un export Stats.Scans ou le fichier codex-scans.json de WFHelper.".into());
         }
@@ -30,6 +35,15 @@ fn parse_profile(content: &str) -> Result<Value, String> {
             .ok_or("La date de synchronisation du cache Codex est invalide.")?;
         (&profile["scans"], "count", Some(timestamp))
     };
+    let mut result = parse_scan_rows(rows, count_key)?;
+    if let Some(timestamp) = fetched_at {
+        result["source"] = json!("wfhelper-cache");
+        result["fetched_at"] = json!(timestamp);
+    }
+    Ok(result)
+}
+
+fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
     let rows = rows.as_array().filter(|rows| rows.len() <= 10_000)
         .ok_or("Cet export doit contenir une liste de 10 000 scans maximum.")?;
     let mut scans = BTreeMap::<&str, u64>::new();
@@ -57,12 +71,62 @@ fn parse_profile(content: &str) -> Result<Value, String> {
     if scans.is_empty() && !rows.is_empty() {
         return Err("Aucun relevé de scan valide dans cet export.".into());
     }
-    let mut result = json!({"scans": scans.into_iter().collect::<Vec<_>>()});
-    if let Some(timestamp) = fetched_at {
-        result["source"] = json!("wfhelper-cache");
-        result["fetched_at"] = json!(timestamp);
+    Ok(json!({"scans": scans.into_iter().collect::<Vec<_>>()}))
+}
+
+fn load_online_scans(
+    account_id: &str,
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+) -> Result<Value, String> {
+    if !valid_account_id(account_id) {
+        return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
     }
-    Ok(result)
+    let url = format!("https://api.warframe.com/cdn/getProfileViewingData.php?playerId={account_id}");
+    let body = fetch(&url).map_err(|_| "Warframe n’a pas pu fournir ce profil.")?;
+    let profile: Value = serde_json::from_slice(&body)
+        .map_err(|_| "Warframe a renvoyé une réponse de profil illisible.")?;
+    let rows = profile_scan_rows(&profile)
+        .ok_or("Warframe n’a renvoyé aucun relevé du Codex pour ce profil.")?;
+    let mut report = parse_scan_rows(rows, "scans")?;
+    let timestamp = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as u64;
+    report["fetched_at"] = json!(timestamp);
+    Ok(report)
+}
+
+fn fetch_public_profile(url: &str) -> Result<Vec<u8>, String> {
+    let config = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .tls_config(ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build())
+        .build();
+    let mut response = ureq::Agent::new_with_config(config).get(url)
+        .header("Accept", "application/json")
+        .header("User-Agent", concat!("WFHelper-Rust/", env!("CARGO_PKG_VERSION")))
+        .call().map_err(|_| "Le profil Warframe est indisponible.")?;
+    if response.status() != 200 {
+        return Err("Le profil Warframe est indisponible.".into());
+    }
+    response.body_mut().with_config().limit(40_000_000).read_to_vec()
+        .map_err(|_| "La réponse Warframe est incomplète ou trop volumineuse.".into())
+}
+
+#[tauri::command]
+pub(crate) async fn refresh_online_codex(account_id: String) -> Result<Value, String> {
+    if !valid_account_id(&account_id) {
+        return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
+    }
+    {
+        let mut last = LAST_ONLINE_ATTEMPT.lock().map_err(|_| "Codex occupé.")?;
+        if last.is_some_and(|attempt| attempt.elapsed() < Duration::from_secs(60)) {
+            return Err("Attends une minute entre deux requêtes Codex.".into());
+        }
+        *last = Some(Instant::now());
+    }
+    tauri::async_runtime::spawn_blocking(move || load_online_scans(&account_id, fetch_public_profile))
+        .await.map_err(|_| "Actualisation Codex interrompue.")?
 }
 
 #[tauri::command]
@@ -215,6 +279,23 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn online_codex_uses_public_profile_contract_only_and_redacts_failures() {
+        let id = "0123456789abcdef01234567";
+        let payload = br#"{"Results":[{"Stats":{"Scans":[{"type":"/Lotus/TestAvatar","scans":8}]}}],"accountId":"0123456789abcdef01234567"}"#;
+        let parsed = load_online_scans(id, |url| {
+            assert!(url.ends_with("?playerId=0123456789abcdef01234567"));
+            Ok(payload.to_vec())
+        }).unwrap();
+        assert_eq!(parsed["scans"], json!([["/Lotus/TestAvatar",8]]));
+        assert!(!parsed.to_string().contains(id));
+        assert!(load_online_scans("evil?account=2", |_| panic!("unexpected fetch")).is_err());
+        let failure = load_online_scans(id, |url| Err(url.to_owned())).unwrap_err();
+        assert!(!failure.contains(id));
+        assert!(load_online_scans(id, |_| Ok(br#"{"scans":[]}"#.to_vec())).is_err());
+        assert!(load_online_scans(id, |_| Ok(b"Could not find requested account".to_vec())).is_err());
+    }
 
     #[test]
     fn imports_the_upstream_scan_cache_with_its_real_timestamp_and_no_account_id() {

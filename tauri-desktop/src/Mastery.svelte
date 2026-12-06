@@ -78,6 +78,9 @@
   let incarnonDetailHeading = $state(null);
   let incarnonTrigger;
   let codexProfile = $state.raw(null);
+  let onlineCodex = $state.raw(null);
+  let onlineCodexBusy = $state(false);
+  let onlineCodexError = $state('');
   let codexHeading = $state(null);
   let codexDetailId = $state(null);
   let codexDetailHeading = $state(null);
@@ -108,7 +111,7 @@
     unknown: 'Faction inconnue',
   };
   const factionLabel = (id) => codexFactions[id] ?? id ?? 'Inconnue';
-  const codexAvailable = $derived(mergeProfileScans(data?.codex?.rows ?? [], codexProfile?.scans));
+  const codexAvailable = $derived(mergeProfileScans(data?.codex?.rows ?? [], onlineCodex?.scans ?? codexProfile?.scans));
   const selectedCodex = $derived(codexAvailable.find(row => row.id === codexDetailId));
   const codexGroups = $derived.by(() => {
     const present = new Set(codexAvailable.map(row => row.faction ?? 'unknown'));
@@ -342,6 +345,7 @@
 
   function applyCodexProfile(report) {
     if (report.snapshot) {
+      onlineCodex = null;
       codexProfile = {
         name: report.filename, revision: report.revision, scans: new Map(report.snapshot.scans),
         fromCache: report.snapshot.source === 'wfhelper-cache', fetchedAt: report.snapshot.fetched_at,
@@ -366,6 +370,26 @@
     } finally {
       codexImportBusy = false;
     }
+  }
+
+  async function fetchOnlineCodex(event) {
+    event.preventDefault();
+    if (onlineCodexBusy || codexProfile || codexImportBusy) return;
+    const form = event.currentTarget;
+    const accountId = String(new FormData(form).get('profile-id') ?? '').trim().toLowerCase();
+    form.reset();
+    onlineCodex = null;
+    onlineCodexBusy = true;
+    onlineCodexError = '';
+    try {
+      const report = await invoke('refresh_online_codex', { accountId });
+      if (disposed || tab !== 'Codex' || codexProfile) return;
+      onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at };
+      family = '';
+      limit = 40;
+    } catch (reason) {
+      if (!disposed) onlineCodexError = String(reason);
+    } finally { onlineCodexBusy = false; }
   }
 
   async function pollCodexProfile() {
@@ -1159,14 +1183,30 @@
     {#if codexProfile}
       <p>{codexProfile.fromCache ? 'Cache WFHelper suivi' : 'Fichier suivi'} · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés
         {#if codexProfile.fetchedAt != null} · Synchronisé le {date.format(codexProfile.fetchedAt)}{/if}</p>
+    {:else if onlineCodex}
+      <p>Profil Warframe consulté · {count.format(onlineCodex.scans.size)} relevés · {date.format(onlineCodex.fetchedAt)}</p>
     {:else}
       <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
       <p>Tu peux aussi suivre un export de profil ou le fichier codex-scans.json de WFHelper.</p>
     {/if}
     <div class="filters">
-      <button type="button" disabled={codexImportBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
+      <button type="button" disabled={codexImportBusy || onlineCodexBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
+      {#if onlineCodex}<button type="button" onclick={() => { onlineCodex = null; }}>Revenir à l’inventaire</button>{/if}
     </div>
+    <details>
+      <summary>Actualisation manuelle depuis Warframe · Expérimental</summary>
+      {#if codexProfile}
+        <p>Reviens à l’inventaire pour consulter ton profil Warframe.</p>
+      {:else}
+        <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe pour cette requête.</p>
+        <form class="filters" onsubmit={fetchOnlineCodex}>
+          <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
+          <button type="submit" disabled={onlineCodexBusy || codexImportBusy}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>
+        </form>
+      {/if}
+      {#if onlineCodexError}<p class="notice" role="alert">{onlineCodexError}</p>{/if}
+    </details>
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
     <p class:notice={Boolean(codexWarning)} role="status">{codexWarning ? `Dernier relevé conservé · ${codexWarning}` : ''}</p>
     {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
