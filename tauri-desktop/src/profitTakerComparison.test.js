@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { profitTakerBaselines, profitTakerComparison, profitTakerPersonalBest } from './profitTakerComparison.js';
+import { profitTakerBaselines, profitTakerComparison, profitTakerPersonalBest, profitTakerPhaseRows } from './profitTakerComparison.js';
 
 const run = (id, squad_size, exclusion = null) => ({
   id, squad_size, duration: 40,
@@ -25,9 +25,10 @@ test('phase gaps and zero times remain distinct when comparing signed deltas', (
   const result = profitTakerComparison(current, baseline);
   const row = (label) => result.find(value => value.label === label);
   assert.equal(row('Total').difference, -1.5);
+  assert.equal(row('Total').relative, -1.5 / 41.5);
   assert.equal(row('Boucliers').difference, 0);
-  assert.deepEqual(row('Phase 1'), { label: 'Phase 1', current: 5, previous: 0, difference: 5 });
-  assert.deepEqual(row('Phase 4'), { label: 'Phase 4', current: 15, previous: null, difference: null });
+  assert.deepEqual(row('Phase 1'), { label: 'Phase 1', current: 5, previous: 0, difference: 5, relative: null });
+  assert.deepEqual(row('Phase 4'), { label: 'Phase 4', current: 15, previous: null, difference: null, relative: null });
 });
 
 test('personal ranks count only compatible recorded squads, preserve ties and make zero percentages unknown', () => {
@@ -46,4 +47,18 @@ test('personal ranks count only compatible recorded squads, preserve ties and ma
   assert.deepEqual(profitTakerPersonalBest(all, { ...a, id: 'outside' }), []);
   assert.deepEqual(profitTakerPersonalBest(all, unknown), []);
   assert.deepEqual(profitTakerBaselines([unknown, { ...unknown, id:'other' }], unknown), []);
+});
+
+test('elapsed phase timestamps include reliable flight and stop permanently at a missing or ambiguous phase', () => {
+  const full = { flight: 5, phases: [{ index: 4, total: 14 }, { index: 1, total: 10 },
+    { index: 3, total: 9 }, { index: 2, total: 7 }] };
+  assert.deepEqual(profitTakerPhaseRows(full).map(row => row.elapsed), [15, 22, 31, 45]);
+  const missing = { ...full, phases: full.phases.filter(phase => phase.index !== 2) };
+  assert.deepEqual(profitTakerPhaseRows(missing).map(row => row.elapsed), [15, null, null, null]);
+  assert.equal(profitTakerPhaseRows(missing)[2].phase.total, 9);
+  const duplicate = { ...full, phases: [...full.phases, { index: 1, total: 10 }] };
+  assert.deepEqual(profitTakerPhaseRows(duplicate).map(row => row.elapsed), [null, null, null, null]);
+  assert.deepEqual(profitTakerPhaseRows({ ...full, flight_unreliable:true }).map(row => row.elapsed), [null, null, null, null]);
+  assert.deepEqual(profitTakerPhaseRows({ ...full, exclusion:'Trajet estimé' }).map(row => row.elapsed), [null, null, null, null]);
+  assert.equal(profitTakerPhaseRows({ ...full, flight:0 })[0].elapsed, 10);
 });

@@ -53,11 +53,12 @@
       <div class="profit-taker-table" role="region" aria-label="Écarts des chronos de Profit-Taker" tabindex="0">
         <table>
           <caption class="sr-only">Partie sélectionnée et partie de référence</caption>
-          <thead><tr><th scope="col">Mesure</th><th scope="col">Cette partie</th><th scope="col">Référence</th><th scope="col">Écart</th></tr></thead>
+          <thead><tr><th scope="col">Mesure</th><th scope="col">Cette partie</th><th scope="col">Référence</th><th scope="col">Écart (s)</th><th scope="col">Écart (%)</th></tr></thead>
           <tbody>{#each comparison as row (row.label)}
             <tr>
               <th scope="row">{row.label}</th><td>{duration(row.current)}</td><td>{duration(row.previous)}</td>
               <td>{row.difference === null ? '—' : `${difference.format(row.difference)} s`}</td>
+              <td>{row.relative === null ? '—' : percent.format(row.relative)}</td>
             </tr>
           {/each}</tbody>
         </table>

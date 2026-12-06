@@ -141,7 +141,8 @@ pub(super) fn profit_taker(row: &Value, duration: f64, started: u64) -> Value {
         });
     let [shield, leg, body, pylon] = totals;
     json!({
-        "exclusion":exclusion, "flight":flight, "shield":shield, "leg":leg, "body":body, "pylon":pylon,
+        "exclusion":exclusion, "flight":flight,
+        "flight_unreliable": row["flightUnreliable"].as_bool() == Some(true), "shield":shield, "leg":leg, "body":body, "pylon":pylon,
         "phases":phases.iter().map(Phase::view).collect::<Vec<_>>(),
     })
 }

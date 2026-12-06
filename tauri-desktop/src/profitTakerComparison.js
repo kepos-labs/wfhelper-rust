@@ -13,6 +13,25 @@ export function profitTakerBaselines(rows, run) {
   return rows.filter(other => other.id !== run.id && comparable(other) && other.squad_size === run.squad_size);
 }
 
+function relativeDifference(current, reference) {
+  return Number.isFinite(current) && Number.isFinite(reference) && reference > 0
+    ? (current - reference) / reference : null;
+}
+
+export function profitTakerPhaseRows(timings) {
+  let elapsed = Number.isFinite(timings?.flight) && timings.flight >= 0
+    && timings.flight_unreliable !== true && timings.exclusion !== 'Trajet estimé'
+    ? timings.flight : null;
+  const phases = timings?.phases ?? [];
+  return [1, 2, 3, 4].map(index => {
+    const matches = phases.filter(phase => phase.index === index);
+    const phase = matches.length === 1 ? matches[0] : null;
+    elapsed = elapsed !== null && Number.isFinite(phase?.total) && phase.total >= 0
+      ? elapsed + phase.total : null;
+    return { index, phase, elapsed };
+  });
+}
+
 export function profitTakerPersonalBest(rows, run) {
   if (!comparable(run) || !rows.some(candidate => candidate.id === run.id && comparable(candidate)
     && candidate.squad_size === run.squad_size)) return [];
@@ -31,7 +50,7 @@ export function profitTakerPersonalBest(rows, run) {
       if (value < current) rank++;
       bestOther = Math.min(bestOther, value);
     }
-    const change = Number.isFinite(bestOther) && bestOther > 0 ? (current - bestOther) / bestOther : null;
+    const change = relativeDifference(current, bestOther);
     return [{ label, current, rank, poolSize, reference: rank === 1 ? 'Partie suivante' : 'Meilleure partie', change }];
   });
 }
@@ -43,6 +62,7 @@ export function profitTakerComparison(run, reference) {
     current: current ?? null,
     previous: previous ?? null,
     difference: Number.isFinite(current) && Number.isFinite(previous) ? current - previous : null,
+    relative: relativeDifference(current, previous),
   });
   const totals = profitTakerMetrics.map(([key, label]) => key === 'duration'
     ? row(label, run.duration, reference.duration)
