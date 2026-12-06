@@ -10,8 +10,8 @@
 
   let { item, relicStock, onSources, onMarket, onClose } = $props();
   let dialog;
-  let result = $state.raw(null);
-  let searchError = $state('');
+  const acquisition = $state({});
+  let modalClosed = false;
   let wikiError = $state('');
   const prices = $state({});
   const relicSources = $state({});
@@ -41,8 +41,8 @@
   const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
-  const searchSources = target => invoke('wiki_search', {
-    query: target.name, itemId: target.id, mode: 'item', exact: true, page: 0, reload: false,
+  const searchSources = (target, page) => invoke('wiki_search', {
+    query: target.name, itemId: target.id, mode: 'item', exact: true, page, reload: false,
   });
   const searchRecipe = (id, quantity) => invoke('item_recipe_tree', {
     itemId: id, quantity, excludePending: excludeFoundryClaims(),
@@ -57,15 +57,46 @@
     return [...held, ...rest];
   }
 
+  function acquisitionFor(item) {
+    acquisition[item.id] ??= { rows: null, error: '', busy: false, expanded: false, next: 0 };
+    return acquisition[item.id];
+  }
+
+  async function loadSources(item, all = false) {
+    const sources = acquisitionFor(item);
+    if (sources.busy || sources.next == null) return;
+    sources.busy = true;
+    sources.error = '';
+    try {
+      do {
+        const page = sources.next;
+        const response = await searchSources(item, page);
+        if (modalClosed || acquisition[item.id] !== sources) return;
+        if (response.page != null && response.page !== page) throw new Error('Page inattendue');
+        sources.rows = [...(sources.rows ?? []), ...response.rows];
+        sources.total = response.total ?? sources.rows.length;
+        sources.next = page + 1 < (response.pages ?? 1) ? page + 1 : null;
+      } while (all && sources.expanded && sources.next != null);
+    } catch {
+      sources.error = 'Les tables de butin sont indisponibles pour le moment.';
+    } finally { sources.busy = false; }
+  }
+
+  function toggleSources(item, sources) {
+    sources.expanded = !sources.expanded;
+    if (sources.expanded) void loadSources(item, true);
+  }
+
   onMount(() => {
     let removeBackdropFallback;
     if ('closedBy' in dialog) dialog.closedBy = 'any';
     else removeBackdropFallback = listenForBackdropDismiss(dialog);
     dialog.showModal();
-    searchSources(item).then((sources) => { result = sources; }).catch(() => {
-      searchError = 'Les tables de butin sont indisponibles pour le moment.';
-    });
-    return removeBackdropFallback;
+    void loadSources(item);
+    return () => {
+      modalClosed = true;
+      removeBackdropFallback?.();
+    };
   });
 
   $effect(() => {
@@ -165,15 +196,11 @@
   }
 
   async function inspectComponent(node, trigger) {
-    selectedComponent = { node, trigger, result: null, error: '', recipeStatus: '' };
-    const request = selectedComponent;
+    selectedComponent = { node, trigger, recipeStatus: '' };
+    if (node.id !== item.id) delete acquisition[node.id];
+    if (!acquisition[node.id]?.rows) void loadSources(node);
     await tick();
     componentHeading?.focus();
-    try {
-      request.result = await searchSources(node);
-    } catch {
-      request.error = 'Les tables de butin sont indisponibles pour le moment.';
-    }
   }
 
   async function backToRecipe() {
@@ -347,16 +374,11 @@
   {/if}
 {/snippet}
 
-{#snippet acquisition(sources, error)}
-  {#if error}
-    <p role="alert">{error}</p>
-  {:else if !sources}
-    <p role="status">Recherche des sources…</p>
-  {:else if !sources.rows.length}
-    <p>Aucune source trouvée dans les tables de butin.</p>
-  {:else}
+{#snippet acquisitionList(item, sources)}
+  {#if sources?.rows?.length}
+    {@const ordered = ownedSourcesFirst(sources.rows)}
     <ul class="sources">
-      {#each ownedSourcesFirst(sources.rows) as row (row)}
+      {#each sources.expanded ? ordered : ordered.slice(0, 5) as row (row)}
         <li>
           {#if row.kind === 'Relique' && row.place_query}
             {@const source = relicSources[row.place_query]}
@@ -400,6 +422,19 @@
         </li>
       {/each}
     </ul>
+  {:else if sources?.rows && !sources.next}
+    <p>Aucune source trouvée dans les tables de butin.</p>
+  {/if}
+  {#if sources?.total > 5}
+    <button type="button" aria-expanded={sources.expanded} onclick={() => toggleSources(item, sources)}>
+      {sources.expanded ? 'Afficher moins de sources' : `Voir les ${amount.format(sources.total)} sources`}
+    </button>
+  {/if}
+  {#if sources?.error}
+    <p role="alert">{sources.error}</p>
+    <button type="button" onclick={() => loadSources(item, sources.expanded)}>Réessayer les sources</button>
+  {:else if sources?.busy || !sources}
+    <p role="status">Recherche des sources…</p>
   {/if}
 {/snippet}
 
@@ -475,7 +510,7 @@
   </dl>
 
   <h3>Sources d’acquisition</h3>
-  {@render acquisition(result, searchError)}
+  {@render acquisitionList(item, acquisition[item.id])}
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
   {#if selectedComponent}
     {@const node = selectedComponent.node}
@@ -483,7 +518,7 @@
       <button type="button" onclick={backToRecipe}>Revenir à l’arbre de fabrication</button>
       <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
-      {@render acquisition(selectedComponent.result, selectedComponent.error)}
+      {@render acquisitionList(node, acquisition[node.id])}
       {#if node.recipe_product_id}
         <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
           onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
@@ -560,7 +595,7 @@
   <p role="status">{recipeStatus}</p>
   {#if !selectedComponent}{@render marketPrice(priceTarget, prices[priceTarget.id])}{/if}
   <footer>
-    {#if result?.rows.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
+    {#if acquisition[item.id]?.rows?.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
     <button type="button" onclick={() => openWiki(item)}>Ouvrir sur le Wiki</button>
   </footer>
   {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
