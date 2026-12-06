@@ -32,6 +32,7 @@ const fn rgb(hex: u32) -> u32 {
     ((hex & 0xff) << 16) | (hex & 0xff00) | (hex >> 16)
 }
 
+#[derive(Clone, PartialEq)]
 pub struct RewardCard {
     pub name: Option<String>,
     pub platinum: Option<f64>,
@@ -39,9 +40,21 @@ pub struct RewardCard {
     pub owned: Option<bool>,
 }
 
+#[derive(Clone, PartialEq)]
+pub struct RelicCard {
+    pub name: String,
+    pub refinement: &'static str,
+    pub count: u64,
+    pub vaulted: Option<bool>,
+    pub platinum: Option<f64>,
+    pub ducats: Option<f64>,
+}
+
+#[derive(Clone, PartialEq)]
 pub struct RewardCards {
     cards: Vec<RewardCard>,
     best: Option<usize>,
+    picker: Option<(String, Vec<RelicCard>)>,
 }
 
 impl RewardCards {
@@ -62,11 +75,29 @@ impl RewardCards {
                 }
             }
         }
-        Some(Self { cards, best })
+        Some(Self {
+            cards,
+            best,
+            picker: None,
+        })
+    }
+
+    pub fn relic_picker(subtitle: String, cards: Vec<RelicCard>) -> Self {
+        Self {
+            cards: Vec::new(),
+            best: None,
+            picker: Some((subtitle, cards)),
+        }
     }
 
     pub(super) fn len(&self) -> usize {
-        self.cards.len()
+        self.picker
+            .as_ref()
+            .map_or(self.cards.len(), |(_, cards)| cards.len())
+    }
+
+    pub(super) fn is_picker(&self) -> bool {
+        self.picker.is_some()
     }
 }
 
@@ -80,8 +111,24 @@ fn columns(layout: Layout, count: usize, width: i32) -> usize {
     }
 }
 
-pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32) -> (i32, i32) {
+fn picker_columns(layout: Layout, count: usize, width: i32) -> usize {
+    if count > 1 && width >= layout.scale(390) {
+        2
+    } else {
+        1
+    }
+}
+
+pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32, picker: bool) -> (i32, i32) {
     let gap = layout.scale(GAP);
+    if picker {
+        let cols = picker_columns(layout, count, max_width);
+        let rows = count.div_ceil(cols).max(1) as i32;
+        return (
+            layout.scale(28 + 232 * cols as i32).min(max_width),
+            layout.scale(44 + rows * 59 + PADDING),
+        );
+    }
     let cols = columns(layout, count, max_width) as i32;
     let width = (2 * layout.scale(PADDING) + cols * layout.scale(CARD_WIDTH) + (cols - 1) * gap)
         .min(max_width);
@@ -148,6 +195,10 @@ unsafe fn rounded(dc: HDC, area: RECT, radius: i32, color: u32) {
 }
 
 pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &RewardCards) {
+    if let Some((subtitle, cards)) = &rewards.picker {
+        paint_picker(dc, area, layout, subtitle, cards);
+        return;
+    }
     let px = |value| layout.scale(value);
     let width = area.right - area.left;
     let padding = px(PADDING);
@@ -305,6 +356,104 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
     SelectObject(dc, old_brush);
 }
 
+unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, cards: &[RelicCard]) {
+    let px = |value| layout.scale(value);
+    let width = area.right - area.left;
+    let cols = picker_columns(layout, cards.len(), width) as i32;
+    let pad = px(PADDING);
+    let gap = px(GAP);
+    let available = (width - 2 * pad - (cols - 1) * gap).max(0);
+    let single = DT_SINGLELINE | DT_END_ELLIPSIS;
+    let brush = GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, PANEL);
+    FillRect(dc, &area, brush);
+    let old_brush = SelectObject(dc, brush);
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    SetBkMode(dc, TRANSPARENT as i32);
+    let header = |top, bottom| RECT {
+        left: pad,
+        top: px(top),
+        right: width - pad,
+        bottom: px(bottom),
+    };
+    label(
+        dc,
+        "Choix de la relique",
+        header(5, 23),
+        px(14),
+        700,
+        TEXT,
+        single,
+    );
+    label(dc, subtitle, header(24, 42), px(11), 400, MUTED, single);
+    if cards.is_empty() {
+        label(
+            dc,
+            "Aucune relique correspondante en stock.",
+            header(52, 74),
+            px(13),
+            500,
+            TEXT,
+            single,
+        );
+    }
+    for (index, card) in cards.iter().enumerate() {
+        let col = index as i32 % cols;
+        let row = index as i32 / cols;
+        let left = pad + col * gap + available * col / cols;
+        let right = pad + col * gap + available * (col + 1) / cols;
+        let top = px(44) + row * px(59);
+        let box_at = |inset, y, bottom| RECT {
+            left: left + px(inset),
+            top: top + px(y),
+            right: right - px(inset),
+            bottom: top + px(bottom),
+        };
+        let best = index == 0 && card.platinum.is_some();
+        rounded(
+            dc,
+            box_at(0, 0, 54),
+            px(12),
+            if best { GOLD } else { EMPTY_BORDER },
+        );
+        rounded(
+            dc,
+            box_at(1, 1, 53),
+            px(11),
+            if best { BEST_CARD } else { CARD },
+        );
+        let name = format!("{} × {} · {}", card.count, card.name, card.refinement);
+        label(dc, &name, box_at(8, 6, 24), px(13), 700, TEXT, single);
+        let amount = |value: Option<f64>, unit| {
+            value.map_or_else(
+                || format!("— {unit}"),
+                |value| format!("{value:.1} {unit}").replace('.', ","),
+            )
+        };
+        let vault = match card.vaulted {
+            Some(true) => " · En voûte",
+            Some(false) => " · Disponible",
+            None => "",
+        };
+        let estimated = format!(
+            "{} / {}{vault}",
+            amount(card.platinum, "p"),
+            amount(card.ducats, "d")
+        );
+        label(
+            dc,
+            &estimated,
+            box_at(8, 29, 48),
+            px(11),
+            500,
+            if best { BRIGHT_GOLD } else { MUTED },
+            single,
+        );
+    }
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,19 +490,17 @@ mod tests {
     #[test]
     fn large_scale_wraps_four_cards_when_the_monitor_is_narrow() {
         let normal = Layout::default();
-        assert_eq!(panel_size(normal, 1, 1920), (202, 150));
-        assert_eq!(panel_size(normal, 4, 1920), (778, 150));
+        assert_eq!(panel_size(normal, 1, 1920, false), (202, 150));
+        assert_eq!(panel_size(normal, 4, 1920, false), (778, 150));
         let large = Layout::new(super::super::Corner::TopRight, 150).unwrap();
         assert_eq!(columns(large, 4, 800), 2);
-        assert_eq!(panel_size(large, 4, 800), (591, 399));
+        assert_eq!(panel_size(large, 4, 800, false), (591, 399));
+        assert_eq!(panel_size(normal, 6, 1920, true), (492, 229));
+        assert_eq!(panel_size(normal, 6, 380, true), (260, 406));
     }
 
     #[test]
     fn paints_best_price_and_empty_slots_in_their_original_positions() {
-        use windows_sys::Win32::Graphics::Gdi::{
-            CreateCompatibleDC, CreateDIBSection, DeleteDC, GetPixel, BITMAPINFO, BI_RGB,
-            DIB_RGB_COLORS,
-        };
         let rewards = RewardCards::new(
             [Some(("Part A", 5.0)), None, Some(("Part B", 10.0))]
                 .into_iter()
@@ -366,10 +513,41 @@ mod tests {
                 .collect(),
         )
         .unwrap();
+        assert_eq!(
+            offscreen_colors(&rewards, &[(0, 0), (100, 97), (293, 97), (485, 97)]),
+            [PANEL, CARD, EMPTY_CARD, BEST_CARD],
+        );
+    }
+
+    #[test]
+    fn paints_picker_cards_in_two_columns_and_marks_the_first_estimated_profit() {
+        let rows = ["Lith A1", "Lith A2", "Lith A3"]
+            .into_iter()
+            .map(|name| RelicCard {
+                name: name.into(),
+                refinement: "Éclatante",
+                count: 2,
+                vaulted: Some(true),
+                platinum: Some(5.0),
+                ducats: Some(42.0),
+            })
+            .collect();
+        let picker = RewardCards::relic_picker("Lith · estimation solo".into(), rows);
+        assert_eq!(
+            offscreen_colors(&picker, &[(0, 0), (230, 68), (476, 68), (230, 127)]),
+            [PANEL, BEST_CARD, CARD, CARD],
+        );
+    }
+
+    fn offscreen_colors(cards: &RewardCards, points: &[(i32, i32)]) -> Vec<u32> {
+        use windows_sys::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateDIBSection, DeleteDC, GetPixel, BITMAPINFO, BI_RGB,
+            DIB_RGB_COLORS,
+        };
         let layout = Layout::default();
-        let (width, height) = panel_size(layout, rewards.len(), 1920);
+        let (width, height) = panel_size(layout, cards.len(), 1920, cards.is_picker());
         // The memory DC exercises the actual Windows paint path without opening a window.
-        let colors = unsafe {
+        unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             assert!(!dc.is_null());
             let mut info: BITMAPINFO = std::mem::zeroed();
@@ -402,19 +580,13 @@ mod tests {
                     bottom: height,
                 },
                 layout,
-                &rewards,
+                cards,
             );
-            let colors = [
-                GetPixel(dc, 0, 0),
-                GetPixel(dc, 100, 97),
-                GetPixel(dc, 293, 97),
-                GetPixel(dc, 485, 97),
-            ];
+            let colors = points.iter().map(|&(x, y)| GetPixel(dc, x, y)).collect();
             SelectObject(dc, old);
             DeleteObject(bitmap);
             DeleteDC(dc);
             colors
-        };
-        assert_eq!(colors, [PANEL, CARD, EMPTY_CARD, BEST_CARD]);
+        }
     }
 }

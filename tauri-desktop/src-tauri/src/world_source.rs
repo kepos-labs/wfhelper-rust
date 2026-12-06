@@ -400,6 +400,52 @@ fn duviri_cycle(now: i64) -> Value {
     })
 }
 
+fn circuit_choices(raw: &Value, now: i64) -> Vec<Value> {
+    let active = super::rows(&raw["EndlessXpSchedule"])
+        .filter(|entry| dates(entry).is_some_and(|(start, end)| (start..end).contains(&now)));
+    let mut matched = active.map(|entry| &entry["CategoryChoices"]);
+    let Some(choices) = matched.next() else {
+        return Vec::new();
+    };
+    if matched.any(|other| other != choices) {
+        return Vec::new();
+    }
+    [("EXC_NORMAL", "normal", 3), ("EXC_HARD", "hard", 5)]
+        .into_iter()
+        .filter_map(|(key, name, size)| {
+            let mut candidates = super::rows(choices).filter(|entry| entry["Category"] == key);
+            let choices = candidates.next()?["Choices"].as_array()?;
+            if candidates.any(|entry| entry["Choices"].as_array() != Some(choices))
+                || choices.len() != size
+            {
+                return None;
+            }
+            let labels: Vec<_> = choices
+                .iter()
+                .filter_map(text_field)
+                .map(|name| {
+                    let mut result = String::new();
+                    let mut was_lower_or_digit = false;
+                    for ch in name.chars() {
+                        if was_lower_or_digit && ch.is_ascii_uppercase() {
+                            result.push(' ');
+                        }
+                        result.push(ch);
+                        was_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+                    }
+                    result
+                })
+                .collect();
+            let unique: std::collections::BTreeSet<_> = labels
+                .iter()
+                .map(|name| name.to_ascii_lowercase())
+                .collect();
+            (unique.len() == size)
+                .then_some(json!({"category":name, "categoryKey":key,"choices":labels}))
+        })
+        .collect()
+}
+
 fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
     let mut fissures = Vec::new();
     for (field, storm) in [("ActiveMissions", false), ("VoidStorms", true)] {
@@ -427,6 +473,8 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
             "activation": activation, "expiry": expiry,
         })
     });
+    let mut duviri = duviri_cycle(now);
+    duviri["choices"] = json!(circuit_choices(raw, now));
     Ok(json!({
         "timestamp": source, "fissures": fissures,
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
@@ -437,7 +485,7 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "cetusCycle": bounty_cycle(raw, "CetusSyndicate", now, "day", "night"),
         "cambionCycle": bounty_cycle(raw, "EntratiSyndicate", now, "fass", "vome"),
         "vallisCycle": vallis_cycle(now),
-        "duviriCycle": duviri_cycle(now),
+        "duviriCycle": duviri,
     }))
 }
 
@@ -448,6 +496,57 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn official_circuit_recovers_both_queues_and_forecasts_only_the_active_week() {
+        let start = 1_795_996_800_000_i64;
+        let end = 1_796_601_600_000_i64;
+        let raw = json!({"ActiveMissions":[], "EndlessXpSchedule":[{
+            "Activation":date(start),"Expiry":date(end),"CategoryChoices":[
+                {"Category":"EXC_NORMAL","Choices":["Excalibur","Trinity","Ember"]},
+                {"Category":"EXC_HARD","Choices":["Torid","DualToxocyst","DualIchor","Miter","Atomos"]},
+            ]
+        }]});
+        for now in [start, end - 1] {
+            let payload = project(&raw, now, now).unwrap();
+            let state = world::parse(&payload, now).unwrap();
+            assert_eq!(
+                state.circuit_hard_choices,
+                ["Torid", "Dual Toxocyst", "Dual Ichor", "Miter", "Atomos"]
+            );
+            let calendar = super::super::circuit_calendar::plan(&payload, None);
+            assert_eq!(
+                calendar["normal"]["current"],
+                json!(["Excalibur", "Trinity", "Ember"])
+            );
+            assert_eq!(
+                calendar["normal"]["weeks"][1],
+                json!(["Loki", "Mag", "Rhino"])
+            );
+            assert_eq!(calendar["steel"]["rewards"][0]["name"], "Torid");
+            assert_ne!(
+                payload["duviriCycle"]["expiry"],
+                payload["duviriCycle"]["activation"].as_i64().unwrap() + end - start
+            );
+        }
+        for now in [start - 1, end] {
+            let payload = project(&raw, now, now).unwrap();
+            assert_eq!(payload["duviriCycle"]["choices"], json!([]));
+            assert!(world::parse(&payload, now)
+                .unwrap()
+                .circuit_hard_choices
+                .is_empty());
+        }
+        let mut overlap = raw.clone();
+        let mut second = raw["EndlessXpSchedule"][0].clone();
+        second["CategoryChoices"][0]["Choices"] = json!(["Loki", "Mag", "Rhino"]);
+        overlap["EndlessXpSchedule"]
+            .as_array_mut()
+            .unwrap()
+            .push(second);
+        let payload = project(&overlap, start, start).unwrap();
+        assert_eq!(payload["duviriCycle"]["choices"], json!([]));
     }
 
     #[test]

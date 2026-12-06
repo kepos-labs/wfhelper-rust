@@ -1,5 +1,5 @@
 mod rewards;
-pub use rewards::{RewardCard, RewardCards};
+pub use rewards::{RelicCard, RewardCard, RewardCards};
 
 use std::{
     fmt,
@@ -298,6 +298,7 @@ impl Overlay {
         cards: RewardCards,
     ) -> Result<(), OverlayError> {
         let count = cards.len();
+        let picker = cards.is_picker();
         let cards = Box::new(cards);
         // The window and the box belong to this UI thread. Replace the callback's
         // pointer before dropping any previous box, and destroy the window first.
@@ -309,7 +310,12 @@ impl Overlay {
             )
         };
         self.rewards = Some(cards);
-        place(self.window, target, z_order, PanelSize::Rewards(count))
+        place(
+            self.window,
+            target,
+            z_order,
+            PanelSize::Rewards(count, picker),
+        )
     }
 
     fn show_at(
@@ -361,7 +367,7 @@ impl Overlay {
 
 enum PanelSize {
     Text(usize),
-    Rewards(usize),
+    Rewards(usize, bool),
 }
 
 fn panel_bounds(
@@ -383,7 +389,7 @@ fn panel_bounds(
             layout.scale(WIDTH).min(max_width),
             layout.scale(HEIGHT.max(52 + lines.min(12) as i32 * 25)),
         ),
-        PanelSize::Rewards(count) => rewards::panel_size(layout, count, max_width),
+        PanelSize::Rewards(count, picker) => rewards::panel_size(layout, count, max_width, picker),
     };
     let height = height.min(max_height);
     let margin = layout.scale(MARGIN);

@@ -355,7 +355,7 @@ pub(crate) mod native {
         let mut visible: Option<(usize, Instant)> = None;
         let mut picker_visible = false;
         let mut picker_era = None;
-        let mut picker_body = String::new();
+        let mut picker_cards = None;
         let mut picker_check = Instant::now();
         let mut pending = Vec::new();
         while flag.load(Ordering::Acquire) {
@@ -423,17 +423,17 @@ pub(crate) mod native {
                         {
                             continue;
                         }
-                        match relic_picker::body(window.app_handle(), picker_era) {
-                            Ok(body) => {
+                        match relic_picker::cards(window.app_handle(), picker_era) {
+                            Ok(cards) => {
                                 let expires = now + Duration::from_secs(90);
-                                picker_body.clone_from(&body);
+                                picker_cards = Some(cards.clone());
                                 picker_check = now + Duration::from_secs(2);
                                 show(
                                     &window,
                                     &flag,
                                     anchor,
                                     layout,
-                                    PanelContent::Text("Choix de la relique".into(), body),
+                                    PanelContent::Rewards(cards),
                                     expires,
                                     attempt,
                                 );
@@ -464,15 +464,15 @@ pub(crate) mod native {
             if picker_visible && Instant::now() >= picker_check {
                 picker_check = Instant::now() + Duration::from_secs(2);
                 if let Some((anchor, expires)) = visible {
-                    if let Ok(body) = relic_picker::body(window.app_handle(), picker_era) {
-                        if body != picker_body {
-                            picker_body.clone_from(&body);
+                    if let Ok(cards) = relic_picker::cards(window.app_handle(), picker_era) {
+                        if picker_cards.as_ref() != Some(&cards) {
+                            picker_cards = Some(cards.clone());
                             show(
                                 &window,
                                 &flag,
                                 anchor,
                                 layout,
-                                PanelContent::Text("Choix de la relique".into(), body),
+                                PanelContent::Rewards(cards),
                                 expires,
                                 ("relic-picker", Instant::now()),
                             );

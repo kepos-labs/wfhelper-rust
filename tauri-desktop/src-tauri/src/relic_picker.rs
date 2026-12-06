@@ -103,7 +103,11 @@ fn expected(rewards: &[Reward], value: impl Fn(&Reward) -> Option<f64>) -> Optio
 }
 
 #[cfg(windows)]
-pub(crate) fn body(app: &tauri::AppHandle, era: Option<&str>) -> Result<String, String> {
+pub(crate) fn cards(
+    app: &tauri::AppHandle,
+    era: Option<&str>,
+) -> Result<wfhelper_rust::overlay::RewardCards, String> {
+    use wfhelper_rust::overlay::{RelicCard, RewardCards};
     let state = app.state::<Mutex<crate::Library>>();
     let mut library = state.lock().map_err(|error| error.to_string())?;
     crate::refresh_inventory(&mut library)?;
@@ -139,48 +143,28 @@ pub(crate) fn body(app: &tauri::AppHandle, era: Option<&str>) -> Result<String, 
         (platinum, ducats)
     };
     let rows = recommendations(&library.inventory.rows, catalog, era, scores);
-    let mut lines = vec![era.map_or_else(
-        || "Ère indéterminée · toutes les reliques".into(),
-        |era| format!("Relique {era} · estimation solo"),
-    )];
-    lines.extend(rows.iter().take(6).map(|row| {
-        let amount = |value: Option<f64>, unit| {
-            value.map_or_else(
-                || format!("— {unit}"),
-                |value| format!("{value:.1} {unit}").replace('.', ","),
-            )
-        };
-        let vault = match row.vaulted {
-            Some(true) => " [V]",
-            Some(false) => " [D]",
-            None => "",
-        };
-        let quality = match row.quality {
-            "Intacte" => "Int.",
-            "Exceptionnelle" => "Exc.",
-            "Impeccable" => "Imp.",
-            "Éclatante" => "Écl.",
-            _ => "?",
-        };
-        let name: String = row
-            .name
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(26)
-            .collect();
-        format!(
-            "{}× {name} {quality}{vault} · {} / {}",
-            row.count,
-            amount(row.scores.0, "p"),
-            amount(row.scores.1, "d")
-        )
-    }));
-    if rows.is_empty() {
-        lines.push("Aucune relique correspondante en stock.".into());
-    } else {
-        lines.push(format!("{} types · V en voûte · D disponible", rows.len()));
-    }
-    Ok(lines.join("\n"))
+    let subtitle = era.map_or_else(
+        || format!("Ère indéterminée · {} types · estimation solo", rows.len()),
+        |era| format!("{era} · {} types · estimation solo", rows.len()),
+    );
+    let cards = rows
+        .into_iter()
+        .take(6)
+        .map(|row| RelicCard {
+            name: row
+                .name
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(32)
+                .collect(),
+            refinement: row.quality,
+            count: row.count,
+            vaulted: row.vaulted,
+            platinum: row.scores.0,
+            ducats: row.scores.1,
+        })
+        .collect();
+    Ok(RewardCards::relic_picker(subtitle, cards))
 }
 
 #[cfg(any(windows, test))]
