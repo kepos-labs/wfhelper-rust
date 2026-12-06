@@ -23,6 +23,7 @@ pub struct Snapshot {
     account: Option<Account>,
     completion: completion::AccountCompletion,
     completion_error: Option<String>,
+    incomplete_sets: Option<Vec<crate::inventory_sets::PrimeSet>>,
     roadmap: Vec<Suggestion>,
     incarnons: Vec<Incarnon>,
     circuit: Vec<String>,
@@ -681,6 +682,7 @@ pub async fn mastery_snapshot(
     detail_id: Option<String>,
     load_codex: Option<bool>,
     load_completion: Option<bool>,
+    load_sets: Option<bool>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -842,6 +844,8 @@ pub async fn mastery_snapshot(
             codex::project(local)
         });
         let completion = completion::project(snapshot, regions);
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
+        let incomplete_sets = (load_sets == Some(true))
+            .then(|| crate::inventory_sets::incomplete_prime_sets(inventory));
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
     }).await.map_err(|error| error.to_string())?
 }

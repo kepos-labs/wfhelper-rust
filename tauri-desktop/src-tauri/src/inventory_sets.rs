@@ -31,6 +31,14 @@ struct Part {
 }
 
 pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
+    collect_sets(inventory, false)
+}
+
+pub(crate) fn incomplete_prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
+    collect_sets(inventory, true)
+}
+
+fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
     if inventory.modified().is_none() {
         return Vec::new();
     }
@@ -43,7 +51,7 @@ pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
         });
     DEFINITIONS
         .iter()
-        .filter_map(|definition| set_view(definition, &stock, &pending))
+        .filter_map(|definition| set_view(definition, &stock, &pending, incomplete_only))
         .collect()
 }
 
@@ -74,15 +82,18 @@ fn set_view(
     definition: &Definition,
     stock: &BTreeMap<&str, u64>,
     pending: &BTreeMap<String, u64>,
+    incomplete_only: bool,
 ) -> Option<PrimeSet> {
     let Definition(id, category, components) = definition;
     let mut complete = u64::MAX;
     let mut any_owned = false;
+    let mut any_satisfied = false;
     let parts = components
         .iter()
         .map(|&(id, required)| {
             let owned = part_owned(id, stock, pending);
             any_owned |= owned > 0;
+            any_satisfied |= owned >= required;
             complete = complete.min(owned / required);
             Part {
                 id,
@@ -92,7 +103,7 @@ fn set_view(
             }
         })
         .collect();
-    if !any_owned {
+    if !any_owned || (incomplete_only && (complete > 0 || !any_satisfied)) {
         return None;
     }
     let metadata = item_catalog::presentation(id);
@@ -130,9 +141,9 @@ mod tests {
             .map(|id| (id.as_str(), 2))
             .collect::<BTreeMap<_, _>>();
         let pending = BTreeMap::from([(ids[2].clone(), 1)]);
-        assert_eq!(set_view(rhino, &stock, &pending).unwrap().quantity, "1");
+        assert_eq!(set_view(rhino, &stock, &pending, false).unwrap().quantity, "1");
         stock.remove(ids[1].as_str());
-        assert_eq!(set_view(rhino, &stock, &pending).unwrap().quantity, "0");
+        assert_eq!(set_view(rhino, &stock, &pending, true).unwrap().quantity, "0");
     }
 
     #[test]
@@ -146,8 +157,23 @@ mod tests {
             ("Recipes".into(), "/Lotus/PartBlueprint".into(), 5),
             ("MiscItems".into(), "/Lotus/Other".into(), 9),
         ];
-        let set = set_view(&definition, &stock_by_item(&rows), &BTreeMap::new()).unwrap();
+        let set = set_view(&definition, &stock_by_item(&rows), &BTreeMap::new(), false).unwrap();
         assert_eq!(set.parts[0].owned, "5");
         assert_eq!(set.quantity, "2");
+    }
+
+    #[test]
+    fn mastery_incomplete_requires_a_complete_component_but_no_complete_set() {
+        let definition = Definition("/Lotus/Mock", "Primary", vec![("/Lotus/Part", 2), ("/Lotus/OtherBlueprint", 1)]);
+        let mut stock = BTreeMap::from([("/Lotus/Part", 1)]);
+        let pending = BTreeMap::new();
+        assert!(set_view(&definition, &stock, &pending, true).is_none());
+        assert!(set_view(&definition, &stock, &pending, false).is_some());
+        stock.insert("/Lotus/OtherBlueprint", 1);
+        assert!(set_view(&definition, &stock, &pending, true).is_some());
+        let reserved = BTreeMap::from([("/Lotus/OtherBlueprint".into(), 1)]);
+        assert!(set_view(&definition, &stock, &reserved, true).is_none());
+        stock.insert("/Lotus/Part", 2);
+        assert!(set_view(&definition, &stock, &pending, true).is_none());
     }
 }

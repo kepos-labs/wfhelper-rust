@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import RelicImage from './RelicImage.svelte';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -60,6 +61,19 @@
     .sort((a, b) => sort === 'rank'
       ? (b.credited ?? -1) - (a.credited ?? -1) || collator.compare(a.name, b.name)
       : collator.compare(a.name, b.name)));
+  const setCategory = 'incomplete-prime-sets';
+  const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
+  const incompleteSets = $derived((data?.incomplete_sets ?? []).filter(set => {
+    const equipment = collectionById.get(set.id);
+    return (match(set.name) || set.parts.some(part => match(part.name))) &&
+      (!pinnedOnly || pins.includes(set.id)) &&
+      (filter === 'all' || (filter === 'mastered' && equipment?.mastered) ||
+        (filter === 'owned' && equipment?.owned && !equipment.mastered) ||
+        (filter === 'history' && equipment?.owned === false) ||
+        (filter === 'untracked' && equipment?.owned == null));
+  }).sort((a, b) => sort === 'rank'
+    ? (collectionById.get(b.id)?.credited ?? -1) - (collectionById.get(a.id)?.credited ?? -1) || collator.compare(a.name, b.name)
+    : collator.compare(a.name, b.name)));
   const suggestions = $derived((data?.roadmap ?? []).filter((row) => match(row.name)));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
     match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
@@ -110,6 +124,14 @@
     if (name === 'Codex' && !data?.codex) refresh();
   }
 
+  function chooseFamily(value) {
+    family = value;
+    limit = 40;
+    linkedId = null;
+    detailId = null;
+    if (value === setCategory && data?.incomplete_sets == null) refresh();
+  }
+
   async function openWiki(page) {
     linkError = '';
     try { await invoke('wiki_open_page', { page }); }
@@ -131,7 +153,7 @@
     busy = true;
     try {
       const objectiveIds = [...pins];
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion });
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion, loadSets: tab === 'Collection' && family === setCategory });
       acquisitionsLoaded = data.acquisitions !== null;
       materialsFor = JSON.stringify(objectiveIds);
       error = data.warning ?? '';
@@ -187,9 +209,11 @@
     </select></label>
   {/if}
   {#if tab === 'Collection'}
-    <label>Catégorie<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Toutes</option>
+    <div><label for="mastery-category">Catégorie</label>
+    <select id="mastery-category" value={family} disabled={busy} onchange={(event) => chooseFamily(event.currentTarget.value)}><option value="">Toutes</option>
+      <option value={setCategory}>Ensembles Prime incomplets</option>
       {#each categories as group (group)}<option value={group}>{group}</option>{/each}
-    </select></label>
+    </select></div>
     <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
     <label class="pin-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
   {:else if tab === 'Incarnon'}
@@ -232,6 +256,36 @@
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
     <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
   {/if}
+  {#if family === setCategory}
+    {#if data?.source}
+      <p>{count.format(incompleteSets.length)} ensembles Prime incomplets</p>
+      {#if !busy && data.incomplete_sets && !incompleteSets.length}<p>Aucun ensemble pour ces filtres.</p>{/if}
+      <div class="cards mastery-sets">
+        {#each incompleteSets.slice(0, limit) as set (set.id)}
+          {@const equipment = collectionById.get(set.id)}
+          <article>
+            <div class="set-heading">
+              <RelicImage image={set.image} fallback={set.fallback_image} size={44} />
+              <div>
+                <h2>{set.name}</h2>
+                <p>{equipment?.mastered ? 'Maîtrisé' : equipment?.owned ? 'Équipement possédé' : 'Maîtrise inconnue ou incomplète'}</p>
+              </div>
+            </div>
+            <ul>
+              {#each set.parts as part (part.id)}
+                <li>{part.name} · {count.format(BigInt(part.owned))} / {count.format(BigInt(part.required))}</li>
+              {/each}
+            </ul>
+            {#if equipment}
+              <button type="button" aria-pressed={detailId === set.id} disabled={busy}
+                onclick={(event) => showEquipment(set.id, event)}>Voir l’équipement</button>
+            {/if}
+          </article>
+        {/each}
+      </div>
+      {#if limit < incompleteSets.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+    {:else if !busy}<p>Connecte un inventaire pour calculer les ensembles incomplets.</p>{/if}
+  {:else}
   <p>{count.format(mastered)} maîtrisés · {count.format(collection.length)} équipements affichés</p>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
   <div class="inventory-table mastery-table" role="region" aria-label="Collection de maîtrise" tabindex="0">
@@ -251,6 +305,7 @@
   </div>
   {#if data && !collection.length}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
   {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  {/if}
   {#if selectedEquipment}
     <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
       <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
@@ -424,6 +479,10 @@
 {/if}
 
 <style>
+  .set-heading { display: flex; gap: .75rem; align-items: center; }
+  .set-heading h2 { margin: 0; }
+  .set-heading p { margin-block: .2rem 0; }
+  .mastery-sets ul { padding-inline-start: 1.15rem; }
   .codex-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
   .codex-credit { color: var(--muted); }
   .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
