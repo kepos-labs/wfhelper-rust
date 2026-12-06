@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { collectionStatus, matchesEquipmentAvailability, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
+import { collectionStatus, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
 
 test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
   const rows = [
@@ -38,4 +38,20 @@ test('Prime and vault filters combine without treating missing vault data as ava
   equal(matchesEquipmentAvailability({ prime: false, vaulted: null }, 'regular', 'all'), true);
   equal(matchesEquipmentAvailability(undefined, 'prime', 'all'), false);
   equal(matchesEquipmentAvailability(undefined, 'all', 'all'), true);
+});
+
+test('collection sorting distinguishes measured zero from unknown and uses the set component tally', () => {
+  const rows = [
+    { id: 'a', name: 'Alpha' },
+    { id: 'b', name: 'Bêta', parts_owned: 2 },
+    { id: 'c', name: 'Gamma', parts_owned: 0 },
+  ];
+  const collection = new Map([
+    ['a', { parts_owned: 3, remaining_xp: null }],
+    ['b', { parts_owned: 1, remaining_xp: 0 }],
+    ['c', { remaining_xp: 3000 }],
+  ]);
+  deepEqual(sortMasteryCollection(rows, 'parts', collection).map(row => row.id), ['a', 'b', 'c']);
+  deepEqual(sortMasteryCollection(rows, 'xp', collection).map(row => row.id), ['c', 'b', 'a']);
+  deepEqual(rows.map(row => row.id), ['a', 'b', 'c']);
 });

@@ -26,6 +26,20 @@ export function matchesEquipmentAvailability(equipment, prime, vault) {
   return true;
 }
 
+const nameOrder = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
+
+export function sortMasteryCollection(rows, sort, equipment = new Map()) {
+  const score = row => {
+    const item = equipment.get(row.id) ?? row;
+    if (sort === 'parts') return row.parts_owned ?? item.parts_owned;
+    if (sort === 'xp') return item.remaining_xp;
+    if (sort === 'rank') return item.credited;
+    if (sort === 'owned') return item.owned == null ? null : Number(item.owned);
+    return null;
+  };
+  return [...rows].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || nameOrder.compare(a.name, b.name));
+}
+
 export function summarizeCollection(rows, observed) {
   if (!observed) return null;
   const empty = () => ({ total: 0, mastered: 0, progress: 0, untracked: 0 });

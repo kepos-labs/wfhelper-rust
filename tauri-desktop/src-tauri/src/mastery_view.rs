@@ -62,6 +62,7 @@ struct Equipment {
     prime: Option<bool>,
     vaulted: Option<bool>,
     mastery_required: Option<u16>,
+    parts_owned: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -966,6 +967,9 @@ mod tests {
         let rhinos = routes.iter().find(|row| row.id == rhino).unwrap();
         assert!(!rhinos.direct);
         assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
+        let parts = crate::inventory_sets::mastery_parts(&inventory, Some(&book));
+        assert_eq!(parts[rhino], 1, "the crafted chassis counts, the held blueprints do not");
+        assert!(!parts.contains_key(regular_hek));
     }
 
     #[test]
@@ -1221,6 +1225,11 @@ pub async fn mastery_snapshot(
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
+        let parts = if source_time(inventory).is_some() && warning.is_none() {
+            crate::inventory_sets::mastery_parts(inventory, library.recipes.as_ref())
+        } else {
+            BTreeMap::new()
+        };
         let mut collection: Vec<_> = tracked.iter().map(|item| {
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required } = crate::inventory_sets::equipment_status(item.item_type);
             Equipment {
@@ -1241,7 +1250,7 @@ pub async fn mastery_snapshot(
                 }),
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
-            prime, vaulted, mastery_required,
+            prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).copied(),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
         if source_time(inventory).is_some() {
@@ -1251,7 +1260,7 @@ pub async fn mastery_snapshot(
                 name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum: None, xp: None, remaining_xp: None, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
-                prime, vaulted, mastery_required,
+                prime, vaulted, mastery_required, parts_owned: parts.get(id).copied(),
             }}));
         }
         let mut account = roadmap::account_progress(snapshot).map(|progress| Account {

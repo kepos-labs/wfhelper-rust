@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
-  import { collectionStatus, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
+  import { collectionStatus, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
@@ -114,7 +114,7 @@
   const effectiveFoundryFilter = $derived(data?.foundry_states_available ? foundryFilter : 'all');
   const foundryStateById = $derived(new Map((data?.roadmap ?? [])
     .filter(row => row.foundry_state).map(row => [row.id, row.foundry_state])));
-  const collection = $derived((data?.collection ?? []).filter((row) =>
+  const collection = $derived(sortMasteryCollection((data?.collection ?? []).filter((row) =>
     (!linkedId || linkedId === row.id) &&
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     matchesEquipmentAvailability(row, primeFilter, vaultFilter) &&
@@ -124,13 +124,10 @@
       (filter === 'history' && row.owned === false) || (filter === 'untracked' && collectionStatus(row) === 'untracked') ||
       (filter === 'progress' && collectionStatus(row) === 'progress') ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
-      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length)))
-    .sort((a, b) => sort === 'rank'
-      ? (b.credited ?? -1) - (a.credited ?? -1) || collator.compare(a.name, b.name)
-      : collator.compare(a.name, b.name)));
+      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort));
   const setCategory = 'incomplete-sets';
   const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
-  const incompleteSets = $derived((data?.incomplete_sets ?? []).filter(set => {
+  const incompleteSets = $derived(sortMasteryCollection((data?.incomplete_sets ?? []).filter(set => {
     const equipment = collectionById.get(set.id);
     return (match(set.name) || set.parts.some(part => match(part.name))) &&
       (!pinnedOnly || pins.includes(set.id)) &&
@@ -141,9 +138,7 @@
         (filter === 'history' && equipment?.owned === false) ||
         (filter === 'progress' && equipment && collectionStatus(equipment) === 'progress') ||
         (filter === 'untracked' && (!equipment || collectionStatus(equipment) === 'untracked')));
-  }).sort((a, b) => sort === 'rank'
-    ? (collectionById.get(b.id)?.credited ?? -1) - (collectionById.get(a.id)?.credited ?? -1) || collator.compare(a.name, b.name)
-    : collator.compare(a.name, b.name)));
+  }), sort, collectionById));
   const easyCategories = $derived([...new Set((data?.roadmap ?? []).map(row => collectionById.get(row.id)?.category)
     .filter(Boolean))].sort(collator.compare));
   const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
@@ -524,7 +519,10 @@
     <label>Voûte<select bind:value={vaultFilter} onchange={() => { limit = 40; }}>
       <option value="all">Tous les états</option><option value="vaulted">En voûte</option><option value="unvaulted">Hors voûte</option>
     </select></label>
-    <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
+    <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}>
+      <option value="name">Nom</option><option value="rank">Rang crédité</option>
+      <option value="owned">Équipements possédés</option><option value="parts">Pièces détenues</option><option value="xp">XP restants</option>
+    </select></label>
     <label>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
       foundryFilter = event.currentTarget.value;
       limit = 40;
@@ -669,6 +667,7 @@
               <div>
                 <h2>{set.name}</h2>
                 <p>{equipment?.mastered ? 'Maîtrisé' : equipment?.owned ? 'Équipement possédé' : 'Maîtrise inconnue ou incomplète'}</p>
+                {#if set.parts_total != null}<p>{count.format(set.parts_owned)} / {count.format(set.parts_total)} types de pièces réunis</p>{/if}
                 {#if set.vaulted}<p>En voûte</p>{/if}
               </div>
             </div>
@@ -701,6 +700,8 @@
               {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
               {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
               {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
+              {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} types de pièces fabriqués ou détenus</span>{/if}
+              {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
               {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
             </td>
             <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>

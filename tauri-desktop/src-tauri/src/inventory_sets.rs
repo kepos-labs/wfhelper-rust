@@ -64,6 +64,8 @@ pub(crate) struct PrimeSet {
     name: String,
     prime: Option<bool>,
     vaulted: Option<bool>,
+    parts_owned: usize,
+    parts_total: usize,
     quantity: String,
     image: Option<String>,
     fallback_image: Option<String>,
@@ -84,6 +86,26 @@ pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
 
 pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, true)
+}
+
+pub(crate) fn mastery_parts(
+    inventory: &Inventory,
+    recipes: Option<&RecipeBook>,
+) -> BTreeMap<&'static str, usize> {
+    let stock = stock_by_item(&inventory.rows);
+    let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(ALL_DEFINITIONS.values().copied()));
+    ALL_DEFINITIONS.values().map(|Definition(root, _, components, _)| {
+        let owned = components.iter().filter(|&&(part, required)| {
+            let crafted = recipes
+                .and_then(|book| book.get(part))
+                .filter(|recipe| recipe.product != part && recipe.product != *root)
+                .and_then(|recipe| stock.get(recipe.product.as_str()).copied());
+            equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
+                if part.ends_with("Blueprint") { 0 } else { stock.get(part).copied().unwrap_or_default() }
+            }) >= required
+        }).count();
+        (*root, owned)
+    }).collect()
 }
 
 pub(crate) fn missing_prime_set_parts<'a>(
@@ -286,7 +308,7 @@ fn set_view(
     let Definition(id, category, components, display_name) = definition;
     let mut complete = u64::MAX;
     let mut any_owned = false;
-    let mut any_satisfied = false;
+    let mut parts_owned = 0;
     let parts = components
         .iter()
         .map(|&(id, required)| {
@@ -294,7 +316,7 @@ fn set_view(
                 .and_then(|counts| counts.get(id).copied())
                 .unwrap_or_else(|| part_owned(id, stock, pending));
             any_owned |= owned > 0;
-            any_satisfied |= owned >= required;
+            parts_owned += usize::from(owned >= required);
             complete = complete.min(owned / required);
             Part {
                 id,
@@ -304,7 +326,7 @@ fn set_view(
             }
         })
         .collect();
-    if !any_owned || (incomplete_only && (complete > 0 || !any_satisfied)) {
+    if !any_owned || (incomplete_only && (complete > 0 || parts_owned == 0)) {
         return None;
     }
     let metadata = item_catalog::presentation(id);
@@ -316,6 +338,8 @@ fn set_view(
         name: format!("Ensemble {item_name}"),
         prime,
         vaulted,
+        parts_owned,
+        parts_total: components.len(),
         quantity: complete.to_string(),
         image: metadata.image,
         fallback_image: metadata.fallback_image,
@@ -470,7 +494,8 @@ mod tests {
         assert!(set_view(&definition, &stock, &pending, None, true).is_none());
         assert!(set_view(&definition, &stock, &pending, None, false).is_some());
         stock.insert("/Lotus/OtherBlueprint", 1);
-        assert!(set_view(&definition, &stock, &pending, None, true).is_some());
+        let set = set_view(&definition, &stock, &pending, None, true).unwrap();
+        assert_eq!((set.parts_owned, set.parts_total), (1, 2));
         let reserved = BTreeMap::from([("/Lotus/OtherBlueprint".into(), 1)]);
         assert!(set_view(&definition, &stock, &reserved, None, true).is_none());
         stock.insert("/Lotus/Part", 2);
