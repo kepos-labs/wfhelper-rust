@@ -427,6 +427,9 @@ if mode == "mastery-online-codex":
     subprocess.run(["xdotool", "type", "0123456789abcdef01234567"], check=True, timeout=5)
     activate_button(submit, "Consulter mon profil")
     includes_content(window, "Profil Warframe consulté · 2 relevés")
+    button(window, "Actualiser les scans")
+    includes_content(window, "Dernier relevé conservé · Attends une minute entre deux requêtes Codex.")
+    includes_content(window, "Profil Warframe consulté · 2 relevés")
     button(window, "Revenir à l’inventaire")
     deadline = time.monotonic() + 10
     while any(name and "Profil Warframe consulté" in name for _, _, name in descendants(window)):

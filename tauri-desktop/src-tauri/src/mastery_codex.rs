@@ -20,6 +20,15 @@ struct OnlineCodexSession {
 }
 
 impl OnlineCodexSession {
+    fn account_for_refresh(&self, account_id: Option<String>) -> Result<String, String> {
+        match account_id {
+            Some(id) if valid_account_id(&id) => Ok(id),
+            Some(_) => Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into()),
+            None => self.last_success.as_ref().map(|(id, _)| id.clone())
+                .ok_or_else(|| "Consulte d’abord un profil Warframe.".into()),
+        }
+    }
+
     fn forget(&mut self) {
         self.last_success = None;
         self.generation = self.generation.wrapping_add(1);
@@ -250,17 +259,15 @@ fn fetch_public_profile(url: &str) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn refresh_online_codex(account_id: String) -> Result<Value, String> {
-    if !valid_account_id(&account_id) {
-        return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
-    }
-    let generation = {
+pub(crate) async fn refresh_online_codex(account_id: Option<String>) -> Result<Value, String> {
+    let (account_id, generation) = {
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        let account_id = session.account_for_refresh(account_id)?;
         if session.last_attempt.is_some_and(|attempt| attempt.elapsed() < Duration::from_secs(60)) {
             return session.finish(&account_id, Err("Attends une minute entre deux requêtes Codex.".into()));
         }
         session.last_attempt = Some(Instant::now());
-        session.generation
+        (account_id, session.generation)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let result = load_online_scans(&account_id, fetch_public_profile);
@@ -548,6 +555,19 @@ mod tests {
             ["/Lotus/Types/Items/FusionTreasures/OroFusexA", 2],
             ["/Lotus/Types/Items/FusionTreasures/OroFusexOrnamentA", 7]
         ]));
+    }
+
+    #[test]
+    fn refreshing_the_current_codex_requires_a_successful_profile_and_respects_forget() {
+        let mut session = OnlineCodexSession::default();
+        let account = "0123456789abcdef01234567";
+        assert!(session.account_for_refresh(None).is_err());
+        assert_eq!(session.account_for_refresh(Some(account.into())).unwrap(), account);
+        assert!(session.account_for_refresh(None).is_err());
+        session.finish(account, Ok(json!({"scans": []}))).unwrap();
+        assert_eq!(session.account_for_refresh(None).unwrap(), account);
+        session.forget();
+        assert!(session.account_for_refresh(None).is_err());
     }
 
     #[test]

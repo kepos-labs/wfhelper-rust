@@ -429,13 +429,17 @@
     }
   }
 
-  async function fetchOnlineCodex(event) {
+  function submitOnlineCodex(event) {
     event.preventDefault();
-    if (onlineCodexBusy || codexProfile || codexImportBusy) return;
     const form = event.currentTarget;
     const accountId = String(new FormData(form).get('profile-id') ?? '').trim().toLowerCase();
     form.reset();
-    onlineCodex = null;
+    void fetchOnlineCodex(accountId);
+  }
+
+  async function fetchOnlineCodex(accountId = null) {
+    if (onlineCodexBusy || codexProfile || codexImportBusy) return;
+    if (accountId !== null) onlineCodex = null;
     onlineCodexBusy = true;
     onlineCodexError = '';
     try {
@@ -1339,15 +1343,20 @@
     <div class="filters">
       <button type="button" disabled={codexImportBusy || onlineCodexBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
-      {#if onlineCodex}<button type="button" onclick={clearOnlineCodex}>Revenir à l’inventaire</button>{/if}
+      {#if onlineCodex}
+        <button type="button" disabled={onlineCodexBusy} onclick={() => fetchOnlineCodex()}>
+          {onlineCodexBusy ? 'Actualisation…' : 'Actualiser les scans'}
+        </button>
+        <button type="button" disabled={onlineCodexBusy} onclick={clearOnlineCodex}>Revenir à l’inventaire</button>
+      {/if}
     </div>
     <details>
       <summary>Actualisation manuelle depuis Warframe · Expérimental</summary>
       {#if codexProfile}
         <p>Reviens à l’inventaire pour consulter ton profil Warframe.</p>
       {:else}
-        <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe pour cette requête.</p>
-        <form class="filters" onsubmit={fetchOnlineCodex}>
+        <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe et conservé en mémoire pendant la session du Codex.</p>
+        <form class="filters" onsubmit={submitOnlineCodex}>
           <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
           <button type="submit" disabled={onlineCodexBusy || codexImportBusy}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>
         </form>
