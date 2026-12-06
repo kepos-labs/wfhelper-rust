@@ -28,11 +28,20 @@ pub(crate) mod tracking;
 mod weekly;
 
 #[tauri::command]
-pub async fn nightwave_offerings() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn nightwave_offerings(app: tauri::AppHandle, offline: Option<bool>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<Mutex<Library>>();
+        let stock = library.lock().ok().map_or_else(|| baro::stock(None), |mut library| {
+            let usable = refresh_inventory(&mut library).is_ok();
+            let inventory = &library.inventory;
+            baro::stock(source_time(inventory).filter(|_| usable).map(|_| inventory.snapshot()))
+        });
+        if offline.unwrap_or(false) {
+            return Ok(nightwave::permanent_offerings(&stock));
+        }
         let bytes = fetch_bytes("https://api.wfhelper.com/v1/nightwave-offerings", 512 * 1024)?;
         let payload = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        nightwave::offerings(&payload)
+        nightwave::offerings(&payload, &stock)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -383,6 +392,7 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
         "vendors": vendors::snapshot(payload, now, stock),
         "nightwaveSeason": {
             "number": payload["nightwave"]["season"].as_u64(),
+            "affiliation": text(&payload["nightwave"]["tag"]),
             "start": time(&payload["nightwave"]["activation"]),
             "end": time(&payload["nightwave"]["expiry"]),
         },

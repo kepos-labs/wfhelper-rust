@@ -1,3 +1,4 @@
+use super::baro::Stock;
 use crate::{fetch_bytes, refresh_inventory, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -207,7 +208,12 @@ pub(crate) async fn nightwave_tracker(
     .map_err(|error| error.to_string())?
 }
 
-pub(super) fn offerings(value: &Value) -> Result<Value, String> {
+const PERMANENT: &str = include_str!("nightwave-permanent.json");
+static PERMANENT_REFERENCE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(PERMANENT).expect("nightwave permanent reference")
+});
+
+pub(super) fn offerings(value: &Value, stock: &Stock) -> Result<Value, String> {
     let invalid = "Catalogue des Ondes nocturnes indisponible.";
     let generated = value["generatedAt"]
         .as_i64()
@@ -237,13 +243,21 @@ pub(super) fn offerings(value: &Value) -> Result<Value, String> {
                 let quantity = item["quantity"]
                     .as_u64()
                     .filter(|quantity| (1..=100_000).contains(quantity));
-                rows.push(json!({
-                    "name": name(&item["name"]).ok_or(invalid)?,
+                let label = name(&item["name"]).ok_or(invalid)?;
+                let reference = super::rows(&PERMANENT_REFERENCE["items"]).find(|row| {
+                    name(&row["name"]).is_some_and(|known| known.eq_ignore_ascii_case(label))
+                });
+                let id = crate::wiki_view::exact_item_id(label)
+                    .or_else(|| reference.and_then(|row| row["uniqueName"].as_str()));
+                let mut offer = json!({
+                    "name": label,
                     "category": category,
                     "creds": credits(&item["creds"]).or_else(|| credits(&section["creds"])),
                     "always": item["always"].as_bool(),
                     "quantity": quantity,
-                }));
+                });
+                add_item_detail(&mut offer, id, stock);
+                rows.push(offer);
             }
         }
         if !rows.is_empty() {
@@ -254,6 +268,45 @@ pub(super) fn offerings(value: &Value) -> Result<Value, String> {
         return Err(invalid.into());
     }
     Ok(json!({"generatedAt": generated, "groups": groups}))
+}
+
+fn add_item_detail(offer: &mut Value, id: Option<&str>, stock: &Stock) {
+    let Some(id) = id else { return };
+    let item = crate::item_catalog::presentation(id);
+    offer["id"] = json!(id);
+    if item.name != id.rsplit('/').next().unwrap_or(id) {
+        offer["label"] = json!(item.name);
+    }
+    offer["image"] = json!(item.image);
+    offer["fallbackImage"] = json!(item.fallback_image);
+    offer["owned"] = json!(stock.owns(id));
+}
+
+pub(super) fn permanent_offerings(stock: &Stock) -> Value {
+    let items = super::rows(&PERMANENT_REFERENCE["items"])
+        .map(|row| {
+            let mut offer = json!({
+                "name": row["name"], "category": "Offres permanentes", "creds": row["creds"],
+                "always": true, "quantity": row["quantity"],
+            });
+            add_item_detail(&mut offer, name(&row["uniqueName"]), stock);
+            if offer["image"].is_null() {
+                if let Some(image_of) = name(&row["imageOf"]) {
+                    let stand_in = crate::item_catalog::presentation(image_of);
+                    offer["image"] = json!(stand_in.image);
+                    offer["fallbackImage"] = json!(stand_in.fallback_image);
+                }
+            }
+            offer
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "generatedAt": PERMANENT_REFERENCE["updatedAt"],
+        "seasonName": PERMANENT_REFERENCE["seasonName"],
+        "seasonAffiliation": PERMANENT_REFERENCE["seasonAffiliationTag"],
+        "fallback": true,
+        "groups": [{"name": "Offres permanentes", "items": items}],
+    })
 }
 
 fn name(value: &Value) -> Option<&str> {
@@ -360,12 +413,25 @@ mod tests {
                 {"name":"Third","creds":null}
             ]}]}
         ]});
-        let rows = &offerings(&document).unwrap()["groups"][0]["items"];
+        let stock = super::super::baro::stock(None);
+        let rows = &offerings(&document, &stock).unwrap()["groups"][0]["items"];
         assert_eq!(rows[0]["creds"], 15);
         assert_eq!(rows[1]["creds"], 20);
         assert_eq!(rows[1]["quantity"], 3);
         assert_eq!(rows[1]["always"], false);
         assert!(rows[2]["always"].is_null());
-        assert!(offerings(&json!({"ok":true,"generatedAt":100,"tabs":[]})).is_err());
+        assert!(offerings(&json!({"ok":true,"generatedAt":100,"tabs":[]}), &stock).is_err());
+        let fallback = permanent_offerings(&stock);
+        assert_eq!(fallback["fallback"], true);
+        let reference = fallback["groups"][0]["items"].as_array().unwrap();
+        assert!(reference
+            .iter()
+            .all(|row| row["always"] == true && row["owned"].is_null()));
+        assert!(
+            reference
+                .iter()
+                .any(|row| row["id"]
+                    == "/Lotus/Types/Recipes/WarframeRecipes/TrapperChassisBlueprint")
+        );
     }
 }

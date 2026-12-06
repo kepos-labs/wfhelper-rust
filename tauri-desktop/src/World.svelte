@@ -343,7 +343,7 @@
           {:else if id === 'fissures'}{@render fissureBlock()}
           {:else if id === 'activities'}{@render activityBlock()}
           {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
-          {:else if id === 'nightwave'}<NightwaveShop />
+          {:else if id === 'nightwave'}<NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
           {:else if id === 'baro'}<Baro visit={data?.baro} {now} />
           {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} {onSources} />
           {/if}
@@ -360,7 +360,7 @@
   <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} {now} {evidence}
     {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
 {:else if tab === 'Ondes nocturnes'}
-  <NightwaveShop />
+  <NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
 {:else if tab === 'Vendeurs'}
   <WorldVendors vendors={activities?.vendors} {rotations} {now} {onEquipment} {onSources} />
 {:else if tab === 'Résurgence Prime'}
