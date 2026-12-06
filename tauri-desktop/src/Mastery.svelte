@@ -6,6 +6,7 @@
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   import { collectionStatus, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
+  import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -15,6 +16,7 @@
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 });
+  const platinumNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
   const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   let tab = $state(views[0]);
@@ -37,6 +39,11 @@
   let acquisitionLimit = $state(20);
   let roadmapMode = $state('easy');
   let relicCategory = $state('');
+  let platinumCategory = $state('');
+  let platinumSort = $state('efficiency');
+  let platinumQuotes = $state.raw(new Map());
+  let platinumBusy = $state(false);
+  let platinumWarning = $state('');
   let detailId = $state(null);
   let detailHeading = $state(null);
   let detailTrigger;
@@ -118,6 +125,13 @@
   const relicCategories = $derived([...new Set((data?.relic_routes?.rows ?? []).map(row => row.category))].sort(collator.compare));
   const relicRecommendations = $derived((data?.relic_routes?.rows ?? []).filter(row =>
     (!relicCategory || row.category === relicCategory) && (match(row.name) || row.parts.some(part => match(part.name)))));
+  const platinumCategories = $derived([...new Set((data?.platinum_routes ?? []).map(row => row.category))].sort(collator.compare));
+  const platinumRecommendations = $derived(rankMasteryPlatinum(
+    (data?.platinum_routes ?? []).filter(row =>
+      (!platinumCategory || row.category === platinumCategory) && (match(row.name) || row.parts.some(part => match(part.name)))),
+    platinumQuotes, platinumSort,
+  ));
+  const platinumBatch = $derived(selectMasteryQuoteIds(platinumRecommendations.slice(0, limit), platinumQuotes));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
     match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
     .sort((a, b) => collator.compare(a.name, b.name)));
@@ -177,13 +191,31 @@
     if (name === 'Codex' && !data?.codex) refresh();
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
-    if (name === 'Feuille de route' && roadmapMode === 'relics') refresh(false, true);
+    if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
   }
 
   function chooseRoadmapMode(mode) {
     roadmapMode = mode;
     limit = 40;
     if (mode === 'relics' && !data?.relic_routes && data?.source != null) refresh(false, true);
+    if (mode === 'platinum' && !data?.platinum_routes && data?.source != null) refresh(false, true);
+  }
+
+  async function quotePlatinum(ids, reset = false) {
+    if (!ids.length || platinumBusy) return;
+    platinumBusy = true;
+    platinumWarning = '';
+    try {
+      const report = await invoke('relic_quotes', { ids });
+      if (disposed) return;
+      const next = new Map(platinumQuotes);
+      if (reset) for (const id of ids) next.delete(id);
+      for (const id of ids) if (Object.hasOwn(report.prices, id)) next.set(id, report.prices[id]);
+      platinumQuotes = next;
+      platinumWarning = report.warning ?? '';
+    } catch (reason) {
+      if (!disposed) platinumWarning = String(reason);
+    } finally { platinumBusy = false; }
   }
 
   function chooseIncarnonFilter(value) {
@@ -333,7 +365,8 @@
     try {
       const objectiveIds = [...pins];
       data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion,
-        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes: tab === 'Feuille de route' && roadmapMode === 'relics' });
+        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes: tab === 'Feuille de route' && roadmapMode === 'relics',
+        loadPlatinumRoutes: tab === 'Feuille de route' && roadmapMode === 'platinum' });
       const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
         incarnonRotation = {
@@ -673,6 +706,7 @@
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
+    <button type="button" aria-pressed={roadmapMode === 'platinum'} disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
   </div>
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
@@ -704,6 +738,48 @@
       </div>
       {#if !relicRecommendations.length}<p class="empty">Aucun équipement ne peut être complété avec ces reliques et ces filtres.</p>{/if}
       {#if limit < relicRecommendations.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+    {/if}
+  {:else if roadmapMode === 'platinum'}
+    <div class="roadmap-heading"><h2>Équipements à compléter en platine</h2>
+      <button type="button" disabled={platinumBusy || !platinumBatch.length} onclick={() => quotePlatinum(platinumBatch)}>Coter les prochains objets</button>
+    </div>
+    {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes pièces aux offres publiques.</p>{/if}
+    {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
+    {#if data?.platinum_routes}
+      <p>Estimations par pièce à partir des offres de vente publiques sur warframe.market. Les prix et les quantités disponibles peuvent évoluer.</p>
+      <div class="filters">
+        <label>Catégorie<select bind:value={platinumCategory} onchange={() => { limit = 40; }}>
+          <option value="">Toutes</option>
+          {#each platinumCategories as category (category)}<option value={category}>{category}</option>{/each}
+        </select></label>
+        <label>Tri<select bind:value={platinumSort} onchange={() => { limit = 40; }}>
+          <option value="efficiency">XP par platine</option><option value="cost">Coût croissant</option>
+          <option value="xp">XP restants</option><option value="name">Nom</option>
+        </select></label>
+      </div>
+      <div class="cards">
+        {#each platinumRecommendations.slice(0, limit) as item (item.id)}
+          <article>
+            <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
+            <h3>{item.name}</h3>
+            {#if item.estimate}
+              <p>{platinumNumber.format(item.estimate.cost)} platines · {item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
+                {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
+            {:else}<p>Estimation indisponible · Une cotation par pièce est nécessaire.</p>{/if}
+            {#if item.xp != null}<p>{count.format(item.xp)} XP restants</p>{/if}
+            <ul>{#each item.parts as part (part.id)}
+              <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
+                ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
+                : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
+            {/each}</ul>
+            {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+            <button type="button" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()), true)}>Coter <span class="visually-hidden">{item.name}</span></button>
+            <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+          </article>
+        {/each}
+      </div>
+      {#if !platinumRecommendations.length}<p class="empty">Aucun équipement ne correspond à ces filtres.</p>{/if}
+      {#if limit < platinumRecommendations.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
     {/if}
   {:else}
   <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>

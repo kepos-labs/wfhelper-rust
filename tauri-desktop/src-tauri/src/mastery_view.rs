@@ -41,6 +41,7 @@ pub struct Snapshot {
     archon_shards: Option<upgrades::ShardSummary>,
     relic_routes: Option<relic_routes::Report>,
     relic_error: Option<String>,
+    platinum_routes: Option<Vec<PlatinumRoute>>,
 }
 
 #[derive(Serialize)]
@@ -75,6 +76,43 @@ struct Suggestion {
     name: String,
     xp: Option<u64>,
     action: &'static str,
+}
+
+#[derive(Serialize)]
+struct PlatinumRoute {
+    id: &'static str,
+    name: &'static str,
+    category: &'static str,
+    xp: Option<u64>,
+    image: Option<String>,
+    fallback_image: Option<String>,
+    parts: Vec<PlatinumPart>,
+}
+
+#[derive(Serialize)]
+struct PlatinumPart {
+    id: &'static str,
+    name: &'static str,
+    missing: u64,
+}
+
+fn platinum_routes(inventory: &wfhelper_rust::Inventory, targets: &BTreeMap<&str, Option<u64>>) -> Vec<PlatinumRoute> {
+    let eligible: BTreeSet<_> = targets.keys().copied().collect();
+    crate::inventory_sets::missing_prime_set_parts(inventory, &eligible)
+        .map(|(id, parts)| {
+            let metadata = crate::item_catalog::presentation(id);
+            let category = category(id, None);
+            let is_suit = id.contains("/Powersuits/") || id.contains("/SentinelPowersuits/");
+            PlatinumRoute {
+                id,
+                name: metadata.name,
+                category,
+                xp: targets[id].or_else(|| if is_suit { Some(6000) } else if id.contains("/Weapons/") { Some(3000) } else { None }),
+                image: metadata.image,
+                fallback_image: metadata.fallback_image,
+                parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
+            }
+        }).collect()
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -574,6 +612,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn platinum_route_keeps_exact_missing_parts_for_only_eligible_equipment() {
+        let rhino = "/Lotus/Powersuits/Rhino/RhinoPrime";
+        let helmet = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint";
+        let snapshot = json!({"Recipes":[
+            {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint","ItemCount":1},
+            {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint","ItemCount":1},
+            {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsBlueprint","ItemCount":1}
+        ]});
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-platinum-{}-{}.json",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]));
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].id, rhino);
+        assert_eq!(routes[0].xp, Some(3600));
+        assert_eq!(routes[0].parts.len(), 1);
+        assert_eq!(routes[0].parts[0].id, helmet);
+        assert_eq!(routes[0].parts[0].missing, 1);
+        assert!(platinum_routes(&inventory, &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
     fn native_incarnons_are_seeded_without_inventory_or_export_tags() {
         let mut entries = serde_json::Map::new();
         entries.insert(
@@ -755,6 +820,7 @@ pub async fn mastery_snapshot(
     load_completion: Option<bool>,
     load_sets: Option<bool>,
     load_relic_routes: Option<bool>,
+    load_platinum_routes: Option<bool>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -934,18 +1000,22 @@ pub async fn mastery_snapshot(
         let incomplete_sets = (load_sets == Some(true))
             .then(|| crate::inventory_sets::incomplete_sets(inventory));
         let archon_shards = upgrades::shard_summary(snapshot);
+        let route_targets = || {
+            let easy: BTreeSet<_> = roadmap.iter().map(|row| row.id.as_str()).collect();
+            collection.iter().filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
+                .map(|item| (item.id.as_str(), item.remaining_xp)).collect::<BTreeMap<_, _>>()
+        };
+        let trusted_inventory = source_time(inventory).is_some() && warning.is_none();
+        let platinum_routes = (trusted_inventory && load_platinum_routes == Some(true))
+            .then(|| platinum_routes(inventory, &route_targets()));
         let (relic_routes, relic_error) = match relic_catalog {
-            Some(Ok(catalog)) if source_time(inventory).is_some() && warning.is_none() => {
-                let easy: BTreeSet<_> = roadmap.iter().map(|row| row.id.as_str()).collect();
-                let targets: BTreeMap<_, _> = collection.iter()
-                    .filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
-                    .map(|item| (item.id.as_str(), item.remaining_xp)).collect();
-                (Some(relic_routes::project(inventory, catalog, &targets)), None)
+            Some(Ok(catalog)) if trusted_inventory => {
+                (Some(relic_routes::project(inventory, catalog, &route_targets())), None)
             }
             Some(Ok(_)) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
             Some(Err(error)) => (None, Some(error)),
             None => (None, None),
         };
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error })
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error, platinum_routes })
     }).await.map_err(|error| error.to_string())?
 }
