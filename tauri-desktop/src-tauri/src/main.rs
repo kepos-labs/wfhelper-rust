@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity_log;
 mod activity_view;
+mod arbitration_replay;
 mod personal_loadouts;
 mod arbitration_reminders;
 mod foundry_view;
@@ -693,6 +695,7 @@ fn main() {
             activity_view::stop_activity_source,
             mission_replay::replay_mission_log,
             profit_taker_replay::replay_profit_taker_log,
+            arbitration_replay::replay_arbitration_log,
             mission_replay::observed_missions,
             mission_replay::archive_mission_log,
             mission_replay::follow::choose_mission_log,

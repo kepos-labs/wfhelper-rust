@@ -1,9 +1,5 @@
 use serde::Serialize;
-use std::fs::File;
-use std::io::Read;
-use tauri_plugin_dialog::DialogExt;
 
-const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RUNS: usize = 1_000;
 const MAP: &str = "Script [Info]: EidolonMP.lua: Session map string: ";
 const BOUNTY: &str = "/Lotus/Types/Gameplay/Venus/Jobs/Heists/HeistProfitTakerBountyFour";
@@ -129,33 +125,13 @@ pub(crate) async fn replay_profit_taker_log(
     window: tauri::WebviewWindow,
 ) -> Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(picked) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("Choisir un journal pour rejouer Profit-Taker")
-            .add_filter("Journaux", &["log", "txt"])
-            .blocking_pick_file()
+        let Some(bytes) = crate::activity_log::choose_log(
+            &window,
+            "Choisir un journal pour rejouer Profit-Taker",
+        )?
         else {
             return Ok(None);
         };
-        let path = picked
-            .into_path()
-            .map_err(|_| "Journal local indisponible.")?;
-        let file = File::open(path).map_err(|_| "Lecture du journal impossible.")?;
-        let metadata = file
-            .metadata()
-            .map_err(|_| "Lecture du journal impossible.")?;
-        if !metadata.is_file() || metadata.len() > MAX_BYTES {
-            return Err("Choisis un journal de 32 Mio au maximum.".into());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Lecture du journal impossible.")?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("Choisis un journal de 32 Mio au maximum.".into());
-        }
         Ok(Some(serde_json::json!({"rows": parse(&bytes)?})))
     })
     .await
