@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import SyndicateSacrificeDetail from './SyndicateSacrificeDetail.svelte';
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
 
   let { onSources } = $props();
@@ -17,6 +18,7 @@
   const goalKey = 'wfhelper-rust:syndicate-goals';
   let targets = $state({});
   let wikiError = $state('');
+  let selectedSacrifice = $state.raw(null);
   const rows = $derived((data?.rows ?? []).filter((row) =>
     (category === 'Tous' || row.kind === category) && row.name.toLowerCase().includes(query.trim().toLowerCase())));
   const pools = $derived(data ? dailyPools(data.rows, data.cap) : []);
@@ -98,8 +100,8 @@
 
 {#snippet sacrificeItem(item)}
   <li>
-    <button class="sacrifice-source" type="button" aria-label={item.name + ' · sources d’acquisition'}
-      onclick={() => onSources({ id: item.id, name: item.name })}>
+    <button class="sacrifice-source" type="button" aria-label={item.name + ' · fiche de sacrifice'}
+      onclick={() => { selectedSacrifice = item; }}>
       <RelicImage image={item.image} fallback={item.fallback_image} size={24} />
       {item.name}
     </button>
@@ -238,6 +240,10 @@
   {/if}
 </section>
 </div>
+{/if}
+
+{#if selectedSacrifice}
+  <SyndicateSacrificeDetail item={selectedSacrifice} {onSources} onClose={() => { selectedSacrifice = null; }} />
 {/if}
 
 <style>

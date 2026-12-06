@@ -1,0 +1,94 @@
+<script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import RelicImage from './RelicImage.svelte';
+
+  let { item, onSources, onClose } = $props();
+  let dialog;
+  let result = $state.raw(null);
+  let searchError = $state('');
+  let wikiError = $state('');
+  const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
+  const missing = $derived(Math.max(0, item.count - item.owned));
+
+  onMount(() => {
+    dialog.showModal();
+    invoke('wiki_search', {
+      query: item.name, itemId: item.id, mode: 'item', exact: true, page: 0, reload: false,
+    }).then((sources) => { result = sources; }).catch(() => {
+      searchError = 'Les tables de butin sont indisponibles pour le moment.';
+    });
+  });
+
+  async function openWiki() {
+    wikiError = '';
+    try { await invoke('wiki_open_page', { page: item.name }); }
+    catch (reason) { wikiError = String(reason); }
+  }
+
+  function showAllSources() {
+    dialog.close();
+    onSources({ id: item.id, name: item.name });
+  }
+</script>
+
+<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose}>
+  <header>
+    <div class="detail-title">
+      <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
+      <h2 id="sacrifice-detail-title">{item.name}</h2>
+    </div>
+    <!-- svelte-ignore a11y_autofocus (A native modal starts on its close control.) -->
+    <form method="dialog"><button autofocus>Fermer</button></form>
+  </header>
+
+  <dl aria-label="Quantités du sacrifice">
+    <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
+    <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
+    <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
+  </dl>
+
+  <h3>Sources d’acquisition</h3>
+  {#if searchError}
+    <p role="alert">{searchError}</p>
+  {:else if !result}
+    <p role="status">Recherche des sources…</p>
+  {:else if !result.rows.length}
+    <p>Aucune source trouvée dans les tables de butin.</p>
+  {:else}
+    <ul class="sources">
+      {#each result.rows as row}
+        <li>
+          <strong>{row.place}</strong>
+          <span>{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
+          {#if row.standing != null}
+            <span>{amount.format(row.standing)} points de réputation</span>
+          {:else if row.chance != null}
+            <span>{amount.format(row.chance)} %</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <footer>
+    {#if result?.rows.length}<button type="button" onclick={showAllSources}>Consulter les sources dans l’onglet Wiki</button>{/if}
+    <button type="button" onclick={openWiki}>Ouvrir sur le Wiki</button>
+  </footer>
+  {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
+</dialog>
+
+<style>
+  dialog { inline-size: min(36rem, calc(100% - 2rem)); max-block-size: calc(100% - 2rem); overflow: auto;
+    color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { background: rgb(0 0 0 / 55%); overflow: hidden; overscroll-behavior: contain; }
+  header, footer, .detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+  header { justify-content: space-between; }
+  h2 { margin: 0; }
+  dl { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; }
+  dt, .sources span { color: var(--muted); }
+  dd { margin: 0; }
+  .sources { padding: 0; list-style: none; }
+  .sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
+    border-block-start: 1px solid var(--border); padding-block: .4rem; }
+</style>
