@@ -9,6 +9,7 @@ use std::{
 
 static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
 static LAST_ONLINE_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+const EXIMUS_SUFFIX: &str = "#leader";
 
 fn valid_account_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
@@ -46,7 +47,7 @@ fn parse_profile(content: &str) -> Result<Value, String> {
 fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
     let rows = rows.as_array().filter(|rows| rows.len() <= 10_000)
         .ok_or("Cet export doit contenir une liste de 10 000 scans maximum.")?;
-    let mut scans = BTreeMap::<&str, u64>::new();
+    let mut scans = BTreeMap::<String, u64>::new();
     for row in rows {
         let Some(id) = row["type"].as_str().filter(|id| {
             id.len() <= 512
@@ -65,7 +66,15 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
         else {
             continue;
         };
-        let previous = scans.entry(id).or_default();
+        let binding = &CATALOG["avatars"][id.to_ascii_lowercase()];
+        let canonical_id = match binding["key"].as_str() {
+            Some(key) if binding["eximus"].as_bool() == Some(true) => {
+                format!("{key}{EXIMUS_SUFFIX}")
+            }
+            Some(key) => key.to_owned(),
+            None => id.to_owned(),
+        };
+        let previous = scans.entry(canonical_id).or_default();
         *previous = (*previous).max(count);
     }
     if scans.is_empty() && !rows.is_empty() {
@@ -163,7 +172,7 @@ pub(super) struct Codex {
     reported: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Entry {
     id: String,
     name: String,
@@ -194,7 +203,11 @@ pub(super) fn entry_detail(id: &str) -> Option<Detail<'static>> {
 }
 
 fn detail<'a>(catalog: &'a Value, id: &str) -> Option<Detail<'a>> {
-    let entry = catalog["requirements"].get(id).or_else(|| catalog["extraInfo"].get(id))?;
+    let base_id = id.strip_suffix(EXIMUS_SUFFIX).unwrap_or(id);
+    let entry = catalog["requirements"].get(base_id).or_else(|| catalog["extraInfo"].get(base_id))?;
+    if id != base_id && entry["eximusScans"].as_u64().filter(|count| *count > 0).is_none() {
+        return None;
+    }
     let text = |key| entry[key].as_str().map(str::trim).filter(|text| !text.is_empty());
     let strings = |key| entry[key].as_array().into_iter().flatten().filter_map(Value::as_str)
         .map(str::trim).filter(|text| !text.is_empty()).collect();
@@ -248,26 +261,37 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                         .copied()
                 })
                 .flatten();
-            entries.insert(
-                id,
-                Entry {
-                    id: id.clone(),
-                    name: name.into(),
-                    faction: faction.map(str::to_owned),
-                    required: info["scans"].as_u64().filter(|required| *required > 0),
-                    scans,
-                    planets: info["planets"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|row| row.as_str().map(str::to_owned))
-                        .collect(),
-                    wiki_page: info["link"]
-                        .as_str()
-                        .filter(|link| !link.is_empty())
-                        .map(str::to_owned),
-                },
-            );
+            let entry = Entry {
+                id: id.clone(),
+                name: name.into(),
+                faction: faction.map(str::to_owned),
+                required: info["scans"].as_u64().filter(|required| *required > 0),
+                scans,
+                planets: info["planets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row.as_str().map(str::to_owned))
+                    .collect(),
+                wiki_page: info["link"]
+                    .as_str()
+                    .filter(|link| !link.is_empty())
+                    .map(str::to_owned),
+            };
+            if let Some(required) = info["eximusScans"].as_u64().filter(|count| *count > 0) {
+                let id = format!("{id}{EXIMUS_SUFFIX}");
+                entries.insert(
+                    id.clone(),
+                    Entry {
+                        id,
+                        name: format!("{} Eximus", entry.name),
+                        required: Some(required),
+                        scans: None,
+                        ..entry.clone()
+                    },
+                );
+            }
+            entries.insert(id.clone(), entry);
         }
     }
     let rows: Vec<_> = entries.into_values().collect();
@@ -368,6 +392,34 @@ mod tests {
             json!({"scans":[]})
         );
         assert!(parse_profile(r#"{"Stats":{"Scans":[{"type":"bad","scans":0}]}}"#).is_err());
+    }
+
+    #[test]
+    fn profile_import_credits_exact_avatar_bindings_separately_from_the_eximus() {
+        let report = parse_profile(r#"{"Stats":{"Scans":[
+            {"type":"/Lotus/Types/Enemies/Infested/AiWeek/Crawlers/CrawlerAvatar","scans":35},
+            {"type":"/Lotus/Types/Enemies/Infested/AiWeek/Crawlers/CrawlerAvatarLeader","scans":3},
+            {"type":"/Lotus/Types/Enemies/Infested/AiWeek/Crawlers/1999RunnerCrawlerAvatar","scans":20}
+        ]}}"#).unwrap();
+        let base = "/Lotus/Types/Enemies/Infested/AiWeek/Crawlers/MeleeCrawler";
+        assert_eq!(report["scans"], json!([[base, 35], [format!("{base}#leader"), 3]]));
+    }
+
+    #[test]
+    fn catalog_lists_eximus_with_its_own_requirement_and_base_detail() {
+        let data = project(None);
+        let base = data.rows.iter().find(|row| row.name == "Arid Butcher").unwrap();
+        let leader = data.rows.iter().find(|row| row.name == "Arid Butcher Eximus").unwrap();
+        assert_eq!(base.required, Some(20));
+        assert_eq!(leader.required, Some(3));
+        assert_eq!(leader.scans, None);
+        assert_eq!(leader.id, format!("{}#leader", base.id));
+        let base_detail = entry_detail(&base.id).unwrap();
+        let leader_detail = entry_detail(&leader.id).unwrap();
+        assert_eq!(leader_detail.id, leader.id);
+        assert_eq!(leader_detail.description, base_detail.description);
+        assert_eq!(leader_detail.wiki_page, Some("Butcher#Arid"));
+        assert_eq!(leader.wiki_page.as_deref(), leader_detail.wiki_page);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 const collator = new Intl.Collator('fr-FR', { sensitivity: 'base' });
-const leaderSuffix = /(?:AgentLeader|AvatarLeader|LeaderAvatar|Leader)$/i;
+const leaderSuffix = /(?:#leader|AgentLeader|AvatarLeader|LeaderAvatar|Leader)$/i;
 
 function alias(id, leafOnly = false) {
   const stripped = id.replace(leaderSuffix, '').replace(/(?:Avatar|Agent|Deco)$/i, '');

@@ -31,3 +31,17 @@ test('progress sorting puts unknown and unquantified rows last and incomplete ex
   deepEqual(selectCodexRows(rows, { sort: 'progress' }).map(row => row.name), ['E', 'D', 'C', 'A', 'B']);
   deepEqual(selectCodexRows(rows, { incomplete: true, sort: 'scans' }).map(row => row.name), ['C', 'D']);
 });
+
+test('a known Eximus takes either canonical or legacy avatar scans without crediting its base enemy', () => {
+  const rows = [row('RifleLancerAgent', 'Lancer'),
+    row('RifleLancerAgent#leader', 'Lancer Eximus', 'corpus', null, 3)];
+  const profile = new Map([
+    ['/Lotus/RifleLancerAgent#leader', 2],
+    ['/Lotus/Avatars/RifleLancerLeaderAvatar', 3],
+  ]);
+  const merged = mergeProfileScans(rows, profile);
+  equal(merged.length, 2);
+  deepEqual(merged.map(item => [item.name, item.scans, item.required]), [
+    ['Lancer', 0, 20], ['Lancer Eximus', 3, 3],
+  ]);
+});
