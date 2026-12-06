@@ -438,11 +438,14 @@ async function exerciseDetachedAlertSettings() {
     await waitFor('the standalone alert controls', () => value(alerts));
     const original = await value(socket);
     assert.ok(original, 'Expected the main rotation alert control.');
-    const changed = original === '5' ? '10' : '5';
+    const changed = original === '5' ? '15' : '5';
     await setValue(alerts, changed);
     await waitFor('the main alert settings to follow the detached window', async () => await value(socket) === changed);
     await setValue(socket, original);
     await waitFor('the detached alert settings to follow the main window', async () => await value(alerts) === original);
+    await waitFor('the original alert anticipation to be persisted before restart', () => evaluate(
+      `JSON.parse(localStorage.getItem('wfhelper-rust:rotation-alerts-v1'))?.settings?.minutes === ${Number(original)}`,
+    ));
     console.log('Installed Windows rotation alert settings synchronized between the main and detached windows.');
   } finally {
     alerts.close();
@@ -481,18 +484,35 @@ async function exerciseWorldNotifications() {
   await waitFor('startup without inventory configuration', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Monde');
   await click('summary', 'Alertes de rotation');
-  await waitFor('the Baro, Cetus and Varzia notification checkboxes', () => evaluate(`
+  await waitFor('the persisted Baro, Cetus and Varzia settings with 15-minute anticipation', () => evaluate(`
     (() => {
+      const lead = document.querySelector('#rotation-minutes');
+      if (!lead || ![...lead.options].some(option => option.value === '15')) return false;
+      if (lead.value !== '15') {
+        lead.value = '15';
+        lead.dispatchEvent(new Event('change', { bubbles: true }));
+      }
       const labels = [...document.querySelectorAll('.world-alerts label')];
-      return ['Départ de Baro', 'Cetus', 'Arrivée de Baro', 'Nouvelle rotation de Varzia'].every(text => {
+      const active = ['Départ de Baro', 'Cetus', 'Arrivée de Baro', 'Nouvelle rotation de Varzia'].every(text => {
         const label = labels.find(node => node.textContent.trim() === text);
         const control = label?.querySelector('input[type="checkbox"]');
         if (!control) return false;
         if (!control.checked) control.click();
         return control.checked;
       });
+      const settings = JSON.parse(localStorage.getItem('wfhelper-rust:rotation-alerts-v1'))?.settings;
+      return active && settings?.minutes === 15 && settings.baro && settings.baroArrival
+        && settings.varziaRotation && settings.cycles?.includes('Cetus');
     })()
   `));
+  const marker = process.env.WFHELPER_SMOKE_BARO_MARKER;
+  assert.ok(marker, 'Expected a unique installed World fixture marker.');
+  const baroAt = (location, state) => evaluate(`[...document.querySelectorAll('main section p')].some(row =>
+    row.textContent.includes(${text(location)}) && row.textContent.includes(${text(state)}))`);
+  await click('main .eras button', 'Baro');
+  await click('main header button', 'Actualiser');
+  await waitFor('the active departure fixture in the installed Baro view', () => baroAt(marker, 'Départ dans'));
+  console.log('Installed Windows loaded the active Baro fixture with a persisted 15-minute anticipation.');
   const checkNotification = (...extra) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
     'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId, ...extra], {
     timeout: 55_000,
@@ -525,17 +545,15 @@ async function exerciseWorldNotifications() {
   const vendorBoundaryPath = join(directory, 'vendors-boundary');
   await writeFile(vendorBoundaryPath + '.tmp', String(vendorBoundary), { flag: 'wx' });
   await rename(vendorBoundaryPath + '.tmp', vendorBoundaryPath);
-  const vendorLocation = process.env.WFHELPER_SMOKE_BARO_MARKER + '-arrival';
-  const baroAt = state => evaluate(`[...document.querySelectorAll('main section p')].some(row =>
-    row.textContent.includes(${text(vendorLocation)}) && row.textContent.includes(${text(state)}))`);
+  const vendorLocation = marker + '-arrival';
   await click('main header button', 'Actualiser');
-  await waitFor('the upcoming Baro baseline in the actual World view', () => baroAt('Arrivée dans'));
+  await waitFor('the upcoming Baro baseline in the actual World view', () => baroAt(vendorLocation, 'Arrivée dans'));
   checkNotification('-Vendor', 'Arrival', '-Absent');
   checkNotification('-Vendor', 'Varzia', '-Absent');
   await delay(Math.max(0, vendorBoundary - Date.now() + 25));
   await writeFile(join(directory, 'vendors-next'), 'active', { flag: 'wx' });
   await click('main header button', 'Actualiser');
-  await waitFor('the active Baro visit in the actual World view', () => baroAt('Départ dans'));
+  await waitFor('the active Baro visit in the actual World view', () => baroAt(vendorLocation, 'Départ dans'));
   await click('main .eras button', 'Résurgence Prime');
   const expectedVarzia = process.env.WFHELPER_SMOKE_BARO_MARKER + '-varzia';
   await waitFor('the new Varzia rotation in the actual World view', () =>

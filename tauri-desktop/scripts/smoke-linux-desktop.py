@@ -75,6 +75,28 @@ def includes_content(window, text):
     return find(window, f"content containing {text!r}", contains)
 
 
+def incarnon_detail(window, weapon):
+    card = find(window, f"{weapon} Incarnon control",
+                lambda role, name: role in BUTTON_ROLES and name == weapon, enabled=True)
+    # WebKitGTK exposes the HTML button's activation. Mouse coordinates can drift
+    # when the asynchronous Circuit update changes content above this card.
+    action = card.queryAction()
+    activate = next((index for index in range(action.nActions)
+                     if action.getName(index).lower() in {"click", "press", "activate"}), None)
+    if activate is None or not action.doAction(activate):
+        raise RuntimeError(f"Could not activate the {weapon} Incarnon control through AT-SPI")
+
+    close = find(window, "Incarnon detail close button",
+                 lambda role, name: role in BUTTON_ROLES and name == "Fermer la fiche")
+    heading_roles = {"heading", "document frame", "section", "panel", "region"}
+    detail = close.parent
+    while detail is not None and detail != window:
+        if detail.getRoleName() in heading_roles and detail.name == weapon:
+            return detail
+        detail = detail.parent
+    raise RuntimeError(f"No scoped {weapon} Incarnon detail panel")
+
+
 def choose_syndicate_rank(window, faction, rank=1):
     wiki = find(
         window, f"{faction} Wiki control",
@@ -215,14 +237,15 @@ visible_content(window, "Armes Incarnon")
 if mode == "with-inventory":
     button(window, "Déverrouillés")
 visible_content(window, "Armes Incarnon natives")
-button(window, "Laetum")
-visible_content(window, "Laetum")
+find(window, "Incarnon catalogue refresh to finish",
+     lambda role, name: role in BUTTON_ROLES and name == "Actualiser la rotation", enabled=True)
+detail = incarnon_detail(window, "Laetum")
 if mode == "with-inventory":
-    includes_content(window, "Évolution 4 / 5")
-    includes_content(window, "Arme possédée")
+    includes_content(detail, "Évolution 4 / 5")
+    includes_content(detail, "Arme possédée")
 else:
-    includes_content(window, "Possession inconnue")
-button(window, "Fermer la fiche")
+    includes_content(detail, "Possession inconnue")
+button(detail, "Fermer la fiche")
 
 button(window, "Monde")
 visible_content(window, "Monde")
