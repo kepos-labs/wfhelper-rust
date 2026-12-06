@@ -855,12 +855,25 @@ mod tests {
             ]
         }]});
         for now in [start, end - 1] {
-            let payload = project(&raw, now, now).unwrap();
-            let state = world::parse(&payload, now).unwrap();
+            let mut official = raw.clone();
+            official["Time"] = json!(now / 1000);
+            let snapshot = load(now, |url| match url {
+                world::PC_ENDPOINT => Err("offline".to_owned()),
+                OFFICIAL => Ok(official.clone()),
+                NODES => Ok(json!({})),
+                _ => unreachable!(),
+            }).unwrap();
+            assert!(snapshot.partial);
+            assert!(snapshot.warning.as_deref().is_some_and(|warning| warning.contains("Digital Extremes")));
+            let Snapshot { payload, state, .. } = snapshot;
             assert_eq!(
                 state.circuit_hard_choices,
                 ["Torid", "Dual Toxocyst", "Dual Ichor", "Miter", "Atomos"]
             );
+            let choices: Vec<_> = state.circuit_hard_choices.iter().map(String::as_str).collect();
+            let incarnon = wfhelper_rust::incarnon::project(&Value::Null, None, &choices);
+            assert_eq!(incarnon.iter().find(|row| row.name == "Torid").unwrap().circuit_weeks, Some(0));
+            assert!(incarnon.iter().any(|row| row.circuit_weeks.is_some_and(|weeks| weeks > 0)));
             let calendar = super::super::circuit_calendar::plan(&payload, None);
             assert_eq!(
                 calendar["normal"]["current"],

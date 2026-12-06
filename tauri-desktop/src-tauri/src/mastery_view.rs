@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 use tauri::Manager;
-use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, recipes, world};
+use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, recipes};
 
 #[path = "mastery_codex.rs"]
 pub(crate) mod codex;
@@ -1872,12 +1872,11 @@ pub async fn mastery_snapshot(
         let acquisitions = (load_acquisitions == Some(true)).then(|| select_acquisition_catalog(acquisition_catalog()));
         let (incarnon_catalog, circuit, mut catalog_warning) = if load_circuit == Some(true) {
             let catalog = catalog();
-            let circuit = fetch_json(world::PC_ENDPOINT).and_then(|payload| {
-                let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
-                Ok(world::parse(&payload, now).map_err(|error| error.to_string())?.circuit_hard_choices)
-            });
-            let warning = [catalog.as_ref().err(), circuit.as_ref().err()].into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ");
-            (catalog.ok(), circuit.unwrap_or_default(), (!warning.is_empty()).then_some(warning))
+            let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+            let (circuit, source_warning) = crate::world_view::incarnon_circuit(now)
+                .unwrap_or_else(|error| (Vec::new(), Some(error)));
+            let warning = [catalog.as_ref().err().cloned(), source_warning].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            (catalog.ok(), circuit, (!warning.is_empty()).then_some(warning))
         } else { (INCARNON_CATALOG.get(), Vec::new(), None) };
         if let Some((_, Some(warning))) = &acquisitions {
             catalog_warning = Some(match catalog_warning {

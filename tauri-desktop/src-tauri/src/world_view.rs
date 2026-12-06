@@ -33,6 +33,11 @@ mod source;
 #[path = "fissure_notifications.rs"]
 pub(crate) mod fissure_notifications;
 
+pub(super) fn incarnon_circuit(now: i64) -> Result<(Vec<String>, Option<String>), String> {
+    let snapshot = source::fetch(now)?;
+    Ok((snapshot.state.circuit_hard_choices, snapshot.warning))
+}
+
 #[tauri::command]
 pub async fn nightwave_offerings(app: tauri::AppHandle, offline: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
