@@ -10,6 +10,7 @@ pub(crate) enum Outcome {
     DisplayFailed,
     Displayed,
     JournalUnavailable,
+    PickerUnavailable,
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -56,7 +57,7 @@ pub(crate) async fn set_reward_live(window: Window, enabled: bool) -> Result<(),
 pub(crate) mod native {
     use super::*;
     use crate::{
-        overlay_view, reward_capture, reward_ocr,
+        overlay_view, relic_picker, reward_capture, reward_ocr,
         reward_signals::{RewardSignal, RewardTail},
     };
     use std::{
@@ -140,6 +141,7 @@ pub(crate) mod native {
         flag: &Arc<AtomicBool>,
         anchor: usize,
         layout: Layout,
+        title: &'static str,
         body: String,
         expires: Instant,
         attempt: (&'static str, Instant),
@@ -160,7 +162,7 @@ pub(crate) mod native {
                     if let Ok(overlay) = Overlay::new(hwnd.0) {
                         overlay.set_layout(layout);
                         if overlay
-                            .show_in_game(anchor as _, "Récompenses de fissure", &body)
+                            .show_in_game(anchor as _, title, &body)
                             .is_ok()
                         {
                             *panel = Some(overlay);
@@ -226,17 +228,15 @@ pub(crate) mod native {
             }
         };
         if flag.load(Ordering::Acquire) {
+            relic_picker::prewarm(app);
             let (registered, mut status) = tauri::async_runtime::channel(1);
             std::thread::Builder::new()
                 .name("wfhelper-reward-watch".into())
                 .spawn(move || {
-                    if let Ok(shortcut) = CaptureShortcut::register().map_err(|error| {
-                        worker.store(false, Ordering::Release);
-                        let _ = registered.try_send(Err(error));
-                    }) {
-                        let _ = registered.try_send(Ok(()));
-                        watch(window, worker, tail, layout, shortcut);
-                    }
+                    // A shortcut already registered by another application does not prevent log watching.
+                    let shortcut = CaptureShortcut::register().ok();
+                    let _ = registered.try_send(());
+                    watch(window, worker, tail, layout, shortcut);
                 })
                 .map_err(|error| {
                     flag.store(false, Ordering::Release);
@@ -245,7 +245,7 @@ pub(crate) mod native {
             status
                 .recv()
                 .await
-                .ok_or("Impossible d’obtenir l’état du raccourci.")??;
+                .ok_or("Impossible de démarrer le suivi du journal.")?;
         }
         Ok(())
     }
@@ -279,10 +279,13 @@ pub(crate) mod native {
         flag: Arc<AtomicBool>,
         mut log: RewardTail,
         layout: Layout,
-        shortcut: CaptureShortcut,
+        shortcut: Option<CaptureShortcut>,
     ) {
         let mut candidate = None;
         let mut visible: Option<(usize, Instant)> = None;
+        let mut picker_visible = false;
+        let mut picker_body = String::new();
+        let mut picker_check = Instant::now();
         while flag.load(Ordering::Acquire) {
             let signals = match log.poll(SystemTime::now()) {
                 Ok(signals) => signals,
@@ -295,13 +298,43 @@ pub(crate) mod native {
             for signal in signals {
                 match signal {
                     RewardSignal::Candidate => {
+                        if picker_visible {
+                            picker_visible = false;
+                            visible = None;
+                            hide(&window);
+                        }
                         let now = Instant::now();
                         candidate = Some((now + Duration::from_millis(650), ("journal", now)))
                     }
                     RewardSignal::Ready => {}
                     RewardSignal::Closed => {
                         candidate = None;
-                        if visible.take().is_some() {
+                        if !picker_visible && visible.take().is_some() {
+                            hide(&window);
+                        }
+                    }
+                    RewardSignal::PickerOpened => {
+                        let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else { continue };
+                        let now = Instant::now();
+                        let attempt = ("relic-picker", now);
+                        candidate = None;
+                        relic_picker::prewarm(window.app_handle().clone());
+                        match relic_picker::body(window.app_handle()) {
+                            Ok(Some(body)) => {
+                                let expires = now + Duration::from_secs(90);
+                                picker_body.clone_from(&body);
+                                picker_check = now + Duration::from_secs(2);
+                                show(&window, &flag, anchor, layout, "Reliques en stock · estimation solo", body, expires, attempt);
+                                picker_visible = true;
+                                visible = Some((anchor, expires));
+                            }
+                            _ => record(&window, &flag, Outcome::PickerUnavailable, Some(attempt)),
+                        }
+                    }
+                    RewardSignal::PickerClosed => {
+                        if picker_visible {
+                            picker_visible = false;
+                            visible = None;
                             hide(&window);
                         }
                     }
@@ -312,10 +345,27 @@ pub(crate) mod native {
                     || foreground_game().map(|value| value as usize) != Some(anchor)
                 {
                     visible = None;
+                    picker_visible = false;
                     hide(&window);
                 }
             }
-            if shortcut.pressed() && foreground_game().is_some() {
+            if picker_visible && Instant::now() >= picker_check {
+                picker_check = Instant::now() + Duration::from_secs(2);
+                if let Some((anchor, expires)) = visible {
+                    if let Ok(Some(body)) = relic_picker::body(window.app_handle()) {
+                        if body != picker_body {
+                            picker_body.clone_from(&body);
+                            show(&window, &flag, anchor, layout, "Reliques en stock · estimation solo", body, expires, ("relic-picker", Instant::now()));
+                        }
+                    }
+                }
+            }
+            if shortcut.as_ref().is_some_and(CaptureShortcut::pressed) && foreground_game().is_some() {
+                if picker_visible {
+                    picker_visible = false;
+                    visible = None;
+                    hide(&window);
+                }
                 let now = Instant::now();
                 candidate = Some((now, ("shortcut", now)));
             }
@@ -329,7 +379,7 @@ pub(crate) mod native {
                             .poll(SystemTime::now())
                             .is_ok_and(|signals| !signals.contains(&RewardSignal::Closed));
                         if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
-                            show(&window, &flag, anchor, layout, body, expires, attempt);
+                            show(&window, &flag, anchor, layout, "Récompenses de fissure", body, expires, attempt);
                             visible = Some((anchor, expires));
                         } else {
                             record(&window, &flag, Outcome::Expired, Some(attempt));

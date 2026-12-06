@@ -16,13 +16,14 @@
   let liveError = $state('');
   let liveStatus = $state(null);
   const outcomes = {
-    waiting: 'En attente d’un écran de récompenses',
+    waiting: 'En attente de la sélection des reliques ou des récompenses',
     'capture-unavailable': 'Capture de Warframe indisponible',
     unrecognized: 'Cartes non reconnues ou disposition ambiguë',
     expired: 'Écran fermé, premier plan perdu ou délai dépassé',
     'display-failed': 'Panneau natif indisponible',
     displayed: 'Panneau affiché',
     'journal-unavailable': 'Lecture du journal interrompue',
+    'picker-unavailable': 'Aucune relique reconnue dans l’inventaire connecté',
   };
 
   onMount(() => {
@@ -102,7 +103,7 @@
 
 <section class="inventory-detail" aria-labelledby="reward-capture-title">
   <h2 id="reward-capture-title">Capture de fin de fissure</h2>
-  <p id="reward-live-help">Pour cette session, suis le journal local de Warframe. Sur l’écran des récompenses, Ctrl + Alt + R déclenche aussi une lecture manuelle si le jeu est au premier plan.</p>
+  <p id="reward-live-help">Pour cette session, suis le journal local de Warframe pour le choix des reliques et les récompenses. Sur l’écran des récompenses, Ctrl + Alt + R déclenche aussi une lecture manuelle si le jeu est au premier plan.</p>
   <button type="button" disabled={liveBusy} aria-describedby="reward-live-help" onclick={toggleLive}>
     {live ? 'Arrêter l’overlay en mission' : 'Activer l’overlay en mission'}
   </button>

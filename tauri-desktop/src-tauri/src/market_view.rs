@@ -56,7 +56,7 @@ fn market_fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     fetch_bytes(url, limit)
 }
 
-fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, String> {
+pub(crate) fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, String> {
     let state = app.state::<Mutex<CatalogCache>>();
     let mut cached = state.lock().map_err(|error| error.to_string())?;
     if let Some(catalog) = &cached.0 {
@@ -66,6 +66,11 @@ fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, String> {
     let catalog = Arc::new(MarketCatalog::parse(&bytes).map_err(|error| error.to_string())?);
     cached.0 = Some(Arc::clone(&catalog));
     Ok(catalog)
+}
+
+#[cfg(windows)]
+pub(crate) fn cached_catalog(app: &tauri::AppHandle) -> Option<Arc<MarketCatalog>> {
+    app.state::<Mutex<CatalogCache>>().try_lock().ok()?.0.clone()
 }
 
 #[derive(Serialize)]

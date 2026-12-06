@@ -1,4 +1,4 @@
-//! Read-only, forward-only signal source for Warframe's reward choice screen.
+//! Read-only, forward-only signals for Warframe's relic picker and reward choice.
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -12,12 +12,22 @@ const MAX_LINE_BYTES: usize = 4096;
 const CHECKPOINT_BYTES: u64 = 96;
 const MAX_AGE_MS: i64 = 20_000;
 const UTC_MARKER: &str = "Sys [Diag]: Current time:";
+const PICKER_SETTLE_MS: i64 = 300;
+const PICKER_ENTRY_MS: i64 = 800;
+const PICKER_COOLDOWN_MS: i64 = 3_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RewardSignal {
     Candidate,
     Ready,
     Closed,
+    PickerOpened,
+    PickerClosed,
+}
+
+struct PickerSession {
+    opens_at: i64,
+    announced: bool,
 }
 
 pub(crate) struct RewardTail {
@@ -29,6 +39,9 @@ pub(crate) struct RewardTail {
     utc_offset_ms: Option<i64>,
     active_since_ms: Option<i64>,
     ready: bool,
+    picker: Option<PickerSession>,
+    last_picker_open: Option<i64>,
+    last_picker_pattern: Option<i64>,
 }
 
 impl RewardTail {
@@ -42,6 +55,9 @@ impl RewardTail {
             utc_offset_ms: None,
             active_since_ms: None,
             ready: false,
+            picker: None,
+            last_picker_open: None,
+            last_picker_pattern: None,
         };
         let file = File::open(&tail.path)?;
         tail.seek_to_end(file)?;
@@ -78,7 +94,7 @@ impl RewardTail {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 self.cursor = None;
-                self.close(&mut signals);
+                self.reset_screens(&mut signals);
                 return Ok(signals);
             }
             Err(error) => return Err(error),
@@ -92,7 +108,7 @@ impl RewardTail {
             || len - cursor > MAX_APPEND_BYTES
             || read_checkpoint(&mut file, cursor)? != self.checkpoint
         {
-            self.close(&mut signals);
+            self.reset_screens(&mut signals);
             self.seek_to_end(file)?;
             return Ok(signals);
         }
@@ -108,6 +124,7 @@ impl RewardTail {
             self.close(&mut signals);
         }
         if len == cursor {
+            self.publish_picker(now_ms, &mut signals);
             return Ok(signals);
         }
         let end = len;
@@ -137,23 +154,50 @@ impl RewardTail {
                 }
             }
         }
+        self.publish_picker(now_ms, &mut signals);
         Ok(signals)
     }
 
     fn close(&mut self, signals: &mut Vec<RewardSignal>) {
         if self.active_since_ms.take().is_some() {
             // Opening then closing within one flush describes an expired screen.
-            signals.retain(|signal| *signal == RewardSignal::Closed);
-            if signals.is_empty() {
+            signals
+                .retain(|signal| !matches!(signal, RewardSignal::Candidate | RewardSignal::Ready));
+            if !signals.contains(&RewardSignal::Closed) {
                 signals.push(RewardSignal::Closed);
             }
         }
         self.ready = false;
     }
 
+    fn close_picker(&mut self, signals: &mut Vec<RewardSignal>) {
+        if self.picker.take().is_some_and(|session| session.announced) {
+            signals.push(RewardSignal::PickerClosed);
+        }
+    }
+
+    fn reset_screens(&mut self, signals: &mut Vec<RewardSignal>) {
+        self.close(signals);
+        self.close_picker(signals);
+        self.last_picker_open = None;
+        self.last_picker_pattern = None;
+    }
+
+    fn publish_picker(&mut self, now: i64, signals: &mut Vec<RewardSignal>) {
+        if let Some(session) = self.picker.as_mut().filter(|session| !session.announced) {
+            if now.saturating_sub(session.opens_at) > MAX_AGE_MS {
+                self.picker = None;
+            } else if now >= session.opens_at {
+                session.announced = true;
+                self.last_picker_open = Some(session.opens_at);
+                signals.push(RewardSignal::PickerOpened);
+            }
+        }
+    }
+
     fn observe(&mut self, uptime: i64, event: &str, now: i64, signals: &mut Vec<RewardSignal>) {
         if event.starts_with(UTC_MARKER) {
-            self.close(signals);
+            self.reset_screens(signals);
             self.utc_offset_ms = utc_offset(event, uptime);
             return;
         }
@@ -168,8 +212,43 @@ impl RewardTail {
         if !(-2_000..=MAX_AGE_MS).contains(&age) {
             return;
         }
+        match picker_marker(event) {
+            Some(PickerMarker::Loaded) => {
+                self.last_picker_pattern = Some(time.max(self.last_picker_pattern.unwrap_or(time)));
+                if self.picker.is_none()
+                    && self.active_since_ms.is_none()
+                    && self
+                        .last_picker_open
+                        .is_none_or(|open| time.saturating_sub(open) >= PICKER_COOLDOWN_MS)
+                {
+                    self.picker = Some(PickerSession {
+                        opens_at: time.saturating_add(PICKER_SETTLE_MS),
+                        announced: false,
+                    });
+                }
+                return;
+            }
+            Some(PickerMarker::Mapping) => {
+                // Input setup fires on entry as well, sometimes once per device.
+                if self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|session| time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS)
+                {
+                    self.close_picker(signals);
+                }
+                return;
+            }
+            None => {}
+        }
         match parse_marker(event) {
             Some(RewardSignal::Candidate) if self.active_since_ms.is_none() => {
+                if self.last_picker_pattern.is_some_and(|pattern| {
+                    (0..PICKER_COOLDOWN_MS).contains(&time.saturating_sub(pattern))
+                }) {
+                    return;
+                }
+                self.close_picker(signals);
                 self.active_since_ms = Some(time);
                 signals.push(RewardSignal::Candidate);
             }
@@ -187,6 +266,45 @@ impl RewardTail {
             _ => {}
         }
     }
+}
+
+enum PickerMarker {
+    Loaded,
+    Mapping,
+}
+
+fn picker_marker(event: &str) -> Option<PickerMarker> {
+    let (target, message) = event.split_once(" [Info]: ")?;
+    if !matches!(target, "Sys" | "Script" | "Game") {
+        return None;
+    }
+    let message = message.trim();
+    let word_prefix = |text: &str, prefix: &str| {
+        text.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            && !text
+                .as_bytes()
+                .get(prefix.len())
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    };
+    if word_prefix(&message, "initmapping for all devices with bindings") {
+        return Some(PickerMarker::Mapping);
+    }
+    let (script, method) = message.split_once(':')?;
+    let (script, extension) = script.rsplit_once('.')?;
+    let is_projection = script.eq_ignore_ascii_case("themedprojectionmanager")
+        || script.get(..10).is_some_and(|head| {
+            head.eq_ignore_ascii_case("projection")
+                && script[10..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        });
+    (extension.eq_ignore_ascii_case("lua")
+        && is_projection
+        && ["loadingcompleteend", "populateinventorygrid"]
+            .iter()
+            .any(|method_name| word_prefix(method.trim_start(), *method_name)))
+    .then_some(PickerMarker::Loaded)
 }
 
 fn read_checkpoint(file: &mut File, cursor: u64) -> io::Result<Vec<u8>> {
@@ -360,5 +478,63 @@ mod tests {
         file.append("25.000 Sys [Info]: Got rewards\n");
         assert_eq!(tail.poll(at(25)).unwrap(), [RewardSignal::Candidate]);
         assert_eq!(tail.poll(at(46)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn picker_ignores_entry_mappings_and_closes_once_on_exit() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("128.401 Script [Info]: ThemedProjectionManager.lua: LoadingCompleteEnd\n");
+        assert!(tail
+            .poll(at(128) + Duration::from_millis(700))
+            .unwrap()
+            .is_empty());
+        file.append("128.701 Script [Info]: ProjectionManager.lua: PopulateInventoryGrid\n129.100 Sys [Info]: InitMapping for all devices with bindings\n129.103 Sys [Info]: InitMapping for all devices with bindings\n");
+        assert_eq!(
+            tail.poll(at(129) + Duration::from_millis(300)).unwrap(),
+            [RewardSignal::PickerOpened]
+        );
+        file.append("129.501 Sys [Info]: InitMapping for all devices with bindings\n129.504 Sys [Info]: InitMapping for all devices with bindings\n");
+        assert_eq!(tail.poll(at(130)).unwrap(), [RewardSignal::PickerClosed]);
+        assert!(tail.poll(at(131)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn picker_preview_does_not_consume_the_next_real_reward() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: Projection_Foo.lua: PopulateInventoryGrid\n51.000 Sys [Info]: Got rewards\n51.010 Script [Info]: ProjectionRewardChoice.lua: Missing icon data! example\n");
+        assert_eq!(
+            tail.poll(at(51) + Duration::from_millis(100)).unwrap(),
+            [RewardSignal::PickerOpened]
+        );
+        file.append("54.000 Sys [Info]: Pause countdown done\n54.010 Script [Info]: ProjectionRewardChoice.lua: Missing icon data! example\n");
+        assert_eq!(
+            tail.poll(at(55)).unwrap(),
+            [
+                RewardSignal::PickerClosed,
+                RewardSignal::Candidate,
+                RewardSignal::Ready
+            ]
+        );
+    }
+
+    #[test]
+    fn picker_is_never_shown_for_an_already_closed_or_replaced_session() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ChatRedux.lua: ProjectionManager.lua: LoadingCompleteEnd\n51.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEndTest\n");
+        assert!(tail.poll(at(52)).unwrap().is_empty());
+        file.append("52.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n54.000 Sys [Info]: InitMapping for all devices with bindings\n");
+        assert!(tail.poll(at(55)).unwrap().is_empty());
+        file.append("56.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::PickerOpened]);
+        fs::write(
+            &file.0,
+            format!("{HEADER}57.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n"),
+        )
+        .unwrap();
+        assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::PickerClosed]);
+        assert!(tail.poll(at(58)).unwrap().is_empty());
     }
 }
