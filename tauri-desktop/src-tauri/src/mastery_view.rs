@@ -239,6 +239,41 @@ struct ObjectiveMaterials {
     unavailable: Vec<String>,
     queued: Vec<String>,
     error: Option<String>,
+    goals: Vec<GoalReadiness>,
+}
+
+#[derive(Serialize)]
+struct GoalReadiness {
+    id: String,
+    state: &'static str,
+    completeness: Option<f64>,
+    parts: Vec<Material>,
+}
+
+impl GoalReadiness {
+    fn state(id: &str, state: &'static str) -> Self {
+        Self { id: id.into(), state, completeness: None, parts: Vec::new() }
+    }
+
+    fn recipe(&mut self, blueprint: &str, recipe: &recipes::Recipe, available: &mut recipes::Counts) {
+        let mut needs = recipe.ingredients.clone();
+        needs.entry(blueprint.to_owned()).and_modify(|count| *count = count.saturating_add(1)).or_insert(1);
+        let ready = needs.iter().all(|(item, needed)| available.get(item).copied().unwrap_or_default() >= *needed);
+        let satisfied = needs.iter()
+            .filter(|(item, needed)| available.get(*item).copied().unwrap_or_default() >= **needed).count();
+        self.state = if ready { "ready" } else { "materials" };
+        self.completeness = Some(satisfied as f64 / needs.len() as f64);
+        self.parts = needs.into_iter().map(|(item, needed)| {
+            let stock = available.entry(item.clone()).or_default();
+            let owned = *stock;
+            if ready {
+                let preserved = u64::from(recipe.reusable && item == blueprint);
+                *stock = stock.saturating_sub(needed - preserved);
+            }
+            Material { name: item_name(&item).into(), id: item, needed: needed.to_string(),
+                owned: owned.to_string(), missing: needed.saturating_sub(owned).to_string() }
+        }).collect();
+    }
 }
 
 #[derive(Serialize)]
@@ -585,22 +620,34 @@ fn objective_materials(
         unavailable: Vec::new(),
         queued: Vec::new(),
         error: None,
+        goals: Vec::new(),
     };
     let mut goals = recipes::Counts::new();
-    for id in ids.iter().collect::<BTreeSet<_>>() {
-        if rows
-            .get(id.as_str())
-            .is_some_and(|row| row.owned == Some(true) || row.mastered)
-        {
+    let mut budget = stock.clone();
+    for (blueprint, quantity) in &pending {
+        if book.get(blueprint).is_none_or(|recipe| !recipe.reusable) {
+            let held = budget.entry(blueprint.clone()).or_default();
+            *held = held.saturating_sub(*quantity);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if !seen.insert(id) {
             continue;
         }
-        if foundry_products.contains(id.as_str()) {
+        let mut readiness = GoalReadiness::state(id, "unavailable");
+        if let Some(item) = rows.get(id.as_str()).filter(|row| row.owned == Some(true) || row.mastered) {
+            readiness.state = if item.mastered { "mastered" } else { "owned" };
+        } else if foundry_products.contains(id.as_str()) {
             result.queued.push(item_name(id).into());
+            readiness.state = "queued";
         } else if let Some(blueprint) = by_product.get(id.as_str()) {
             goals.insert((*blueprint).into(), 1);
+            readiness.recipe(blueprint, &book[*blueprint], &mut budget);
         } else {
             result.unavailable.push(item_name(id).into());
         }
+        result.goals.push(readiness);
     }
     if goals.is_empty() {
         return result;
@@ -631,6 +678,30 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn objective_readiness_reserves_ready_goals_from_shared_stock_in_pin_order() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/BpA":{"resultType":"/A","ingredients":[{"ItemType":"/Ore","ItemCount":2}],"buildPrice":10},
+            "/BpB":{"resultType":"/B","ingredients":[{"ItemType":"/Ore","ItemCount":2}],"buildPrice":20},
+            "/BpC":{"resultType":"/C","ingredients":[{"ItemType":"/A","ItemCount":1}],"buildPrice":30}
+        })).unwrap();
+        let snapshot = json!({"Recipes":[{"ItemType":"/BpA","ItemCount":1},{"ItemType":"/BpB","ItemCount":1},{"ItemType":"/BpC","ItemCount":1}],
+            "MiscItems":[{"ItemType":"/Ore","ItemCount":2}]});
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-objective-order-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let plan = objective_materials(&["/B".into(), "/A".into(), "/C".into()], &[], &inventory, &book);
+        assert_eq!(plan.goals[0].id, "/B");
+        assert_eq!(plan.goals[0].state, "ready");
+        assert_eq!(plan.goals[1].state, "materials");
+        assert_eq!(plan.goals[1].completeness, Some(0.5));
+        assert_eq!(plan.goals[2].state, "materials");
+        assert_eq!(plan.requirements.iter().find(|row| row.id == "/Ore").unwrap().missing, "4");
+    }
 
     #[test]
     fn mastery_rank_projection_conserves_banked_tests_at_legendary_boundaries() {

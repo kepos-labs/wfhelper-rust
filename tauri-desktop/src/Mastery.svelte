@@ -8,12 +8,19 @@
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
+  import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const breakdownKey = 'wfhelper.mastery.breakdown';
+  const plannerSortKey = 'wfhelper.mastery.planner.sort';
+  const goalLabels = {
+    mastered: 'Maîtrisé', owned: 'Possédé', queued: 'Déjà en Fonderie',
+    unavailable: 'Recette indisponible', materials: 'Composants ou schéma manquants',
+    ready: 'Prêt à fabriquer',
+  };
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 });
@@ -34,6 +41,7 @@
   let pinnedOnly = $state(false);
   let pinError = $state('');
   let materialsFor = $state('');
+  let plannerSort = $state('xp');
   let limit = $state(40);
   let acquisitionsLoaded = $state(false);
   let acquisitionSource = $state('all');
@@ -168,6 +176,7 @@
   const neededXp = $derived(data?.account?.xp_into_rank != null && data.account.xp_required != null
     ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
+  const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
   const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
   const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
@@ -201,6 +210,12 @@
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
+    if (name === 'Objectifs' && pins.length && !materialPlan) refresh(false, true);
+  }
+
+  function choosePlannerSort(event) {
+    plannerSort = validPlannerSort(event.currentTarget.value);
+    try { localStorage.setItem(plannerSortKey, plannerSort); } catch {}
   }
 
   function chooseRoadmapMode(mode) {
@@ -336,7 +351,7 @@
   function togglePin(id) {
     const next = toggleMasteryPin(savedPins, id, collectionById.get(id)?.mastered === true);
     if (!next) { pinError = 'La liste peut contenir jusqu’à 200 objectifs.'; return; }
-    savePins(next);
+    if (savePins(next) && tab === 'Objectifs' && pins.length) refresh(false, true);
   }
 
   function savePins(next) {
@@ -401,6 +416,7 @@
       if (!initialItem && views.includes(lastView)) tab = lastView;
       incarnonFilter = validIncarnonFilter(localStorage.getItem(incarnonFilterKey));
       if (localStorage.getItem(breakdownKey) === 'rings') breakdown = 'rings';
+      plannerSort = validPlannerSort(localStorage.getItem(plannerSortKey));
     } catch {}
     if (initialItem) {
       linkedId = initialItem.id;
@@ -410,7 +426,7 @@
         await tick();
         detailHeading?.focus();
       });
-    } else refresh(tab === 'Incarnon');
+    } else refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
     if (tab === 'Codex') pollCodexProfile();
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
     const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
@@ -425,7 +441,7 @@
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
-    refresh(tab === 'Incarnon', false, acquisitionsLoaded, completionOpen && tab === 'Collection');
+    refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0, acquisitionsLoaded, completionOpen && tab === 'Collection');
     if (tab === 'Codex') pollCodexProfile();
   }} disabled={busy}>Actualiser</button>
 </header>
@@ -863,14 +879,48 @@
         {/if}
       </div>
     </section>
-    <ul class="objective-list">
-      {#each objectives as item (item.id)}
-        <li><div><strong>{item.name}</strong><p>{item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer')}
-          · {item.remaining_xp == null ? 'Gain inconnu' : count.format(item.remaining_xp) + ' XP restants'}</p></div>
-          <button onclick={() => togglePin(item.id)}>Retirer<span class="visually-hidden"> {item.name}</span></button>
-        </li>
-      {/each}
-    </ul>
+    <div class="filters">
+      <label>Tri des objectifs
+        <select value={plannerSort} onchange={choosePlannerSort}>
+          <option value="xp">XP restants</option>
+          <option value="completeness">Composants disponibles</option>
+          <option value="name">Nom</option>
+        </select>
+      </label>
+    </div>
+    {#snippet objectiveRow(item)}
+      <li>
+        <div>
+          <strong>{item.name}</strong>
+          <p>{goalLabels[item.plan?.state] ?? (item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer'))}
+            · {item.remaining_xp == null ? 'Gain inconnu' : count.format(item.remaining_xp) + ' XP restants'}</p>
+          {#if item.plan?.parts?.length}
+            <details>
+              <summary>{percent.format(item.plan.completeness)} des composants directs disponibles</summary>
+              <dl class="objective-parts">
+                {#each item.plan.parts as part (part.id)}
+                  <div><dt title={part.id}>{part.name}</dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
+                {/each}
+              </dl>
+            </details>
+          {/if}
+        </div>
+        <button type="button" aria-label={'Retirer ' + item.name} disabled={busy} onclick={() => togglePin(item.id)}>Retirer</button>
+      </li>
+    {/snippet}
+    {#if plannerGroups.ready.length}
+      <h3>Prêts à fabriquer</h3>
+      <p>Les objectifs prêts se partagent le stock selon leur ordre d’épinglage.</p>
+      <ul class="objective-list" aria-label="Objectifs prêts à fabriquer">
+        {#each plannerGroups.ready as item (item.id)}{@render objectiveRow(item)}{/each}
+      </ul>
+    {/if}
+    {#if plannerGroups.remaining.length}
+      {#if plannerGroups.ready.length}<h3>Autres objectifs</h3>{/if}
+      <ul class="objective-list" aria-label="Autres objectifs de maîtrise">
+        {#each plannerGroups.remaining as item (item.id)}{@render objectiveRow(item)}{/each}
+      </ul>
+    {/if}
     {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
     {#if materialPlan}
       {#if materialPlan.error}<p class="notice" role="alert">{materialPlan.error}</p>{/if}
@@ -1039,6 +1089,10 @@
   .objective-list { padding: 0; list-style: none; }
   .objective-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .65rem 0; border-bottom: 1px solid var(--border); }
   .objective-list p { margin: .2rem 0 0; color: var(--muted); }
+  .objective-list details { margin-top: .35rem; }
+  .objective-parts { margin: .35rem 0; }
+  .objective-parts div { display: flex; justify-content: space-between; gap: .75rem; }
+  .objective-parts dd { margin: 0; white-space: nowrap; }
   progress { accent-color: var(--accent); inline-size: min(100%, 24rem); }
   .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>
