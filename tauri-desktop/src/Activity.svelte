@@ -10,7 +10,7 @@
   import ProfitTakerTags from './ProfitTakerTags.svelte';
   import { matchesProfitTakerTag, profitTakerTagStorageKey, readProfitTakerTags, tagKey, writeProfitTakerTags } from './profitTakerTags.js';
   import ProfitTakerTrend from './ProfitTakerTrend.svelte';
-  import { profitTakerMetrics } from './profitTakerComparison.js';
+  import { profitTakerMetrics, profitTakerPhaseRows } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
   import MissionReplay from './MissionReplay.svelte';
   import ProfitTakerReplay from './ProfitTakerReplay.svelte';
@@ -612,9 +612,9 @@
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
             <div class="activity-table" role="region" aria-label="Chronos par phase" tabindex="0">
               <table>
-                <thead><tr><th scope="col">Phase</th><th scope="col">Total</th><th scope="col">Boucliers</th><th scope="col">Pattes</th><th scope="col">Corps</th><th scope="col">Pylônes</th></tr></thead>
-                <tbody>{#each row.timings.phases as phase (phase.index)}
-                  <tr><th scope="row">{phase.index}</th><td>{duration(phase.total)}</td><td>{duration(phase.shield)}</td><td>{duration(phase.leg)}</td><td>{duration(phase.body)}</td><td>{duration(phase.pylon)}</td></tr>
+                <thead><tr><th scope="col">Phase</th><th scope="col">Temps écoulé</th><th scope="col">Durée de phase</th><th scope="col">Boucliers</th><th scope="col">Pattes</th><th scope="col">Corps</th><th scope="col">Pylônes</th></tr></thead>
+                <tbody>{#each profitTakerPhaseRows(row.timings) as { index, phase, elapsed } (index)}
+                  <tr><th scope="row">{index}</th><td>{duration(elapsed)}</td><td>{duration(phase?.total)}</td><td>{duration(phase?.shield)}</td><td>{duration(phase?.leg)}</td><td>{duration(phase?.body)}</td><td>{duration(phase?.pylon)}</td></tr>
                 {/each}</tbody>
               </table>
             </div>
