@@ -87,6 +87,30 @@ def includes_content(window, text):
     return find(window, f"content containing {text!r}", contains)
 
 
+def search_field(window, label):
+    # WebKitGTK may expose a search control's current value as its name.
+    # The label relation still identifies the native field.
+    deadline = time.monotonic() + 30
+    fields = []
+    while time.monotonic() < deadline:
+        fields = []
+        for node, role, name in descendants(window):
+            try:
+                if "EditableText" not in node.get_interfaces():
+                    continue
+                relations = [relation.getTarget(index).name
+                             for relation in node.getRelationSet()
+                             if relation.getRelationType() == pyatspi.RELATION_LABELLED_BY
+                             for index in range(relation.getNTargets())]
+                fields.append((role, name, relations))
+                if name == label or label in relations:
+                    return node
+            except (AttributeError, RuntimeError, NotImplementedError):
+                continue
+        time.sleep(0.25)
+    raise RuntimeError(f"No editable field labelled {label!r}; editable fields: {fields}")
+
+
 def incarnon_detail(window, weapon):
     card = find(window, f"{weapon} Incarnon control",
                 lambda role, name: role in BUTTON_ROLES and name == weapon, enabled=True)
@@ -244,8 +268,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Platine")
     expected = ("17,5 platines · Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
-    search = find(window, "Mastery roadmap search field", lambda role, name:
-                  name == "Recherche" and role in {"entry", "text", "search box"})
+    search = search_field(window, "Recherche")
     assert search.queryComponent().grabFocus(), "Could not focus the Mastery roadmap search field."
     subprocess.run(["xdotool", "type", "Rhino Prime"], check=True, timeout=5)
     target = find(window, "Rhino Prime card", lambda role, name:
@@ -320,8 +343,7 @@ if mode == "world-baro-wiki":
     button(detached, "Baro")
     button(detached, "Voir les sources de Rubedo")
     visible_content(window, "Wiki")
-    field = find(window, "Wiki item search field",
-                 lambda role, name: name == "Nom" and role in {"entry", "text", "search box"})
+    field = search_field(window, "Nom")
     assert field.queryText().getText(0, -1) == "Rubedo"
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
