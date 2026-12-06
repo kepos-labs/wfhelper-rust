@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { basename, dirname, join, win32 } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
 if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
@@ -400,9 +401,17 @@ async function exerciseNativeRivenPreview() {
     ],
   };
   const probe = fileURLToPath(new URL('./read-windows-overlay.ps1', import.meta.url));
-  const panels = () => JSON.parse(execFileSync('pwsh', [
+  const probeProcess = spawn('pwsh', [
     '-NoProfile', '-NonInteractive', '-File', probe, '-OwnerProcessId', String(child.pid),
-  ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }));
+    '-Interactive',
+  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  const probeLines = createInterface({ input: probeProcess.stdout });
+  const panels = async () => {
+    const response = once(probeLines, 'line', { signal: AbortSignal.timeout(20_000) });
+    probeProcess.stdin.write('read\n');
+    const [line] = await response;
+    return JSON.parse(line);
+  };
   const toggle = (payload, comparison = null) => evaluate(`
     window.__TAURI_INTERNALS__.invoke('overlay_riven_preview', {
       payload: ${text(payload)}, comparison: ${text(comparison)}
@@ -412,15 +421,15 @@ async function exerciseNativeRivenPreview() {
   const saveLayout = layout => evaluate(`
     window.__TAURI_INTERNALS__.invoke('save_overlay_layout', { panel: 'rivens', layout: ${text(layout)} })
   `);
-  assert.equal(panels().length, 0, 'Expected a clean native preview before the Riven test.');
   try {
+    assert.equal((await panels()).length, 0, 'Expected a clean native preview before the Riven test.');
     const updated = await saveLayout({ ...savedLayout, opacity: 60 });
     assert.equal(updated.opacity, 60);
     await toggle(fixture);
-    console.log('Initial installed Riven panel:', JSON.stringify(panels()));
+    console.log('Initial installed Riven panel:', JSON.stringify(await panels()));
     let singleWidth;
-    await waitFor('the installed native Riven overlay', () => {
-      const windows = panels();
+    await waitFor('the installed native Riven overlay', async () => {
+      const windows = await panels();
       const panel = windows.find(window => window.Visible && window.Text.startsWith('Riven · Kuva Bramma CI'));
       if (!panel) return false;
       assert.equal(windows.length, 1, 'Expected exactly one Riven panel.');
@@ -434,18 +443,23 @@ async function exerciseNativeRivenPreview() {
       return true;
     });
     await toggle(fixture, { ...fixture, rank: 6, rerolls: 4, grade: 'B-' });
-    await waitFor('the installed two-column Riven preview', () => panels().some(panel =>
+    await waitFor('the installed two-column Riven preview', async () => (await panels()).some(panel =>
       panel.Visible && panel.Text.startsWith('Riven · Kuva Bramma CI')
       && panel.Width > singleWidth && panel.Alpha === 153
       && (panel.ExtendedStyle & 0x08000020) === 0x08000020));
     await toggle(fixture);
-    await waitFor('the installed single Riven preview after closing comparison', () => panels().some(panel =>
+    await waitFor('the installed single Riven preview after closing comparison', async () => (await panels()).some(panel =>
       panel.Visible && panel.Width === singleWidth && panel.Text.includes('Jet actuel · Note A+')));
   } finally {
-    try { await toggle(null); }
-    finally { await saveLayout(savedLayout); }
+    try {
+      await toggle(null);
+      await waitFor('the installed Riven overlay to be destroyed', async () => (await panels()).length === 0);
+    } finally {
+      probeLines.close();
+      probeProcess.stdin.end();
+      await saveLayout(savedLayout);
+    }
   }
-  await waitFor('the installed Riven overlay to be destroyed', () => panels().length === 0);
   console.log('Installed Windows Riven preview opened one roll, expanded for comparison, returned to one roll, and closed the click-through non-activating panel.');
 }
 

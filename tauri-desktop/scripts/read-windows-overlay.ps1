@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][int]$OwnerProcessId)
+param([Parameter(Mandatory = $true)][int]$OwnerProcessId, [switch]$Interactive)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -58,4 +58,10 @@ public static class WfHelperOverlayProbe {
 }
 '@
 
-ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii -InputObject @([WfHelperOverlayProbe]::Read($OwnerProcessId))
+do {
+    if ($Interactive) {
+        if ([Console]::ReadLine() -ne 'read') { break }
+    }
+    $result = ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii -InputObject @([WfHelperOverlayProbe]::Read($OwnerProcessId))
+    [Console]::WriteLine($result)
+} while ($Interactive)
