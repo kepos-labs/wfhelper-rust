@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addTask, evidenceAt, nightwaveTasks, periodEnd, progressAt, removeTask, restoreTracker, updateProgress } from './worldTracker.js';
+import { addTask, evidenceAt, matchesTrackerStatus, nightwaveTasks, periodEnd, progressAt, removeTask,
+  restoreTracker, updateProgress } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
 
@@ -92,4 +93,22 @@ test('missing or stale live data freezes stored progress and a new confirmed win
   assert.deepEqual(updateProgress(tracked, sortie, expiry, expiry, 1), tracked);
   assert.equal(progressAt(tracked, sortie, expiry, expiry + 86400000), 0);
   assert.equal(progressAt(updateProgress(tracked, sortie, before, expiry, 5), sortie, before, expiry), 3);
+});
+
+test('completed and pending filters follow the actual Monday boundary while hidden rows stay hidden', () => {
+  const end = instant('2026-12-07T00:00:00Z');
+  const task = { id: 'netracells', period: 'weekly', target: 5 };
+  const raw = {
+    hidden: ['netracells', 'netracells', 'section:weekly', 'old-task'],
+    progress: { netracells: { end, count: 5 } },
+  };
+  for (const [now, completed] of [[end - 1, true], [end, false]]) {
+    const state = restoreTracker(raw, ['netracells'], {}, now);
+    const count = progressAt(state.progress, task, now);
+    assert.deepEqual(state.hidden, ['netracells', 'section:weekly']);
+    assert.equal(matchesTrackerStatus('completed', count, task.target), completed);
+    assert.equal(matchesTrackerStatus('pending', count, task.target), !completed);
+  }
+  assert.equal(matchesTrackerStatus('pending', null, 1), false);
+  assert.equal(matchesTrackerStatus('completed', null, 1), false);
 });

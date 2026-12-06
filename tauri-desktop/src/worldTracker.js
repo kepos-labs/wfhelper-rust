@@ -12,6 +12,7 @@ function customTask(name, period, target) {
 }
 
 const NIGHTWAVE_ID = /^nw:[A-Za-z0-9_-]{1,128}$/;
+const SECTIONS = ['section:daily', 'section:weekly', 'section:vendors', 'section:nightwave'];
 
 export function nightwaveTasks(rows, now) {
   const acts = new Map();
@@ -40,6 +41,8 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
     sequence = Math.max(sequence, index);
     if (tasks.length === MAX_TASKS) break;
   }
+  const visibilityIds = new Set([...ids, ...SECTIONS]);
+  const hidden = [...new Set((Array.isArray(raw?.hidden) ? raw.hidden : []).filter(id => visibilityIds.has(id)))];
   const savedProgress = raw?.progress ?? legacyProgress;
   for (const id of Object.keys(savedProgress ?? {}).filter(id =>
     NIGHTWAVE_ID.test(id) && savedProgress[id]?.end > now).slice(0, 100)) ids.add(id);
@@ -49,7 +52,7 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
       Number.isInteger(entry.count) && entry.count >= 0 && entry.count <= MAX_TASK_TARGET
       ? [[id, { end: entry.end, count: entry.count }]] : [];
   }));
-  return { tasks, sequence, progress };
+  return { tasks, sequence, progress, hidden };
 }
 
 export function addTask(state, name, period, target) {
@@ -63,7 +66,14 @@ export function removeTask(state, id) {
   if (!state.tasks.some(task => task.id === id)) return state;
   const progress = { ...state.progress };
   delete progress[id];
-  return { ...state, tasks: state.tasks.filter(task => task.id !== id), progress };
+  return { ...state, tasks: state.tasks.filter(task => task.id !== id), progress,
+    hidden: state.hidden.filter(entry => entry !== id) };
+}
+
+export function matchesTrackerStatus(status, count, target) {
+  if (status === 'all') return true;
+  if (status === 'unavailable') return count === null;
+  return count !== null && (status === 'completed' ? count >= target : count < target);
 }
 
 export function periodEnd(period, now, liveEnd) {

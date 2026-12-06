@@ -1,5 +1,5 @@
 <script>
-  import { addTask, evidenceAt, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
+  import { addTask, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
     removeTask, restoreTracker, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
@@ -33,13 +33,21 @@
     ] },
   ];
   const builtInIds = groups.flatMap(group => group.tasks.map(task => task.id));
+  const sections = [
+    ...groups.map(group => ({ id: 'section:' + (group.period ?? 'vendors'), name: group.name, group })),
+    { id: 'section:nightwave', name: 'Ondes nocturnes' },
+  ];
   const weekIds = ['archonHunt', 'circuitNormal', 'circuitSteel', 'netracells', 'steel'];
   const weekTasks = weekIds.map(id => groups[1].tasks.find(task => task.id === id));
   let tracker = $state.raw(load());
   let storageWarning = $state('');
   let formMessage = $state('');
   let nameInput = $state(null);
+  let status = $state('all');
+  let search = $state('');
   const acts = $derived(nightwaveTasks(activities?.nightwave, now));
+  const visibleWeek = $derived(rowsFor(groups[1], weekTasks, false));
+  const visibleActs = $derived(acts.filter(act => matchesRow(act, progressAt(tracker.progress, act, now, act.end))));
   const actPoints = $derived(acts.reduce((sum, act) =>
     sum + (progressAt(tracker.progress, act, now, act.end) === 1 ? act.points ?? 0 : 0), 0));
   const number = new Intl.NumberFormat('fr-FR');
@@ -60,7 +68,42 @@
   function liveData(id) {
     if (id === 'steel') return activities?.steel;
     if (id === 'coda' || id === 'tenet') return rotations?.[id] ?? activities?.vendors?.adversary?.[id];
-    return activities?.resets.find(row => row.id === id);
+    return activities?.resets?.find(row => row.id === id);
+  }
+
+  function isVisible(id) {
+    return !tracker.hidden.includes(id);
+  }
+
+  function syncStorage(event) {
+    if (event.storageArea === localStorage && (event.key === storageKey || event.key === null)) tracker = load();
+  }
+
+  function setVisible(id, visible) {
+    const hidden = tracker.hidden.filter(entry => entry !== id);
+    if (!visible) hidden.push(id);
+    save({ ...tracker, hidden });
+  }
+
+  function matchesRow(row, current) {
+    return row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+      && matchesTrackerStatus(status, current, row.target);
+  }
+
+  function tasksFor(group) {
+    return [...group.tasks, ...tracker.tasks.filter(task => task.period === group.period)];
+  }
+
+  function rowsFor(group, rows = tasksFor(group), filter = true) {
+    if (!isVisible('section:' + (group.period ?? 'vendors'))) return [];
+    return rows.filter(row => isVisible(row.id)).map(row => {
+      const live = liveData(row.id);
+      const end = periodEnd(row.period, now, live?.end);
+      const manual = progressAt(tracker.progress, row, now, live?.end);
+      const automatic = evidenceAt(evidence, row, now, live?.end);
+      const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0);
+      return { row, live, end, automatic, current };
+    }).filter(({ row, current }) => !filter || matchesRow(row, current));
   }
 
   function details(id) {
@@ -118,6 +161,8 @@
   }
 </script>
 
+<svelte:window onstorage={syncStorage} />
+
 {#if openTracker}
   <section class="week-overview" aria-labelledby="week-overview-title">
     <header>
@@ -128,12 +173,7 @@
       <button type="button" onclick={openTracker}>Ouvrir le suivi</button>
     </header>
     <ul class="week-tasks">
-      {#each weekTasks as row (row.id)}
-        {@const live = liveData(row.id)}
-        {@const end = periodEnd(row.period, now, live?.end)}
-        {@const manual = progressAt(tracker.progress, row, now, live?.end)}
-        {@const automatic = evidenceAt(evidence, row, now, live?.end)}
-        {@const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0)}
+      {#each visibleWeek as { row, live, end, automatic, current } (row.id)}
         <li>
           <strong>{row.name}</strong>
           <span>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
@@ -166,17 +206,54 @@
   {#if tracker.tasks.length >= MAX_TASKS}<p>Limite de {MAX_TASKS} tâches personnalisées atteinte.</p>{/if}
   <p role="status">{formMessage}</p>
 </form>
+<div class="tracker-fields">
+  <div>
+    <label for="tracker-search">Rechercher une tâche</label>
+    <input id="tracker-search" type="search" bind:value={search}>
+  </div>
+  <div>
+    <label for="tracker-status">Progression</label>
+    <select id="tracker-status" bind:value={status}>
+      <option value="all">Toutes</option>
+      <option value="pending">À faire</option>
+      <option value="completed">Terminées</option>
+      <option value="unavailable">Indisponibles</option>
+    </select>
+  </div>
+</div>
+<details class="tracker-customize">
+  <summary>Personnaliser le suivi</summary>
+  <button type="button" disabled={!tracker.hidden.length} onclick={() => save({ ...tracker, hidden: [] })}>Rétablir la visibilité par défaut</button>
+  <div class="tracker-fields">
+    {#each sections as section (section.id)}
+      <fieldset>
+        <legend>{section.name}</legend>
+        <div>
+          <input id={'visibility-' + section.id} type="checkbox" checked={isVisible(section.id)}
+            onchange={(event) => setVisible(section.id, event.currentTarget.checked)}>
+          <label for={'visibility-' + section.id}>Afficher {section.name}</label>
+        </div>
+        {#if section.group}
+          {#each tasksFor(section.group) as row (row.id)}
+            <div>
+              <input id={'visibility-' + row.id} type="checkbox" checked={isVisible(row.id)}
+                onchange={(event) => setVisible(row.id, event.currentTarget.checked)}>
+              <label for={'visibility-' + row.id}>{row.name}</label>
+            </div>
+          {/each}
+        {/if}
+      </fieldset>
+    {/each}
+  </div>
+</details>
 {#each groups as group (group.name)}
+  {@const rows = rowsFor(group)}
+  {#if isVisible('section:' + (group.period ?? 'vendors'))}
   <section class="world-tracker" aria-label={group.name}>
     <h2>{group.name}</h2>
     {#if group.period}<p>Réinitialisation UTC dans {remaining(periodEnd(group.period, now), now)}</p>{/if}
     <ul class="tracker-list">
-      {#each [...group.tasks, ...tracker.tasks.filter(task => task.period === group.period)] as row (row.id)}
-        {@const live = liveData(row.id)}
-        {@const end = periodEnd(row.period, now, live?.end)}
-        {@const manual = progressAt(tracker.progress, row, now, live?.end)}
-        {@const automatic = evidenceAt(evidence, row, now, live?.end)}
-        {@const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0)}
+      {#each rows as { row, live, end, automatic, current } (row.id)}
         <li>
           <div class="tracker-control">
             {#if row.target === 1}
@@ -214,6 +291,8 @@
             {/if}
           {/if}
         </li>
+      {:else}
+        <li>Aucune tâche à afficher.</li>
       {/each}
     </ul>
     {#if !group.period}
@@ -223,8 +302,10 @@
       </details>
     {/if}
   </section>
+  {/if}
 {/each}
 
+{#if isVisible('section:nightwave')}
 <section class="world-tracker" aria-labelledby="tracker-nightwave">
   <h2 id="tracker-nightwave">Ondes nocturnes</h2>
   {#if nightwaveProgress?.end > now && nightwaveProgress.end === activities?.nightwaveSeason?.end && nightwaveProgress.standing != null}
@@ -235,7 +316,7 @@
     <p role="status">{number.format(actPoints)} points dans les défis cochés
       {#if activities?.nightwaveSeason?.number != null} · Saison {activities.nightwaveSeason.number}{/if}</p>
     <ul class="tracker-list">
-      {#each acts as act (act.id)}
+      {#each visibleActs as act (act.id)}
         {@const partial = nightwaveProgress?.acts[act.id]}
         <li>
           <div class="tracker-control">
@@ -251,12 +332,15 @@
           <p>{act.daily ? 'Quotidien' : act.elite ? 'Hebdomadaire élite' : 'Hebdomadaire'} · {remaining(act.end, now)}
             {#if act.points != null} · {number.format(act.points)} points{/if}</p>
         </li>
+      {:else}
+        <li>Aucun défi ne correspond aux filtres.</li>
       {/each}
     </ul>
   {:else}
     <p>Aucun défi actif dans le relevé disponible.</p>
   {/if}
 </section>
+{/if}
 {/if}
 
 <style>
@@ -271,6 +355,10 @@
   .tracker-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
   .tracker-fields > div { display: grid; gap: .2rem; }
   .tracker-fields input[type='number'] { inline-size: 7rem; }
+  .tracker-customize { margin-block: .8rem 1rem; }
+  .tracker-customize .tracker-fields { align-items: start; margin-block-start: .55rem; }
+  .tracker-customize button { margin-block-start: .5rem; }
+  .tracker-customize fieldset { border: 1px solid var(--border); border-radius: .4rem; margin: 0; }
   .tracker-remove { margin-inline-start: auto; }
   .tracker-list { list-style: none; padding: 0; display: grid; gap: .45rem; }
   .tracker-list > li { background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; padding: .6rem .8rem; }
