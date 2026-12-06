@@ -431,9 +431,10 @@
 {#snippet resetBlock()}
   {#if data}
     <div class="cards">
-      {#each activities?.resets ?? [] as reset}
+      {#each (activities?.resets ?? []).filter(reset => reset.end > now) as reset}
         <article>
-          <h2>{reset.name}</h2><p>{remaining(reset.end, now)}</p>
+          <h2>{reset.name}</h2>
+          <p>{[reset.boss, reset.reward, remaining(reset.end, now)].filter(Boolean).join(' · ')}</p>
           <ul>{#each reset.missions as mission}
             <li>{mission.node ?? mission.type}{mission.node && mission.type ? ' · ' + mission.type : ''}{mission.modifier ? ' · ' + mission.modifier : ''}</li>
           {/each}</ul>

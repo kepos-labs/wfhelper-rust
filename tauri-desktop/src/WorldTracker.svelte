@@ -230,8 +230,9 @@
           <strong>{row.name}</strong>
           <span>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
           {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
-          {#if live?.boss || (row.id === 'steel' && live?.name) || details(row.id)}
-            <p>{live?.boss ?? (row.id === 'steel' ? live?.name : details(row.id))}</p>
+          {#if (end !== null && (live?.boss || live?.reward || (row.id === 'steel' && live?.name))) || details(row.id)}
+            <p>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
+              end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</p>
           {/if}
           <p>{end === null ? 'Rotation indisponible' : remaining(end, now)}</p>
         </li>
@@ -353,7 +354,8 @@
             {#if end === null}
               <p>Rotation indisponible · actualise le relevé.</p>
             {:else}
-              <p>{live?.boss ?? (row.id === 'steel' ? live?.name : '')}{live?.boss || row.id === 'steel' ? ' · ' : ''}{remaining(end, now)}</p>
+              <p>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward,
+                remaining(end, now)].filter(Boolean).join(' · ')}</p>
               {#if live?.missions?.length}
                 <details>
                   <summary>Missions de {row.name}</summary>

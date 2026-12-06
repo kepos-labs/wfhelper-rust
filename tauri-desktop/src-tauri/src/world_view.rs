@@ -313,8 +313,18 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
                     }))
                 })
                 .collect();
+            let boss = text(&entry["boss"]);
+            let reward = match (id, boss.map(str::to_ascii_lowercase).as_deref()) {
+                ("archonHunt", Some("archon boreal" | "boreal" | "sortie_boss_boreal")) =>
+                    Some("Éclat d’Archonte azur"),
+                ("archonHunt", Some("archon nira" | "nira" | "sortie_boss_nira")) =>
+                    Some("Éclat d’Archonte ambre"),
+                ("archonHunt", Some("archon amar" | "amar" | "sortie_boss_amar")) =>
+                    Some("Éclat d’Archonte cramoisi"),
+                _ => None,
+            };
             Some(json!({
-                "id": id, "name": name, "boss": text(&entry["boss"]), "end": end,
+                "id": id, "name": name, "boss": boss, "reward": reward, "end": end,
                 "start": time(&entry["activation"]), "occurrenceId": text(&entry["id"]),
                 "missions": missions,
             }))
@@ -429,6 +439,18 @@ mod tests {
         assert_eq!(rows[0]["missions"].as_array().unwrap().len(), 1);
         assert_eq!(rows[1]["id"], "archimedeaLab");
         assert_eq!(rows[1]["missions"][0]["modifier"], "Fissure Cascade");
+
+        let mut active_hunt = payload;
+        active_hunt["archonHunt"] = json!({
+            "activation":"2026-11-30T00:00:00Z", "expiry":"2026-12-07T00:00:00Z",
+            "boss":"Archon Nira",
+        });
+        let result = activities(&active_hunt, now, &baro::stock(None));
+        assert_eq!(result["resets"][1]["boss"], "Archon Nira");
+        assert_eq!(result["resets"][1]["reward"], "Éclat d’Archonte ambre");
+        assert!(result["resets"][0]["reward"].is_null());
+        active_hunt["archonHunt"]["boss"] = json!("Boss inconnu");
+        assert!(activities(&active_hunt, now, &baro::stock(None))["resets"][1]["reward"].is_null());
     }
     #[test]
     fn active_world_projection_keeps_reward_quantities_and_ignores_finished_activities() {
