@@ -357,7 +357,10 @@ fn run_expirations(app: tauri::AppHandle, directory: std::path::PathBuf) {
                 .show();
         }
         let Ok(next) = EXPIRATIONS.lock() else { return };
-        let Ok((next, _)) = WAKE.wait_timeout(next, Duration::from_secs(1)) else {
+        // A fresh snapshot or preferences can arrive while a reminder is sent.
+        // Recompute the wait under the lock before sleeping.
+        let wait = next.wait_until_due(now_ms());
+        let Ok((next, _)) = WAKE.wait_timeout(next, wait) else {
             return;
         };
         state = next;
