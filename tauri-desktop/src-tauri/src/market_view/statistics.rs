@@ -1,3 +1,4 @@
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use wfhelper_rust::foundry::iso_timestamp_ms;
@@ -46,6 +47,65 @@ fn hours(value: &Value) -> Option<&Vec<Value>> {
     } else {
         rows.as_array()
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct ClosedHistory {
+    hours_48: Vec<HistoryPoint>,
+    days_90: Vec<HistoryPoint>,
+}
+
+#[derive(Serialize)]
+struct HistoryPoint {
+    time: i64,
+    rank: Option<u16>,
+    median: f64,
+    volume: Option<f64>,
+}
+
+pub(super) fn closed_history(payload: &Value, now: i64) -> Result<ClosedHistory, &'static str> {
+    let closed = &payload["payload"]["statistics_closed"];
+    let parse = |rows: &[Value], span: i64| {
+        let mut points = BTreeMap::new();
+        let start = now.saturating_sub(span);
+        for row in rows.iter().filter(|row| sell_or_unspecified(row)) {
+            let Some(point) = (|| {
+                let time = timestamp(row).filter(|time| (start..=now).contains(time))?;
+                let raw_rank = if row["mod_rank"].is_null() {
+                    &row["rank"]
+                } else {
+                    &row["mod_rank"]
+                };
+                let rank = if raw_rank.is_null() {
+                    None
+                } else {
+                    let value = number(raw_rank)?;
+                    if value.fract() != 0.0 || !(0.0..=f64::from(u16::MAX)).contains(&value) {
+                        return None;
+                    }
+                    Some(value as u16)
+                };
+                Some(HistoryPoint {
+                    time,
+                    rank,
+                    median: number(&row["median"]).filter(|price| *price > 0.0)?,
+                    volume: number(&row["volume"]).filter(|volume| *volume >= 0.0),
+                })
+            })() else {
+                continue;
+            };
+            points.insert((point.time, point.rank), point);
+        }
+        points.into_values().collect()
+    };
+    let invalid = "Format de l’historique des ventes inattendu.";
+    Ok(ClosedHistory {
+        hours_48: parse(hours(closed).ok_or(invalid)?, WINDOW_MS),
+        days_90: parse(
+            closed["90days"].as_array().ok_or(invalid)?,
+            90 * 24 * 60 * 60 * 1000,
+        ),
+    })
 }
 
 fn reference_median(rows: &[Value], keep: impl Fn(&Value) -> bool) -> Option<f64> {
@@ -129,6 +189,43 @@ mod tests {
     }
 
     #[test]
+    fn history_keeps_periods_and_ranks_separate_and_rejects_live_and_future_rows() {
+        let payload = json!({"payload": {
+            "statistics_live": {"48hours": [{"datetime":"2026-12-06T09:00:00Z","median":999}]},
+            "statistics_closed": {
+                "48hours": [
+                    {"datetime":"2026-12-06T09:00:00Z","median":40,"mod_rank":10,"volume":3},
+                    {"datetime":"2026-12-06T08:00:00Z","median":"12","mod_rank":0,"volume":2},
+                    {"datetime":"2026-12-06T09:00:00Z","median":18,"mod_rank":0,"order_type":"sell"},
+                    {"datetime":"2026-12-06T09:00:00Z","median":80,"mod_rank":0,"order_type":"buy"},
+                    {"datetime":"2026-12-06T11:00:00Z","median":500},
+                    {"datetime":"2026-12-06T07:00:00Z","median":20,"mod_rank":0.5}
+                ],
+                "90days": [{"datetime":"2026-11-07T00:00:00Z","median":23,"mod_rank":10}]
+            }
+        }});
+        let history = closed_history(&payload, time("2026-12-06T10:00:00Z")).unwrap();
+        let observations = history
+            .hours_48
+            .iter()
+            .map(|row| (row.rank, row.median, row.volume))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            observations,
+            [
+                (Some(0), 12.0, Some(2.0)),
+                (Some(0), 18.0, None),
+                (Some(10), 40.0, Some(3.0))
+            ]
+        );
+        assert_eq!(history.days_90[0].median, 23.0);
+        assert_eq!(history.days_90[0].rank, Some(10));
+        assert!(
+            closed_history(&json!({"payload":{"statistics_closed":{"48hours":[]}}}), 0).is_err()
+        );
+    }
+
+    #[test]
     fn purchase_price_weights_closed_trade_volume_instead_of_using_the_live_ask() {
         let payload = json!({"payload": {
             "statistics_live": {"48hours": [{"order_type":"sell","median":5}]},
@@ -138,7 +235,8 @@ mod tests {
             ]}
         }});
         let average = closed_average(&payload, time("2026-12-06T10:00:00Z"))
-            .unwrap().unwrap();
+            .unwrap()
+            .unwrap();
         assert_eq!(average.average, 15.0);
     }
 

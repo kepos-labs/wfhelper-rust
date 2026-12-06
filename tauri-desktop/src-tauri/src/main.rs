@@ -809,6 +809,7 @@ fn main() {
             market_view::market_search,
             market_view::market_offers,
             market_view::market_closed_average,
+            market_view::market_closed_history,
             market_view::market_open_item,
             market_view::market_item_set,
             market_view::relic_quotes,

@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { ayatanListingValue, ayatanSculpture } from './ayatanMarket.js';
+  import MarketHistory from './MarketHistory.svelte';
   import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites, MAX_ALERT_PRICE } from './marketFavorites.js';
 
   let { initialItem } = $props();
@@ -245,6 +246,7 @@
     </div>
     {#key result.item.slug}
       {@const slug = result.item.slug}
+      <MarketHistory {slug} />
       <details class="market-trade-sheet" ontoggle={(event) => {
         if (event.currentTarget.open) loadTradeSheet(slug);
       }}>
