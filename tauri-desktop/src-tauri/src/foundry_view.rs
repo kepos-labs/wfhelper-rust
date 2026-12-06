@@ -355,6 +355,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn contextual_recipe_tree_matches_exact_ids_and_preserves_blueprint_and_batches() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Lotus/FinalBp": {"resultType": "/Lotus/Final", "buildPrice": 1000, "num": 10, "ingredients": [
+                {"ItemType": "/Lotus/Part", "ItemCount": 3},
+                {"ItemType": "/Lotus/Types/Items/MiscItems/Resource", "ItemCount": 4}
+            ]},
+            "/Lotus/PartBp": {"resultType": "/Lotus/Part", "num": 2, "consumeOnUse": false, "ingredients": [
+                {"ItemType": "/Lotus/Ore", "ItemCount": 2},
+                {"ItemType": "/Lotus/Final"}
+            ]},
+            "/Lotus/ResourceBp": {"resultType": "/Lotus/Types/Items/MiscItems/Resource", "ingredients": []},
+            "/Lotus/AmbiguousA": {"resultType": "/Lotus/Ambiguous", "ingredients": []},
+            "/Lotus/AmbiguousB": {"resultType": "/Lotus/Ambiguous", "ingredients": []}
+        })).unwrap();
+        let stock = recipes::Counts::from([
+            ("/Lotus/FinalBp".into(), 1), ("/Lotus/PartBp".into(), 1), ("/Lotus/Ore".into(), 2),
+        ]);
+        let pending = recipes::Counts::from([("/Lotus/FinalBp".into(), 1), ("/Lotus/PartBp".into(), 1)]);
+        let from_product = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Final").unwrap().unwrap();
+        let from_blueprint = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/FinalBp").unwrap().unwrap();
+        assert!(!from_product.requested_is_blueprint);
+        assert!(from_blueprint.requested_is_blueprint);
+        let root = from_blueprint.root;
+        assert_eq!((root.id.as_str(), root.output.as_deref()), ("/Lotus/Final", Some("10")));
+        assert_eq!((root.children[0].is_blueprint, root.children[0].owned.as_str()), (true, "0"));
+        let part = &root.children[1];
+        assert_eq!((part.needed.as_str(), part.children[0].needed.as_str(), part.children[0].owned.as_str()), ("3", "1", "1"));
+        let ore = part.children.iter().find(|child| child.id == "/Lotus/Ore").unwrap();
+        assert_eq!((ore.needed.as_str(), ore.owned.as_str(), ore.missing.as_str()), ("4", "2", "2"));
+        let cycle = part.children.iter().find(|child| child.id == "/Lotus/Final").unwrap();
+        assert!(cycle.children.is_empty());
+        assert!(root.children[2].children.is_empty());
+        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Ambiguous").unwrap().is_none());
+        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/final").unwrap().is_none());
+    }
+
+    #[test]
     fn cumulative_duration_counts_each_run_and_keeps_unknown_or_overflow_distinct() {
         let book = recipes::parse_recipe_export(&json!({
             "/Final": {"resultType": "/Item", "buildTime": 120, "ingredients": []},
@@ -739,4 +776,132 @@ pub async fn recipe_plan(
         )
     })
     .await
+}
+
+#[derive(Serialize)]
+pub(crate) struct ItemRecipeTree {
+    requested_is_blueprint: bool,
+    root: RecipeNode,
+}
+
+#[derive(Serialize)]
+struct RecipeNode {
+    id: String,
+    name: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
+    needed: String,
+    owned: String,
+    missing: String,
+    is_blueprint: bool,
+    output: Option<String>,
+    credits: Option<String>,
+    seconds: Option<String>,
+    children: Vec<RecipeNode>,
+}
+
+const RECIPE_TREE_DEPTH: usize = 5;
+const RECIPE_TREE_NODES: usize = 512;
+
+struct RecipeTreeBuilder<'a> {
+    book: &'a recipes::RecipeBook,
+    by_product: BTreeMap<&'a str, Option<(&'a str, &'a recipes::Recipe)>>,
+    stock: &'a recipes::Counts,
+    pending: &'a recipes::Counts,
+    remaining: usize,
+}
+
+fn contextual_recipe_tree(
+    book: &recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+    id: &str,
+) -> Result<Option<ItemRecipeTree>, String> {
+    let mut by_product = BTreeMap::new();
+    for (blueprint, recipe) in book {
+        by_product.entry(recipe.product.as_str())
+            .and_modify(|previous| *previous = None)
+            .or_insert(Some((blueprint.as_str(), recipe)));
+    }
+    let exact = book.get_key_value(id).map(|(blueprint, recipe)| (blueprint.as_str(), recipe));
+    let Some(recipe) = exact.or_else(|| by_product.get(id).copied().flatten()) else {
+        return Ok(None);
+    };
+    let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
+    Ok(Some(ItemRecipeTree {
+        requested_is_blueprint: exact.is_some(),
+        root: tree.node(&recipe.1.product, 1, Some(recipe), false, &mut Vec::new())?,
+    }))
+}
+
+impl<'a> RecipeTreeBuilder<'a> {
+    fn node(
+        &mut self,
+        id: &'a str,
+        needed: u64,
+        recipe: Option<(&'a str, &'a recipes::Recipe)>,
+        is_blueprint: bool,
+        ancestors: &mut Vec<&'a str>,
+    ) -> Result<RecipeNode, String> {
+        self.remaining = self.remaining.checked_sub(1).ok_or("Arbre de fabrication trop volumineux.")?;
+        let owned = available_copies(self.book, self.stock, self.pending, id);
+        let metadata = item_catalog::presentation(id);
+        let mut node = RecipeNode {
+            id: id.into(), name: metadata.name.into(), image: metadata.image,
+            fallback_image: metadata.fallback_image, needed: needed.to_string(), owned: owned.to_string(),
+            missing: needed.saturating_sub(owned).to_string(), is_blueprint,
+            output: None, credits: None, seconds: None, children: Vec::new(),
+        };
+        let Some((blueprint, recipe)) = recipe else { return Ok(node); };
+        node.output = Some(recipe.output.to_string());
+        node.credits = recipe.credits_known.then(|| recipe.credits.to_string());
+        node.seconds = recipe.duration_seconds.map(|seconds| seconds.to_string());
+        if ancestors.len() >= RECIPE_TREE_DEPTH || ancestors.contains(&id) {
+            return Ok(node);
+        }
+        ancestors.push(id);
+        let builds = needed.div_ceil(recipe.output.max(1)).max(1);
+        if blueprint != id && !ancestors.contains(&blueprint) {
+            node.children.push(self.node(
+                blueprint, if recipe.reusable { 1 } else { builds }, None, true, ancestors,
+            )?);
+        }
+        for (ingredient, &quantity) in &recipe.ingredients {
+            let subrecipe = (!ingredient.starts_with("/Lotus/Types/Items/MiscItems/")
+                && !ingredient.starts_with("/Lotus/Types/Items/Research/"))
+                .then(|| self.by_product.get(ingredient.as_str()).copied().flatten())
+                .flatten();
+            let count = quantity.checked_mul(builds).ok_or("Quantité de composants trop élevée.")?;
+            node.children.push(self.node(ingredient, count, subrecipe, false, ancestors)?);
+        }
+        ancestors.pop();
+        Ok(node)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn item_recipe_tree(app: tauri::AppHandle, item_id: String) -> Result<Option<ItemRecipeTree>, String> {
+    if item_id.len() > 768 || !item_id.starts_with("/Lotus/") || item_id.chars().any(char::is_control) {
+        return Err("Identifiant de recette invalide.".into());
+    }
+    let catalogue_needed = with_library(app.clone(), |library| {
+        catalog(library)?;
+        Ok(library.recipes.is_none())
+    }).await?;
+    let downloaded = if catalogue_needed {
+        Some(tauri::async_runtime::spawn_blocking(public_recipe_bytes)
+            .await
+            .map_err(|error| error.to_string())??)
+    } else {
+        None
+    };
+    with_library(app, move |library| {
+        if library.recipes.is_none() {
+            if let Some(bytes) = downloaded { remember_recipes(library, &bytes)?; }
+        }
+        let _ = refresh_inventory(library);
+        let book = library.recipes.as_ref().ok_or("Catalogue de recettes indisponible.")?;
+        let (stock, pending) = craft_inventory(&library.inventory);
+        contextual_recipe_tree(book, &stock, &pending, &item_id)
+    }).await
 }

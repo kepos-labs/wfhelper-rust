@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
+  import { foundryDuration } from './foundryDuration.js';
 
   let { item, onSources, onMarket, onClose } = $props();
   let dialog;
@@ -14,10 +15,14 @@
   let marketStatus = $state('');
   let averageStatus = $state('');
   let lastSale = $state(null);
+  let recipeTree = $state.raw(null);
+  let recipeBusy = $state(false);
+  let recipeStatus = $state('');
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
+  const treeAmount = value => amount.format(BigInt(value));
 
   onMount(() => {
     dialog.showModal();
@@ -70,7 +75,42 @@
     dialog.close();
     action({ id: item.id, name: item.name });
   }
+
+  async function loadRecipe() {
+    if (recipeBusy) return;
+    recipeBusy = true;
+    recipeStatus = '';
+    try {
+      recipeTree = await invoke('item_recipe_tree', { itemId: item.id });
+      if (!recipeTree) recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
+    } catch (reason) {
+      recipeStatus = String(reason);
+    } finally { recipeBusy = false; }
+  }
 </script>
+
+{#snippet recipeNode(node)}
+  <li>
+    <div class="detail-title">
+      <RelicImage image={node.image} fallback={node.fallback_image} size={24} />
+      <strong>{node.name}</strong>
+      {#if node.is_blueprint}<span>Schéma</span>{/if}
+      <span>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</span>
+    </div>
+    {#if node.output != null}
+      <p>Rendement · {treeAmount(node.output)} par fabrication
+        {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
+        {#if node.seconds != null} · {foundryDuration(Number(node.seconds))}{/if}</p>
+    {/if}
+    {#if node.children.length}
+      <ul class="recipe-tree">
+        {#each node.children as child}
+          {@render recipeNode(child)}
+        {/each}
+      </ul>
+    {/if}
+  </li>
+{/snippet}
 
 <dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose}>
   <header>
@@ -110,6 +150,19 @@
       {/each}
     </ul>
   {/if}
+  <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
+  {#if recipeTree}
+    <section aria-labelledby="sacrifice-recipe-title">
+      {#if recipeTree.requested_is_blueprint}
+        <p>Ce schéma permet de fabriquer {recipeTree.root.name}. Le sacrifice demande le schéma lui-même.</p>
+      {/if}
+      <ul class="recipe-tree">{@render recipeNode(recipeTree.root)}</ul>
+    </section>
+  {:else}
+    <button type="button" aria-disabled={recipeBusy} onclick={loadRecipe}>Afficher l’arbre de fabrication</button>
+    {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
+    <p role="status">{recipeStatus}</p>
+  {/if}
   <h3>warframe.market</h3>
   <div class="detail-title">
     <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les prix publics</button>
@@ -142,4 +195,8 @@
   .sources { padding: 0; list-style: none; }
   .sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
     border-block-start: 1px solid var(--border); padding-block: .4rem; }
+  .recipe-tree { list-style: none; padding-inline-start: .65rem; }
+  .recipe-tree li { border-inline-start: 1px solid var(--border); padding: .3rem 0 .3rem .6rem; }
+  .recipe-tree p { margin: .25rem 0; color: var(--muted); }
+  [role="status"]:empty { margin: 0; }
 </style>

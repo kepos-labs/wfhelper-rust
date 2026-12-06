@@ -680,6 +680,7 @@ fn main() {
             foundry_view::import_recipes,
             foundry_view::change_goal,
             foundry_view::recipe_plan,
+            foundry_view::item_recipe_tree,
             mastery_view::mastery_snapshot,
             mastery_view::codex::choose_codex_profile,
             mastery_view::codex::poll_codex_profile,
