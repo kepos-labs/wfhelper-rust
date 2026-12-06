@@ -46,7 +46,8 @@ jobs:
           $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
           if ($setups.Count -ne 1) { throw 'Expected one NSIS setup.' }
           $setup = $setups[0].FullName
-          $setupVersion = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $appManifest = Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $setupVersion = $appManifest.version
           $installDir = Join-Path $env:RUNNER_TEMP "wfhelper-install-$env:GITHUB_RUN_ID"
           $app = Join-Path $installDir 'wfhelper-tauri.exe'
           $uninstaller = Join-Path $installDir 'uninstall.exe'
@@ -75,6 +76,21 @@ jobs:
             }
           }
 
+          function Test-NotificationIdentity {
+            $programs = [Environment]::GetFolderPath('Programs')
+            $shell = New-Object -ComObject Shell.Application
+            $matches = @(Get-ChildItem -LiteralPath $programs -Filter "$($appManifest.productName).lnk" -Recurse |
+              Where-Object {
+                $folder = $shell.Namespace($_.DirectoryName)
+                $item = $folder.ParseName($_.Name)
+                $item.ExtendedProperty('System.AppUserModel.ID') -eq $appManifest.identifier
+              })
+            if ($matches.Count -eq 0) {
+              throw "No installed Start menu shortcut uses notification identity $($appManifest.identifier)."
+            }
+            Write-Output 'Installed Start menu shortcut has the expected notification identity.'
+          }
+
           function Install-Setup([string]$path, [string]$phase) {
             $installer = Start-Process -FilePath $path -ArgumentList "/S /D=$installDir" -WindowStyle Hidden -PassThru -Wait
             if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstaller)) {
@@ -91,6 +107,7 @@ jobs:
           }
 
           Install-Setup $setup 'install'
+          Test-NotificationIdentity
           Install-Setup $setup 'reinstall'
           Uninstall-Setup
 
