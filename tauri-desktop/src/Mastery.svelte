@@ -258,7 +258,7 @@
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
-    if (name === 'Objectifs' && pins.length && !materialPlan) refresh(false, true);
+    if (name === 'Objectifs' && pins.length) refresh(false, true);
     if (name === 'Collection' && family === setCategory && data?.incomplete_sets == null) refresh();
   }
 
@@ -507,7 +507,7 @@
       const previousCompletionError = data?.completion_error;
       const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
       const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
-      const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
+      const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadGoalRequirements: tab === 'Objectifs', loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
       if (disposed) return false;
       data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
@@ -1093,6 +1093,7 @@
 {:else if tab === 'Objectifs'}
   <div class="roadmap-heading"><h2>Objectifs de maîtrise</h2><button disabled={busy || !pins.length} onclick={() => refresh(false, true)}>Calculer les composants</button></div>
   {#if pins.length}
+    {#if materialPlan}<p>Les pièces et ressources sont attribuées selon l’ordre d’épinglage.</p>{/if}
     <section class="inventory-detail" aria-label="Gain des objectifs">
       <div>
         <h3>{unknownXp === pins.length ? 'Gain de maîtrise inconnu' : count.format(knownXp) + (unknownXp ? ' XP de maîtrise estimés' : ' XP de maîtrise à gagner')}</h3>
@@ -1120,6 +1121,8 @@
       </label>
     </div>
     {#snippet objectiveRow(item)}
+      {@const goalCredits = item.plan?.credits}
+      {@const goalMaterials = selectObjectiveMaterials(item.plan?.requirements ?? [], false)}
       <li>
         <div>
           <strong>
@@ -1140,13 +1143,31 @@
               </dl>
             </details>
           {/if}
+          {#if goalMaterials.length}
+            <details>
+              <summary>Besoins restants, sous-recettes comprises</summary>
+              <dl class="objective-parts">
+                {#each goalMaterials as part}
+                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
+                    onclick={() => showMaterialSources(part)}>{part.name}</button></dt><dd>{count.format(BigInt(part.missing))} à obtenir</dd></div>
+                {/each}
+              </dl>
+            </details>
+          {/if}
+          {#if goalCredits}
+            {@const unknownCost = BigInt(goalCredits.unknown_builds) > 0n}
+            {#if goalCredits.needed == null}
+              <p>Coût en crédits inconnu</p>
+            {:else if BigInt(goalCredits.needed) > 0n}
+              <p>Fabrication · {unknownCost ? 'Au moins ' : ''}{count.format(BigInt(goalCredits.needed))} crédits</p>
+            {/if}
+          {/if}
         </div>
         <button type="button" aria-label={'Retirer ' + item.name} disabled={busy} onclick={() => togglePin(item.id)}>Retirer</button>
       </li>
     {/snippet}
     {#if plannerGroups.ready.length}
       <h3>Prêts à fabriquer</h3>
-      <p>Les objectifs prêts se partagent le stock selon leur ordre d’épinglage.</p>
       <ul class="objective-list" aria-label="Objectifs prêts à fabriquer">
         {#each plannerGroups.ready as item (item.id)}{@render objectiveRow(item)}{/each}
       </ul>

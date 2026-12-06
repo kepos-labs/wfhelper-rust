@@ -515,11 +515,13 @@ struct GoalReadiness {
     state: &'static str,
     completeness: Option<f64>,
     parts: Vec<Material>,
+    requirements: Vec<Material>,
+    credits: Option<ObjectiveCredits>,
 }
 
 impl GoalReadiness {
     fn state(id: &str, state: &'static str) -> Self {
-        Self { id: id.into(), state, completeness: None, parts: Vec::new() }
+        Self { id: id.into(), state, completeness: None, parts: Vec::new(), requirements: Vec::new(), credits: None }
     }
 
     fn recipe(&mut self, blueprint: &str, recipe: &recipes::Recipe, available: &mut recipes::Counts) {
@@ -550,6 +552,16 @@ struct Material {
     needed: String,
     owned: String,
     missing: String,
+}
+
+fn objective_requirements(plan: recipes::CraftPlan) -> Vec<Material> {
+    plan.blueprints.into_iter().chain(plan.ingredients).map(|(id, requirement)| Material {
+        name: item_name(&id).into(),
+        id,
+        needed: requirement.needed.to_string(),
+        owned: requirement.owned.to_string(),
+        missing: requirement.missing().to_string(),
+    }).collect()
 }
 
 #[derive(Serialize)]
@@ -895,6 +907,7 @@ fn objective_materials(
     equipment: &[Equipment],
     inventory: &wfhelper_rust::Inventory,
     book: &recipes::RecipeBook,
+    include_goal_requirements: bool,
 ) -> ObjectiveMaterials {
     let rows: BTreeMap<_, _> = equipment.iter().map(|row| (row.id.as_str(), row)).collect();
     let mut stock = recipes::Counts::new();
@@ -957,6 +970,7 @@ fn objective_materials(
         goals: Vec::new(),
     };
     let mut goals = recipes::Counts::new();
+    let mut ordered_goals = Vec::new();
     let mut budget = stock.clone();
     for (blueprint, quantity) in &pending {
         if book.get(blueprint).is_none_or(|recipe| !recipe.reusable) {
@@ -977,6 +991,7 @@ fn objective_materials(
             readiness.state = "queued";
         } else if let Some(blueprint) = by_product.get(id.as_str()) {
             goals.insert((*blueprint).into(), 1);
+            ordered_goals.push((result.goals.len(), *blueprint));
             readiness.recipe(blueprint, &book[*blueprint], &mut budget);
         } else {
             result.unavailable.push(item_name(id).into());
@@ -986,26 +1001,29 @@ fn objective_materials(
     if goals.is_empty() {
         return result;
     }
-    let plan = match recipes::plan_craft_chain(book, &stock, &pending, &goals) {
-        Ok(plan) => plan.requirements,
+    let blueprints: Vec<_> = ordered_goals.iter().map(|(_, blueprint)| *blueprint).collect();
+    let plans = if include_goal_requirements {
+        recipes::plan_craft_chain_by_goal(book, &stock, &pending, &blueprints)
+    } else {
+        recipes::plan_craft_chain(book, &stock, &pending, &goals).map(|plan| (plan, Vec::new()))
+    };
+    let (plan, per_goal) = match plans {
+        Ok((plan, details)) => (plan.requirements, details),
         Err(error) => {
             result.error = Some(error);
             return result;
         }
     };
     result.credits = Some(objective_credits(&plan, inventory.snapshot()["RegularCredits"].as_u64()));
-    result.requirements = plan
-        .blueprints
-        .into_iter()
-        .chain(plan.ingredients)
-        .map(|(id, requirement)| Material {
-            name: item_name(&id).into(),
-            id,
-            needed: requirement.needed.to_string(),
-            owned: requirement.owned.to_string(),
-            missing: requirement.missing().to_string(),
-        })
-        .collect();
+    result.requirements = objective_requirements(plan);
+    for ((index, _), plan) in ordered_goals.into_iter().zip(per_goal) {
+        let goal = &mut result.goals[index];
+        if goal.state == "ready" && (plan.needs_subcrafts || !plan.requirements.has_required_items()) {
+            goal.state = "materials";
+        }
+        goal.credits = Some(objective_credits(&plan.requirements, None));
+        goal.requirements = objective_requirements(plan.requirements);
+    }
     result
 }
 
@@ -1164,7 +1182,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let plan = objective_materials(&["/B".into(), "/A".into(), "/C".into()], &[], &inventory, &book);
+        let plan = objective_materials(&["/B".into(), "/A".into(), "/C".into()], &[], &inventory, &book, true);
         assert_eq!(plan.goals[0].id, "/B");
         assert_eq!(plan.goals[0].state, "ready");
         assert_eq!(plan.goals[1].state, "materials");
@@ -1831,6 +1849,7 @@ mod tests {
             &[],
             &inventory,
             &book,
+            true,
         );
         assert!(plan.error.is_none());
         let credits = serde_json::to_value(plan.credits.as_ref().unwrap()).unwrap();
@@ -1874,6 +1893,52 @@ mod tests {
         assert_eq!(partial.missing.as_deref(), Some("15"));
         assert_eq!(partial.unknown_builds, "1");
     }
+
+    #[test]
+    fn pinned_subrecipes_attribute_shared_stock_in_pin_order() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/BpA": {"resultType": "/A", "buildPrice": 15, "ingredients": [{"ItemType": "/Part", "ItemCount": 1}]},
+            "/BpB": {"resultType": "/B", "buildPrice": 20, "ingredients": [{"ItemType": "/Part", "ItemCount": 2}]},
+            "/PartBp": {"resultType": "/Part", "num": 2, "consumeOnUse": false, "ingredients": [{"ItemType": "/Ore", "ItemCount": 3}]},
+        })).unwrap();
+        let mut inventory = wfhelper_rust::Inventory::default();
+        for id in ["/BpA", "/BpB"] {
+            inventory.rows.push(("Recipes".into(), id.into(), 1));
+        }
+        inventory.rows.push(("Recipes".into(), "/PartBp".into(), 2));
+        inventory.rows.push(("MiscItems".into(), "/Ore".into(), 4));
+        let pins = ["/B".into(), "/A".into()];
+        let plan = objective_materials(&pins, &[], &inventory, &book, true);
+        assert!(plan.error.is_none());
+        assert_eq!(plan.goals.iter().map(|goal| goal.id.as_str()).collect::<Vec<_>>(), ["/B", "/A"]);
+        let missing = |rows: &[Material]| -> Vec<String> {
+            rows.iter().filter(|row| row.id == "/Ore").map(|row| row.missing.clone()).collect()
+        };
+        assert_eq!(missing(&plan.goals[0].requirements), ["0"]);
+        assert_eq!(missing(&plan.goals[1].requirements), ["2"]);
+        assert_eq!(missing(&plan.requirements), ["2"]);
+        assert_eq!(plan.goals[0].credits.as_ref().unwrap().needed.as_deref(), Some("20"));
+        assert_eq!(plan.goals[1].credits.as_ref().unwrap().unknown_builds, "1");
+        let reversed = objective_materials(&["/A".into(), "/B".into()], &[], &inventory, &book, true);
+        assert_eq!(missing(&reversed.goals[0].requirements), ["0"]);
+        assert_eq!(missing(&reversed.goals[1].requirements), ["2"]);
+        assert_eq!(missing(&reversed.requirements), ["2"]);
+        assert!(reversed.goals[1].requirements.iter().all(|row| row.id != "/PartBp"));
+        let shared_only = objective_materials(&pins, &[], &inventory, &book, false);
+        assert_eq!(missing(&shared_only.requirements), ["2"]);
+        assert!(shared_only.goals.iter().all(|goal| goal.requirements.is_empty()));
+        inventory.rows.retain(|(_, id, _)| id != "/PartBp");
+        let missing_reusable = objective_materials(&pins, &[], &inventory, &book, true);
+        assert_eq!(missing_reusable.requirements.iter().filter(|row| row.id == "/PartBp").map(|row| row.missing.as_str()).collect::<Vec<_>>(), ["1"]);
+        assert!(missing_reusable.goals.iter().all(|goal| goal.requirements.iter().any(|row| row.id == "/PartBp" && row.missing == "1")));
+
+        inventory.rows.push(("MiscItems".into(), "/Part".into(), 1));
+        inventory.rows.push(("Recipes".into(), "/PartBp".into(), 1));
+        let surplus = objective_materials(&pins, &[], &inventory, &book, true);
+        assert_eq!(surplus.goals[1].state, "materials", "a future batch cannot make A immediately buildable");
+        assert!(missing(&surplus.goals[1].requirements).is_empty(), "A uses the surplus from B");
+        assert_eq!(missing(&surplus.requirements), ["0"]);
+    }
 }
 
 #[tauri::command]
@@ -1882,6 +1947,7 @@ pub async fn mastery_snapshot(
     load_circuit: Option<bool>,
     load_recipes: Option<bool>,
     objective_ids: Option<Vec<String>>,
+    load_goal_requirements: Option<bool>,
     load_acquisitions: Option<bool>,
     detail_id: Option<String>,
     load_codex: Option<bool>,
@@ -2094,7 +2160,9 @@ pub async fn mastery_snapshot(
             installed_variants,
         }}).collect();
         let objective_materials = if source_time(inventory).is_some() && !objective_ids.is_empty() {
-            library.recipes.as_ref().map(|book| objective_materials(&objective_ids, &collection, inventory, book))
+            library.recipes.as_ref().map(|book| objective_materials(
+                &objective_ids, &collection, inventory, book, load_goal_requirements == Some(true),
+            ))
         } else { None };
         let codex = (load_codex == Some(true)).then(|| {
             let local = (warning.is_none() && source_time(inventory).is_some()).then_some(snapshot);

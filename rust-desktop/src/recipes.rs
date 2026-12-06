@@ -227,6 +227,12 @@ pub struct CraftChainPlan {
     pub subcrafts: Counts,
 }
 
+#[derive(Debug, Default)]
+pub struct GoalCraftPlan {
+    pub requirements: CraftPlan,
+    pub needs_subcrafts: bool,
+}
+
 impl CraftPlan {
     /// Credit affordability is checked separately against the account balance.
     pub fn has_required_items(&self) -> bool {
@@ -370,6 +376,27 @@ pub fn plan_craft_chain(
     pending_blueprints: &Counts,
     goals: &Counts,
 ) -> Result<CraftChainPlan, String> {
+    build_chain(catalog, stock, pending_blueprints, goals.iter().map(|(id, &count)| (id.as_str(), count)), false)
+        .map(|(plan, _)| plan)
+}
+
+/// Attribute requirements to goals in the given order while sharing recipe inputs and batch surplus.
+pub fn plan_craft_chain_by_goal(
+    catalog: &RecipeBook,
+    stock: &Counts,
+    pending_blueprints: &Counts,
+    goals: &[&str],
+) -> Result<(CraftChainPlan, Vec<GoalCraftPlan>), String> {
+    build_chain(catalog, stock, pending_blueprints, goals.iter().map(|&id| (id, 1)), true)
+}
+
+fn build_chain<'a>(
+    catalog: &'a RecipeBook,
+    stock: &Counts,
+    pending_blueprints: &Counts,
+    goals: impl Iterator<Item = (&'a str, u64)>,
+    track_goals: bool,
+) -> Result<(CraftChainPlan, Vec<GoalCraftPlan>), String> {
     let mut by_product = BTreeMap::<&str, Vec<(&str, &Recipe)>>::new();
     for (blueprint, recipe) in catalog {
         by_product
@@ -381,6 +408,8 @@ pub fn plan_craft_chain(
         stock: stock.clone(),
         by_product,
         plan: CraftChainPlan::default(),
+        goal: None,
+        spare_outputs: Counts::new(),
         active: BTreeSet::new(),
         work_remaining: CHAIN_WORK_LIMIT,
     };
@@ -390,28 +419,34 @@ pub fn plan_craft_chain(
         }
     }
     let mut builds = Vec::new();
-    for (blueprint, &count) in goals.iter().filter(|(_, count)| **count != 0) {
+    for (blueprint, count) in goals.filter(|(_, count)| *count != 0) {
         let recipe = catalog
             .get(blueprint)
             .ok_or_else(|| format!("Schéma sans recette connue : {blueprint}"))?;
+        chain.goal = track_goals.then(GoalCraftPlan::default);
         chain.reserve(blueprint, recipe, count)?;
-        builds.push((blueprint, recipe, count));
+        builds.push((blueprint, recipe, count, chain.goal.take()));
     }
-    for (blueprint, recipe, count) in builds {
+    let mut per_goal = Vec::new();
+    for (blueprint, recipe, count, goal) in builds {
+        chain.goal = goal;
         chain.build(blueprint, recipe, count)?;
+        per_goal.extend(chain.goal.take());
         add_count(
             &mut chain.plan.requirements.products,
             &recipe.product,
             multiply(recipe.output, count)?,
         )?;
     }
-    Ok(chain.plan)
+    Ok((chain.plan, per_goal))
 }
 
 struct Chain<'a> {
     stock: Counts,
     by_product: BTreeMap<&'a str, Vec<(&'a str, &'a Recipe)>>,
     plan: CraftChainPlan,
+    goal: Option<GoalCraftPlan>,
+    spare_outputs: Counts,
     active: BTreeSet<&'a str>,
     work_remaining: usize,
 }
@@ -431,15 +466,32 @@ impl<'a> Chain<'a> {
         };
         let used = (*stock).min(quantity);
         *stock -= used;
+        if let Some(spare) = self.spare_outputs.get_mut(item) {
+            let used_spare = spare.saturating_sub(*stock);
+            *spare -= used_spare;
+            if let Some(goal) = &mut self.goal {
+                goal.needs_subcrafts |= used_spare > 0;
+            }
+        }
         used
     }
 
     fn reserve(&mut self, blueprint: &str, recipe: &Recipe, count: u64) -> Result<(), String> {
-        if recipe.reusable && self.plan.requirements.blueprints.contains_key(blueprint) {
-            return Ok(());
+        if recipe.reusable {
+            if let Some(required) = self.plan.requirements.blueprints.get(blueprint) {
+                if required.missing() > 0 {
+                    if let Some(goal) = &mut self.goal {
+                        goal.requirements.blueprints.entry(blueprint.to_owned()).or_insert(Requirement { needed: 1, owned: 0 });
+                    }
+                }
+                return Ok(());
+            }
         }
         let needed = if recipe.reusable { 1 } else { count };
         let owned = self.take(blueprint, needed);
+        if let Some(goal) = &mut self.goal {
+            record(&mut goal.requirements.blueprints, blueprint, needed, owned)?;
+        }
         record(
             &mut self.plan.requirements.blueprints,
             blueprint,
@@ -460,6 +512,9 @@ impl<'a> Chain<'a> {
             self.satisfy(item, multiply(quantity, count)?)?;
         }
         self.plan.requirements.add_cost(recipe, count)?;
+        if let Some(goal) = &mut self.goal {
+            goal.requirements.add_cost(recipe, count)?;
+        }
         self.active.remove(blueprint);
         Ok(())
     }
@@ -470,6 +525,9 @@ impl<'a> Chain<'a> {
         }
         let used = self.take(item, quantity);
         let Some(recipes) = self.by_product.get(item) else {
+            if let Some(goal) = &mut self.goal {
+                record(&mut goal.requirements.ingredients, item, quantity, used)?;
+            }
             return record(
                 &mut self.plan.requirements.ingredients,
                 item,
@@ -513,6 +571,10 @@ impl<'a> Chain<'a> {
         self.build(blueprint, recipe, builds)?;
         add_count(&mut self.plan.subcrafts, blueprint, builds)?;
         let spare = multiply(recipe.output, builds)? - deficit;
+        if let Some(goal) = &mut self.goal {
+            goal.needs_subcrafts = true;
+            add_count(&mut self.spare_outputs, item, spare)?;
+        }
         add_count(&mut self.stock, item, spare)
     }
 }
