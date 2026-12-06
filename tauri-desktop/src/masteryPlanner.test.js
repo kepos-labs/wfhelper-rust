@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
+import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort, masteryObjectiveRows, masteryGoalSummary } from './masteryPlanner.js';
 
 test('ready objectives stay separate and missing or unknown inputs cannot outrank observed completion', () => {
   const rows = [
@@ -30,4 +30,24 @@ test('shopping list defaults to deficits without losing exact quantities for cov
   deepEqual(selectObjectiveMaterials(rows, false), [rows[1]]);
   deepEqual(selectObjectiveMaterials(rows, true), rows);
   equal(selectObjectiveMaterials(rows, false)[0].missing, '9007199254740993');
+});
+
+test('dashboard ranks exact pins globally by remaining XP and retains missing or untrusted progress', () => {
+  const pins = ['/Lotus/A', '/Lotus/B', '/Lotus/Missing'];
+  const equipment = [
+    { id: '/Lotus/B', name: 'Same label', remaining_xp: 9000 },
+    { id: '/Lotus/A', name: 'Same label', remaining_xp: 3000 },
+    { id: '/Lotus/Other', name: 'Same label', remaining_xp: 12000 },
+  ];
+  const plans = [{ id: '/Lotus/A', state: 'ready' }, { id: '/Lotus/B', state: 'materials' }];
+  const rows = masteryObjectiveRows(pins, equipment);
+  deepEqual(rows.map(row => [row.id, row.remaining_xp]), [
+    ['/Lotus/A', 3000], ['/Lotus/B', 9000], ['/Lotus/Missing', null],
+  ]);
+  const widget = masteryGoalSummary(rows, plans, true);
+  deepEqual(widget.rows.map(row => row.id), ['/Lotus/B', '/Lotus/A', '/Lotus/Missing']);
+  equal(widget.ready, 1);
+  equal(widget.rows[1].plan.state, 'ready');
+  equal(masteryGoalSummary(rows, plans, false).ready, null);
+  deepEqual(masteryGoalSummary(rows, plans, false).rows.map(row => row.remaining_xp), [null, null, null]);
 });

@@ -243,6 +243,7 @@
     if (wikiItem?.destination !== name) wikiItem = null;
     if (name !== 'Wiki') wikiQuery = null;
     if (name !== 'Fonderie') foundryTab = null;
+    if (name !== 'Maîtrise') masteryTab = null;
     view = name;
     if (name === 'Reliques') refresh(true);
     refreshVisibleWorld();
@@ -256,6 +257,11 @@
   function openFoundry(tab) {
     foundryTab = tab;
     navigate('Fonderie');
+  }
+  let masteryTab = $state(null);
+  function openMasteryGoals() {
+    masteryTab = 'Objectifs';
+    navigate('Maîtrise');
   }
   let marketItem = $state(null);
   let marketObservations = $state.raw(new Map());
@@ -535,14 +541,14 @@
     {#if view === 'Tableau de bord'}
       <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry}
         tradeHistory={tradeHistory ?? localTradeHistory} bind:activityHistory openHistory={navigate}
-        {marketObservations} openMarket={showMarket} />
+        {marketObservations} openMarket={showMarket} {openMasteryGoals} />
     {:else if view === 'Inventaire'}
       <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
     {:else if view === 'Fonderie'}
       <Foundry onSources={showItemSources} initialTab={foundryTab} />
     {:else if view === 'Maîtrise'}
       {#key wikiItem?.destination === 'Maîtrise' ? wikiItem : null}
-        <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
+        <Mastery initialTab={masteryTab} initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
       {/key}
     {:else if view === 'Monde'}
       <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
