@@ -1,0 +1,742 @@
+use crate::{item_catalog, refresh_inventory, source_time, Library};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{LazyLock, Mutex},
+};
+use tauri::Manager;
+use wfhelper_rust::{foundry, goal_file, mastery, recipes, Inventory};
+
+#[derive(Serialize)]
+pub struct Order {
+    name: String,
+    category: Option<&'static str>,
+    deadline: Option<i64>,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Recipe {
+    id: String,
+    name: String,
+    category: Option<&'static str>,
+    output: String,
+    credits: Option<String>,
+    duration_seconds: Option<String>,
+    blueprints: Option<String>,
+    ready: Option<bool>,
+    materials: Vec<String>,
+    reusable: bool,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Line {
+    id: String,
+    name: String,
+    kind: &'static str,
+    needed: String,
+    owned: String,
+    missing: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Plan {
+    credits: String,
+    credit_balance: Option<String>,
+    credit_missing: Option<String>,
+    unknown_credit_builds: String,
+    availability: Availability,
+    duration: BuildDuration,
+    lines: Vec<Line>,
+    subcrafts: Vec<Subcraft>,
+}
+
+#[derive(Serialize)]
+struct BuildDuration {
+    seconds: Option<String>,
+    unknown_builds: String,
+}
+
+fn cumulative_duration(
+    book: &recipes::RecipeBook,
+    goals: &recipes::Counts,
+    subcrafts: &recipes::Counts,
+) -> BuildDuration {
+    let mut seconds = Some(0u64);
+    let mut unknown_builds = 0u128;
+    for (id, &count) in goals.iter().chain(subcrafts) {
+        if let Some(duration) = book.get(id).and_then(|recipe| recipe.duration_seconds) {
+            seconds = seconds.and_then(|total| total.checked_add(duration.checked_mul(count)?));
+        } else {
+            unknown_builds += u128::from(count);
+        }
+    }
+    BuildDuration {
+        seconds: seconds.map(|total| total.to_string()),
+        unknown_builds: unknown_builds.to_string(),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Availability {
+    Available,
+    Missing,
+    UnconfirmedCredits,
+}
+
+fn availability(plan: &recipes::CraftPlan, credit_balance: Option<u64>) -> Availability {
+    if !plan.has_required_items() || credit_balance.is_some_and(|balance| balance < plan.credits) {
+        return Availability::Missing;
+    }
+    if plan.unknown_credit_builds > 0 || (plan.credits > 0 && credit_balance.is_none()) {
+        return Availability::UnconfirmedCredits;
+    }
+    Availability::Available
+}
+
+#[derive(Serialize)]
+struct Subcraft {
+    id: String,
+    name: String,
+    count: String,
+    duration_seconds: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    source: Option<u64>,
+    orders: Vec<Order>,
+    recipes: Vec<Recipe>,
+    goals: Vec<Goal>,
+    shopping: Option<Plan>,
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Goal {
+    id: String,
+    name: String,
+    count: String,
+}
+
+static FOUNDRY_CATEGORIES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    include_str!("item_catalog/foundry-categories.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .collect()
+});
+
+fn foundry_category(id: &str) -> Option<&'static str> {
+    let index = FOUNDRY_CATEGORIES
+        .binary_search_by(|(candidate, _)| candidate.cmp(&id))
+        .ok()?;
+    Some(FOUNDRY_CATEGORIES[index].1)
+}
+
+fn catalog(library: &mut Library) -> Result<(), String> {
+    if library.recipes.is_some() {
+        return Ok(());
+    }
+
+    let cached =
+        goal_file::recipe_cache_path().map_or(Ok(None), |path| goal_file::read_recipe_cache(&path));
+    match cached {
+        Ok(Some(book)) => library.recipes = Some(book),
+        other => {
+            if let Some(path) = goal_file::catalog_path() {
+                library.recipes = goal_file::read_recipe_cache(&path)?;
+            }
+            if library.recipes.is_none() {
+                other?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remember_recipes(library: &mut Library, bytes: &[u8]) -> Result<(), String> {
+    let path = goal_file::recipe_cache_path().ok_or("Dossier du catalogue indisponible")?;
+    library.recipes = Some(goal_file::persist_recipe_cache(&path, bytes)?);
+    Ok(())
+}
+
+fn goal_path() -> Result<std::path::PathBuf, String> {
+    goal_file::default_path().ok_or_else(|| "Dossier d’objectifs indisponible".into())
+}
+
+pub(crate) fn craft_inventory(inventory: &Inventory) -> (recipes::Counts, recipes::Counts) {
+    let mut stock = recipes::Counts::new();
+    for (category, id, count) in &inventory.rows {
+        if matches!(
+            category.as_str(),
+            "MiscItems"
+                | "Recipes"
+                | "Consumables"
+                | "Suits"
+                | "LongGuns"
+                | "Pistols"
+                | "Melee"
+                | "Sentinels"
+                | "SentinelWeapons"
+                | "SpaceSuits"
+                | "SpaceGuns"
+                | "SpaceMelee"
+                | "MechSuits"
+                | "KubrowPets"
+                | "MoaPets"
+                | "Hoverboards"
+                | "OperatorAmps"
+        ) {
+            let owned = stock.entry(id.clone()).or_default();
+            *owned = (*owned).max(*count);
+        }
+    }
+    let mut pending = recipes::Counts::new();
+    for order in foundry::pending_orders(inventory.snapshot()) {
+        *pending.entry(order.blueprint).or_default() += 1;
+    }
+    (stock, pending)
+}
+
+fn available_copies(
+    book: &recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+    id: &str,
+) -> u64 {
+    let held = stock.get(id).copied().unwrap_or_default();
+    if book.get(id).is_some_and(|recipe| recipe.reusable) {
+        return held;
+    }
+    held.saturating_sub(pending.get(id).copied().unwrap_or_default())
+}
+
+fn ready_for_direct_build(
+    book: &recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+    id: &str,
+    recipe: &recipes::Recipe,
+) -> bool {
+    available_copies(book, stock, pending, id) > 0
+        && recipe.ingredients.iter().all(|(item, needed)| {
+            available_copies(book, stock, pending, item).saturating_sub(u64::from(item == id))
+                >= *needed
+        })
+}
+
+fn requirements(
+    library: &Library,
+    goals: &recipes::Counts,
+    expand: bool,
+) -> Result<recipes::CraftPlan, String> {
+    let book = library
+        .recipes
+        .as_ref()
+        .ok_or("Importe un catalogue de recettes.")?;
+    if library.inventory.modified().is_none() {
+        return Err("Ouvre un inventaire pour comparer les quantités.".into());
+    }
+    let (stock, pending) = craft_inventory(&library.inventory);
+    if expand {
+        Ok(recipes::plan_craft_chain(book, &stock, &pending, goals)?.requirements)
+    } else {
+        recipes::plan_crafts(book, &stock, &pending, goals)
+    }
+}
+
+pub(crate) fn missing_for_goals(library: &mut Library) -> Result<recipes::Counts, String> {
+    let goals = goal_file::load(&goal_path()?)?;
+    if goals.is_empty() {
+        return Ok(recipes::Counts::new());
+    }
+    catalog(library)?;
+    let plan = requirements(library, &goals, true)?;
+    Ok(missing_parts(plan))
+}
+
+fn missing_parts(plan: recipes::CraftPlan) -> recipes::Counts {
+    plan.blueprints
+        .into_iter()
+        .chain(plan.ingredients)
+        .filter_map(|(id, requirement)| {
+            let missing = requirement.missing();
+            (missing > 0).then_some((id, missing))
+        })
+        .collect()
+}
+
+pub(crate) fn missing_for_mastery(library: &Library) -> Result<recipes::Counts, String> {
+    if library.inventory.modified().is_none() {
+        return Err("Ouvre un inventaire pour comparer la maîtrise.".into());
+    }
+    let book = library
+        .recipes
+        .as_ref()
+        .ok_or("Catalogue de recettes indisponible.")?;
+    let masterable = include_str!("wfcd-masterable-1.1276.6.txt")
+        .lines()
+        .collect();
+    mastery_requirements(book, &library.inventory, &masterable)
+}
+
+fn mastery_requirements(
+    book: &recipes::RecipeBook,
+    inventory: &Inventory,
+    masterable: &HashSet<&str>,
+) -> Result<recipes::Counts, String> {
+    let (mut stock, pending) = craft_inventory(inventory);
+    let accounted_for: HashSet<_> = mastery::tracked(inventory.snapshot())
+        .into_iter()
+        .filter(|item| item.owned || matches!((item.mastery_rank, item.max_rank), (Some(rank), Some(max)) if rank >= max))
+        .map(|item| item.item_type)
+        .collect();
+    let mut in_foundry = HashSet::new();
+    for (blueprint, quantity) in &pending {
+        if let Some(recipe) = book.get(blueprint) {
+            in_foundry.insert(recipe.product.as_str());
+            let held = stock.entry(recipe.product.clone()).or_default();
+            *held = held.saturating_add(recipe.output.saturating_mul(*quantity));
+        }
+    }
+    let mut targets = BTreeMap::<&str, &str>::new();
+    for (id, recipe) in book {
+        let product = recipe.product.as_str();
+        if !masterable.contains(product)
+            || accounted_for.contains(product)
+            || in_foundry.contains(product)
+        {
+            continue;
+        }
+        let current = targets.entry(product).or_insert(id);
+        if stock.get(id).copied().unwrap_or_default()
+            > stock.get(*current).copied().unwrap_or_default()
+        {
+            *current = id;
+        }
+    }
+    let goals = targets.into_values().map(|id| (id.to_owned(), 1)).collect();
+    let plan = recipes::plan_craft_chain(book, &stock, &pending, &goals)?;
+    Ok(missing_parts(plan.requirements))
+}
+
+pub(crate) fn load_mastery_recipes(library: &mut Library) -> Result<(), String> {
+    catalog(library)?;
+    if library.recipes.is_none() {
+        remember_recipes(library, &public_recipe_bytes()?)?;
+    }
+    Ok(())
+}
+
+fn public_recipe_bytes() -> Result<Vec<u8>, String> {
+    crate::fetch_bytes(
+        &format!("{}/ExportRecipes.json", crate::BROWSE_EXPORT),
+        goal_file::RECIPE_LIMIT,
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn load_foundry_catalog(app: tauri::AppHandle) -> Result<(), String> {
+    let bytes = tauri::async_runtime::spawn_blocking(public_recipe_bytes)
+        .await
+        .map_err(|error| error.to_string())??;
+    with_library(app, move |library| remember_recipes(library, &bytes)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cumulative_duration_counts_each_run_and_keeps_unknown_or_overflow_distinct() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Final": {"resultType": "/Item", "buildTime": 120, "ingredients": []},
+            "/Part": {"resultType": "/Component", "buildTime": 10, "ingredients": []},
+            "/Unknown": {"resultType": "/UnknownItem", "ingredients": []},
+            "/Instant": {"resultType": "/InstantItem", "buildTime": 0, "ingredients": []}
+        })).unwrap();
+        let goals = recipes::Counts::from([("/Final".into(), 2), ("/Instant".into(), 1)]);
+        let subcrafts = recipes::Counts::from([("/Part".into(), 3), ("/Unknown".into(), 2)]);
+        let duration = cumulative_duration(&book, &goals, &subcrafts);
+        assert_eq!(duration.seconds.as_deref(), Some("270"));
+        assert_eq!(duration.unknown_builds, "2");
+        let overflow = recipes::Counts::from([("/Final".into(), u64::MAX)]);
+        assert!(cumulative_duration(&book, &overflow, &recipes::Counts::new()).seconds.is_none());
+    }
+
+    #[test]
+    fn availability_uses_shared_stock_and_leaves_unknown_credits_unconfirmed() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/FinalBp": {"resultType": "/Final", "buildPrice": 100, "ingredients": [
+                {"ItemType": "/Part"}, {"ItemType": "/Ore"}
+            ]},
+            "/PartBp": {"resultType": "/Part", "buildPrice": 50, "ingredients": [
+                {"ItemType": "/Ore"}
+            ]}
+        })).unwrap();
+        let mut stock = recipes::Counts::from([
+            ("/FinalBp".into(), 1),
+            ("/PartBp".into(), 1),
+            ("/Ore".into(), 1),
+        ]);
+        let goals = recipes::Counts::from([("/FinalBp".into(), 1)]);
+        let evaluate = |stock: &recipes::Counts| {
+            recipes::plan_craft_chain(&book, stock, &recipes::Counts::new(), &goals)
+                .unwrap()
+                .requirements
+        };
+
+        assert_eq!(availability(&evaluate(&stock), Some(150)), Availability::Missing);
+        stock.insert("/Ore".into(), 2);
+        let mut plan = evaluate(&stock);
+        assert_eq!(availability(&plan, Some(149)), Availability::Missing);
+        assert_eq!(availability(&plan, None), Availability::UnconfirmedCredits);
+        assert_eq!(availability(&plan, Some(150)), Availability::Available);
+        plan.unknown_credit_builds = 1;
+        assert_eq!(availability(&plan, Some(150)), Availability::UnconfirmedCredits);
+    }
+
+
+    #[test]
+    fn foundry_categories_follow_the_exact_item_and_keep_modular_components_separate() {
+        let rhino = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint";
+        let chassis = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisComponent";
+        let lex = "/Lotus/Weapons/Tenno/Pistols/PrimeLex/PrimeLex";
+        let amp = "/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartC";
+        let moa = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetEngineArcotek";
+        assert_eq!(foundry_category(chassis), Some("Warframe"));
+        assert_eq!(foundry_category(rhino), Some("Warframe"));
+        assert_eq!(foundry_category(lex), Some("Secondary"));
+        assert_eq!(foundry_category(amp), Some("Modular"));
+        assert_eq!(foundry_category(moa), Some("Modular"));
+        assert_eq!(foundry_category(&lex.to_ascii_lowercase()), None);
+        assert_eq!(foundry_category("/Unknown/PrimeLex"), None);
+    }
+    #[test]
+    fn direct_readiness_respects_pending_and_reusable_blueprints() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Bp": {"resultType": "/Product", "ingredients": [{"ItemType": "/Material", "ItemCount": 2}]},
+            "/Reusable": {"resultType": "/Other", "consumeOnUse": false, "ingredients": [{"ItemType": "/Material", "ItemCount": 2}]}
+        })).unwrap();
+        let stock = recipes::Counts::from([
+            ("/Bp".into(), 1),
+            ("/Reusable".into(), 1),
+            ("/Material".into(), 2),
+        ]);
+        let pending = recipes::Counts::from([("/Bp".into(), 1), ("/Reusable".into(), 1)]);
+        assert_eq!(available_copies(&book, &stock, &pending, "/Bp"), 0);
+        assert!(!ready_for_direct_build(
+            &book,
+            &stock,
+            &pending,
+            "/Bp",
+            &book["/Bp"]
+        ));
+        assert!(ready_for_direct_build(
+            &book,
+            &stock,
+            &pending,
+            "/Reusable",
+            &book["/Reusable"]
+        ));
+    }
+
+    #[test]
+    fn mastery_needs_count_shared_parts_but_exclude_finished_and_pending_gear() {
+        let mastered = "/Lotus/Weapons/Tenno/LongGuns/Mastered";
+        let book = recipes::parse_recipe_export(&json!({
+            "/BpMastered": {"resultType": mastered, "ingredients": [{"ItemType": "/Unneeded"}]},
+            "/BpPending": {"resultType": "/Pending", "ingredients": [{"ItemType": "/Unneeded"}]},
+            "/BpA": {"resultType": "/A", "ingredients": [{"ItemType": "/Part", "ItemCount": 2}]},
+            "/BpB": {"resultType": "/B", "ingredients": [{"ItemType": "/Part", "ItemCount": 2}]},
+            "/BpPart": {"resultType": "/Part", "ingredients": []}
+        }))
+        .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-mastery-{}-{}.json",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            json!({
+                "XPInfo": [{"ItemType": mastered, "XP": 450000}],
+                "PendingRecipes": [{"ItemType": "/BpPending"}, {"ItemType": "/BpPart"}],
+                "MiscItems": [{"ItemType": "/Part", "ItemCount": 1}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let inventory = Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let missing = mastery_requirements(
+            &book,
+            &inventory,
+            &HashSet::from([mastered, "/Pending", "/A", "/B"]),
+        )
+        .unwrap();
+        assert_eq!(
+            missing,
+            recipes::Counts::from([
+                ("/BpA".into(), 1),
+                ("/BpB".into(), 1),
+                ("/BpPart".into(), 2)
+            ])
+        );
+    }
+}
+
+fn plan(library: &Library, goals: &recipes::Counts, expand: bool) -> Result<Plan, String> {
+    let book = library
+        .recipes
+        .as_ref()
+        .ok_or("Importe un catalogue de recettes.")?;
+    let (plan, subcrafts, duration) = if expand {
+        if library.inventory.modified().is_none() {
+            return Err("Ouvre un inventaire pour comparer les quantités.".into());
+        }
+        let (stock, pending) = craft_inventory(&library.inventory);
+        let chain = recipes::plan_craft_chain(book, &stock, &pending, goals)?;
+        let duration = cumulative_duration(book, goals, &chain.subcrafts);
+        let subcrafts = chain
+            .subcrafts
+            .into_iter()
+            .map(|(id, count)| {
+                let name = book.get(&id).map_or_else(
+                    || item_catalog::name(&id),
+                    |recipe| item_catalog::name(&recipe.product),
+                );
+                Subcraft {
+                    name: name.into(),
+                    duration_seconds: book
+                        .get(&id)
+                        .and_then(|recipe| recipe.duration_seconds)
+                        .map(|seconds| seconds.to_string()),
+                    id,
+                    count: count.to_string(),
+                }
+            })
+            .collect();
+        (chain.requirements, subcrafts, duration)
+    } else {
+        (
+            requirements(library, goals, false)?,
+            Vec::new(),
+            cumulative_duration(book, goals, &recipes::Counts::new()),
+        )
+    };
+    let balance = library.inventory.snapshot()["RegularCredits"].as_u64();
+    let availability = availability(&plan, balance);
+    let mut lines: Vec<_> = [("Schéma", plan.blueprints), ("Composant", plan.ingredients)]
+        .into_iter()
+        .flat_map(|(kind, items)| {
+            items.into_iter().map(move |(id, item)| {
+                let metadata = item_catalog::presentation(&id);
+                Line {
+                    name: metadata.name.into(),
+                    kind,
+                    needed: item.needed.to_string(),
+                    owned: item.owned.to_string(),
+                    missing: item.missing().to_string(),
+                    image: metadata.image,
+                    fallback_image: metadata.fallback_image,
+                    id,
+                }
+            })
+        })
+        .collect();
+    lines.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Plan {
+        credits: plan.credits.to_string(),
+        credit_balance: balance.map(|quantity| quantity.to_string()),
+        credit_missing: balance.map(|quantity| plan.credits.saturating_sub(quantity).to_string()),
+        unknown_credit_builds: plan.unknown_credit_builds.to_string(),
+        availability,
+        duration,
+        lines,
+        subcrafts,
+    })
+}
+
+async fn with_library<T: Send + 'static>(
+    app: tauri::AppHandle,
+    task: impl FnOnce(&mut Library) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        task(&mut library)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String> {
+    with_library(app, |library| {
+        let mut warnings = Vec::new();
+        if let Err(error) = refresh_inventory(library) {
+            warnings.push(format!("Inventaire local indisponible · {error}"));
+        }
+        if let Err(error) = catalog(library) {
+            warnings.push(format!("Catalogue indisponible · {error}"));
+        }
+        let mut shopping = None;
+        let goals = match goal_path().and_then(|path| goal_file::load(&path)) {
+            Ok(goals) => {
+                if !goals.is_empty() {
+                    match plan(library, &goals, true) {
+                        Ok(value) => shopping = Some(value),
+                        Err(error) => warnings.push(error),
+                    }
+                }
+                goals
+                    .into_iter()
+                    .map(|(id, count)| {
+                        let name = library
+                            .recipes
+                            .as_ref()
+                            .and_then(|book| book.get(&id))
+                            .map_or_else(
+                                || item_catalog::name(&id),
+                                |recipe| item_catalog::name(&recipe.product),
+                            )
+                            .into();
+                        Goal {
+                            id,
+                            name,
+                            count: count.to_string(),
+                        }
+                    })
+                    .collect()
+            }
+            Err(error) => {
+                warnings.push(error);
+                Vec::new()
+            }
+        };
+        let orders = foundry::pending_orders(library.inventory.snapshot())
+            .into_iter()
+            .map(|order| {
+                let id = library
+                    .recipes
+                    .as_ref()
+                    .and_then(|book| book.get(&order.blueprint))
+                    .map_or(order.blueprint.as_str(), |recipe| recipe.product.as_str());
+                let metadata = item_catalog::presentation(id);
+                Order {
+                    name: metadata.name.into(),
+                    category: foundry_category(id),
+                    deadline: order.deadline_ms,
+                    image: metadata.image,
+                    fallback_image: metadata.fallback_image,
+                }
+            })
+            .collect();
+        let known_stock = library.inventory.modified().is_some();
+        let (stock, pending) = craft_inventory(&library.inventory);
+        let recipes = library
+            .recipes
+            .as_ref()
+            .into_iter()
+            .flat_map(|book| book.iter().map(move |(id, recipe)| (book, id, recipe)))
+            .map(|(book, id, recipe)| {
+                let held = available_copies(book, &stock, &pending, id);
+                let materials = recipe
+                    .ingredients
+                    .keys()
+                    .map(|id| item_catalog::name(id).to_owned())
+                    .collect();
+                let metadata = item_catalog::presentation(&recipe.product);
+                Recipe {
+                    id: id.clone(),
+                    name: metadata.name.into(),
+                    category: foundry_category(&recipe.product),
+                    output: recipe.output.to_string(),
+                    credits: recipe.credits_known.then(|| recipe.credits.to_string()),
+                    duration_seconds: recipe.duration_seconds.map(|seconds| seconds.to_string()),
+                    blueprints: known_stock.then(|| held.to_string()),
+                    ready: known_stock
+                        .then(|| ready_for_direct_build(book, &stock, &pending, id, recipe)),
+                    materials,
+                    reusable: recipe.reusable,
+                    image: metadata.image,
+                    fallback_image: metadata.fallback_image,
+                }
+            })
+            .collect();
+        Ok(Snapshot {
+            source: source_time(&library.inventory),
+            orders,
+            recipes,
+            goals,
+            shopping,
+            warnings,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_recipes(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    with_library(app, move |library| {
+        remember_recipes(library, json.as_bytes())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn change_goal(app: tauri::AppHandle, id: String, add: bool) -> Result<(), String> {
+    with_library(app, move |library| {
+        if add
+            && !library
+                .recipes
+                .as_ref()
+                .is_some_and(|book| book.contains_key(&id))
+        {
+            return Err("Recette absente du catalogue.".into());
+        }
+        let path = goal_path()?;
+        let previous = goal_file::load(&path)?;
+        let mut next = previous.clone();
+        let count = next.get(&id).copied().unwrap_or_default();
+        if add {
+            next.insert(
+                id,
+                count.checked_add(1).ok_or("Quantité maximale atteinte.")?,
+            );
+        } else if count > 1 {
+            next.insert(id, count - 1);
+        } else {
+            next.remove(&id);
+        }
+        if next != previous {
+            goal_file::replace(&path, &previous, &next)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn recipe_plan(
+    app: tauri::AppHandle,
+    id: String,
+    expand: Option<bool>,
+) -> Result<Plan, String> {
+    with_library(app, move |library| {
+        plan(
+            library,
+            &recipes::Counts::from([(id, 1)]),
+            expand.unwrap_or(false),
+        )
+    })
+    .await
+}

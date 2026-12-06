@@ -1,0 +1,347 @@
+use tauri::Window;
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Outcome {
+    Waiting,
+    CaptureUnavailable,
+    Unrecognized,
+    Expired,
+    DisplayFailed,
+    Displayed,
+    JournalUnavailable,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct ScanStatus {
+    outcome: Outcome,
+    trigger: Option<&'static str>,
+    elapsed_ms: Option<u64>,
+}
+
+#[tauri::command]
+pub(crate) fn reward_live_status(window: Window) -> Option<ScanStatus> {
+    #[cfg(windows)]
+    return native::status(&window);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn reward_live_active(window: Window) -> bool {
+    #[cfg(windows)]
+    return native::active(&window);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn set_reward_live(window: Window, enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    return native::set(window, enabled).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (window, enabled);
+        Err("La capture en mission est disponible sous Windows.".into())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) mod native {
+    use super::*;
+    use crate::{
+        overlay_view, reward_capture, reward_ocr,
+        reward_signals::{RewardSignal, RewardTail},
+    };
+    use std::{
+        cell::RefCell,
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+        },
+        time::{Duration, Instant, SystemTime},
+    };
+    use tauri::Manager;
+    use wfhelper_rust::{
+        overlay::{foreground_game, Layout, Overlay},
+        reward_frame::{capture_foreground_game, CaptureShortcut},
+    };
+
+    #[derive(Default)]
+    pub(crate) struct Session(Mutex<Option<Arc<AtomicBool>>>, Mutex<Option<ScanStatus>>);
+
+    pub(super) fn status(window: &Window) -> Option<ScanStatus> {
+        *window.state::<Session>().1.lock().ok()?
+    }
+
+    fn record(
+        window: &Window,
+        flag: &Arc<AtomicBool>,
+        outcome: Outcome,
+        attempt: Option<(&'static str, Instant)>,
+    ) {
+        let state = window.state::<Session>();
+        if !state.0.lock().is_ok_and(|session| {
+            session
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, flag))
+        }) {
+            return;
+        }
+        if let Ok(mut status) = state.1.lock() {
+            *status = Some(ScanStatus {
+                outcome,
+                trigger: attempt.map(|(trigger, _)| trigger),
+                elapsed_ms: attempt.map(|(_, start)| start.elapsed().as_millis() as u64),
+            });
+        };
+    }
+
+    thread_local! {
+        static PANEL: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    }
+
+    const DISPLAY_TIME: Duration = Duration::from_secs(8);
+
+    pub(super) fn active(window: &Window) -> bool {
+        window.state::<Session>().0.lock().is_ok_and(|session| {
+            session
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        })
+    }
+
+    pub(crate) fn stop(window: &Window) {
+        if let Ok(mut session) = window.state::<Session>().0.lock() {
+            if let Some(flag) = session.take() {
+                flag.store(false, Ordering::Release);
+            }
+        }
+        hide(window);
+    }
+
+    fn hide(window: &Window) {
+        let _ = window.run_on_main_thread(|| {
+            PANEL.with(|panel| {
+                panel.borrow_mut().take();
+            })
+        });
+    }
+
+    fn show(
+        window: &Window,
+        flag: &Arc<AtomicBool>,
+        anchor: usize,
+        layout: Layout,
+        body: String,
+        expires: Instant,
+        attempt: (&'static str, Instant),
+    ) {
+        let owner = window.clone();
+        let flag = Arc::clone(flag);
+        let _ = window.run_on_main_thread(move || {
+            if !flag.load(Ordering::Acquire)
+                || Instant::now() >= expires
+                || foreground_game().map(|value| value as usize) != Some(anchor)
+            {
+                record(&owner, &flag, Outcome::Expired, Some(attempt));
+                return;
+            }
+            let displayed = PANEL.with(|panel| {
+                let mut panel = panel.borrow_mut();
+                if let Ok(hwnd) = owner.hwnd() {
+                    if let Ok(overlay) = Overlay::new(hwnd.0) {
+                        overlay.set_layout(layout);
+                        if overlay
+                            .show_in_game(anchor as _, "Récompenses de fissure", &body)
+                            .is_ok()
+                        {
+                            *panel = Some(overlay);
+                            return true;
+                        }
+                    }
+                }
+                false
+            });
+            record(
+                &owner,
+                &flag,
+                if displayed {
+                    Outcome::Displayed
+                } else {
+                    Outcome::DisplayFailed
+                },
+                Some(attempt),
+            );
+        });
+    }
+
+    pub(super) async fn set(window: Window, enabled: bool) -> Result<(), String> {
+        let app = window.app_handle().clone();
+        if !enabled {
+            stop(&window);
+            return Ok(());
+        }
+        let layout = overlay_view::overlay_layout(app.clone()).await?.native();
+        let path = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .ok_or("Dossier local de Warframe indisponible.")?
+            .join("Warframe")
+            .join("EE.log");
+        let state = app.state::<Session>();
+        let flag = Arc::new(AtomicBool::new(true));
+        {
+            let mut session = state.0.lock().map_err(|error| error.to_string())?;
+            if session
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                return Ok(());
+            }
+            *session = Some(Arc::clone(&flag));
+        }
+        record(&window, &flag, Outcome::Waiting, None);
+        let worker = Arc::clone(&flag);
+        let catalog_app = app.clone();
+        let prepared = tauri::async_runtime::spawn_blocking(move || {
+            reward_capture::prepare_catalog(&catalog_app)?;
+            RewardTail::open(path)
+                .map_err(|error| format!("Journal Warframe indisponible · {error}"))
+        })
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|result| result);
+        let tail = match prepared {
+            Ok(tail) => tail,
+            Err(error) => {
+                worker.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+        if flag.load(Ordering::Acquire) {
+            let (registered, mut status) = tauri::async_runtime::channel(1);
+            std::thread::Builder::new()
+                .name("wfhelper-reward-watch".into())
+                .spawn(move || {
+                    if let Ok(shortcut) = CaptureShortcut::register().map_err(|error| {
+                        worker.store(false, Ordering::Release);
+                        let _ = registered.try_send(Err(error));
+                    }) {
+                        let _ = registered.try_send(Ok(()));
+                        watch(window, worker, tail, layout, shortcut);
+                    }
+                })
+                .map_err(|error| {
+                    flag.store(false, Ordering::Release);
+                    error.to_string()
+                })?;
+            status
+                .recv()
+                .await
+                .ok_or("Impossible d’obtenir l’état du raccourci.")??;
+        }
+        Ok(())
+    }
+
+    fn scan(window: &Window, deadline: Instant) -> Result<(usize, String), Outcome> {
+        let frame = capture_foreground_game().map_err(|_| Outcome::CaptureUnavailable)?;
+        let candidates =
+            reward_ocr::recognize_frame_layouts(&frame.bmp, deadline).map_err(|_| {
+                if Instant::now() >= deadline {
+                    Outcome::Expired
+                } else {
+                    Outcome::Unrecognized
+                }
+            })?;
+        let layouts = reward_capture::project_layouts(window.app_handle(), candidates)
+            .map_err(|_| Outcome::Unrecognized)?;
+        let mut complete = layouts.into_iter().filter(|slots| {
+            !slots.is_empty() && slots.iter().all(reward_capture::Slot::identified)
+        });
+        let selected = complete.next().ok_or(Outcome::Unrecognized)?;
+        if complete.next().is_some() {
+            return Err(Outcome::Unrecognized);
+        }
+        reward_capture::overlay_body(&selected)
+            .map(|body| (frame.anchor, body))
+            .map_err(|_| Outcome::Unrecognized)
+    }
+
+    fn watch(
+        window: Window,
+        flag: Arc<AtomicBool>,
+        mut log: RewardTail,
+        layout: Layout,
+        shortcut: CaptureShortcut,
+    ) {
+        let mut candidate = None;
+        let mut visible: Option<(usize, Instant)> = None;
+        while flag.load(Ordering::Acquire) {
+            let signals = match log.poll(SystemTime::now()) {
+                Ok(signals) => signals,
+                Err(_) => {
+                    record(&window, &flag, Outcome::JournalUnavailable, None);
+                    flag.store(false, Ordering::Release);
+                    break;
+                }
+            };
+            for signal in signals {
+                match signal {
+                    RewardSignal::Candidate => {
+                        let now = Instant::now();
+                        candidate = Some((now + Duration::from_millis(650), ("journal", now)))
+                    }
+                    RewardSignal::Ready => {}
+                    RewardSignal::Closed => {
+                        candidate = None;
+                        if visible.take().is_some() {
+                            hide(&window);
+                        }
+                    }
+                }
+            }
+            if let Some((anchor, expires)) = visible {
+                if Instant::now() >= expires
+                    || foreground_game().map(|value| value as usize) != Some(anchor)
+                {
+                    visible = None;
+                    hide(&window);
+                }
+            }
+            if shortcut.pressed() && foreground_game().is_some() {
+                let now = Instant::now();
+                candidate = Some((now, ("shortcut", now)));
+            }
+            if let Some((start, attempt)) = candidate.filter(|(start, _)| *start <= Instant::now())
+            {
+                candidate = None;
+                let expires = start + DISPLAY_TIME;
+                match scan(&window, expires) {
+                    Ok((anchor, body)) => {
+                        let still_open = log
+                            .poll(SystemTime::now())
+                            .is_ok_and(|signals| !signals.contains(&RewardSignal::Closed));
+                        if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
+                            show(&window, &flag, anchor, layout, body, expires, attempt);
+                            visible = Some((anchor, expires));
+                        } else {
+                            record(&window, &flag, Outcome::Expired, Some(attempt));
+                        }
+                    }
+                    Err(outcome) => record(&window, &flag, outcome, Some(attempt)),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if !active(&window) {
+            hide(&window);
+        }
+    }
+}

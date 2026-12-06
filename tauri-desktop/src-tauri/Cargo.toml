@@ -1,0 +1,22 @@
+[package]
+name = "wfhelper-tauri"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+wfhelper-rust = { path = "../../rust-desktop" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58.0", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT"] }

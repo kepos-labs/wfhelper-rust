@@ -1,0 +1,795 @@
+use crate::{fetch_json, item_name, refresh_inventory, source_time, Library, BROWSE_EXPORT};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Mutex, OnceLock},
+    time::UNIX_EPOCH,
+};
+use tauri::Manager;
+use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, recipes, world};
+
+#[path = "mastery_codex.rs"]
+mod codex;
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    source: Option<u64>,
+    warning: Option<String>,
+    collection: Vec<Equipment>,
+    account: Option<Account>,
+    roadmap: Vec<Suggestion>,
+    incarnons: Vec<Incarnon>,
+    circuit: Vec<String>,
+    catalog_warning: Option<String>,
+    objective_materials: Option<ObjectiveMaterials>,
+    acquisitions: Option<Vec<Acquisition>>,
+    equipment_detail: Option<EquipmentDetail>,
+    codex: Option<codex::Codex>,
+}
+
+#[derive(Serialize)]
+struct Equipment {
+    name: String,
+    id: String,
+    category: &'static str,
+    owned: Option<bool>,
+    current: Option<u8>,
+    mastered: bool,
+    credited: Option<u8>,
+    maximum: Option<u8>,
+    xp: Option<u16>,
+    remaining_xp: Option<u64>,
+    gilding: bool,
+}
+
+#[derive(Serialize)]
+struct Account {
+    rank: Option<u32>,
+    total_xp: Option<u64>,
+    xp_into_rank: Option<u64>,
+    xp_required: Option<u64>,
+    progress: Option<u16>,
+    test_ready: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct Suggestion {
+    id: String,
+    name: String,
+    xp: Option<u64>,
+    action: &'static str,
+}
+
+#[derive(Clone, Default, Serialize)]
+struct AcquisitionSources {
+    market: bool,
+    market_credits: Option<u64>,
+    dojo: bool,
+    dojo_credits: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Acquisition {
+    id: String,
+    name: String,
+    sources: AcquisitionSources,
+}
+
+const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+
+struct AcquisitionCatalog {
+    by_blueprint: BTreeMap<String, String>,
+    by_product: BTreeMap<String, AcquisitionSources>,
+}
+
+fn acquisition_sources<'a>(
+    recipes: &'a Value,
+    dojo: &Value,
+    eligible: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<&'a str, AcquisitionSources>, String> {
+    let recipes = recipes
+        .as_object()
+        .ok_or("Catalogue des schémas invalide.")?;
+    let research = dojo["research"]
+        .as_object()
+        .ok_or("Catalogue des recherches du Dojo invalide.")?;
+    let mut result = BTreeMap::<_, AcquisitionSources>::new();
+    let cheapest = |current: Option<u64>, candidate: Option<u64>| match (current, candidate) {
+        (Some(old), Some(new)) => Some(old.min(new)),
+        _ => current.or(candidate),
+    };
+    for (blueprint, recipe) in recipes {
+        let Some(id) = recipe["resultType"].as_str() else {
+            continue;
+        };
+        if !eligible(id) || !recipe["ingredients"].is_array() {
+            continue;
+        }
+        // A blueprint missing its market metadata yields no purchase claim.
+        let market = recipe["excludeFromMarket"] == Value::Bool(false)
+            || (recipe["excludeFromMarket"].is_null() && recipe["creditsCost"].is_u64());
+        let dojo = research.get(blueprint).filter(|entry| entry.is_object());
+        if !market && dojo.is_none() {
+            continue;
+        }
+        let sources = result.entry(id).or_default();
+        if market {
+            sources.market = true;
+            sources.market_credits =
+                cheapest(sources.market_credits, recipe["creditsCost"].as_u64());
+        }
+        if let Some(research) = dojo {
+            sources.dojo = true;
+            sources.dojo_credits =
+                cheapest(sources.dojo_credits, research["replicatePrice"].as_u64());
+        }
+    }
+    Ok(result)
+}
+
+fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
+    static CATALOG: OnceLock<AcquisitionCatalog> = OnceLock::new();
+    if let Some(catalog) = CATALOG.get() {
+        return Ok(catalog);
+    }
+    let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))?;
+    let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
+    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let by_product: BTreeMap<_, _> =
+        acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?
+            .into_iter()
+            .map(|(id, sources)| (id.to_owned(), sources))
+            .collect();
+    let by_blueprint = recipes
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(blueprint, recipe)| {
+            let id = recipe["resultType"].as_str()?;
+            by_product
+                .contains_key(id)
+                .then(|| (blueprint.clone(), id.to_owned()))
+        })
+        .collect();
+    Ok(CATALOG.get_or_init(|| AcquisitionCatalog {
+        by_blueprint,
+        by_product,
+    }))
+}
+
+#[derive(Serialize)]
+struct ObjectiveMaterials {
+    credits: Option<String>,
+    requirements: Vec<Material>,
+    unavailable: Vec<String>,
+    queued: Vec<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Material {
+    id: String,
+    name: String,
+    needed: String,
+    owned: String,
+    missing: String,
+}
+
+#[derive(Serialize)]
+struct EquipmentDetail {
+    id: String,
+    owned: Option<String>,
+    recipes_loaded: bool,
+    recipes: Vec<EquipmentRecipe>,
+    sources: Option<AcquisitionSources>,
+}
+
+#[derive(Serialize)]
+struct EquipmentRecipe {
+    blueprint: String,
+    blueprint_name: String,
+    reusable: bool,
+    pending: Option<String>,
+    credits: Option<String>,
+    materials: Vec<EquipmentMaterial>,
+}
+
+#[derive(Serialize)]
+struct EquipmentMaterial {
+    id: String,
+    name: String,
+    needed: String,
+    available: Option<String>,
+}
+
+fn equipment_recipes(
+    id: &str,
+    book: &recipes::RecipeBook,
+    inventory: Option<&(recipes::Counts, recipes::Counts)>,
+) -> Vec<EquipmentRecipe> {
+    book.iter()
+        .filter(|(_, recipe)| recipe.product == id)
+        .map(|(blueprint, recipe)| {
+            let plan = inventory.and_then(|(stock, pending)| {
+                recipes::plan_crafts(
+                    book,
+                    stock,
+                    pending,
+                    &recipes::Counts::from([(blueprint.clone(), 1)]),
+                )
+                .ok()
+            });
+            let material =
+                |id: &str, needed: u64, count: Option<&recipes::Requirement>| EquipmentMaterial {
+                    id: id.into(),
+                    name: crate::item_catalog::name(id).into(),
+                    needed: needed.to_string(),
+                    available: count.map(|count| count.owned.to_string()),
+                };
+            let mut materials = vec![material(
+                blueprint,
+                1,
+                plan.as_ref()
+                    .and_then(|plan| plan.blueprints.get(blueprint)),
+            )];
+            materials.extend(recipe.ingredients.iter().map(|(id, count)| {
+                material(
+                    id,
+                    *count,
+                    plan.as_ref().and_then(|plan| plan.ingredients.get(id)),
+                )
+            }));
+            EquipmentRecipe {
+                blueprint: blueprint.clone(),
+                blueprint_name: crate::item_catalog::name(blueprint).into(),
+                reusable: recipe.reusable,
+                pending: inventory.map(|(_, pending)| {
+                    pending
+                        .get(blueprint)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_string()
+                }),
+                credits: recipe.credits_known.then(|| recipe.credits.to_string()),
+                materials,
+            }
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+struct Incarnon {
+    id: Option<String>,
+    name: String,
+    kind: &'static str,
+    slot: Option<&'static str>,
+    owned: Option<bool>,
+    blueprint: bool,
+    adapters: String,
+    unlocked: bool,
+    evolution: Option<u8>,
+    weeks: Option<usize>,
+}
+
+fn category(id: &str, observed: Option<&str>) -> &'static str {
+    match observed {
+        Some("Suits") => "Warframes",
+        Some("LongGuns") => "Principales",
+        Some("Pistols") => "Secondaires",
+        Some("Melee") => "Mêlée",
+        Some("Sentinels" | "SentinelWeapons" | "KubrowPets" | "MoaPets") => "Compagnons",
+        Some("SpaceSuits" | "SpaceGuns" | "SpaceMelee") => "Archwing",
+        Some("MechSuits") => "Nécramechs",
+        Some("OperatorAmps") => "Amplificateurs",
+        _ if id.contains("/Archwing/") => "Archwing",
+        _ if id.contains("/Powersuits/") => "Warframes",
+        _ if id.contains("/LongGuns/") => "Principales",
+        _ if id.contains("/Pistols/") => "Secondaires",
+        _ if id.contains("/Melee/") => "Mêlée",
+        _ if id.contains("/OperatorAmplifiers/") => "Amplificateurs",
+        _ if id.contains("/Sentinels/") || id.contains("/Pets/") => "Compagnons",
+        _ => "Autres",
+    }
+}
+
+fn action_label(access: roadmap::Access) -> &'static str {
+    match access {
+        roadmap::Access::Owned => "Faire progresser",
+        roadmap::Access::Gild => "Dorer",
+        roadmap::Access::Claimable => "Récupérer en fonderie",
+        roadmap::Access::Building => "Fabrication en cours",
+        roadmap::Access::Buildable => "Fabriquer",
+        roadmap::Access::FoundryParts => "Attendre les composants",
+        roadmap::Access::CraftParts => "Fabriquer les composants",
+        roadmap::Access::MarketBlueprint => "Obtenir le schéma",
+    }
+}
+
+fn catalog() -> Result<&'static Value, String> {
+    static CATALOG: OnceLock<Value> = OnceLock::new();
+    if let Some(value) = CATALOG.get() {
+        return Ok(value);
+    }
+    let names: HashMap<String, String> =
+        serde_json::from_str(include_str!("../../../src/data/itemNames/en.json"))
+            .map_err(|error| error.to_string())?;
+    let mut entries = serde_json::Map::new();
+    for (export, accept) in [
+        ("ExportWeapons", false),
+        ("ExportResources", true),
+        ("ExportRecipes", false),
+    ] {
+        let body = fetch_json(&format!("{BROWSE_EXPORT}/{export}.json"))?;
+        for (id, row) in body.as_object().ok_or("Catalogue public non reconnu")? {
+            if accept && !id.contains("/IncarnonAdapters/") {
+                continue;
+            }
+            let raw = row["name"].as_str().unwrap_or(id);
+            let name = names.get(raw).map(String::as_str).unwrap_or(raw);
+            entries.insert(id.clone(), json!({
+                "name": name,
+                "productCategory": row["productCategory"],
+                "buildsProduct": row["resultType"],
+                "incarnon": row["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == "Incarnon"))
+            }));
+        }
+    }
+    Ok(CATALOG.get_or_init(|| Value::Object(entries)))
+}
+
+fn foundry_suggestions(
+    inventory: &wfhelper_rust::Inventory,
+    book: &recipes::RecipeBook,
+    tracked: &[mastery::MasteryItem<'_>],
+    masterable: &BTreeSet<&str>,
+) -> Vec<Suggestion> {
+    let excluded: BTreeSet<_> = tracked.iter().filter(|item| item.owned || matches!((item.mastery_rank, item.max_rank), (Some(rank), Some(max)) if rank >= max)).map(|item| item.item_type).collect();
+    let mut stock = recipes::Counts::new();
+    for (_, id, count) in &inventory.rows {
+        let value = stock.entry(id.clone()).or_default();
+        *value = (*value).max(*count);
+    }
+    let mut pending = recipes::Counts::new();
+    let mut access = BTreeMap::<&str, roadmap::Access>::new();
+    let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+    for order in foundry::pending_orders(inventory.snapshot()) {
+        *pending.entry(order.blueprint.clone()).or_default() += 1;
+        if let Some(recipe) = book.get(&order.blueprint) {
+            let candidate = match order.status(now) {
+                foundry::DeadlineStatus::Ready => roadmap::Access::Claimable,
+                foundry::DeadlineStatus::Building => roadmap::Access::Building,
+                foundry::DeadlineStatus::Unknown => continue,
+            };
+            access
+                .entry(&recipe.product)
+                .and_modify(|old| *old = (*old).min(candidate))
+                .or_insert(candidate);
+        }
+    }
+    for (blueprint, recipe) in book {
+        if access.contains_key(recipe.product.as_str())
+            || excluded.contains(recipe.product.as_str())
+            || !masterable.contains(recipe.product.as_str())
+            || stock.get(blueprint).copied().unwrap_or(0) == 0
+        {
+            continue;
+        }
+        let goals = recipes::Counts::from([(blueprint.clone(), 1)]);
+        if let Ok(plan) = recipes::plan_craft_chain(book, &stock, &pending, &goals) {
+            if plan.requirements.has_required_items() {
+                access.insert(
+                    &recipe.product,
+                    if plan.subcrafts.is_empty() {
+                        roadmap::Access::Buildable
+                    } else {
+                        roadmap::Access::CraftParts
+                    },
+                );
+            }
+        }
+    }
+    let mut result: Vec<_> = access
+        .into_iter()
+        .filter(|(id, _)| masterable.contains(id) && !excluded.contains(id))
+        .collect();
+    result.sort_by_key(|(id, access)| (*access, item_name(id)));
+    result
+        .into_iter()
+        .map(|(id, access)| Suggestion {
+            id: id.into(),
+            name: item_name(id).into(),
+            xp: None,
+            action: action_label(access),
+        })
+        .collect()
+}
+
+fn objective_materials(
+    ids: &[String],
+    equipment: &[Equipment],
+    inventory: &wfhelper_rust::Inventory,
+    book: &recipes::RecipeBook,
+) -> ObjectiveMaterials {
+    let rows: BTreeMap<_, _> = equipment.iter().map(|row| (row.id.as_str(), row)).collect();
+    let mut stock = recipes::Counts::new();
+    for (group, id, count) in &inventory.rows {
+        if matches!(
+            group.as_str(),
+            "MiscItems"
+                | "Recipes"
+                | "Consumables"
+                | "Suits"
+                | "LongGuns"
+                | "Pistols"
+                | "Melee"
+                | "Sentinels"
+                | "SentinelWeapons"
+                | "SpaceSuits"
+                | "SpaceGuns"
+                | "SpaceMelee"
+                | "MechSuits"
+                | "KubrowPets"
+                | "MoaPets"
+                | "Hoverboards"
+                | "OperatorAmps"
+        ) {
+            let held = stock.entry(id.clone()).or_default();
+            *held = (*held).max(*count);
+        }
+    }
+    let mut foundry_products = BTreeSet::new();
+    let mut pending = recipes::Counts::new();
+    for order in foundry::pending_orders(inventory.snapshot()) {
+        if let Some(recipe) = book.get(&order.blueprint) {
+            foundry_products.insert(recipe.product.as_str());
+        }
+        *pending.entry(order.blueprint).or_default() += 1;
+    }
+    let mut by_product = BTreeMap::<&str, &str>::new();
+    for (blueprint, recipe) in book {
+        let current = by_product
+            .entry(recipe.product.as_str())
+            .or_insert(blueprint);
+        let available = |id| {
+            let count = stock.get(id).copied().unwrap_or(0);
+            if book[id].reusable {
+                count
+            } else {
+                count.saturating_sub(pending.get(id).copied().unwrap_or(0))
+            }
+        };
+        if available(blueprint.as_str()) > available(*current) {
+            *current = blueprint;
+        }
+    }
+    let mut result = ObjectiveMaterials {
+        credits: None,
+        requirements: Vec::new(),
+        unavailable: Vec::new(),
+        queued: Vec::new(),
+        error: None,
+    };
+    let mut goals = recipes::Counts::new();
+    for id in ids.iter().collect::<BTreeSet<_>>() {
+        if rows
+            .get(id.as_str())
+            .is_some_and(|row| row.owned == Some(true) || row.mastered)
+        {
+            continue;
+        }
+        if foundry_products.contains(id.as_str()) {
+            result.queued.push(item_name(id).into());
+        } else if let Some(blueprint) = by_product.get(id.as_str()) {
+            goals.insert((*blueprint).into(), 1);
+        } else {
+            result.unavailable.push(item_name(id).into());
+        }
+    }
+    if goals.is_empty() {
+        return result;
+    }
+    let plan = match recipes::plan_craft_chain(book, &stock, &pending, &goals) {
+        Ok(plan) => plan.requirements,
+        Err(error) => {
+            result.error = Some(error);
+            return result;
+        }
+    };
+    result.credits = Some(plan.credits.to_string());
+    result.requirements = plan
+        .blueprints
+        .into_iter()
+        .chain(plan.ingredients)
+        .map(|(id, requirement)| Material {
+            name: item_name(&id).into(),
+            id,
+            needed: requirement.needed.to_string(),
+            owned: requirement.owned.to_string(),
+            missing: requirement.missing().to_string(),
+        })
+        .collect();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equipment_details_keep_exact_variants_and_pending_schematic_rules() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/BpNormal": {"resultType":"/Normal","ingredients":[{"ItemType":"/Ore","ItemCount":5}],"buildPrice":100},
+            "/BpReusable": {"resultType":"/Normal","ingredients":[],"consumeOnUse":false},
+            "/BpPrime": {"resultType":"/NormalPrime","ingredients":[]}
+        })).unwrap();
+        let held = recipes::Counts::from([
+            ("/BpNormal".into(), 1),
+            ("/BpReusable".into(), 1),
+            ("/Ore".into(), 2),
+        ]);
+        let pending = recipes::Counts::from([("/BpNormal".into(), 1), ("/BpReusable".into(), 1)]);
+        let rows = equipment_recipes("/Normal", &book, Some(&(held, pending)));
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.blueprint.as_str())
+                .collect::<Vec<_>>(),
+            ["/BpNormal", "/BpReusable"]
+        );
+        assert_eq!(rows[0].materials[0].available.as_deref(), Some("0"));
+        assert_eq!(rows[0].materials[1].available.as_deref(), Some("2"));
+        assert_eq!(rows[1].materials[0].available.as_deref(), Some("1"));
+        assert!(equipment_recipes("/Normal", &book, None)[0]
+            .materials
+            .iter()
+            .all(|row| row.available.is_none()));
+    }
+
+    #[test]
+    fn acquisition_uses_exact_recipe_links_and_purchase_prices() {
+        let recipes = json!({
+            "/MagPlan": {"resultType":"/Mag","ingredients":[],"creditsCost":25000,"buildPrice":100},
+            "/MagAlt": {"resultType":"/Mag","ingredients":[],"creditsCost":50000},
+            "/DeraPlan": {"resultType":"/Dera","ingredients":[],"creditsCost":12000,"excludeFromMarket":true},
+            "/AshPrimePlan": {"resultType":"/AshPrime","ingredients":[],"creditsCost":15000,"excludeFromMarket":true},
+            "/UncertainPlan": {"resultType":"/Uncertain","ingredients":[],"buildPrice":3000}
+        });
+        let dojo =
+            json!({"research":{"/DeraPlan":{"price":100,"replicatePrice":15000}, "/AshPrime":{}}});
+        let result = acquisition_sources(&recipes, &dojo, |_| true).unwrap();
+        assert_eq!(
+            result.keys().copied().collect::<Vec<_>>(),
+            ["/Dera", "/Mag"]
+        );
+        assert_eq!(result["/Mag"].market_credits, Some(25000));
+        assert!(!result["/Mag"].dojo);
+        assert_eq!(result["/Dera"].dojo_credits, Some(15000));
+        assert!(!result["/Dera"].market);
+    }
+
+    #[test]
+    fn pinned_recipe_goals_deduplicate_and_share_stock_without_counting_pending_builds() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/BpA": {"resultType": "/A", "buildPrice": 15, "ingredients": [{"ItemType": "/Ore", "ItemCount": 2}]},
+            "/BpB": {"resultType": "/B", "buildPrice": 20, "ingredients": [{"ItemType": "/Ore", "ItemCount": 2}]},
+            "/BpC": {"resultType": "/C", "buildPrice": 500, "ingredients": []}
+        })).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-objectives-{}-{}.json",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            json!({
+                "MiscItems": [{"ItemType": "/Ore", "ItemCount": 3}],
+                "Recipes": [{"ItemType": "/BpA"}, {"ItemType": "/BpB"}, {"ItemType": "/BpC"}],
+                "PendingRecipes": [{"ItemType": "/BpC"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None)
+            .unwrap()
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        let plan = objective_materials(
+            &[
+                "/A".into(),
+                "/A".into(),
+                "/B".into(),
+                "/C".into(),
+                "/Unmapped".into(),
+            ],
+            &[],
+            &inventory,
+            &book,
+        );
+        assert!(plan.error.is_none());
+        assert_eq!(plan.credits.as_deref(), Some("35"));
+        assert_eq!(plan.queued, ["C"]);
+        assert_eq!(plan.unavailable, ["Unmapped"]);
+        let ore = plan
+            .requirements
+            .iter()
+            .find(|row| row.id == "/Ore")
+            .unwrap();
+        assert_eq!(
+            (
+                ore.needed.as_str(),
+                ore.owned.as_str(),
+                ore.missing.as_str()
+            ),
+            ("4", "3", "1")
+        );
+    }
+}
+
+#[tauri::command]
+pub async fn mastery_snapshot(
+    app: tauri::AppHandle,
+    load_circuit: Option<bool>,
+    load_recipes: Option<bool>,
+    objective_ids: Option<Vec<String>>,
+    load_acquisitions: Option<bool>,
+    detail_id: Option<String>,
+    load_codex: Option<bool>,
+) -> Result<Snapshot, String> {
+    let objective_ids = objective_ids.unwrap_or_default();
+    if objective_ids.len() > 200
+        || objective_ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 500)
+    {
+        return Err("Liste d’objectifs de maîtrise hors limites.".into());
+    }
+    if detail_id
+        .as_ref()
+        .is_some_and(|id| id.is_empty() || id.len() > 500)
+    {
+        return Err("Identifiant d’équipement invalide.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let acquisitions = (load_acquisitions == Some(true)).then(acquisition_catalog);
+        let (incarnon_catalog, circuit, mut catalog_warning) = if load_circuit == Some(true) {
+            let catalog = catalog();
+            let circuit = fetch_json(world::PC_ENDPOINT).and_then(|payload| {
+                let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+                Ok(world::parse(&payload, now).map_err(|error| error.to_string())?.circuit_hard_choices)
+            });
+            let warning = [catalog.as_ref().err(), circuit.as_ref().err()].into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ");
+            (catalog.ok(), circuit.unwrap_or_default(), (!warning.is_empty()).then_some(warning))
+        } else { (None, Vec::new(), None) };
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        let warning = refresh_inventory(&mut library).err()
+            .map(|error| format!("Inventaire local indisponible · {error}"));
+        if load_recipes == Some(true) {
+            if let Err(error) = crate::foundry_view::load_mastery_recipes(&mut library) {
+                catalog_warning = Some(match catalog_warning {
+                    Some(previous) => format!("{previous} · {error}"),
+                    None => error,
+                });
+            }
+        }
+        let inventory = &library.inventory;
+        let snapshot = inventory.snapshot();
+        let tracked = mastery::tracked(snapshot);
+        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+        let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
+        let candidates = roadmap::owned_candidates(snapshot, &tracked);
+        let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
+        let mut collection: Vec<_> = tracked.iter().map(|item| Equipment {
+            name: item_name(item.item_type).into(),
+            id: item.item_type.into(),
+            category: category(item.item_type, observed.get(item.item_type).copied()),
+            owned: Some(item.owned),
+            current: item.current_rank,
+            mastered: matches!((item.mastery_rank, item.max_rank), (Some(rank), Some(max)) if rank >= max),
+            credited: item.mastery_rank,
+            maximum: item.max_rank,
+            xp: item.mastery_xp,
+            remaining_xp: remaining_xp.get(item.item_type).copied().flatten()
+                .or_else(|| {
+                    let (rank, maximum, banked) = (item.mastery_rank?, item.max_rank?, item.mastery_xp?);
+                    if rank >= maximum { return Some(0); }
+                    (rank > 0).then(|| (u64::from(maximum) - u64::from(rank)) * u64::from(banked / u16::from(rank)))
+                }),
+            gilding: item.needs_gilding,
+        }).collect();
+        let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
+        if source_time(inventory).is_some() {
+            collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| Equipment {
+                name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
+                current: None, mastered: false, credited: None, maximum: None, xp: None, remaining_xp: None, gilding: false,
+            }));
+        }
+        let account = roadmap::account_progress(snapshot).map(|progress| Account {
+            rank: progress.rank,
+            total_xp: progress.total_xp,
+            xp_into_rank: progress.xp_into_rank,
+            xp_required: progress.xp_required,
+            progress: progress.percent_to_next,
+            test_ready: progress.rank_test_ready,
+        });
+        let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().map(|item| Suggestion {
+            id: item.item_type.into(),
+            name: item_name(item.item_type).into(),
+            xp: item.remaining_xp,
+            action: item.access.map(action_label).unwrap_or("Faire progresser"),
+        }).collect();
+        if let Some(book) = library.recipes.as_ref() {
+            roadmap.extend(foundry_suggestions(inventory, book, &tracked, &masterable));
+        }
+        let equipment_detail = detail_id.and_then(|id| {
+            let equipment = collection.iter().find(|row| row.id == id)?;
+            let stock = (source_time(inventory).is_some() && warning.is_none())
+                .then(|| crate::foundry_view::craft_inventory(inventory));
+            let recipes = library.recipes.as_ref().map(|book| equipment_recipes(&id, book, stock.as_ref()));
+            let sources = acquisitions.as_ref().and_then(|result| result.as_ref().ok())
+                .and_then(|catalog| catalog.by_product.get(&id)).cloned();
+            let owned = stock.as_ref().and_then(|(stock, _)| {
+                stock.get(&id).copied().or_else(|| (equipment.owned == Some(false)).then_some(0))
+            });
+            Some(EquipmentDetail {
+                id, owned: owned.map(|value| value.to_string()), recipes_loaded: recipes.is_some(),
+                recipes: recipes.unwrap_or_default(), sources,
+            })
+        });
+        let acquisitions = acquisitions.and_then(|catalog| {
+            let result = catalog.map(|catalog| {
+                let excluded: BTreeSet<_> = collection.iter()
+                    .filter(|item| item.owned == Some(true) || item.mastered)
+                    .map(|item| item.id.as_str())
+                    .chain(roadmap.iter().map(|item| item.id.as_str())).collect();
+                let held: BTreeSet<_> = inventory.rows.iter()
+                    .filter(|(group, _, count)| group == "Recipes" && *count > 0)
+                    .filter_map(|(_, blueprint, _)| catalog.by_blueprint.get(blueprint).map(String::as_str))
+                    .collect();
+                catalog.by_product.iter().filter(|(id, _)| !excluded.contains(id.as_str()) && !held.contains(id.as_str()))
+                    .map(|(id, sources)| Acquisition {
+                        id: id.clone(), name: item_name(id).into(), sources: sources.clone(),
+                    }).collect()
+            });
+            match result {
+                Ok(items) => Some(items),
+                Err(error) => {
+                    catalog_warning = Some(match catalog_warning.take() {
+                        Some(previous) => format!("{previous} · {error}"),
+                        None => error,
+                    });
+                    None
+                }
+            }
+        });
+        let hard: Vec<_> = circuit.iter().map(String::as_str).collect();
+        let incarnons = incarnon::project(snapshot, incarnon_catalog, &hard).into_iter().map(|item| Incarnon {
+            name: item.item_type.as_deref().map(item_name).filter(|name| *name != item.item_type.as_deref().unwrap_or_default().rsplit('/').next().unwrap_or_default()).unwrap_or(&item.name).into(),
+            id: item.item_type,
+            kind: match item.kind {
+                incarnon::IncarnonKind::Genesis => "Genesis",
+                incarnon::IncarnonKind::Native => "Natif",
+                incarnon::IncarnonKind::Unknown => "Type inconnu",
+            },
+            slot: item.slot.map(|slot| match slot {
+                incarnon::IncarnonSlot::Primary => "Principale",
+                incarnon::IncarnonSlot::Secondary => "Secondaire",
+                incarnon::IncarnonSlot::Melee => "Mêlée",
+            }),
+            owned: item.ownership_known.then_some(item.weapon_owned),
+            blueprint: item.blueprint_owned,
+            adapters: item.adapter_count.to_string(),
+            unlocked: item.unlocked,
+            evolution: item.evolution,
+            weeks: item.circuit_weeks,
+        }).collect();
+        let objective_materials = if source_time(inventory).is_some() && !objective_ids.is_empty() {
+            library.recipes.as_ref().map(|book| objective_materials(&objective_ids, &collection, inventory, book))
+        } else { None };
+        let codex = (load_codex == Some(true)).then(|| {
+            let local = (warning.is_none() && source_time(inventory).is_some()).then_some(snapshot);
+            codex::project(local)
+        });
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
+    }).await.map_err(|error| error.to_string())?
+}

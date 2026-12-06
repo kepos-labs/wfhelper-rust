@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareTradeYears, groupTradeFlows, summarizeTrades } from './tradeSummary.js';
+
+test('Trade totals preserve exact platinum and do not count swaps as sales', () => {
+  const totals = summarizeTrades([
+    { kind: 'Vente', platinum: '9007199254740993' },
+    { kind: 'Achat', platinum: '4' },
+    { kind: 'Échange', platinum: '95' },
+  ]);
+  assert.deepEqual(totals, {
+    received: 9007199254740993n, spent: 4n, balance: 9007199254740989n, volume: 9007199254740997n,
+    sales: 1, purchases: 1, swaps: 1,
+  });
+});
+
+test('Trade flows preserve exact platinum and use the same local calendar as the filters', () => {
+  const date = (year, month, day, hour) => new Date(year, month - 1, day, hour).toISOString();
+  const rows = [
+    { date: date(2026, 12, 1, 0), kind: 'Achat', platinum: '1' },
+    { date: date(2026, 11, 30, 23), kind: 'Vente', platinum: '9007199254740993' },
+    { date: date(2026, 11, 30, 22), kind: 'Achat', platinum: '4' },
+    { date: date(2026, 11, 30, 19), kind: 'Échange', platinum: '95' },
+    { date: date(2026, 11, 29, 10), kind: 'Vente', platinum: '2' },
+  ];
+  const byDay = groupTradeFlows(rows);
+  assert.deepEqual(byDay.map(row => [row.period, row.balance, row.transactions]), [
+    ['2026-12-01', -1n, 1], ['2026-11-30', 9007199254740989n, 3], ['2026-11-29', 2n, 1],
+  ]);
+  assert.deepEqual(groupTradeFlows(rows, 'month').map(row => [row.period, row.balance, row.transactions]), [
+    ['2026-12', -1n, 1], ['2026-11', 9007199254740991n, 4],
+  ]);
+  assert.deepEqual(groupTradeFlows([]), []);
+});
+
+test('Annual comparison includes leap day only where it exists and preserves exact imported amounts', () => {
+  const date = (year, month, day, hour) => new Date(year, month - 1, day, hour).toISOString();
+  const comparison = compareTradeYears([
+    { date: date(2024, 3, 1, 0), kind: 'Vente', platinum: '1' },
+    { date: date(2024, 2, 29, 23), kind: 'Vente', platinum: '9007199254740993' },
+    { date: date(2024, 1, 1, 0), kind: 'Échange', platinum: '99' },
+    { date: date(2023, 3, 1, 0), kind: 'Vente', platinum: '2' },
+    { date: date(2023, 2, 28, 23), kind: 'Achat', platinum: '9007199254740993' },
+    { date: date(2022, 12, 31, 23), kind: 'Vente', platinum: '3' },
+  ], new Date(2024, 1, 29, 12));
+  assert.equal(comparison.current.to, '2024-02-29');
+  assert.equal(comparison.previous.to, '2023-02-28');
+  assert.equal(comparison.current.balance, 9007199254740993n);
+  assert.equal(comparison.previous.balance, -9007199254740993n);
+  assert.equal(comparison.current.transactions, 2);
+  assert.equal(comparison.previous.transactions, 1);
+  assert.equal(comparison.balanceChange, 2000n);
+  assert.equal(comparison.volumeChange, 0n);
+});
+
+test('Annual percentage remains unavailable without transactions in either span or with a zero baseline', () => {
+  const date = (year) => new Date(year, 0, 1).toISOString();
+  const received = { date: date(2026), kind: 'Vente', platinum: '9' };
+  const previous = { date: date(2025), kind: 'Vente', platinum: '8' };
+  const swap = { date: date(2025), kind: 'Échange', platinum: '0' };
+  const now = new Date(2026, 0, 2);
+  assert.equal(compareTradeYears([received, previous], now).balanceChange, 125n);
+  assert.equal(compareTradeYears([received, swap], now).balanceChange, null);
+  assert.equal(compareTradeYears([received], now).volumeChange, null);
+  assert.equal(compareTradeYears([previous], now).volumeChange, null);
+});

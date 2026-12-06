@@ -1,0 +1,559 @@
+<script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { dayInRange, dayKey, historyRange } from './historyDates.js';
+  import { missionHistoryOverview, rewardSummary, withReward } from './missionRewardSummary.js';
+  import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
+  import { activityNoteKey } from './activityNotes.js';
+  import ActivityNote from './ActivityNote.svelte';
+  import ProfitTakerComparison from './ProfitTakerComparison.svelte';
+  import { profitTakerMetrics } from './profitTakerComparison.js';
+  import { matchesProfitTakerFilters } from './profitTakerFilters.js';
+  import MissionReplay from './MissionReplay.svelte';
+
+  let { missionMode = false, histories = $bindable({}) } = $props();
+  let runKind = $state('arbitrations');
+  const kind = $derived(missionMode ? 'missions' : runKind);
+  const source = $derived(histories[kind]);
+  let day = $state(new Date());
+  const missionOverview = $derived(missionMode && source ? missionHistoryOverview(source.rows, dayKey(day)) : null);
+  const fileNames = { missions: 'mission-history.json', arbitrations: 'arbi-runs.json', 'profit-taker': 'pt-runs.json' };
+  const number = new Intl.NumberFormat('fr-FR');
+  const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+  const periods = [['all', 'Tout'], [1, 'Aujourd’hui'], [7, '7 jours'], [30, '30 jours']];
+  const perMinute = (count, seconds) => count == null || seconds <= 0 ? '—' :
+    new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(count / (seconds / 60));
+  const types = {
+    MT_CAPTURE: 'Capture', MT_DEFENSE: 'Défense', MT_SURVIVAL: 'Survie',
+    MT_EXTERMINATION: 'Extermination', MT_RESCUE: 'Sauvetage', MT_SPY: 'Espionnage',
+    MT_MOBILE_DEFENSE: 'Défense mobile', MT_SABOTAGE: 'Sabotage', MT_EXCAVATE: 'Excavation',
+    MT_INTERCEPTION: 'Interception',
+  };
+  const typeName = (value) => types[value] ?? value ?? 'Type inconnu';
+  const rowTypes = $derived([...new Set((source?.rows ?? []).map(row => row.type).filter(Boolean))]
+    .sort((a, b) => typeName(a).localeCompare(typeName(b), 'fr')));
+  let period = $state('all');
+  let search = $state('');
+  let missionType = $state('');
+  let profitTakerSquad = $state('all');
+  let profitTakerStatus = $state('all');
+  let busy = $state(false);
+  let error = $state('');
+  let page = $state(0);
+  let rewardPage = $state(0);
+  let rewardKey = $state('');
+  let resultStatus = $state(null);
+  let selectedRuns = $state([]);
+  let arbitrationAverageScope = $state('selection');
+  let openProfitTaker = $state([]);
+  let followReports = $state({});
+  const followedFile = $derived(followReports[kind]?.filename ?? '');
+  const followWarning = $derived(followReports[kind]?.warning ?? '');
+  let followAction = $state(false);
+  let pollPending = false;
+  let followActionVersion = 0;
+  let unmounted = false;
+  const pageSize = 30;
+  const maxSelectedRuns = 4;
+
+  const filtered = $derived.by(() => {
+    const text = search.trim().toLocaleLowerCase('fr');
+    const { from, to } = historyRange(period, day);
+    return (source?.rows ?? []).filter(row =>
+      dayInRange(dayKey(new Date(row.date)), from, to)
+      && (!missionType || row.type === missionType)
+      && (kind !== 'profit-taker' || matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus))
+      && (!text || [row.node, row.label, typeName(row.type)].some(value => value?.toLocaleLowerCase('fr').includes(text))
+        || row.items?.some(item => item.name.toLocaleLowerCase('fr').includes(text) || item.key.toLocaleLowerCase('fr').includes(text))));
+  });
+  const rewards = $derived(missionMode ? rewardSummary(filtered) : []);
+  const selectedReward = $derived(rewards.find(reward => reward.key === rewardKey));
+  const rows = $derived(missionMode ? withReward(filtered, selectedReward?.key) : filtered);
+  const rewardPages = $derived(Math.max(1, Math.ceil(rewards.length / pageSize)));
+  const currentRewardPage = $derived(Math.min(rewardPage, rewardPages - 1));
+  const visibleRewards = $derived(rewards.slice(currentRewardPage * pageSize, (currentRewardPage + 1) * pageSize));
+  const totalMissions = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.count), 0n) : 0n);
+  const totalCredits = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.credits), 0n) : 0n);
+  const totalEndo = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.endo), 0n) : 0n);
+  const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => row.timings?.exclusion === null) :
+    rows.filter(row => !row.truncated && row.duration > 0));
+  const best = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) =>
+    kind === 'arbitrations' ? Math.max(time, row.duration) : Math.min(time, row.duration),
+  kind === 'arbitrations' ? 0 : Infinity) : null);
+  const average = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) => time + row.duration, 0) / eligibleRuns.length : null);
+  const duration = (seconds) => seconds == null ? '—' :
+    `${Math.floor(seconds / 60)} min ${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(seconds % 60)} s`;
+  const pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
+  const currentPage = $derived(Math.min(page, pages - 1));
+  const visible = $derived(rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
+  const comparisons = $derived(kind === 'profit-taker' && eligibleRuns.length ? profitTakerMetrics.map(([key, title]) => {
+    const times = eligibleRuns.map(row => key === 'duration' ? row.duration : row.timings[key]).sort((a, b) => a - b);
+    const center = Math.floor(times.length / 2);
+    return { title, best: times[0], average: times.reduce((sum, time) => sum + time, 0) / times.length,
+      median: times.length % 2 ? times[center] : (times[center - 1] + times[center]) / 2 };
+  }) : []);
+  const arbitrationRuns = $derived(kind === 'arbitrations'
+    ? selectedRuns.map(id => source?.rows.find(row => row.id === id)).filter(Boolean)
+    : []);
+  const arbitrationPool = $derived(arbitrationRuns.length >= 2
+    ? arbitrationAveragePool(arbitrationRuns, rows, source.rows, arbitrationAverageScope)
+    : []);
+  const arbitrationRows = $derived(arbitrationRuns.length >= 2 ? arbitrationComparison(arbitrationRuns, arbitrationPool) : []);
+
+  function formatArbitration(value, format) {
+    if (value === null) return '—';
+    return format === 'duration' ? duration(value) : decimal.format(value);
+  }
+
+  function toggleRun(id) {
+    if (selectedRuns.includes(id)) selectedRuns = selectedRuns.filter(value => value !== id);
+    else if (selectedRuns.length < maxSelectedRuns) selectedRuns = [...selectedRuns, id];
+  }
+
+  function chooseRunKind(value) {
+    runKind = value;
+    openProfitTaker = [];
+    search = missionType = error = '';
+    page = 0;
+    void pollActivity();
+  }
+
+  function rememberOpenProfitTaker(event, row) {
+    if (kind !== 'profit-taker') return;
+    if (event.currentTarget.open) {
+      if (!openProfitTaker.includes(row.id)) openProfitTaker = [...openProfitTaker, row.id];
+    } else {
+      openProfitTaker = openProfitTaker.filter(id => id !== row.id);
+    }
+  }
+
+  function resetResults() {
+    page = rewardPage = 0;
+  }
+
+  function selectReward(key) {
+    rewardKey = key;
+    page = 0;
+    requestAnimationFrame(() => resultStatus?.focus());
+  }
+
+  function applyActivitySource(requested, result) {
+    followReports[requested] = {
+      filename: result?.filename ?? '',
+      warning: result?.warning ? 'Dernier historique valide conservé · ' + result.warning : '',
+      revision: result?.revision ?? null,
+    };
+    if (result?.snapshot) {
+      histories = { ...histories, [requested]: { ...result.snapshot, filename: result.filename } };
+    }
+  }
+
+  async function pollActivity() {
+    if (busy || followAction || pollPending) return;
+    pollPending = true;
+    const requested = kind;
+    const requestVersion = followActionVersion;
+    try {
+      const result = await invoke('poll_activity_source', { kind: requested, seen: followReports[requested]?.revision ?? null });
+      if (!unmounted && requestVersion === followActionVersion) applyActivitySource(requested, result);
+    } catch (reason) {
+      if (!unmounted && requestVersion === followActionVersion) {
+        followReports[requested] = { ...followReports[requested], warning: String(reason) };
+      }
+    } finally {
+      pollPending = false;
+      if (!unmounted && requested !== kind) void pollActivity();
+    }
+  }
+
+  async function changeActivityFollow(stop) {
+    if (busy || followAction) return;
+    const requested = kind;
+    followAction = true;
+    followActionVersion++;
+    error = '';
+    try {
+      if (stop) {
+        await invoke('stop_activity_source', { kind: requested });
+        if (!unmounted) applyActivitySource(requested, null);
+      } else {
+        const result = await invoke('choose_activity_source', { kind: requested });
+        if (result && !unmounted) {
+          applyActivitySource(requested, result);
+          if (requested === 'arbitrations') selectedRuns = [];
+          rewardKey = '';
+          resetResults();
+        }
+      }
+    } catch (reason) {
+      if (!unmounted) error = String(reason);
+    } finally { followAction = false; }
+  }
+
+  onMount(() => {
+    void pollActivity();
+    const timer = setInterval(() => {
+      const now = new Date();
+      if (dayKey(day) !== dayKey(now)) day = now;
+      void pollActivity();
+    }, 4000);
+    return () => {
+      unmounted = true;
+      clearInterval(timer);
+    };
+  });
+
+  async function importFile(event) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || busy || followAction) return;
+    error = '';
+    if (file.size > 32 * 1024 * 1024) {
+      error = 'Le fichier dépasse 32 Mio.';
+      return;
+    }
+    const requested = kind;
+    busy = true;
+    followActionVersion++;
+    try {
+      const result = await invoke('import_activity', { kind: requested, content: await file.text() });
+      await invoke('stop_activity_source', { kind: requested });
+      if (unmounted) return;
+      applyActivitySource(requested, null);
+      histories = { ...histories, [requested]: { ...result, filename: file.name } };
+      if (requested === 'arbitrations') selectedRuns = [];
+      rewardKey = '';
+      resetResults();
+    } catch (reason) {
+      error = String(reason);
+    } finally { busy = false; }
+  }
+</script>
+
+{#snippet missionItems(items)}
+  <ul>{#each items as item (item.key)}<li>{item.name} ×{number.format(BigInt(item.quantity))}</li>{/each}</ul>
+{/snippet}
+
+<header>
+  <div>
+    <h1>{missionMode ? 'Missions' : 'Analyse de partie'}</h1>
+    <p>{source ? source.filename : 'Historique local de WFHelper'}</p>
+    {#if missionOverview}
+      <p>{number.format(missionOverview.today)} {missionOverview.today > 1n ? 'missions' : 'mission'} aujourd’hui ·
+        {number.format(missionOverview.records)} {missionOverview.records > 1 ? 'relevés enregistrés' : 'relevé enregistré'}</p>
+    {/if}
+  </div>
+</header>
+
+{#if !missionMode}
+  <div class="eras" aria-label="Type de partie">
+    <button aria-pressed={kind === 'arbitrations'} disabled={busy || followAction} onclick={() => chooseRunKind('arbitrations')}>Arbitrages</button>
+    <button aria-pressed={kind === 'profit-taker'} disabled={busy || followAction} onclick={() => chooseRunKind('profit-taker')}>Profit-Taker</button>
+  </div>
+{/if}
+
+<div class="activity-import">
+  <label for="activity-file">Importer {fileNames[kind]}</label>
+  <input id="activity-file" type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followAction} />
+</div>
+{#if missionMode}
+  <MissionReplay rewardReports={source?.rows ?? []} />
+{/if}
+<section class="inventory-detail activity-follow" aria-labelledby="activity-follow-title">
+  <div>
+    <h2 id="activity-follow-title">Suivi de l’historique</h2>
+    <p>{followedFile ? `Source suivie · ${followedFile}` : `Choisis le fichier ${fileNames[kind]} de WFHelper.`}</p>
+    <p class="notice" role="status">{followWarning}</p>
+  </div>
+  <div class="activity-follow-actions">
+    <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(false)}>
+      {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
+    </button>
+    {#if followedFile}
+      <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(true)}>Arrêter le suivi</button>
+    {/if}
+  </div>
+</section>
+{#if busy}<p role="status">Lecture de l’historique…</p>{/if}
+{#if error}<p class="notice" role="alert">{source ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
+
+{#if missionOverview}
+  {@const latest = missionOverview.latest}
+  <section class="inventory-detail latest-mission" aria-labelledby="latest-mission-title">
+    <h2 id="latest-mission-title">Dernier relevé de mission</h2>
+    {#if latest}
+      <p>{date.format(latest.date)} · {typeName(latest.type)}{latest.node ? ` · ${latest.node}` : ''}</p>
+      {#if BigInt(latest.count) > 1n}<p>Relevé groupé · {number.format(BigInt(latest.count))} missions</p>{/if}
+      {#if latest.items.length || latest.credits !== '0' || latest.endo !== '0'}
+        <dl class="activity-totals" aria-label="Récompenses du dernier relevé">
+          <div><dt>Crédits</dt><dd>{number.format(BigInt(latest.credits))}</dd></div>
+          <div><dt>Endo</dt><dd>{number.format(BigInt(latest.endo))}</dd></div>
+        </dl>
+        {#if latest.items.length}
+          <details open>
+            <summary>{number.format(latest.items.length)} {latest.items.length === 1 ? 'type de récompense' : 'types de récompenses'}</summary>
+            {@render missionItems(latest.items)}
+          </details>
+        {/if}
+      {:else}
+        <p>Aucune récompense enregistrée dans ce relevé.</p>
+      {/if}
+    {:else}
+      <p>Aucun relevé dans cet historique.</p>
+    {/if}
+  </section>
+{/if}
+
+{#if source}
+  <div class="eras" aria-label="Période">
+    {#each periods as [value, label] (value)}
+      <button aria-pressed={period === value} onclick={() => { period = value; resetResults(); }}>{label}</button>
+    {/each}
+  </div>
+  <search class="filters" aria-label="Filtres de l’historique">
+    <div class="filter-field">
+      <label for="activity-search">Recherche</label>
+      <input id="activity-search" type="search" bind:value={search} oninput={resetResults}
+        placeholder={missionMode ? 'Récompense ou nœud' : 'Nœud ou type de partie'} />
+    </div>
+    {#if rowTypes.length}
+      <div class="filter-field">
+        <label for="activity-type">Type de mission</label>
+        <select id="activity-type" bind:value={missionType} onchange={resetResults}>
+          <option value="">Tous</option>
+          {#each rowTypes as type (type)}<option value={type}>{typeName(type)}</option>{/each}
+        </select>
+      </div>
+    {/if}
+    {#if kind === 'profit-taker'}
+      <div class="filter-field">
+        <label for="profit-taker-squad">Joueurs relevés</label>
+        <select id="profit-taker-squad" bind:value={profitTakerSquad} onchange={resetResults}>
+          <option value="all">Tous</option>
+          <option value="1">1 joueur</option>
+          <option value="2">2 joueurs</option>
+          <option value="3">3 joueurs</option>
+          <option value="4">4 joueurs</option>
+          <option value="unknown">Nombre inconnu</option>
+        </select>
+      </div>
+      <div class="filter-field">
+        <label for="profit-taker-status">État de la partie</label>
+        <select id="profit-taker-status" bind:value={profitTakerStatus} onchange={resetResults}>
+          <option value="all">Tous</option>
+          <option value="eligible">Chrono retenu dans les statistiques</option>
+          <option value="bugged">Incident signalé</option>
+          <option value="incomplete">Incomplète ou abandonnée</option>
+        </select>
+      </div>
+    {/if}
+  </search>
+  {#if selectedReward}
+    <p class="activity-reward-filter">Récompense · {selectedReward.name}
+      <button type="button" onclick={() => selectReward('')}>Retirer le filtre</button>
+    </p>
+  {/if}
+  <p role="status" tabindex="-1" bind:this={resultStatus}>{number.format(rows.length)} / {number.format(source.rows.length)} {missionMode ? 'relevés' : 'parties'}</p>
+  {#if source.skipped}<p>{number.format(source.skipped)} entrées en double ou invalides écartées.</p>{/if}
+
+  {#if missionMode}
+    <dl class="activity-totals" aria-label="Bilan des missions filtrées">
+      <div><dt>Missions</dt><dd>{number.format(totalMissions)}</dd></div>
+      <div><dt>Crédits</dt><dd>{number.format(totalCredits)}</dd></div>
+      <div><dt>Endo</dt><dd>{number.format(totalEndo)}</dd></div>
+    </dl>
+    {#if visibleRewards.length}
+      <details class="activity-comparison">
+        <summary>Récompenses de la période · {number.format(rewards.length)} objets</summary>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
+        <div class="activity-table" role="region" aria-label="Récompenses de la période" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Objet</th><th scope="col">Quantité totale</th><th scope="col">Relevés</th></tr></thead>
+            <tbody>{#each visibleRewards as reward (reward.key)}
+              <tr><th scope="row">
+                <button type="button" class="activity-reward-link" title={reward.key} aria-pressed={selectedReward?.key === reward.key}
+                  onclick={() => selectReward(reward.key)}>{reward.name}</button>
+              </th><td>{number.format(reward.quantity)}</td><td>{number.format(reward.reports)}</td></tr>
+            {/each}</tbody>
+          </table>
+        </div>
+        {#if rewardPages > 1}
+          <div class="inventory-pages" aria-label="Pages des récompenses">
+            <button type="button" disabled={currentRewardPage === 0} onclick={() => { rewardPage = currentRewardPage - 1; }}>Précédente</button>
+            <span>{currentRewardPage + 1} / {rewardPages}</span>
+            <button type="button" disabled={currentRewardPage + 1 === rewardPages} onclick={() => { rewardPage = currentRewardPage + 1; }}>Suivante</button>
+          </div>
+        {/if}
+      </details>
+    {/if}
+  {:else}
+    <dl class="activity-totals" aria-label="Durées des parties filtrées">
+      <div><dt>{kind === 'arbitrations' ? 'Plus longue partie' : 'Meilleur temps'}</dt><dd>{duration(best)}</dd></div>
+      <div><dt>Moyenne</dt><dd>{duration(average)}</dd></div>
+      <div><dt>Parties dans les statistiques</dt><dd>{number.format(eligibleRuns.length)} / {number.format(rows.length)}</dd></div>
+    </dl>
+    {#if kind === 'arbitrations' && (source.rows.length >= 2 || arbitrationRuns.length)}
+      <section class="activity-comparison" aria-labelledby="activity-arbitration-comparison">
+        <h2 id="activity-arbitration-comparison">Comparer les arbitrages</h2>
+        <p role="status">{arbitrationRuns.length} / {maxSelectedRuns} parties sélectionnées. Ouvre les parties ci-dessous pour en choisir au moins deux.</p>
+        {#if arbitrationRuns.length}
+          <button type="button" onclick={() => { selectedRuns = []; }}>Vider la sélection</button>
+        {/if}
+        {#if arbitrationRows.length}
+          <div class="arbitration-average">
+            <div class="filter-field">
+              <label for="arbitration-average-scope">Périmètre de la moyenne</label>
+              <select id="arbitration-average-scope" bind:value={arbitrationAverageScope}>
+                <option value="selection">Parties sélectionnées</option>
+                <option value="filtered">Historique filtré</option>
+                <option value="missionType">Même type de mission</option>
+                <option value="node">Même nœud</option>
+                <option value="squad">Même nombre de joueurs relevés</option>
+              </select>
+            </div>
+            <p role="status">{arbitrationPool.length
+              ? `${number.format(arbitrationPool.length)} ${arbitrationPool.length === 1 ? 'partie retenue' : 'parties retenues'}`
+              : 'Aucune partie exploitable dans ce périmètre.'}</p>
+          </div>
+          {#if arbitrationAverageScope !== 'selection' && arbitrationAverageScope !== 'filtered'}
+            <p>La première partie du tableau sert de référence.</p>
+          {/if}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
+          <div class="activity-table" role="region" aria-labelledby="activity-arbitration-comparison" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">Mesure</th>
+                {#each arbitrationRuns as run (run.id)}
+                  <th scope="col">{run.node ?? typeName(run.type)}
+                    <small>{date.format(run.date)}{run.truncated ? ' · Journal tronqué' : ''}</small>
+                  </th>
+                {/each}
+                <th scope="col">Moyenne</th>
+              </tr></thead>
+              <tbody>{#each arbitrationRows as row (row.label)}
+                <tr><th scope="row">{row.label}</th>
+                  {#each row.cells as cell}
+                    <td>{#if cell.best}<strong class="arbitration-best">{formatArbitration(cell.value, row.format)} <span class="sr-only">(meilleure valeur)</span></strong>
+                      {:else}{formatArbitration(cell.value, row.format)}{/if}</td>
+                  {/each}
+                  <td>{formatArbitration(row.mean, row.format)}</td>
+                </tr>
+              {/each}</tbody>
+            </table>
+          </div>
+          <p>Les journaux tronqués sont écartés de la moyenne et des meilleures valeurs.</p>
+        {/if}
+      </section>
+    {/if}
+    {#if comparisons.length}
+      <details class="activity-comparison">
+        <summary>Comparer les chronos Profit-Taker</summary>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
+        <div class="activity-table" role="region" aria-label="Comparaison des chronos" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Mesure</th><th scope="col">Meilleur</th><th scope="col">Médiane</th><th scope="col">Moyenne</th></tr></thead>
+            <tbody>{#each comparisons as row (row.title)}
+              <tr><th scope="row">{row.title}</th><td>{duration(row.best)}</td><td>{duration(row.median)}</td><td>{duration(row.average)}</td></tr>
+            {/each}</tbody>
+          </table>
+        </div>
+      </details>
+    {/if}
+  {/if}
+
+  <div class="activity-entries">
+    {#each visible as row (row.id)}
+      {@const noteKey = activityNoteKey(kind, row)}
+      <details ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
+        <summary>
+          <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
+          <span>{date.format(row.date)} · {missionMode ? number.format(BigInt(row.count)) + ' mission(s)' : duration(row.duration)}</span>
+        </summary>
+        {#if missionMode}
+          <p>{typeName(row.type)} · {number.format(BigInt(row.credits))} crédits · {number.format(BigInt(row.endo))} endo</p>
+          {#if row.items.length}{@render missionItems(row.items)}{/if}
+        {:else if kind === 'arbitrations'}
+          {#if source.rows.length >= 2}
+            <button type="button" aria-pressed={selectedRuns.includes(row.id)}
+              disabled={selectedRuns.length === maxSelectedRuns && !selectedRuns.includes(row.id)}
+              aria-label={`Comparer cette partie · ${row.node ?? typeName(row.type)} · ${date.format(row.date)}`}
+              onclick={() => toggleRun(row.id)}>Comparer cette partie</button>
+          {/if}
+          <p>{typeName(row.type)} · {number.format(row.rotations)} rotations · {row.drones ?? '—'} drones · {row.vitus ?? '—'} essence de Vitus</p>
+          {#if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
+            <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min · {perMinute(row.vitus, row.duration)} Vitus/min</p>
+          {/if}
+        {:else}
+          <p>{row.phase_count} phases · {row.timings?.exclusion ?? 'Terminée'}{row.timings?.exclusion ? ' · hors des statistiques' : ''}</p>
+          <p>{row.squad_size == null ? 'Nombre de joueurs inconnu' : row.squad_size === 1 ? '1 joueur relevé' : `${row.squad_size} joueurs relevés`}</p>
+          {#if openProfitTaker.includes(row.id)}
+            <ProfitTakerComparison run={row} rows={source.rows} {duration} />
+          {/if}
+          {#if row.timings?.flight != null}<p>Trajet · {duration(row.timings.flight)}</p>{/if}
+          {#if row.timings?.phases.length}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
+            <div class="activity-table" role="region" aria-label="Chronos par phase" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">Phase</th><th scope="col">Total</th><th scope="col">Boucliers</th><th scope="col">Pattes</th><th scope="col">Corps</th><th scope="col">Pylônes</th></tr></thead>
+                <tbody>{#each row.timings.phases as phase (phase.index)}
+                  <tr><th scope="row">{phase.index}</th><td>{duration(phase.total)}</td><td>{duration(phase.shield)}</td><td>{duration(phase.leg)}</td><td>{duration(phase.body)}</td><td>{duration(phase.pylon)}</td></tr>
+                {/each}</tbody>
+              </table>
+            </div>
+            <details class="activity-parts">
+              <summary>Détail des boucliers et des pattes</summary>
+              {#each row.timings.phases as phase (phase.index)}
+                <p>Phase {phase.index}</p>
+                <ul>
+                  {#each [...phase.shields, ...phase.legs] as [name, seconds]}
+                    <li>{name} · {duration(seconds)}</li>
+                  {/each}
+                </ul>
+              {/each}
+            </details>
+          {/if}
+        {/if}
+        {#if noteKey}
+          {#key noteKey}<ActivityNote {noteKey} />{/key}
+        {:else if !missionMode}
+          <p>Cette partie n’a pas d’identifiant compatible avec les notes locales.</p>
+        {/if}
+      </details>
+    {/each}
+  </div>
+  {#if pages > 1}
+    <div class="inventory-pages">
+      <button disabled={currentPage === 0} onclick={() => { page = currentPage - 1; }}>Précédente</button>
+      <span>{currentPage + 1} / {pages}</span>
+      <button disabled={currentPage + 1 >= pages} onclick={() => { page = currentPage + 1; }}>Suivante</button>
+    </div>
+  {/if}
+{/if}
+
+<style>
+  .activity-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: 1rem; }
+  .activity-import input { max-width: 100%; }
+  .activity-follow .notice:empty { margin: 0; }
+  .activity-follow-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .latest-mission { display: block; }
+  .activity-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+  .activity-totals > div, .activity-entries details { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
+  .activity-totals dt, summary span { color: var(--muted); }
+  .activity-totals dd { margin: .2rem 0 0; font-weight: 650; }
+  .activity-entries { display: grid; gap: .45rem; }
+  summary { cursor: pointer; }
+  summary span { margin-inline-start: .65rem; }
+  .activity-comparison { margin-block: .7rem; }
+  .activity-comparison th small { display: block; color: var(--muted); font-weight: normal; }
+  .arbitration-best { color: var(--accent); }
+  .arbitration-average { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; margin-block: .55rem; }
+  .arbitration-average select { max-inline-size: 100%; }
+  .activity-table { overflow: auto; margin-block: .55rem; }
+  .activity-table table { width: 100%; min-width: 24rem; border-collapse: separate; border-spacing: 0; }
+  .activity-table th, .activity-table td { text-align: start; padding: .3rem .6rem; white-space: nowrap; border-block-end: 1px solid var(--border); }
+  .activity-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
+  .activity-table tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .activity-parts ul { margin-block-start: .2rem; }
+  .activity-reward-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+  .activity-reward-link { padding: .2rem .35rem; text-decoration: underline; text-underline-offset: .15em; }
+</style>

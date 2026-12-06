@@ -1,0 +1,416 @@
+<script>
+  import { onMount, tick } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  let { initialItem } = $props();
+
+  const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
+  const count = new Intl.NumberFormat('fr-FR');
+  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+  const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
+  const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  let tab = $state(views[0]);
+  let data = $state.raw(null);
+  let busy = $state(false);
+  let error = $state('');
+  let query = $state('');
+  let filter = $state('all');
+  let family = $state('');
+  let sort = $state('name');
+  let pins = $state([]);
+  let pinnedOnly = $state(false);
+  let pinError = $state('');
+  let materialsFor = $state('');
+  let limit = $state(40);
+  let acquisitionsLoaded = $state(false);
+  let acquisitionSource = $state('all');
+  let acquisitionLimit = $state(20);
+  let detailId = $state(null);
+  let detailHeading = $state(null);
+  let detailTrigger;
+  let linkError = $state('');
+  let linkedId = $state(null);
+  const codexFactions = {
+    grineer: 'Grineer', corpus: 'Corpus', infestation: 'Infestation', orokin: 'Orokin', sentient: 'Sentients',
+    narmer: 'Narmer', themurmur: 'Les Murmures', techrot: 'Techrot', scaldra: 'Scaldra', anarchs: 'Anarques',
+    stalker: 'Stalker', unaffiliated: 'Sans faction', wildlife: 'Faune', objects: 'Objets', lore: 'Fragments'
+  };
+  const factionLabel = (id) => codexFactions[id] ?? id ?? 'Inconnue';
+  const codexGroups = $derived([...new Set((data?.codex?.rows ?? []).map((row) => row.faction).filter(Boolean))]
+    .sort((a, b) => collator.compare(factionLabel(a), factionLabel(b))));
+  const codexRows = $derived((data?.codex?.rows ?? []).filter((row) =>
+    (!family || row.faction === family) && (filter === 'all' || row.scans !== null) &&
+    (match(row.name) || match(row.id) || row.planets.some(match))).sort((a, b) => collator.compare(a.name, b.name)));
+
+  const match = (text) => fold(text ?? '').includes(fold(query.trim()));
+  const categories = $derived([...new Set((data?.collection ?? []).map((row) => row.category))].sort(collator.compare));
+  const collection = $derived((data?.collection ?? []).filter((row) =>
+    (!linkedId || linkedId === row.id) &&
+    (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
+    (match(row.name) || match(row.id)) && (filter === 'all' ||
+      (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
+      (filter === 'history' && row.owned === false) || (filter === 'untracked' && row.owned === null)))
+    .sort((a, b) => sort === 'rank'
+      ? (b.credited ?? -1) - (a.credited ?? -1) || collator.compare(a.name, b.name)
+      : collator.compare(a.name, b.name)));
+  const suggestions = $derived((data?.roadmap ?? []).filter((row) => match(row.name)));
+  const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
+    match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
+    .sort((a, b) => collator.compare(a.name, b.name)));
+  const incarnons = $derived((data?.incarnons ?? []).filter((row) =>
+    (!family || row.slot === family) && (match(row.name) || match(row.id)) &&
+    (filter === 'all' || (filter === 'unlocked' && row.unlocked) ||
+      (filter === 'adapter' && !row.unlocked && BigInt(row.adapters) > 0n) ||
+      (filter === 'upcoming' && row.weeks != null) ||
+      (filter === 'unknown' && row.owned === null))));
+  const mastered = $derived((data?.collection ?? []).filter((row) => row.mastered).length);
+  const objectives = $derived.by(() => {
+    const equipment = new Map((data?.collection ?? []).map((row) => [row.id, row]));
+    return pins.map((id) => equipment.get(id) ?? { id, name: id.split('/').at(-1), remaining_xp: null });
+  });
+  const foundryAction = $derived(new Map((data?.roadmap ?? []).map((item) => [item.id, item.action])));
+  const knownXp = $derived(objectives.reduce((sum, item) => sum + (item.remaining_xp ?? 0), 0));
+  const unknownXp = $derived(objectives.filter((item) => item.remaining_xp == null).length);
+  const neededXp = $derived(data?.account?.xp_into_rank != null && data.account.xp_required != null
+    ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
+  const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
+  const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
+  const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
+
+  async function showEquipment(id, event) {
+    if (busy) return;
+    detailTrigger = event.currentTarget;
+    linkError = '';
+    detailId = id;
+    await tick();
+    detailHeading?.focus();
+    await refresh();
+  }
+
+  function closeEquipment() {
+    detailId = null;
+    detailTrigger?.focus();
+  }
+
+  function chooseTab(name) {
+    tab = name;
+    query = '';
+    filter = 'all';
+    family = '';
+    limit = 40;
+    detailId = null;
+    linkedId = null;
+    if (name === 'Codex' && !data?.codex) refresh();
+  }
+
+  async function openWiki(page) {
+    linkError = '';
+    try { await invoke('wiki_open_page', { page }); }
+    catch (reason) { linkError = String(reason); }
+  }
+
+  function togglePin(id) {
+    const next = pins.includes(id) ? pins.filter((item) => item !== id) : [...pins, id];
+    if (next.length > 200) { pinError = 'La liste peut contenir jusqu’à 200 objectifs.'; return; }
+    try {
+      localStorage.setItem('wfhelper.mastery.pins', JSON.stringify(next));
+      pins = next;
+      pinError = '';
+    } catch { pinError = 'Impossible d’enregistrer les objectifs.'; }
+  }
+
+  async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded) {
+    if (busy) return;
+    busy = true;
+    try {
+      const objectiveIds = [...pins];
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex' });
+      acquisitionsLoaded = data.acquisitions !== null;
+      materialsFor = JSON.stringify(objectiveIds);
+      error = data.warning ?? '';
+    } catch (problem) {
+      error = String(problem);
+    } finally {
+      busy = false;
+    }
+  }
+  onMount(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('wfhelper.mastery.pins') ?? '[]');
+      if (Array.isArray(saved)) pins = [...new Set(saved.filter((item) =>
+        typeof item === 'string' && item.length > 0 && item.length <= 500))].slice(0, 200);
+    } catch {}
+    if (initialItem) {
+      linkedId = initialItem.id;
+      detailId = initialItem.id;
+      refresh().then(async () => {
+        if (detailId !== initialItem.id) return;
+        await tick();
+        detailHeading?.focus();
+      });
+    } else refresh();
+  });
+</script>
+
+<header>
+  <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
+  <button onclick={() => refresh(tab === 'Incarnon')} disabled={busy}>Actualiser</button>
+</header>
+<div class="eras" aria-label="Vues de maîtrise">
+  {#each views as name}
+    <button aria-pressed={tab === name} disabled={busy} onclick={() => chooseTab(name)}>{name}</button>
+  {/each}
+</div>
+{#if error}<p class="notice" role="status">{error}</p>{/if}
+{#if pinError}<p class="notice" role="alert">{pinError}</p>{/if}
+{#if busy}<p role="status">Actualisation de la maîtrise…</p>{/if}
+{#if tab !== 'Objectifs'}
+<div class="filters">
+  <label class="search">Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }}></label>
+  {#if tab !== 'Feuille de route'}
+    <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
+      <option value="all">Tous</option>
+      {#if tab === 'Collection'}
+        <option value="mastered">Maîtrisés</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
+      {:else if tab === 'Codex'}
+        <option value="observed">Scans renseignés localement</option>
+      {:else}
+        <option value="unlocked">Déverrouillés</option><option value="adapter">Adaptateur disponible</option><option value="upcoming">Rotation connue</option><option value="unknown">Possession inconnue</option>
+      {/if}
+    </select></label>
+  {/if}
+  {#if tab === 'Collection'}
+    <label>Catégorie<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Toutes</option>
+      {#each categories as group (group)}<option value={group}>{group}</option>{/each}
+    </select></label>
+    <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
+    <label class="pin-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
+  {:else if tab === 'Incarnon'}
+    <label>Emplacement<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Tous</option>
+      <option>Principale</option><option>Secondaire</option><option>Mêlée</option>
+    </select></label>
+  {:else if tab === 'Codex'}
+    <label>Faction<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Toutes</option>
+      {#each codexGroups as faction (faction)}<option value={faction}>{factionLabel(faction)}</option>{/each}
+    </select></label>
+  {/if}
+</div>
+{/if}
+
+{#if tab === 'Collection'}
+  {#if linkedId}<p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { linkedId = null; }}>Afficher toute la collection</button></p>{/if}
+  {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
+    <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
+  {/if}
+  <p>{count.format(mastered)} maîtrisés · {count.format(collection.length)} équipements affichés</p>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+  <div class="inventory-table mastery-table" role="region" aria-label="Collection de maîtrise" tabindex="0">
+    <table aria-label="Collection de maîtrise">
+      <thead><tr><th scope="col">Équipement</th><th scope="col">Catégorie</th><th scope="col">État</th><th scope="col">Rang actuel</th><th scope="col">Rang crédité</th><th scope="col">XP de maîtrise</th></tr></thead>
+      <tbody>
+        {#each collection.slice(0, limit) as row (row.id)}
+          <tr><th scope="row"><button class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
+            <button type="button" class="equipment-link" aria-pressed={detailId === row.id} disabled={busy}
+              onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
+            <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}</td>
+            <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>
+            <td>{row.xp === null ? '—' : count.format(row.xp)}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  {#if data && !collection.length}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
+  {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  {#if selectedEquipment}
+    <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
+      <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
+        <button type="button" onclick={closeEquipment}>Fermer la fiche</button></div>
+      <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
+        selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
+      <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
+        selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
+      <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
+      <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
+      {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+      {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}
+        <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger recettes et sources</button>
+      {/if}
+      {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
+      {#if equipmentDetail?.sources}
+        {@const sources = equipmentDetail.sources}
+        {#if sources.market}<p>Schéma au Marché du jeu · {sources.market_credits == null ? 'Prix inconnu' : count.format(sources.market_credits) + ' crédits'}</p>{/if}
+        {#if sources.dojo}<p>Schéma au Dojo · {sources.dojo_credits == null ? 'Prix de duplication inconnu' : count.format(sources.dojo_credits) + ' crédits pour la duplication'}</p>{/if}
+      {/if}
+      {#if equipmentDetail?.recipes_loaded && !equipmentDetail.recipes.length}<p>Aucune recette dans le catalogue chargé.</p>{/if}
+      {#each equipmentDetail?.recipes ?? [] as recipe (recipe.blueprint)}
+        <details>
+          <summary>{recipe.blueprint_name}{recipe.reusable ? ' · Réutilisable' : ''}</summary>
+          <p>Fabrication · {recipe.credits == null ? 'Coût inconnu' : count.format(BigInt(recipe.credits)) + ' crédits'}
+            {#if recipe.pending && BigInt(recipe.pending) > 0n} · {count.format(BigInt(recipe.pending))} en fonderie{/if}
+          </p>
+          <ul class="objective-list">
+            {#each recipe.materials as item}
+              <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·
+                {item.available == null ? 'Stock inconnu' : count.format(BigInt(item.available)) + ' disponibles'}</p></div>
+                <button type="button" onclick={() => openWiki(item.name)} aria-label={'Wiki · ' + item.name}>Wiki</button></li>
+            {/each}
+          </ul>
+        </details>
+      {/each}
+    </section>
+  {/if}
+{:else if tab === 'Feuille de route'}
+  <section class="inventory-detail" aria-label="Progression du compte">
+    <div><h2>{data?.account?.rank != null ? 'Rang de maîtrise ' + data.account.rank : 'Rang de maîtrise inconnu'}</h2>
+      {#if data?.account?.xp_into_rank != null && data.account.xp_required != null}
+        <p>{count.format(data.account.xp_into_rank)} / {count.format(data.account.xp_required)} XP vers le prochain rang</p>
+      {:else}<p>Progression vers le prochain rang absente de l’instantané.</p>{/if}
+      {#if data?.account?.test_ready}<p>Test de rang disponible.</p>{/if}
+    </div>
+    {#if data?.account?.progress != null}
+      <progress aria-label="Progression vers le prochain rang" max="1000" value={data.account.progress}></progress>
+    {/if}
+  </section>
+  <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>
+  {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
+  <div class="cards">
+    {#each suggestions.slice(0, limit) as item (item.id)}
+      <article><h2>{item.name}</h2><p>{item.action} · {item.xp === null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+        <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
+      </article>
+    {/each}
+  </div>
+  {#if data && !suggestions.length}<p class="empty">Aucun équipement pour cette recherche.</p>{/if}
+  {#if limit < suggestions.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  <details class="acquisition-details">
+    <summary>Schémas du Marché du jeu et du Dojo</summary>
+    {#if !acquisitionsLoaded}
+      <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger les sources d’acquisition</button>
+    {:else}
+      <div class="filters"><label>Source<select bind:value={acquisitionSource} onchange={() => { acquisitionLimit = 20; }}>
+        <option value="all">Toutes</option><option value="market">Marché du jeu</option><option value="dojo">Dojo</option>
+      </select></label></div>
+      {#if !data?.source}<p>Inventaire indisponible. Les schémas déjà possédés peuvent apparaître.</p>{/if}
+      <p>{count.format(acquisitions.length)} équipements · Prix du schéma, hors fabrication</p>
+      <p>La disponibilité des recherches dépend du clan.</p>
+      {#if acquisitions.length}
+        <ul class="objective-list">
+          {#each acquisitions.slice(0, acquisitionLimit) as item (item.id)}
+            <li><div><strong>{item.name}</strong>
+              {#if item.sources.market}<p>Marché du jeu · {item.sources.market_credits == null ? 'Prix inconnu' : count.format(item.sources.market_credits) + ' crédits'}</p>{/if}
+              {#if item.sources.dojo}<p>Dojo · {item.sources.dojo_credits == null ? 'Prix de duplication inconnu' : count.format(item.sources.dojo_credits) + ' crédits pour la duplication'}</p>{/if}
+            </div><button type="button" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler<span class="visually-hidden"> {item.name}</span></button></li>
+          {/each}
+        </ul>
+        {#if acquisitionLimit < acquisitions.length}<button type="button" class="more" onclick={() => { acquisitionLimit += 20; }}>Afficher 20 schémas de plus</button>{/if}
+      {/if}
+    {/if}
+  </details>
+{:else if tab === 'Objectifs'}
+  <div class="roadmap-heading"><h2>Objectifs de maîtrise</h2><button disabled={busy || !pins.length} onclick={() => refresh(false, true)}>Calculer les composants</button></div>
+  {#if pins.length}
+    <section class="inventory-detail" aria-label="Gain des objectifs">
+      <div>
+        <h3>{unknownXp === pins.length ? 'Gain de maîtrise inconnu' : count.format(knownXp) + (unknownXp ? ' XP de maîtrise estimés' : ' XP de maîtrise à gagner')}</h3>
+        <p>{count.format(pins.length)} objectifs{unknownXp ? ' · ' + count.format(unknownXp) + ' sans estimation' : ''}</p>
+        {#if neededXp === null}<p>Le prochain seuil ne peut pas être comparé aux objectifs avec cet instantané.</p>
+        {:else if neededXp === 0}<p>Le seuil du prochain rang est déjà atteint.</p>
+        {:else}
+          <p>{count.format(neededXp)} XP pour le prochain rang{unknownXp === pins.length ? '' : ' · ' + (knownXp >= neededXp ? 'Le gain connu atteint ce seuil' : count.format(neededXp - knownXp) + ' XP restent à couvrir avec les gains connus')}</p>
+          {#if unknownXp !== pins.length}<progress aria-label="Part du prochain seuil couverte par les objectifs" value={Math.min(knownXp, neededXp)} max={neededXp}></progress>{/if}
+        {/if}
+      </div>
+    </section>
+    <ul class="objective-list">
+      {#each objectives as item (item.id)}
+        <li><div><strong>{item.name}</strong><p>{item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer')}
+          · {item.remaining_xp == null ? 'Gain inconnu' : count.format(item.remaining_xp) + ' XP restants'}</p></div>
+          <button onclick={() => togglePin(item.id)}>Retirer<span class="visually-hidden"> {item.name}</span></button>
+        </li>
+      {/each}
+    </ul>
+    {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
+    {#if materialPlan}
+      {#if materialPlan.error}<p class="notice" role="alert">{materialPlan.error}</p>{/if}
+      {#if materialPlan.queued.length}<p>Déjà en fonderie · {materialPlan.queued.join(', ')}</p>{/if}
+      {#if materialPlan.unavailable.length}<p>Recette indisponible · {materialPlan.unavailable.join(', ')}</p>{/if}
+      {#if materialPlan.credits !== null}
+        <h3>Composants et ressources en commun</h3>
+        <p>Fabrication · {count.format(BigInt(materialPlan.credits))} crédits</p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+        <div class="inventory-table" role="region" aria-label="Besoins des objectifs" tabindex="0">
+          <table><thead><tr><th scope="col">Composant</th><th scope="col">Requis</th><th scope="col">En stock</th><th scope="col">Manquant</th></tr></thead>
+            <tbody>{#each materialPlan.requirements as row}
+              <tr><th scope="row" title={row.id}>{row.name}</th><td>{count.format(BigInt(row.needed))}</td><td>{count.format(BigInt(row.owned))}</td><td>{count.format(BigInt(row.missing))}</td></tr>
+            {/each}</tbody>
+          </table>
+        </div>
+      {/if}
+    {/if}
+  {:else}
+    <p class="empty">Épingle un équipement dans la Collection ou la Feuille de route pour préparer sa maîtrise.</p>
+  {/if}
+{:else if tab === 'Codex'}
+  <section class="codex-section" aria-labelledby="codex-heading">
+    <div class="roadmap-heading"><h2 id="codex-heading">Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
+    <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
+    {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+    {#if data?.codex}
+      <p>{count.format(codexRows.length)} entrées · {count.format(data.codex.reported)} fragments renseignés dans le catalogue</p>
+      {#if codexRows.length}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+        <div class="inventory-table codex-table" role="region" aria-labelledby="codex-heading" tabindex="0">
+          <table><thead><tr><th scope="col">Entrée</th><th scope="col">Faction</th><th scope="col">Scans locaux</th><th scope="col">Scans requis</th><th scope="col">Planètes</th></tr></thead>
+            <tbody>
+              {#each codexRows.slice(0, limit) as row (row.id)}
+                <tr><th scope="row">{row.name}</th><td>{factionLabel(row.faction)}</td>
+                  <td>{row.scans == null ? 'Inconnus' : count.format(row.scans)}{row.scans != null && row.required != null && row.scans >= row.required ? ' · Complet' : ''}</td>
+                  <td>{row.required == null ? 'Inconnus' : count.format(row.required)}</td><td>{row.planets.join(', ') || '—'}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if limit < codexRows.length}<button class="more" type="button" onclick={() => { limit += 40; }}>Afficher 40 entrées de plus</button>{/if}
+      {:else}<p class="empty">Aucune entrée pour ces filtres.</p>{/if}
+    {/if}
+    <p class="codex-credit">Exigences et lieux issus de Warframe Wiki (CC BY-SA) et données complémentaires de l’export public de Digital Extremes.</p>
+  </section>
+{:else}
+  <div class="roadmap-heading"><h2>Circuit de la Route de l’Acier</h2><button disabled={busy} onclick={() => refresh(true)}>Actualiser la rotation</button></div>
+  {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
+  {#if data?.circuit?.length}<p>Cette semaine · {data.circuit.join(', ')}</p>{/if}
+  <p>{count.format(incarnons.length)} armes et familles</p>
+  <div class="cards">
+    {#each incarnons.slice(0, limit) as item}
+      <article><h2>{item.name}</h2><p>{item.kind}{item.slot ? ' · ' + item.slot : ''}</p>
+        <p>{item.unlocked ? 'Déverrouillé' : item.owned === null ? 'Possession inconnue' : item.owned ? 'Arme possédée' : 'Arme non possédée'}
+          {#if item.blueprint} · Schéma possédé{/if}</p>
+        <p>Adaptateurs ×{count.format(BigInt(item.adapters))}{#if item.evolution !== null} · Évolution {item.evolution} / 5{/if}</p>
+        {#if item.weeks != null}<p class="rotation">{item.weeks === 0 ? 'Disponible cette semaine' : 'Dans ' + item.weeks + (item.weeks === 1 ? ' semaine' : ' semaines')}</p>{/if}
+      </article>
+    {/each}
+  </div>
+  {#if limit < incarnons.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+{/if}
+
+<style>
+  .codex-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
+  .codex-credit { color: var(--muted); }
+  .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
+  .equipment-detail { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
+  .equipment-detail details { margin-block-start: .6rem; }
+  .equipment-detail summary { cursor: pointer; }
+  .acquisition-details { margin-block: 1rem; }
+  .acquisition-details summary { cursor: pointer; margin-block-end: .6rem; }
+  .mastery-table { overflow: auto; }
+  .mastery-table table { min-inline-size: 46rem; }
+  .pin { padding: .2rem .4rem; min-block-size: 24px; color: var(--accent); }
+  .pin-filter { align-self: end; display: flex; align-items: center; gap: .35rem; padding: .6rem 0; }
+  .roadmap-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-block: 1rem .5rem; }
+  .roadmap-heading h2 { margin: 0; }
+  .rotation { color: var(--accent); }
+  .objective-list { padding: 0; list-style: none; }
+  .objective-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .65rem 0; border-bottom: 1px solid var(--border); }
+  .objective-list p { margin: .2rem 0 0; color: var(--muted); }
+  progress { accent-color: var(--accent); inline-size: min(100%, 24rem); }
+  .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>

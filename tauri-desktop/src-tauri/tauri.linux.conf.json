@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "linux": {
+      "deb": {
+        "depends": ["libssl3"]
+      }
+    }
+  }
+}

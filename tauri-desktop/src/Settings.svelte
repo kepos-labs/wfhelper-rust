@@ -1,0 +1,317 @@
+<script>
+  import { onDestroy, onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
+  import RewardCapture from './RewardCapture.svelte';
+  import appManifest from '../src-tauri/tauri.conf.json';
+  import projectLicense from '../../LICENSE?raw';
+
+  let { data, refresh } = $props();
+  let visible = $state(false);
+  let busy = $state(false);
+  let error = $state('');
+  let status = $state('');
+  let destroyed = false;
+  const windows = navigator.userAgent.includes('Windows');
+  let overlayLayout = $state(null);
+  let savedLayout = $state.raw(null);
+  let layoutSaving = $state(false);
+  let layoutStatus = $state('');
+  let layoutError = $state('');
+  const overlayCorners = [['top-left', 'En haut à gauche'], ['top-right', 'En haut à droite'],
+    ['bottom-left', 'En bas à gauche'], ['bottom-right', 'En bas à droite']];
+  const scales = [75, 90, 100, 110, 125, 150];
+  const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner || overlayLayout?.percent !== savedLayout?.percent);
+  let inventory = $state.raw(null);
+  let path = $state('');
+  let inventoryBusy = $state(false);
+  let pickerOpen = $state(false);
+  let inventoryError = $state('');
+  let inventoryStatus = $state('');
+  let exportBusy = $state(false);
+  let exportStatus = $state('');
+  let exportError = $state('');
+  let appearance = $state(getAppearance());
+  let appearanceError = $state('');
+  let textScale = $state(getTextScale());
+  let textScaleError = $state('');
+  let versions = $state(null);
+  let aboutError = $state('');
+  const credits = [
+    ['project', 'Code source de WFHelper Rust', 'Kêpos Labs · GitHub'],
+    ['upstream', 'Projet d’origine', 'WFHelper v2.1.1 · GitHub'],
+    ['items', 'Catalogue des objets et des reliques', 'WFCD Warframe Items · Catalogue embarqué 1.1276.6'],
+    ['drops', 'Tables de butin', 'WFCD Warframe Drop Data'],
+    ['world', 'État du monde', 'WFCD Warframe Worldstate Data'],
+    ['browse', 'Données du jeu et icônes', 'Browse.wf · Public Export Plus'],
+    ['market', 'Annonces du marché', 'Documentation de warframe.market'],
+  ];
+
+  function changeAppearance(event) {
+    appearance = event.currentTarget.value;
+    appearanceError = saveAppearance(appearance)
+      ? ''
+      : 'Thème appliqué pour cette session. L’enregistrement est indisponible.';
+  }
+
+  function changeTextScale(value) {
+    textScale = value;
+    textScaleError = saveTextScale(value)
+      ? ''
+      : 'Taille appliquée pour cette session. L’enregistrement est indisponible.';
+  }
+
+  onMount(async () => {
+    invoke('about_versions').then((value) => { if (!destroyed) versions = value; }).catch(() => {});
+    if (windows) {
+      invoke('overlay_layout').then((value) => {
+        if (!destroyed) {
+          savedLayout = value;
+          overlayLayout = { ...value };
+        }
+      }).catch((reason) => { if (!destroyed) layoutError = String(reason); });
+    }
+    await refreshInventorySource();
+  });
+
+  async function refreshInventorySource() {
+    if (inventoryBusy || pickerOpen || exportBusy) return;
+    inventoryBusy = true;
+    inventoryError = '';
+    inventoryStatus = '';
+    try { inventory = await invoke('inventory_source'); }
+    catch (reason) { inventoryError = String(reason); }
+    finally { inventoryBusy = false; }
+  }
+
+  async function openAboutLink(key) {
+    aboutError = '';
+    try { await invoke('about_open_link', { key }); }
+    catch (reason) { aboutError = String(reason); }
+  }
+
+  async function changeSource(value) {
+    if (inventoryBusy) return;
+    inventoryBusy = true;
+    inventoryError = '';
+    inventoryStatus = '';
+    try {
+      inventory = await invoke('change_inventory_source', { path: value });
+      path = '';
+      inventoryStatus = 'Source enregistrée. Inventaire chargé.';
+    } catch (reason) {
+      inventoryError = String(reason);
+    } finally { inventoryBusy = false; }
+  }
+
+  async function browseInventory() {
+    if (inventoryBusy || pickerOpen) return;
+    pickerOpen = true;
+    try {
+      const selected = await invoke('pick_inventory_file');
+      if (selected !== null && !destroyed) {
+        path = selected;
+        await changeSource(selected);
+      }
+    } catch (reason) {
+      inventoryError = String(reason);
+    } finally { pickerOpen = false; }
+  }
+
+  async function exportInventory() {
+    if (inventoryBusy || pickerOpen || exportBusy) return;
+    exportBusy = true;
+    exportError = '';
+    exportStatus = '';
+    try {
+      const saved = await invoke('export_inventory');
+      if (saved) {
+        inventory = saved.source;
+        const label = saved.previous_snapshot ? 'Dernier instantané valide exporté' : 'Inventaire exporté';
+        exportStatus = `${label} · ${saved.file_name}`;
+      }
+    } catch (reason) {
+      exportError = String(reason);
+    } finally { exportBusy = false; }
+  }
+
+  async function setPreview(show) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      if (show && !data) await refresh();
+      const rows = show ? (data?.fissures ?? []).map(({tier, node, end}) => ({tier, node, end})) : [];
+      await invoke('overlay_preview', { show, rows });
+      if (destroyed && show) {
+        await invoke('overlay_preview', { show: false, rows: [] });
+      } else {
+        visible = show;
+        status = show ? 'Aperçu affiché.' : 'Aperçu masqué.';
+      }
+    } catch (reason) {
+      error = String(reason);
+    } finally { busy = false; }
+  }
+
+  async function saveLayout(event) {
+    event.preventDefault();
+    if (!overlayLayout || !layoutDirty || layoutSaving || busy) return;
+    layoutSaving = true;
+    layoutError = layoutStatus = '';
+    try {
+      const { corner, percent } = overlayLayout;
+      savedLayout = await invoke('save_overlay_layout', { layout: { corner, percent } });
+      if (!destroyed) {
+        overlayLayout = { ...savedLayout };
+        layoutStatus = 'Position et échelle enregistrées.';
+        if (visible) await setPreview(true);
+      }
+    } catch (reason) {
+      if (!destroyed) layoutError = String(reason);
+    } finally { layoutSaving = false; }
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    if (visible && !busy) invoke('overlay_preview', { show: false, rows: [] }).catch(() => {});
+  });
+</script>
+
+<header><h1>Réglages</h1></header>
+<section class="inventory-detail appearance-settings" aria-labelledby="appearance-title">
+  <div>
+    <h2 id="appearance-title">Apparence</h2>
+    <p id="appearance-description">Thème et taille du texte de la fenêtre principale.</p>
+    {#if appearanceError}<p class="notice" role="status">{appearanceError}</p>{/if}
+    {#if textScaleError}<p class="notice" role="status">{textScaleError}</p>{/if}
+  </div>
+  <div class="appearance-field">
+    <label for="appearance-scheme">Thème</label>
+    <select id="appearance-scheme" value={appearance} onchange={changeAppearance} aria-describedby="appearance-description">
+      <option value="system">Thème du système</option>
+      <option value="light">Clair</option>
+      <option value="dark">Sombre</option>
+    </select>
+  </div>
+  <div class="appearance-field text-scale">
+    <label for="appearance-text-scale">Taille du texte</label>
+    <div class="text-scale-control">
+      <input id="appearance-text-scale" type="range"
+        min={textScaleRange.min} max={textScaleRange.max} step={textScaleRange.step}
+        value={textScale} aria-valuetext={`${textScale} %`}
+        oninput={(event) => { textScale = event.currentTarget.valueAsNumber; }}
+        onchange={(event) => changeTextScale(event.currentTarget.valueAsNumber)} />
+      <span aria-hidden="true">{textScale} %</span>
+    </div>
+    <button type="button" disabled={textScale === textScaleRange.defaultValue}
+      onclick={() => changeTextScale(textScaleRange.defaultValue)}>Rétablir 100 %</button>
+  </div>
+</section>
+<section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
+  <h2 id="inventory-source-title">Source d’inventaire</h2>
+  {#if inventory}
+    <p>{inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper' : 'Fichier JSON personnalisé'}</p>
+    <code>{inventory.path ?? 'Chemin indisponible'}</code>
+    <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
+    {#if inventory.last_import}<p>Instantané du {new Date(inventory.last_import * 1000).toLocaleString('fr-FR')}</p>{/if}
+    {#if inventory.warning}<p class="notice">{inventory.warning}</p>{/if}
+  {/if}
+  <form onsubmit={(event) => {
+    event.preventDefault();
+    if (!pickerOpen && !exportBusy) changeSource(path.trim().replace(/^"(.*)"$/, '$1'));
+  }}>
+    <label for="inventory-json-path">Chemin absolu du fichier JSON</label>
+    <p id="inventory-json-help">Utilise un instantané JSON de WFHelper ou un export d’inventaire compatible.</p>
+    <input id="inventory-json-path" name="inventory-path" bind:value={path} required maxlength="4096" spellcheck="false"
+      aria-invalid={Boolean(inventoryError)} aria-describedby={inventoryError ? 'inventory-json-help inventory-source-error' : 'inventory-json-help'}
+      oninput={() => { inventoryError = ''; }} />
+    <div class="source-actions">
+      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={browseInventory}>Parcourir…</button>
+      <button disabled={inventoryBusy || pickerOpen || exportBusy}>Charger ce fichier</button>
+      {#if inventory && !inventory.automatic}
+        <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>Revenir à la source automatique</button>
+      {/if}
+    </div>
+  </form>
+  <p role="status">{inventoryStatus}</p>
+  {#if inventoryError}<p class="notice" id="inventory-source-error" role="alert">{inventoryError}</p>{/if}
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={refreshInventorySource}>Vérifier la source</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={exportInventory}>Exporter l’inventaire…</button>
+  <p role="status">{exportStatus}</p>
+  {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
+</section>
+<section class="inventory-detail settings-overlay" aria-labelledby="overlay-settings-title">
+  <div>
+    <h2 id="overlay-settings-title">Overlays</h2>
+    <p>{windows ? 'Position et échelle communes aux panneaux Fissures et Reliques.' : 'Les overlays natifs sont disponibles sous Windows.'}</p>
+    {#if overlayLayout}
+      <form class="overlay-layout" onsubmit={saveLayout}>
+        <div class="filter-field">
+          <label for="overlay-corner">Position</label>
+          <select id="overlay-corner" bind:value={overlayLayout.corner} disabled={layoutSaving}>
+            {#each overlayCorners as [value, label] (value)}<option {value}>{label}</option>{/each}
+          </select>
+        </div>
+        <div class="filter-field">
+          <label for="overlay-scale">Échelle</label>
+          <select id="overlay-scale" bind:value={overlayLayout.percent} disabled={layoutSaving}>
+            {#each scales as value (value)}<option {value}>{value} %</option>{/each}
+          </select>
+        </div>
+        <button disabled={!layoutDirty || layoutSaving || busy}>Enregistrer</button>
+      </form>
+    {/if}
+    <p role="status">{layoutStatus}</p>
+    {#if layoutError}<p class="notice" role="alert">{layoutError}</p>{/if}
+    <p role="status">{status}</p>
+    {#if error}<p class="notice" role="alert">{error}</p>{/if}
+  </div>
+  {#if windows}
+    <button disabled={busy || layoutSaving} onclick={() => setPreview(!visible)}>
+      {visible ? 'Masquer l’aperçu' : 'Aperçu Fissures'}
+    </button>
+  {/if}
+</section>
+{#if windows}<RewardCapture />{/if}
+<section class="inventory-detail about-settings" aria-labelledby="about-title">
+  <h2 id="about-title">À propos</h2>
+  <dl>
+    <dt>Application</dt><dd>{appManifest.productName} {versions?.application ?? appManifest.version}{versions ? '' : ' · version du manifeste'}</dd>
+    {#if versions}
+      <dt>Paquet Rust</dt><dd>{versions.backend}</dd>
+      <dt>Runtime Tauri</dt><dd>{versions.tauri}</dd>
+    {/if}
+    <dt>Licence du projet</dt><dd>MIT · © 2026 WFHelper</dd>
+  </dl>
+  <h3>Sources et crédits</h3>
+  <dl>
+    {#each credits as [key, role, label] (key)}
+      <dt>{role}</dt><dd><button type="button" class="about-link" onclick={() => openAboutLink(key)}
+        aria-label={label + ' · ouvrir dans le navigateur'}>{label}</button></dd>
+    {/each}
+  </dl>
+  {#if aboutError}<p class="notice" role="alert">{aboutError}</p>{/if}
+  <details>
+    <summary>Texte de la licence MIT</summary>
+    <pre>{projectLicense}</pre>
+  </details>
+</section>
+
+<style>
+  .appearance-field { display: grid; gap: .35rem; min-width: 10rem; }
+  .text-scale { inline-size: min(100%, 14rem); min-inline-size: 0; justify-items: start; }
+  .text-scale-control { display: flex; align-items: center; gap: .5rem; inline-size: 100%; }
+  .text-scale-control input { flex: 1; min-inline-size: 0; accent-color: var(--accent); }
+  .source-settings { display: block; }
+  .source-settings form { display: grid; gap: .35rem; margin-block: .8rem; }
+  .source-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .overlay-layout { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; margin-block: .6rem; }
+  .about-settings { display: block; }
+  .about-settings dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .3rem .9rem; }
+  .about-settings dt { color: var(--muted); }
+  .about-settings dd { margin: 0; overflow-wrap: anywhere; }
+  .about-link { display: inline-block; border: 0; padding: 0; background: transparent; color: var(--accent); text-align: start; text-decoration: underline; }
+  .about-settings summary { cursor: pointer; }
+  .about-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

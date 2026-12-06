@@ -25,6 +25,7 @@ scripts/icon-mirror/wiki-mod-art.json
 scripts/icon-mirror/wiki-mod-art-missing.json
 
 main.js
+!tauri-desktop/src/main.js
 preload.js
 preload-overlay.js
 .electron-build/

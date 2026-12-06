@@ -1,0 +1,25 @@
+{
+  "productName": "WFHelper Rust",
+  "identifier": "lab.kepos.wfhelper",
+  "version": "0.1.0",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "WFHelper Rust",
+      "width": 1180,
+      "height": 790,
+      "minWidth": 620,
+      "minHeight": 480
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' https://cdn.jsdelivr.net https://browse.wf; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../../assets/logo.ico", "../../assets/logo.png"] }
+}

@@ -1,0 +1,517 @@
+use crate::fetch_bytes;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    sync::{LazyLock, Mutex},
+};
+use tauri::Manager;
+use wfhelper_rust::drops::{self, DropKind, DropRow, DropTable, SearchMode};
+
+#[path = "wiki_codex.rs"]
+mod codex;
+
+const DROP_TABLES: &str = "https://drops.warframestat.us/data/all.json";
+const PAGE_SIZE: usize = 60;
+const VEILBREAKER_SOURCE: &str = "https://www.warframe.com/en/patch-notes/pc/35-0-0";
+const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
+    include_str!("wiki_items.tsv")
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some(ItemAlias {
+                name: fields.next()?,
+                id: fields.next()?,
+                parent: fields.next().filter(|value| !value.is_empty()),
+            })
+        })
+        .collect()
+});
+
+static NAMES_BY_ID: LazyLock<BTreeMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
+    let mut names = BTreeMap::<_, Vec<_>>::new();
+    for alias in ITEM_NAMES.iter() {
+        if exact_alias(alias.name, &ITEM_NAMES).is_some_and(|(id, _)| id == alias.id) {
+            names.entry(alias.id).or_default().push(alias.name);
+        }
+    }
+    names
+});
+
+struct ItemAlias<'a> {
+    name: &'a str,
+    id: &'a str,
+    parent: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct ItemTarget<'a> {
+    id: &'a str,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+struct ItemLinks<'a> {
+    inventory: Option<ItemTarget<'a>>,
+    mastery: Option<ItemTarget<'a>>,
+}
+
+fn exact_alias<'a>(query: &str, index: &[ItemAlias<'a>]) -> Option<(&'a str, Option<&'a str>)> {
+    let name = drops::item_base(query.trim()).to_lowercase();
+    let range = index.partition_point(|entry| entry.name < name.as_str())
+        ..index.partition_point(|entry| entry.name <= name.as_str());
+    let mut matching = index[range].iter();
+    let first = matching.next()?;
+    let mut parent = first.parent;
+    for next in matching {
+        if first.id != next.id {
+            return None;
+        }
+        if next.parent != first.parent {
+            parent = None;
+        }
+    }
+    Some((first.id, parent))
+}
+
+fn item_links(app: &tauri::AppHandle, query: &str) -> Option<ItemLinks<'static>> {
+    let (id, parent) = exact_alias(query, &ITEM_NAMES)?;
+    let state = app.state::<Mutex<crate::Library>>();
+    let mut library = state.lock().ok()?;
+    crate::refresh_inventory(&mut library).ok()?;
+    crate::source_time(&library.inventory)?;
+    let target = |id| ItemTarget {
+        id,
+        name: crate::item_catalog::name(id),
+    };
+    let inventory = library
+        .inventory
+        .rows
+        .iter()
+        .any(|(_, row_id, count)| row_id == id && *count > 0)
+        .then(|| target(id));
+    let mastery_id = parent.unwrap_or(id);
+    let mastery = MASTERABLE_IDS
+        .lines()
+        .any(|row| row == mastery_id)
+        .then(|| target(mastery_id));
+    (inventory.is_some() || mastery.is_some()).then_some(ItemLinks { inventory, mastery })
+}
+
+#[derive(Default)]
+pub(crate) struct WikiCatalog(Option<(DropTable, RelicTables)>);
+
+type RelicTables = BTreeMap<String, BTreeMap<Refinement, Vec<RelicReward>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+enum Refinement {
+    Intact,
+    Exceptional,
+    Flawless,
+    Radiant,
+}
+
+#[derive(Serialize)]
+struct RelicReward {
+    item: String,
+    chance: f64,
+}
+
+fn relic_tables(value: &serde_json::Value) -> RelicTables {
+    let mut result = RelicTables::new();
+    for row in value["relics"].as_array().into_iter().flatten() {
+        let (Some(tier), Some(name)) = (row["tier"].as_str(), row["relicName"].as_str()) else {
+            continue;
+        };
+        let state = match row["state"].as_str() {
+            Some("Intact") => Refinement::Intact,
+            Some("Exceptional") => Refinement::Exceptional,
+            Some("Flawless") => Refinement::Flawless,
+            Some("Radiant") => Refinement::Radiant,
+            _ => continue,
+        };
+        let Some(rewards) = row["rewards"].as_array() else {
+            continue;
+        };
+        let rewards: Vec<_> = rewards
+            .iter()
+            .filter_map(|row| {
+                let item = row["itemName"].as_str()?.trim();
+                let chance = row["chance"].as_f64()?;
+                (!item.is_empty() && (0.0..=100.0).contains(&chance)).then(|| RelicReward {
+                    item: item.into(),
+                    chance,
+                })
+            })
+            .collect();
+        if !rewards.is_empty() {
+            result
+                .entry(format!("{tier} {name} Relic").to_lowercase())
+                .or_default()
+                .insert(state, rewards);
+        }
+    }
+    result
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Mode {
+    Item,
+    Place,
+    Enemy,
+}
+
+#[derive(Serialize)]
+struct Row<'a> {
+    item: &'a str,
+    item_query: &'a str,
+    place: &'a str,
+    place_query: &'a str,
+    place_mode: &'static str,
+    chance: Option<f64>,
+    rarity: Option<&'a str>,
+    standing: Option<u64>,
+    kind: &'static str,
+    mode: Option<&'a str>,
+    has_acquisition_source: bool,
+    item_is_relic: bool,
+}
+
+#[derive(Serialize)]
+struct Page<'a> {
+    rows: Vec<Row<'a>>,
+    total: usize,
+    page: usize,
+    pages: usize,
+    enemy: Option<&'a codex::Enemy>,
+    relic: Option<&'a BTreeMap<Refinement, Vec<RelicReward>>>,
+    has_relic_sources: bool,
+    item_links: Option<ItemLinks<'a>>,
+}
+
+fn row_detail<'a>(row: &'a DropRow, relics: &RelicTables) -> Row<'a> {
+    let item_query = drops::item_base(&row.item);
+    let place_query = drops::base_location(row);
+    Row {
+        item: &row.item,
+        item_query,
+        place: &row.place,
+        place_query,
+        place_mode: if row.kind == DropKind::Enemy {
+            "enemy"
+        } else {
+            "place"
+        },
+        chance: row.chance,
+        rarity: row.rarity.as_deref(),
+        standing: row.standing,
+        kind: match row.kind {
+            DropKind::Enemy => "Ennemi",
+            DropKind::Mission => "Mission",
+            DropKind::Relic => "Relique",
+            DropKind::Bounty => "Mise à prix",
+            DropKind::Sortie => "Sortie",
+            DropKind::Quest => "Quête",
+            DropKind::Syndicate => "Syndicat",
+            DropKind::Dojo => "Dojo",
+        },
+        mode: row.game_mode.as_deref(),
+        has_acquisition_source: acquisition_source(&row.item, &row.place, row.kind).is_some(),
+        item_is_relic: relics.contains_key(&item_query.to_lowercase()),
+    }
+}
+
+fn source_query<'a>(table: &DropTable, display_name: &'a str, id: &str) -> &'a str {
+    let has_sources = |name| table.detail(name, SearchMode::Item).total != 0;
+    if exact_alias(display_name, &ITEM_NAMES).is_some_and(|(known, _)| known == id)
+        && has_sources(display_name)
+    {
+        return display_name;
+    }
+
+    NAMES_BY_ID
+        .get(id)
+        .into_iter()
+        .flatten()
+        .copied()
+        .find(|name| has_sources(name))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_search(
+    app: tauri::AppHandle,
+    query: String,
+    mode: Mode,
+    page: usize,
+    reload: bool,
+    exact: Option<bool>,
+    item_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if query.trim().is_empty() || query.len() > 480 {
+        return Err("Indique un objet, un lieu ou un ennemi à rechercher.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<WikiCatalog>>();
+        let mut state = state.lock().map_err(|error| error.to_string())?;
+        if reload || state.0.is_none() {
+            let bytes = fetch_bytes(DROP_TABLES, 32 * 1024 * 1024)?;
+            let json = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            let mut catalog = drops::parse(&json)?;
+            drops::add_bundled_sources(&mut catalog)?;
+            state.0 = Some((catalog, relic_tables(&json)));
+        }
+        let (table, relics) = state.0.as_ref().ok_or("Catalogue indisponible.")?;
+        let mode = match mode {
+            Mode::Item => SearchMode::Item,
+            Mode::Place => SearchMode::Place,
+            Mode::Enemy => SearchMode::Enemy,
+        };
+        let query = if mode == SearchMode::Item && exact == Some(true) {
+            item_id
+                .as_deref()
+                .map_or(query.as_str(), |id| source_query(table, &query, id))
+        } else {
+            query.as_str()
+        };
+        let result = if exact.unwrap_or(false) {
+            table.detail(query, mode)
+        } else {
+            table.search(query, mode, usize::MAX)
+        };
+        let enemy = (mode == SearchMode::Enemy)
+            .then(|| codex::enemy(query))
+            .flatten();
+        let relic = (mode == SearchMode::Place && exact == Some(true))
+            .then(|| relics.get(&query.trim().to_lowercase()))
+            .flatten();
+        let has_relic_sources =
+            relic.is_some() && table.detail(query, SearchMode::Item).total != 0;
+        let pages = result.total.div_ceil(PAGE_SIZE);
+        let page = page.min(pages.saturating_sub(1));
+        let rows = result
+            .rows
+            .into_iter()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .map(|row| row_detail(row, relics))
+            .collect();
+        serde_json::to_value(Page {
+            rows,
+            total: result.total,
+            page,
+            pages,
+            enemy,
+            relic,
+            has_relic_sources,
+            item_links: if mode == SearchMode::Item && exact == Some(true) {
+                item_links(&app, query)
+            } else {
+                None
+            },
+        })
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_open_page(
+    page: String,
+    acquisition: Option<String>,
+    relic: Option<bool>,
+) -> Result<(), String> {
+    let title = page.trim();
+    if title.is_empty() || title.len() > 480 || title.chars().any(char::is_control) {
+        return Err("Indique un titre de page valide.".into());
+    }
+    let url = match acquisition {
+        Some(place) => acquisition_source(title, &place, DropKind::Quest)
+            .ok_or("Aucune source officielle associée à cette récompense.")?
+            .to_owned(),
+        None => (relic == Some(true))
+            .then(|| relic_url(title))
+            .flatten()
+            .unwrap_or_else(|| wiki_url(title)),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let mut command = {
+            let mut command = std::process::Command::new("rundll32.exe");
+            command.arg("url.dll,FileProtocolHandler");
+            command
+        };
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("open");
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let mut command = std::process::Command::new("xdg-open");
+
+        command
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn acquisition_source(item: &str, place: &str, kind: DropKind) -> Option<&'static str> {
+    (kind == DropKind::Quest
+        && item == "Helminth Archon Shard Segment Blueprint"
+        && place == "Veilbreaker")
+        .then_some(VEILBREAKER_SOURCE)
+}
+
+fn wiki_url(title: &str) -> String {
+    encoded_url("https://wiki.warframe.com/w/Special:Search?search=", title)
+}
+
+fn relic_url(title: &str) -> Option<String> {
+    let mut parts = title.split_whitespace();
+    let era = parts.next()?;
+    let code = parts.next()?;
+    if !matches!(era, "Lith" | "Meso" | "Neo" | "Axi" | "Requiem" | "Omnia")
+        || code.is_empty()
+        || !code.bytes().all(|c| c.is_ascii_alphanumeric())
+        || parts.next() != Some("Relic")
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some(encoded_url(
+        "https://wiki.warframe.com/w/",
+        &format!("{era}_{code}"),
+    ))
+}
+
+fn encoded_url(base: &str, title: &str) -> String {
+    use std::fmt::Write;
+    let mut link = base.to_owned();
+    for byte in title.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            link.push(char::from(byte));
+        } else {
+            write!(&mut link, "%{byte:02X}").expect("écriture en mémoire");
+        }
+    }
+    link
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn foundry_weapon_part_resolves_to_its_syndicate_offering() {
+        let table = drops::parse(&json!({
+            "syndicates": {
+                "Steel Meridian": [{"item": "Agkuza Guard", "place": "Steel Meridian, Defender", "standing": 20000, "chance": 100, "rarity": "Common"}],
+                "New Loka": [{"item": "Agkuza Blade", "place": "New Loka, Benevolent"}]
+            }
+        })).unwrap();
+        let guard = "/Lotus/Types/Recipes/Weapons/WeaponParts/ArchHookSwordGuard";
+        let query = source_query(&table, "Agkuza - Garde", guard);
+        let result = table.detail(query, SearchMode::Item);
+        assert_eq!(result.total, 1);
+        assert_eq!(result.rows[0].place, "Steel Meridian, Defender");
+        let payload = serde_json::to_value(row_detail(result.rows[0], &RelicTables::new())).unwrap();
+        assert!(payload["chance"].is_null());
+        assert!(payload["rarity"].is_null());
+        assert_eq!(payload.get("standing"), Some(&json!(20000)));
+        let blade = table.detail("Agkuza Blade", SearchMode::Item);
+        let payload = serde_json::to_value(row_detail(blade.rows[0], &RelicTables::new())).unwrap();
+        assert_eq!(payload.get("standing"), Some(&serde_json::Value::Null));
+    }
+
+    #[test]
+    fn source_queries_use_the_inventory_id_over_a_localized_or_misleading_name() {
+        let mut table = DropTable::default();
+        drops::add_bundled_sources(&mut table).unwrap();
+        let blueprint = "/Lotus/Types/Items/ShipFeatureItems/InfestedFoundryArchonShardBlueprint";
+        let source = source_query(&table, "Segment d’éclat d’Archonte Helminth", blueprint);
+        assert_eq!(source, "helminth archon shard segment blueprint");
+        assert_eq!(table.detail(source, SearchMode::Item).rows[0].place, "Veilbreaker");
+        assert_eq!(
+            source_query(&table, source, "/Lotus/Types/Items/ShipFeatureItems/InfestedFoundryArchonShardFeatureItem"),
+            ""
+        );
+    }
+
+    #[test]
+    fn exact_links_reject_homonyms_and_map_a_blueprint_to_its_own_mastery_item() {
+        let index = [
+            ItemAlias {
+                name: "relic",
+                id: "/One",
+                parent: None,
+            },
+            ItemAlias {
+                name: "relic",
+                id: "/Two",
+                parent: None,
+            },
+        ];
+        assert!(exact_alias("Relic", &index).is_none());
+        assert_eq!(
+            exact_alias("2X Orokin Cell", &ITEM_NAMES),
+            Some(("/Lotus/Types/Items/MiscItems/OrokinCell", None))
+        );
+        assert_eq!(
+            exact_alias("Nikana Prime Blueprint", &ITEM_NAMES),
+            Some((
+                "/Lotus/Types/Recipes/Weapons/PrimeNikanaBlueprint",
+                Some("/Lotus/Weapons/Tenno/Melee/Swords/PrimeKatana/PrimeNikana")
+            ))
+        );
+        assert!(exact_alias("Nikana Pri", &ITEM_NAMES).is_none());
+    }
+
+    #[test]
+    fn relic_breakdown_keeps_explicit_refinement_chances_and_uses_a_direct_title() {
+        let tables = relic_tables(&json!({"relics":[
+            {"tier":"Lith","relicName":"A1","state":"Intact","rewards":[{"itemName":"Rare reward","chance":2}]},
+            {"tier":"Lith","relicName":"A1","state":"Radiant","rewards":[{"itemName":"Rare reward","chance":10}]},
+            {"tier":"Axi","relicName":"A1","state":"Radiant","rewards":[{"itemName":"Other reward","chance":10}]},
+            {"tier":"Lith","relicName":"A1","state":"Exceptional","rewards":[{"itemName":"Bad reward","chance":101}]}
+        ]}));
+        let lith = &tables["lith a1 relic"];
+        assert_eq!(lith[&Refinement::Intact][0].chance, 2.0);
+        assert_eq!(lith[&Refinement::Radiant][0].chance, 10.0);
+        assert_eq!(lith.len(), 2);
+        assert_eq!(
+            relic_url("Lith A1 Relic").as_deref(),
+            Some("https://wiki.warframe.com/w/Lith_A1")
+        );
+        assert!(relic_url("Lith A1/../../Other Relic").is_none());
+    }
+
+    #[test]
+    fn only_the_verified_quest_reward_has_a_patch_note_link() {
+        let item = "Helminth Archon Shard Segment Blueprint";
+        assert_eq!(
+            acquisition_source(item, "Veilbreaker", DropKind::Quest),
+            Some(VEILBREAKER_SOURCE)
+        );
+        assert_eq!(
+            acquisition_source(item, "https://elsewhere.test/", DropKind::Quest),
+            None
+        );
+        assert_eq!(
+            acquisition_source(item, "Veilbreaker", DropKind::Enemy),
+            None
+        );
+    }
+
+    #[test]
+    fn wiki_links_only_pass_the_page_name_under_the_fixed_https_host() {
+        assert_eq!(
+            wiki_url("Élite & #A"),
+            "https://wiki.warframe.com/w/Special:Search?search=%C3%89lite%20%26%20%23A"
+        );
+        assert!(wiki_url("https://elsewhere.test/").ends_with("https%3A%2F%2Felsewhere.test%2F"));
+    }
+}

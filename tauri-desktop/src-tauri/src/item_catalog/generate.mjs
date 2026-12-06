@@ -1,0 +1,71 @@
+// Usage: node generate.mjs <unpacked PEP 0.6.8 root> <unpacked WFCD 1.1276.6 root>
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const [pepRoot, wfcdRoot] = process.argv.slice(2);
+if (!pepRoot || !wfcdRoot) {
+  throw new Error('Provide the unpacked Public Export Plus and @wfcd/items package directories.');
+}
+
+const json = (root, path) => JSON.parse(readFileSync(join(root, path), 'utf8'));
+const pepVersion = json(pepRoot, 'package.json').version;
+const wfcdVersion = json(wfcdRoot, 'package.json').version;
+if (pepVersion !== '0.6.8' || wfcdVersion !== '1.1276.6') {
+  throw new Error(`Unexpected catalog versions: ${pepVersion} / ${wfcdVersion}`);
+}
+
+const french = json(pepRoot, 'dict.fr.json');
+const english = json(pepRoot, 'dict.en.json');
+const entries = new Map();
+const validId = (id) => typeof id === 'string' && id.startsWith('/Lotus/');
+const cleanName = (name) => typeof name === 'string' && !name.startsWith('/')
+  ? name.trim().replace(/\s+/gu, ' ') : '';
+const browseTexture = (path) => typeof path === 'string' && path.startsWith('/Lotus/') ? path : '';
+const wfcdCategories = [
+  'Arcanes', 'Arch-Gun', 'Arch-Melee', 'Archwing', 'Components', 'Fish', 'Gear',
+  'Melee', 'Misc', 'Mods', 'Pets', 'Primary', 'Railjack', 'Relics', 'Resources',
+  'Secondary', 'SentinelWeapons', 'Sentinels', 'Warframes',
+];
+const pepCategories = [
+  'Warframes', 'Weapons', 'Sentinels', 'Resources', 'Keys', 'Gear', 'Arcanes',
+  'Upgrades', 'Relics', 'RailjackWeapons', 'FusionBundles', 'Drones',
+];
+
+for (const category of wfcdCategories) {
+  for (const item of json(wfcdRoot, `data/json/${category}.json`)) {
+    if (!validId(item.uniqueName)) continue;
+    entries.set(item.uniqueName, {
+      name: cleanName(item.name), texture: '', image: item.imageName ?? '',
+    });
+  }
+}
+
+for (const category of pepCategories) {
+  for (const [id, item] of Object.entries(json(pepRoot, `Export${category}.json`))) {
+    if (!validId(id)) continue;
+    const previous = entries.get(id) ?? { name: '', texture: '', image: '' };
+    const name = cleanName(french[item.name]) || previous.name || cleanName(english[item.name])
+      || cleanName(item.name);
+    const texture = browseTexture(item.icon) || previous.texture;
+    entries.set(id, { ...previous, name, texture });
+  }
+}
+
+for (const [id, recipe] of Object.entries(json(pepRoot, 'ExportRecipes.json'))) {
+  if (!validId(id)) continue;
+  const previous = entries.get(id) ?? { name: '', texture: '', image: '' };
+  const product = entries.get(recipe.resultType);
+  entries.set(id, {
+    name: previous.name || (product?.name ? `Schéma · ${product.name}` : ''),
+    texture: browseTexture(recipe.icon) || previous.texture || product?.texture || '',
+    image: previous.image || product?.image || '',
+  });
+}
+
+const projected = [...entries]
+  .filter(([, item]) => item.name || item.texture || item.image)
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([id, { name, texture, image }]) => [id, name, texture, image].join('\t'));
+const output = projected.join('\n') + '\n';
+writeFileSync(new URL('./projection.tsv', import.meta.url), output);
+console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);

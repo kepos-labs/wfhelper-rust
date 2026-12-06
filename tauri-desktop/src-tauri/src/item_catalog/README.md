@@ -1,0 +1,11 @@
+# Object names and image references
+
+`projection.tsv` contains four columns keyed by the exact game identifier. It is generated from [Public Export Plus 0.6.8](https://www.npmjs.com/package/warframe-public-export-plus/v/0.6.8) and [WFCD Items 1.1276.6](https://www.npmjs.com/package/@wfcd/items/v/1.1276.6), the versions pinned by WFHelper 2.1.1. The source packages derive their item data from Warframe. Image references point to public Browse.wf and WFCD assets. The game art belongs to Digital Extremes.
+
+Run `node generate.mjs <unpacked PEP package directory> <unpacked WFCD package directory>` from this folder to regenerate the projection. Each argument must be a package root that contains `package.json`.
+
+The app loads no image data with the index. It uses image references for visible inventory and foundry entries, with the WFCD image as a fallback.
+
+`prime-sets.json` lists Prime equipment sets whose parts can be matched to the published WFCD component table. The Public Export Plus recipe link resolves crafted Warframe components back to their tradable blueprints. Ordinary resources used for fabrication do not form part of a trade set. Regenerate with `node generate-sets.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.
+
+`foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

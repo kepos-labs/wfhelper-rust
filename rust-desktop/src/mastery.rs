@@ -1,0 +1,316 @@
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+const SUIT_COLLECTIONS: &[&str] = &[
+    "Suits",
+    "Sentinels",
+    "SpaceSuits",
+    "MechSuits",
+    "KubrowPets",
+    "MoaPets",
+    "Hoverboards",
+];
+const WEAPON_COLLECTIONS: &[&str] = &[
+    "LongGuns",
+    "Pistols",
+    "Melee",
+    "SentinelWeapons",
+    "SpaceGuns",
+    "SpaceMelee",
+    "OperatorAmps",
+];
+
+#[derive(Clone, Copy)]
+enum Affinity {
+    Suit,
+    Weapon,
+}
+
+impl Affinity {
+    fn affinity_factor(self) -> u64 {
+        match self {
+            Self::Suit => 1_000,
+            Self::Weapon => 500,
+        }
+    }
+
+    fn rank(self, xp: u64, cap: u8) -> u8 {
+        (xp / self.affinity_factor()).isqrt().min(u64::from(cap)) as u8
+    }
+
+    fn credit(self, rank: u8) -> u16 {
+        (self.affinity_factor() / 5) as u16 * u16::from(rank)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MasteryItem<'a> {
+    pub item_type: &'a str,
+    pub owned: bool,
+    pub current_rank: Option<u8>,
+    pub mastery_rank: Option<u8>,
+    pub max_rank: Option<u8>,
+    pub mastery_xp: Option<u16>,
+    pub needs_gilding: bool,
+}
+
+#[derive(Default)]
+struct Evidence {
+    affinity: Option<Affinity>,
+    max_rank: Option<u8>,
+    owned: bool,
+    current_rank: Option<u8>,
+    credited_rank: Option<u8>,
+    needs_gilding: bool,
+    has_eligible_copy: bool,
+    has_unresolved_modular_copy: bool,
+}
+
+fn entries<'a>(
+    snapshot: &'a Value,
+    collection: &str,
+) -> impl Iterator<Item = (&'a str, &'a Value)> {
+    snapshot[collection]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry["ItemType"].as_str().filter(|id| !id.is_empty())?;
+            Some((id, entry))
+        })
+}
+
+fn history_affinity(id: &str) -> Option<Affinity> {
+    if [
+        "/SentinelWeapons/",
+        "/SpaceGuns/",
+        "/SpaceMelee/",
+        "/OperatorAmplifiers/",
+        "/LongGuns/",
+        "/Pistols/",
+        "/Melee/",
+    ]
+    .iter()
+    .any(|part| id.contains(part))
+    {
+        return Some(Affinity::Weapon);
+    }
+    if [
+        "/Powersuits/",
+        "/SpaceSuits/",
+        "/MechSuits/",
+        "/Hoverboard/",
+        "/MoaPetParts/MoaPetHead",
+        "/ZanukaPetParts/ZanukaPetPartHead",
+    ]
+    .iter()
+    .any(|part| id.contains(part))
+        || (id.contains("/Sentinels/") && id.ends_with("PowerSuit"))
+        || id.ends_with("/RailjackHarness")
+        || id.ends_with("/RailJack/DefaultHarness")
+    {
+        return Some(Affinity::Suit);
+    }
+    None
+}
+
+fn rank_cap(id: &str, collection: &str) -> u8 {
+    // Narrow fallback families from masteryHelper.ts. Export metadata can replace this table.
+    if collection == "MechSuits"
+        || [
+            "/Kuva/",
+            "/Tenet/",
+            "/InfestedLich/",
+            "/MechSuits/",
+            "/BallastSword/",
+        ]
+        .iter()
+        .any(|part| id.contains(part))
+    {
+        40
+    } else {
+        30
+    }
+}
+
+fn owned_rank(entry: &Value, affinity: Affinity, cap: u8) -> Option<u8> {
+    let unlocked = if cap == 40 {
+        30 + 2 * entry["Polarized"].as_u64().unwrap_or(0).min(5) as u8
+    } else {
+        cap
+    };
+    let xp_rank = entry["XP"].as_u64().map(|xp| affinity.rank(xp, unlocked));
+    let feature_rank = entry["Features"]
+        .as_u64()
+        .filter(|features| cap > 30 && (30..40).contains(features))
+        .map(|features| (features as u8 + 1).min(unlocked));
+    xp_rank.max(feature_rank)
+}
+
+/// Tracks observed equipment and historical evidence, with separate live and banked ranks.
+///
+/// The full catalog is needed for missing items, canonical modular model identities, and some
+/// rank caps. An unclassified history record or unresolved modular build has no inferred credit.
+/// These rows do not represent total account mastery (junctions and intrinsics are absent).
+pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
+    let mut items = BTreeMap::<&str, Evidence>::new();
+    for (collections, affinity) in [
+        (SUIT_COLLECTIONS, Affinity::Suit),
+        (WEAPON_COLLECTIONS, Affinity::Weapon),
+    ] {
+        for &collection in collections {
+            for (id, entry) in entries(snapshot, collection) {
+                let cap = rank_cap(id, collection);
+                let item = items.entry(id).or_default();
+                item.owned = true;
+                item.affinity.get_or_insert(affinity);
+                item.max_rank = item.max_rank.max(Some(cap));
+                let current = owned_rank(entry, affinity, cap);
+                item.current_rank = item.current_rank.max(current);
+
+                let modular = entry["ModularParts"].is_array() || collection == "MoaPets";
+                if modular {
+                    item.has_unresolved_modular_copy = true;
+                    if matches!(
+                        collection,
+                        "MoaPets"
+                            | "KubrowPets"
+                            | "OperatorAmps"
+                            | "LongGuns"
+                            | "Pistols"
+                            | "Melee"
+                    ) && entry["Features"].as_u64().unwrap_or(0) & 8 == 0
+                    {
+                        item.needs_gilding = true;
+                    }
+                    continue;
+                }
+                item.has_eligible_copy = true;
+                item.credited_rank = item.credited_rank.max(current);
+            }
+        }
+    }
+
+    for (id, entry) in entries(snapshot, "XPInfo") {
+        let item = items.entry(id).or_default();
+        if item.has_unresolved_modular_copy && !item.has_eligible_copy {
+            continue;
+        }
+        let Some(affinity) = item.affinity.or_else(|| history_affinity(id)) else {
+            continue;
+        };
+        let cap = *item.max_rank.get_or_insert_with(|| rank_cap(id, ""));
+        item.affinity = Some(affinity);
+        let rank = entry["XP"].as_u64().map(|xp| affinity.rank(xp, cap));
+        item.credited_rank = item.credited_rank.max(rank);
+    }
+
+    items
+        .into_iter()
+        .map(|(item_type, evidence)| MasteryItem {
+            item_type,
+            owned: evidence.owned,
+            current_rank: evidence.current_rank,
+            mastery_rank: evidence.credited_rank,
+            max_rank: evidence.max_rank,
+            mastery_xp: evidence
+                .affinity
+                .zip(evidence.credited_rank)
+                .map(|(affinity, rank)| affinity.credit(rank)),
+            needs_gilding: evidence.needs_gilding && !evidence.has_eligible_copy,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn keeps_current_rank_and_highest_historical_rank_separate_after_forma() {
+        let weapon = "/Lotus/Weapons/Tenno/LongGuns/PrimeAcceltra/PrimeAcceltraWeapon";
+        let data = json!({
+            "LongGuns": [
+                {"ItemType": weapon, "XP": 0},
+                {"ItemType": weapon, "XP": 500 * 10 * 10}
+            ],
+            "XPInfo": [
+                {"ItemType": weapon, "XP": 500 * 30 * 30},
+                {"ItemType": weapon, "XP": 500 * 22 * 22}
+            ]
+        });
+        assert_eq!(
+            tracked(&data),
+            [MasteryItem {
+                item_type: weapon,
+                owned: true,
+                current_rank: Some(10),
+                mastery_rank: Some(30),
+                max_rank: Some(30),
+                mastery_xp: Some(3_000),
+                needs_gilding: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn caps_current_rank_by_unlocked_polarizations_but_banks_suit_and_history_credit() {
+        let coda = "/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaBubonico/CodaBubonicoCannon";
+        let suit = "/Lotus/Powersuits/Excalibur/Excalibur";
+        let data = json!({
+            "LongGuns": [{"ItemType": coda, "XP": 500 * 36 * 36, "Features": 35, "Polarized": 1}],
+            "Suits": [{"ItemType": suit, "XP": 1_000 * 21 * 21}],
+            "XPInfo": [{"ItemType": coda, "XP": 500 * 34 * 34}]
+        });
+        let items = tracked(&data);
+        assert_eq!(items[0].current_rank, Some(21));
+        assert_eq!(items[0].mastery_xp, Some(4_200));
+        assert_eq!(items[1].current_rank, Some(32));
+        assert_eq!(items[1].mastery_rank, Some(34));
+        assert_eq!(items[1].max_rank, Some(40));
+        assert_eq!(items[1].mastery_xp, Some(3_400));
+    }
+
+    #[test]
+    fn retains_history_without_claiming_ownership_or_guessed_credit() {
+        let amp = "/Lotus/Weapons/Tenno/OperatorAmplifiers/ExampleAmp";
+        let sold = "/Lotus/Weapons/Tenno/LongGuns/ExampleSold";
+        let unknown = "/Lotus/Future/Example";
+        let data = json!({
+            "OperatorAmps": [{"ItemType": amp, "XP": 450_000, "ModularParts": ["ExamplePrism"]}],
+            "XPInfo": [
+                {"ItemType": sold, "XP": 450_000},
+                {"ItemType": unknown, "XP": 450_000},
+                {"ItemType": amp, "XP": 450_000}
+            ],
+            "Recipes": [{"ItemType": "ExampleBlueprint", "XP": 450_000}]
+        });
+        let items = tracked(&data);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].item_type, unknown);
+        assert!(!items[0].owned);
+        assert_eq!(items[0].mastery_xp, None);
+        assert_eq!(items[1].item_type, sold);
+        assert!(!items[1].owned);
+        assert_eq!(items[1].current_rank, None);
+        assert_eq!(items[1].mastery_xp, Some(3_000));
+        assert_eq!(items[2].item_type, amp);
+        assert!(items[2].owned && items[2].needs_gilding);
+        assert_eq!(items[2].mastery_xp, None);
+    }
+
+    #[test]
+    fn sentinel_weapons_do_not_use_the_companion_affinity_curve_in_history() {
+        let data = json!({
+            "XPInfo": [
+                {"ItemType": "/Lotus/Types/Sentinels/Carrier/CarrierPowerSuit", "XP": 900_000},
+                {"ItemType": "/Lotus/Types/Sentinels/Carrier/CarrierWeapon", "XP": 450_000}
+            ]
+        });
+        let items = tracked(&data);
+        assert_eq!(items[0].mastery_xp, Some(6_000));
+        assert_eq!(items[1].mastery_xp, None);
+    }
+}

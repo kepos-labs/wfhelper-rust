@@ -19,3 +19,7 @@ src/data/itemNames/*.json linguist-detectable=false linguist-generated=true
 
 # Generated from the wiki's enemy tables by build-codex-scan-data.mjs.
 src/data/codexScanRequirements.json linguist-detectable=false linguist-generated=true
+
+# Trailing tabs delimit empty fields in the generated Tauri catalogs.
+tauri-desktop/src-tauri/src/wiki_items.tsv whitespace=-blank-at-eol linguist-generated=true
+tauri-desktop/src-tauri/src/item_catalog/projection.tsv whitespace=-blank-at-eol linguist-generated=true

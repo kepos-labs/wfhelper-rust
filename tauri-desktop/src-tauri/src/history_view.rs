@@ -1,0 +1,387 @@
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use tauri_plugin_dialog::DialogExt;
+use wfhelper_rust::{stats, trade_history as trades};
+
+#[path = "history_follow.rs"]
+pub(crate) mod follow;
+
+fn parse_stats(content: &str) -> Result<Value, String> {
+    let value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
+        .map_err(|error| error.to_string())?;
+    let history = stats::parse(&value)?;
+    let rows: Vec<_> = history.entries.into_iter().rev().map(|day| {
+            let resources: Vec<_> = day.resources.into_iter().map(|(id, entry)| {
+                json!({"id": id, "label": stats::resource_label(&id), "delta": entry.delta.to_string(),
+                    "balance": entry.balance.map(|amount| amount.to_string())})
+            }).collect();
+            json!({"date": day.date, "trades": day.daily_trades.map(|value| value.to_string()),
+                "relics": day.relics_opened.map(|value| value.to_string()), "days": day.days_played.to_string(), "resources": resources})
+        }).collect();
+    Ok(json!({"rows": rows, "basis": match history.basis {
+        stats::DayBasis::LegacyUtc => "Jours UTC",
+        stats::DayBasis::Local => "Jours locaux",
+    }}))
+}
+
+#[tauri::command]
+pub(crate) async fn import_stats(content: String) -> Result<Value, String> {
+    if content.len() > LIMIT {
+        return Err("Historique supérieur à 32 Mio.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || parse_stats(&content))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+static STATS_FOLLOW: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
+
+#[tauri::command]
+pub(crate) async fn choose_stats_source(
+    window: tauri::WebviewWindow,
+) -> Result<Option<Value>, String> {
+    follow::choose(
+        window,
+        &STATS_FOLLOW,
+        "Choisir l’historique des statistiques WFHelper",
+        parse_stats,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn poll_stats_source(seen: Option<u32>) -> Result<Option<Value>, String> {
+    follow::poll(&STATS_FOLLOW, seen, parse_stats).await
+}
+
+#[tauri::command]
+pub(crate) fn stop_stats_source() -> Result<(), String> {
+    follow::stop(&STATS_FOLLOW)
+}
+
+#[tauri::command]
+pub(crate) async fn import_trades(content: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = trades::parse_json(content.trim_start_matches('\u{feff}').as_bytes())
+            .map_err(|error| error.to_string())?;
+        let rows: Vec<_> = history.trades.into_iter().map(|trade| {
+            let kind = match trade.kind {
+                trades::TradeKind::Sale => "Vente",
+                trades::TradeKind::Purchase => "Achat",
+                trades::TradeKind::Trade => "Échange",
+            };
+            let items: Vec<_> = trade.items.into_iter().map(|item| {
+                let direction = match item.direction {
+                    trades::TradeDirection::Given => "Donné",
+                    trades::TradeDirection::Received => "Reçu",
+                    trades::TradeDirection::Unknown => "Sens inconnu",
+                };
+                json!({"name": item.display_name, "internalName": item.internal_name, "marketSlug": item.market_slug,
+                    "quantity": item.quantity.to_string(), "direction": direction})
+            }).collect();
+            json!({"date": trade.date, "kind": kind, "platinum": trade.platinum.to_string(),
+                "credits": trade.credits.map(|value| value.to_string()), "tax": trade.tax.map(|value| value.to_string()),
+                "itemsIncomplete": trade.items_incomplete, "items": items})
+        }).collect();
+        Ok(json!({"rows": rows, "duplicates": history.duplicate_trades,
+            "rejected": history.rejected_trades, "rejectedItems": history.rejected_items}))
+    }).await.map_err(|error| error.to_string())?
+}
+
+const LIMIT: usize = 32 * 1024 * 1024;
+
+fn integer<T: std::str::FromStr + Into<Value>>(value: &Value) -> Result<Value, String> {
+    value
+        .as_str()
+        .and_then(|text| text.parse::<T>().ok())
+        .map(Into::into)
+        .ok_or_else(|| "Montant invalide dans l’export.".into())
+}
+
+fn optional_amount(value: &Value) -> Result<Value, String> {
+    if value.is_null() {
+        Ok(Value::Null)
+    } else {
+        integer::<u64>(value)
+    }
+}
+
+fn array(value: &Value) -> Result<&[Value], String> {
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| "Liste invalide dans l’export.".into())
+}
+
+fn stats_export(rows: &[Value], basis: &str) -> Result<Value, String> {
+    let version = match basis {
+        "Jours locaux" => 2,
+        "Jours UTC" => 1,
+        _ => return Err("Base de dates inconnue.".into()),
+    };
+    let entries = rows
+        .iter()
+        .map(|row| {
+            let mut resources = serde_json::Map::new();
+            for item in array(&row["resources"])? {
+                let id = item["id"]
+                    .as_str()
+                    .ok_or("Identifiant de ressource invalide.")?;
+                let mut resource = json!({"delta": integer::<i64>(&item["delta"])?});
+                if !item["balance"].is_null() {
+                    resource["abs"] = integer::<u64>(&item["balance"])?;
+                }
+                resources.insert(id.to_owned(), resource);
+            }
+            let mut entry = json!({"date": row["date"], "resourcesVersion": 1,
+            "daysPlayed": integer::<u64>(&row["days"])?, "resources": resources});
+            for (export, source) in [("dailyTrades", "trades"), ("relicsOpened", "relics")] {
+                if !row[source].is_null() {
+                    entry[export] = integer::<u64>(&row[source])?;
+                }
+            }
+            Ok::<_, String>(entry)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let value = json!({"schemaVersion": version, "entries": entries});
+    stats::parse(&value)?;
+    Ok(value)
+}
+
+fn trades_export(rows: &[Value]) -> Result<Vec<Value>, String> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let kind = match row["kind"].as_str() {
+                Some("Vente") => "sale",
+                Some("Achat") => "purchase",
+                Some("Échange") => "trade",
+                _ => return Err("Type de transaction invalide.".into()),
+            };
+            let items = array(&row["items"])?
+                .iter()
+                .map(|item| {
+                    let direction = match item["direction"].as_str() {
+                        Some("Donné") => "given",
+                        Some("Reçu") => "received",
+                        _ => "unknown",
+                    };
+                    Ok::<_, String>(
+                        json!({"displayName": item["name"], "internalName": item["internalName"], "wfmSlug": item["marketSlug"],
+                "count": integer::<u64>(&item["quantity"])?, "direction": direction}),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(
+                json!({"id": format!("rust-{}-{index}", row["date"].as_str().unwrap_or_default()),
+            "date": row["date"], "type": kind, "platChange": integer::<u64>(&row["platinum"])?,
+            "credits": optional_amount(&row["credits"])?, "tradeTax": optional_amount(&row["tax"])?,
+            "itemsIncomplete": row["itemsIncomplete"].as_bool().unwrap_or(false), "items": items}),
+            )
+        })
+        .collect()
+}
+
+fn csv_cell(text: &str) -> String {
+    let prefix = if text.trim_start().starts_with(['=', '+', '-', '@']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{prefix}{}\"", text.replace('"', "\"\""))
+}
+
+fn trades_csv(rows: &[trades::Trade]) -> Vec<u8> {
+    let mut csv = String::from("\u{feff}Date,Type,Objets,Platine,Crédits,Taxe\r\n");
+    for row in rows {
+        let kind = match row.kind {
+            trades::TradeKind::Sale => "Vente",
+            trades::TradeKind::Purchase => "Achat",
+            trades::TradeKind::Trade => "Échange",
+        };
+        let items = row
+            .items
+            .iter()
+            .map(|item| {
+                let direction = match item.direction {
+                    trades::TradeDirection::Given => "Donné",
+                    trades::TradeDirection::Received => "Reçu",
+                    trades::TradeDirection::Unknown => "Sens inconnu",
+                };
+                format!("{} ×{} ({direction})", item.display_name, item.quantity)
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        use std::fmt::Write;
+        let _ = write!(
+            csv,
+            "{},{kind},{},{},{},{}\r\n",
+            csv_cell(&row.date),
+            csv_cell(&items),
+            row.platinum,
+            row.credits
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            row.tax.map(|value| value.to_string()).unwrap_or_default()
+        );
+    }
+    csv.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn following_stats_keeps_exact_balances_when_file_disappears_or_is_rewritten() {
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&parent).unwrap();
+        let path = parent.join(format!("stats-follow-test-{}.json", std::process::id()));
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let path = Scratch(path);
+        let first = r#"{"schemaVersion":2,"entries":[{"date":"2026-01-03","resourcesVersion":1,"resources":{"plat":{"delta":0,"abs":9007199254740993}}}]}"#;
+        let balance = |snapshot: &Value| {
+            snapshot["rows"][0]["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "plat")
+                .unwrap()["balance"]
+                .clone()
+        };
+        std::fs::write(&path.0, first).unwrap();
+        let mut source = follow::Source::open(path.0.clone(), 42, parse_stats).unwrap();
+        assert_eq!(source.snapshot["basis"], "Jours locaux");
+        assert_eq!(balance(&source.snapshot), "9007199254740993");
+
+        std::fs::remove_file(&path.0).unwrap();
+        assert!(source.refresh(parse_stats).is_err());
+        std::fs::write(&path.0, r#"{"schemaVersion":2,"entries":["#).unwrap();
+        assert!(source.refresh(parse_stats).is_err());
+        assert_eq!(balance(&source.snapshot), "9007199254740993");
+
+        let next =
+            r#"{"schemaVersion":1,"entries":[{"date":"2026-01-04","platDelta":12,"absPlat":42}]}"#;
+        std::fs::write(&path.0, next).unwrap();
+        assert!(source.refresh(parse_stats).unwrap());
+        assert_eq!(source.snapshot["basis"], "Jours UTC");
+        assert_eq!(balance(&source.snapshot), "42");
+        assert!(!source.refresh(parse_stats).unwrap());
+        assert_eq!(std::fs::read_to_string(&path.0).unwrap(), next);
+    }
+
+    #[test]
+    fn exports_a_reimportable_local_history_with_exact_integer_values() {
+        let rows = [
+            json!({"date":"2026-01-03","days":"1","relics":"0","trades":"0","resources":[
+                {"id":"plat","delta":"-12","balance":"9007199254740993"},
+                {"id":"credits","delta":"0","balance":null}
+            ]}),
+        ];
+        let parsed = stats::parse(&stats_export(&rows, "Jours locaux").unwrap()).unwrap();
+        assert_eq!(
+            parsed.entries[0].resources["plat"].balance,
+            Some(9_007_199_254_740_993)
+        );
+        assert_eq!(parsed.entries[0].resources["plat"].delta, -12);
+        assert_eq!(parsed.entries[0].resources["credits"].balance, None);
+        assert!(matches!(parsed.basis, stats::DayBasis::Local));
+    }
+
+    #[test]
+    fn stats_roundtrip_keeps_observed_zero_separate_from_a_missing_counter() {
+        let payload = r#"{"schemaVersion":2,"entries":[{"date":"2024-02-29","daysPlayed":0,"dailyTrades":0}]}"#;
+        let projected = parse_stats(payload).unwrap();
+        let rows = projected["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["trades"], "0");
+        assert!(rows[0]["relics"].is_null());
+        let exported = stats_export(rows, "Jours locaux").unwrap();
+        assert_eq!(exported["entries"][0]["dailyTrades"], 0);
+        assert!(exported["entries"][0].get("relicsOpened").is_none());
+    }
+
+    #[test]
+    fn exports_trades_with_distinct_ids_and_neutralizes_csv_formulas() {
+        let row = json!({"date":"2026-01-02T03:04:05.000Z","kind":"Vente","platinum":"8","credits":null,"tax":"0",
+            "itemsIncomplete":true,"items":[
+            {"name":"=1+1, \"test\"","internalName":"/Lotus/Items/Test","marketSlug":"test_item","direction":"Donné","quantity":"2"}
+        ]});
+        let value = trades_export(&[row.clone(), row]).unwrap();
+        let history = trades::parse_json(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(history.trades.len(), 2);
+        assert_eq!(history.trades[0].tax, Some(0));
+        assert!(history.trades[0].items_incomplete);
+        assert_eq!(
+            history.trades[0].items[0].market_slug.as_deref(),
+            Some("test_item")
+        );
+        assert_eq!(
+            history.trades[0].items[0].internal_name.as_deref(),
+            Some("/Lotus/Items/Test")
+        );
+        let csv = String::from_utf8(trades_csv(&history.trades)).unwrap();
+        assert!(csv.contains("\"'=1+1, \"\"test\"\" ×2 (Donné)\""));
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn export_history(
+    window: tauri::WebviewWindow,
+    format: String,
+    rows: Vec<Value>,
+    basis: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, extension, default_name) = match format.as_str() {
+            "stats-json" => (
+                serde_json::to_vec_pretty(&stats_export(&rows, &basis)?)
+                    .map_err(|error| error.to_string())?,
+                "json",
+                "wfhelper-statistiques.json",
+            ),
+            "trades-json" | "trades-csv" => {
+                let bytes = serde_json::to_vec_pretty(&trades_export(&rows)?)
+                    .map_err(|error| error.to_string())?;
+                let history = trades::parse_json(&bytes).map_err(|error| error.to_string())?;
+                if history.trades.len() != rows.len() || history.rejected_items > 0 {
+                    return Err("Certaines transactions sont invalides.".into());
+                }
+                if format == "trades-csv" {
+                    (trades_csv(&history.trades), "csv", "wfhelper-echanges.csv")
+                } else {
+                    (bytes, "json", "wfhelper-echanges.json")
+                }
+            }
+            _ => return Err("Format d’export inconnu.".into()),
+        };
+        if bytes.len() > LIMIT {
+            return Err("Export supérieur à 32 Mio. Réduis la période.".into());
+        }
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Exporter les résultats filtrés")
+            .set_file_name(default_name)
+            .add_filter("Fichiers d’export", &[extension])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|error| error.to_string())?;
+        crate::inventory_source::write_export(&path, &bytes)?;
+        Ok(Some(
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

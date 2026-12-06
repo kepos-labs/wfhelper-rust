@@ -1,0 +1,195 @@
+use crate::relics::Catalog;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Metadata verified against the catalogue for one recognized reward.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RewardItem {
+    pub name: String,
+    pub item_id: Option<String>,
+    pub ducats: Option<u64>,
+}
+
+#[derive(Default)]
+pub struct RewardIndex {
+    names: BTreeMap<String, Candidate>,
+}
+
+struct Candidate {
+    reward: RewardItem,
+    ambiguous: bool,
+    conflicting_ducats: bool,
+}
+
+impl RewardIndex {
+    pub fn from_catalog(catalog: &Catalog) -> Self {
+        Self::with_names(catalog, |_| "")
+    }
+
+    /// Also indexes localized names supplied for exact catalogue item IDs.
+    pub fn with_names(catalog: &Catalog, localized_name: impl Fn(&str) -> &str) -> Self {
+        let mut index = Self::default();
+        let mut seen = BTreeSet::new();
+        for id in catalog.all() {
+            let Some(relic) = catalog.get(id) else {
+                continue;
+            };
+            for reward in &relic.rewards {
+                let item_id = reward.item_id.as_deref().filter(|id| {
+                    id.starts_with("/Lotus/")
+                        && !id.starts_with("/Lotus/Types/Game/Projections/")
+                        && catalog.get(id).is_none()
+                });
+                if !seen.insert((reward.name.as_str(), item_id, reward.ducats)) {
+                    continue;
+                }
+                index.insert(&reward.name, &reward.name, item_id, reward.ducats);
+                if let Some(id) = item_id {
+                    let name = localized_name(id);
+                    // The basename is a fallback from the presentation catalogue, not a game label.
+                    if name != id.rsplit('/').next().unwrap_or(id) {
+                        index.insert(name, name, item_id, reward.ducats);
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    /// Resolves one OCR slot. Unknown, incomplete and ambiguous text stays unresolved.
+    pub fn find(&self, text: &str) -> Option<&RewardItem> {
+        let candidate = self.names.get(&normalize(text)?)?;
+        (!candidate.ambiguous).then_some(&candidate.reward)
+    }
+
+    fn insert(&mut self, alias: &str, name: &str, item_id: Option<&str>, ducats: Option<u64>) {
+        let Some(key) = normalize(alias) else { return };
+        use std::collections::btree_map::Entry;
+        match self.names.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(Candidate {
+                    reward: RewardItem {
+                        name: name.into(),
+                        item_id: item_id.map(str::to_owned),
+                        ducats: item_id.and(ducats),
+                    },
+                    ambiguous: false,
+                    conflicting_ducats: false,
+                });
+            }
+            Entry::Occupied(mut entry) => {
+                let candidate = entry.get_mut();
+                let previous_id = candidate.reward.item_id.as_deref();
+                match (previous_id, item_id) {
+                    (Some(previous), Some(current)) if previous != current => {
+                        candidate.ambiguous = true;
+                    }
+                    (None, Some(current)) => {
+                        candidate.reward.item_id = Some(current.into());
+                        candidate.reward.ducats = ducats;
+                    }
+                    (Some(_), Some(_)) if !candidate.conflicting_ducats => {
+                        match (candidate.reward.ducats, ducats) {
+                            (Some(previous), Some(current)) if previous != current => {
+                                candidate.reward.ducats = None;
+                                candidate.conflicting_ducats = true;
+                            }
+                            (None, Some(current)) => candidate.reward.ducats = Some(current),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn normalize(text: &str) -> Option<String> {
+    if text.len() > 200 {
+        return None;
+    }
+    let mut normalized = String::new();
+    let mut separator = false;
+    for character in text.chars().flat_map(char::to_lowercase) {
+        if character.is_whitespace() || matches!(character, '-' | '–' | '—') {
+            separator = !normalized.is_empty();
+            continue;
+        }
+        if matches!(character, '\u{0300}'..='\u{036f}') {
+            continue;
+        }
+        if separator {
+            normalized.push(' ');
+            separator = false;
+        }
+        normalized.push(match character {
+            'à' | 'â' | 'ä' => 'a',
+            'ç' => 'c',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ÿ' => 'y',
+            '’' => '\'',
+            other => other,
+        });
+    }
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn matches_localized_and_source_labels_without_filling_unknown_or_partial_slots() {
+        let catalog = Catalog::parse(&json!([
+            {"uniqueName":"/Lotus/MockRelicBronze","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Fixture Prime Blueprint","uniqueName":"/Lotus/Fixtures/Part","ducats":100}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::with_names(&catalog, |_| "Schéma – Fixture Prime");
+        let cards = [
+            "",
+            "SCHE\u{301}MA\nFIXTURE PRIME",
+            "Fixture Prime",
+            "Fixture Prime Blueprint",
+        ];
+        let matches = cards.map(|card| index.find(card).and_then(|item| item.item_id.as_deref()));
+        assert_eq!(
+            matches,
+            [
+                None,
+                Some("/Lotus/Fixtures/Part"),
+                None,
+                Some("/Lotus/Fixtures/Part")
+            ]
+        );
+        assert_eq!(index.find(cards[1]).unwrap().ducats, Some(100));
+    }
+
+    #[test]
+    fn rejects_homonyms_and_does_not_use_a_relic_as_reward_identity() {
+        let catalog = Catalog::parse(&json!([
+            {"uniqueName":"/Lotus/Types/Game/Projections/MockBronze","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Hyphen-Part","uniqueName":"/Lotus/Fixtures/First"}},
+                {"chance":11,"item":{"name":"Hyphen Part","uniqueName":"/Lotus/Fixtures/Second"}},
+                {"chance":25.33,"item":{"name":"Unknown identity","uniqueName":"/Lotus/Types/Game/Projections/MockBronze","ducats":15}},
+                {"chance":25.33,"item":{"name":"Inconsistent","uniqueName":"/Lotus/Fixtures/Third","ducats":15}},
+                {"chance":25.33,"item":{"name":"Inconsistent","uniqueName":"/Lotus/Fixtures/Third","ducats":100}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        assert!(index.find("Hyphen Part").is_none());
+        let label_only = index.find("Unknown identity").unwrap();
+        assert_eq!(label_only.item_id, None);
+        assert_eq!(label_only.ducats, None);
+        let inconsistent = index.find("Inconsistent").unwrap();
+        assert_eq!(
+            inconsistent.item_id.as_deref(),
+            Some("/Lotus/Fixtures/Third")
+        );
+        assert_eq!(inconsistent.ducats, None);
+    }
+}

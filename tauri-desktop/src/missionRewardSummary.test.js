@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { missionHistoryOverview, rewardSummary, withReward } from './missionRewardSummary.js';
+
+const ferrite = '/Lotus/Items/Ferrite';
+const item = (key, name, quantity) => ({ key, name, quantity });
+
+test('aggregates an exact reward identity across observations with full integer precision', () => {
+  const rows = [
+    { count: '3', items: [item(ferrite, 'Ferrite', '9007199254740993'),
+      item('/Other/Ferrite', 'Ferrite', '5')] },
+    { count: '1', items: [item(ferrite, 'Ferrite', '2')] },
+  ];
+  assert.deepEqual(rewardSummary(rows), [
+    { key: ferrite, name: 'Ferrite', quantity: 9007199254740995n, reports: 2 },
+    { key: '/Other/Ferrite', name: 'Ferrite', quantity: 5n, reports: 1 },
+  ]);
+  assert.deepEqual(withReward(rows, ferrite), rows);
+  assert.deepEqual(withReward(rows, '/Other/Ferrite'), [rows[0]]);
+  assert.deepEqual(withReward(rows, '/None'), []);
+});
+
+test('mission overview uses the local day of each grouped report and keeps latest across the whole history', () => {
+  const rows = [
+    { id: 'grouped', date: new Date(2026, 11, 6, 0, 0).getTime(), count: '9007199254740993' },
+    { id: 'previous-day', date: new Date(2026, 11, 5, 23, 59).getTime(), count: '6' },
+    { id: 'latest', date: new Date(2026, 11, 6, 22, 0).getTime(), count: '2' },
+  ];
+  assert.deepEqual(missionHistoryOverview(rows, '2026-12-06'), {
+    latest: rows[2], records: 3, today: 9007199254740995n,
+  });
+  assert.deepEqual(missionHistoryOverview(rows, '2026-12-07'), {
+    latest: rows[2], records: 3, today: 0n,
+  });
+  assert.deepEqual(missionHistoryOverview([], '2026-12-06'), { latest: null, records: 0, today: 0n });
+});

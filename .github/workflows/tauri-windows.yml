@@ -1,0 +1,59 @@
+name: WFHelper Rust Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/tauri-windows.yml'
+      - 'tauri-desktop/**'
+      - 'rust-desktop/**'
+      - 'src/data/**'
+      - 'assets/**'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tauri-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tauri-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build and reinstall the Windows x64 setup
+        shell: pwsh
+        run: |
+          npm run tauri build -- --ci --no-sign -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri packaging failed.' }
+          $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
+          if ($setups.Count -ne 1) { throw 'Expected one NSIS setup.' }
+          $setup = $setups[0].FullName
+          $installDir = Join-Path $env:RUNNER_TEMP "wfhelper-install-$env:GITHUB_RUN_ID"
+          $app = Join-Path $installDir 'wfhelper-tauri.exe'
+          $uninstaller = Join-Path $installDir 'uninstall.exe'
+
+          foreach ($phase in @('install', 'reinstall')) {
+            $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$installDir" -WindowStyle Hidden -PassThru -Wait
+            if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstaller)) {
+              throw "WFHelper Rust $phase failed. Installer exit code: $($installer.ExitCode)."
+            }
+          }
+
+          $removal = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$installDir" -WindowStyle Hidden -PassThru -Wait
+          if ($removal.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) {
+            throw "WFHelper Rust removal failed. Uninstaller exit code: $($removal.ExitCode)."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wfhelper-rust-windows-x64
+          path: tauri-desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

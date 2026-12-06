@@ -1,0 +1,506 @@
+<script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { dayInRange, dayKey, historyRange } from './historyDates.js';
+  import { compareTradeYears, groupTradeFlows, summarizeTrades, tradePeriod } from './tradeSummary.js';
+  import HistoryChart from './HistoryChart.svelte';
+  import { averagePrice, summarizeTradeItems } from './tradeItems.js';
+
+  let { mode, data = $bindable(null) } = $props();
+  const trading = $derived(mode === 'trades');
+  const count = new Intl.NumberFormat('fr-FR');
+  const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
+  const display = (amount, formatter = count) => amount == null ? '—' : formatter.format(BigInt(amount));
+  const time = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  const tradeDay = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
+  const tradeMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const presets = [
+    ['all', 'Tout'], [30, '30 jours'], [90, '90 jours'], [365, '365 jours'],
+    ['ytd', 'Depuis janvier'], ['lastYear', 'Année précédente'],
+  ];
+  const pageSize = 40;
+  let busy = $state(false);
+  let exporting = $state(false);
+  let exportStatus = $state('');
+  let exportError = $state('');
+  let error = $state('');
+  let start = $state('');
+  let end = $state('');
+  let preset = $state('all');
+  const reversed = $derived(Boolean(start && end && start > end));
+  let query = $state('');
+  let type = $state('');
+  let resource = $state('');
+  let metric = $state('delta');
+  let page = $state(0);
+  let granularity = $state('day');
+  let flowPage = $state(0);
+  let flowSelection = $state('');
+  let itemPage = $state(0);
+  let status = $state(null);
+  let followedFile = $state('');
+  let followWarning = $state('');
+  let followBusy = $state(false);
+  let pollPending = false;
+  let followGeneration = 0;
+  let seenRevision = null;
+  let unmounted = false;
+  const resources = $derived(trading ? [] :
+    [...new Map((data?.rows ?? []).flatMap(row => row.resources.map(entry => [entry.id, entry.label])))]);
+  const filtered = $derived.by(() => {
+    if (reversed) return [];
+    const term = query.trim().toLocaleLowerCase();
+    return (data?.rows ?? []).filter(row => {
+      const day = trading ? dayKey(new Date(row.date)) : row.date;
+      return dayInRange(day, start, end) && (trading
+        ? (!type || row.kind === type) && (!term || row.items.some(item => [item.name, item.internalName, item.marketSlug]
+            .some(value => value?.toLocaleLowerCase().includes(term))))
+        : !resource || row.resources.some(entry => entry.id === resource));
+    });
+  });
+  const flows = $derived(trading ? groupTradeFlows(filtered, granularity) : []);
+  const selectedFlow = $derived(flows.find(flow => flow.period === flowSelection));
+  const rows = $derived(selectedFlow ? filtered.filter(row => tradePeriod(row.date, granularity) === selectedFlow.period) : filtered);
+  const activeDays = $derived(trading ? new Set(rows.map(row => tradePeriod(row.date))).size : 0);
+  const flowPages = $derived(Math.max(1, Math.ceil(flows.length / pageSize)));
+  const activeFlowPage = $derived(Math.min(flowPage, flowPages - 1));
+  const visibleFlows = $derived(flows.slice(activeFlowPage * pageSize, (activeFlowPage + 1) * pageSize));
+  const pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
+  const activePage = $derived(Math.min(page, pages - 1));
+  const visible = $derived(rows.slice(activePage * pageSize, (activePage + 1) * pageSize));
+  const tradeTotals = $derived(trading ? summarizeTrades(rows) : null);
+  const yearComparison = $derived(trading && data?.rows.length ? compareTradeYears(data.rows) : null);
+  const tradeItems = $derived(trading ? summarizeTradeItems(rows) : null);
+  const matchingItems = $derived.by(() => {
+    const term = query.trim().toLocaleLowerCase();
+    return tradeItems?.items.filter(item => !term || [...item.aliases].some(value => value.includes(term))) ?? [];
+  });
+  const itemPages = $derived(Math.max(1, Math.ceil(matchingItems.length / pageSize)));
+  const activeItemPage = $derived(Math.min(itemPage, itemPages - 1));
+  const visibleItems = $derived(matchingItems.slice(activeItemPage * pageSize, (activeItemPage + 1) * pageSize));
+  const chartResource = $derived(!trading ? resources.find(([id]) => id === resource) : null);
+  const activityRows = $derived(trading ? [] : (data?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
+  const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
+
+  function flowLabel(period) {
+    return granularity === 'month' ? tradeMonth.format(new Date(period + '-01T00:00:00Z'))
+      : tradeDay.format(new Date(period + 'T00:00:00Z'));
+  }
+
+  function resetFlow() {
+    flowSelection = '';
+    flowPage = 0;
+    itemPage = 0;
+  }
+
+  function selectFlow(period) {
+    flowSelection = period;
+    page = itemPage = 0;
+    requestAnimationFrame(() => status?.focus());
+  }
+
+  function displayAverage(amount, units) {
+    const value = averagePrice(amount, units);
+    return value ? `${display(value[0])},${value[1]}` : '—';
+  }
+
+  function displayVariation(value) {
+    if (value === null) return '—';
+    const sign = value < 0n ? '−' : value > 0n ? '+' : '';
+    const absolute = value < 0n ? -value : value;
+    return `${sign}${display(absolute / 10n)},${absolute % 10n} %`;
+  }
+
+  function applyPreset(value) {
+    const range = historyRange(value, new Date(), !trading && data.basis === 'Jours UTC');
+    start = range.from;
+    end = range.to;
+    preset = value;
+    page = 0;
+    resetFlow();
+  }
+
+  function applyStatsSource(result) {
+    followedFile = result?.filename ?? '';
+    followWarning = result?.warning ? 'Dernier historique valide conservé · ' + result.warning : '';
+    seenRevision = result?.revision ?? null;
+    if (result?.snapshot) {
+      const basisChanged = data && data.basis !== result.snapshot.basis;
+      data = result.snapshot;
+      if (basisChanged && preset !== 'custom') applyPreset(preset);
+    }
+  }
+
+  async function pollStats() {
+    if (trading || busy || followBusy || pollPending) return;
+    pollPending = true;
+    const generation = followGeneration;
+    try {
+      const result = await invoke('poll_stats_source', { seen: seenRevision });
+      if (!unmounted && !trading && generation === followGeneration) applyStatsSource(result);
+    } catch (reason) {
+      if (!unmounted && !trading && generation === followGeneration) followWarning = String(reason);
+    } finally { pollPending = false; }
+  }
+
+  async function changeStatsFollow(stop) {
+    if (busy || followBusy) return;
+    followBusy = true;
+    followGeneration++;
+    error = '';
+    try {
+      if (stop) {
+        await invoke('stop_stats_source');
+        if (!unmounted) applyStatsSource(null);
+      } else {
+        const result = await invoke('choose_stats_source');
+        if (result && !unmounted) {
+          applyStatsSource(result);
+          applyPreset('all');
+          resource = '';
+        }
+      }
+    } catch (reason) {
+      if (!unmounted) error = String(reason);
+    } finally { followBusy = false; }
+  }
+
+  onMount(() => {
+    if (trading) return;
+    void pollStats();
+    const timer = setInterval(pollStats, 4000);
+    return () => {
+      unmounted = true;
+      clearInterval(timer);
+    };
+  });
+
+  async function importFile(event) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || busy || followBusy) return;
+    error = '';
+    if (file.size > 32 * 1024 * 1024) {
+      error = 'Le fichier dépasse 32 Mio.';
+      return;
+    }
+    busy = true;
+    const requestedTrades = trading;
+    if (!requestedTrades) followGeneration++;
+    try {
+      const result = await invoke(requestedTrades ? 'import_trades' : 'import_stats', { content: await file.text() });
+      if (!requestedTrades) {
+        await invoke('stop_stats_source');
+        applyStatsSource(null);
+      }
+      data = result;
+      applyPreset('all');
+      query = type = resource = '';
+      page = 0;
+    } catch (reason) {
+      error = String(reason);
+    } finally { busy = false; }
+  }
+
+  async function exportRows(format) {
+    if (busy || exporting || reversed || !rows.length) return;
+    exporting = true;
+    exportStatus = '';
+    exportError = '';
+    try {
+      const file = await invoke('export_history', { format, rows, basis: data.basis ?? '' });
+      if (file) exportStatus = `Résultats exportés · ${file}`;
+    } catch (reason) {
+      exportError = String(reason);
+    } finally { exporting = false; }
+  }
+</script>
+
+<header>
+  <div><h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
+    <p>{trading ? 'Journal des transactions' : data?.basis ?? 'Historique des ressources'}</p>
+  </div>
+  {#if data}
+    <div class="history-export">
+      {#if trading}<button disabled={busy || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
+      <button disabled={busy || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>Exporter JSON…</button>
+    </div>
+  {/if}
+</header>
+
+<label class="history-import">Importer un historique JSON
+  <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy} />
+</label>
+{#if !trading}
+  <section class="inventory-detail stats-follow" aria-labelledby="stats-follow-title">
+    <div>
+      <h2 id="stats-follow-title">Suivi des statistiques</h2>
+      <p>{followedFile ? `Source suivie · ${followedFile}` : 'Choisis le fichier stats-history.json de WFHelper.'}</p>
+      <p class="notice" role="status">{followWarning}</p>
+    </div>
+    <div class="history-export">
+      <button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(false)}>
+        {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
+      </button>
+      {#if followedFile}<button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(true)}>Arrêter le suivi</button>{/if}
+    </div>
+  </section>
+{/if}
+{#if busy}<p role="status">Lecture de l’historique…</p>{/if}
+{#if error}<p class="notice" role="alert">{data ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
+<p role="status">{exportStatus}</p>
+{#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
+
+{#if data}
+  <fieldset class="history-dates">
+    <legend>Période</legend>
+    <div class="history-presets">
+      {#each presets as [value, label] (value)}
+        <button type="button" aria-pressed={preset === value} onclick={() => applyPreset(value)}>{label}</button>
+      {/each}
+    </div>
+    <div class="history-boundaries">
+      <div>
+        <label for="history-start">Du</label>
+        <input id="history-start" type="date" bind:value={start} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
+          aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} />
+      </div>
+      <div>
+        <label for="history-end">Au</label>
+        <input id="history-end" type="date" bind:value={end} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
+          aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} />
+      </div>
+    </div>
+    {#if reversed}<p class="notice" id="history-date-error" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
+  </fieldset>
+  <div class="filters" oninput={() => { page = 0; }} onchange={() => { page = 0; }}>
+    {#if trading}
+      <label>Type<select bind:value={type} onchange={resetFlow}><option value="">Tous</option>
+        {#each ['Vente', 'Achat', 'Échange'] as value (value)}<option {value}>{value}</option>{/each}
+      </select></label>
+      <label>Objet<input type="search" bind:value={query} oninput={resetFlow} /></label>
+    {:else}
+      <label>Ressource<select bind:value={resource}><option value="">Toutes</option>
+        {#each resources as [id, label] (id)}<option value={id}>{label}</option>{/each}
+      </select></label>
+      <label>Mesure<select bind:value={metric}><option value="delta">Variation</option><option value="balance">Solde</option></select></label>
+    {/if}
+  </div>
+  {#if selectedFlow}
+    <p class="trade-flow-controls">Période sélectionnée · {flowLabel(selectedFlow.period)}
+      <button type="button" onclick={() => selectFlow('')}>Retirer le filtre</button>
+    </p>
+  {/if}
+  {#if !reversed}<p id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(data.rows.length)} {trading ? 'transactions' : 'relevés'}</p>{/if}
+  {#if tradeTotals && !reversed}
+    <dl class="trade-totals" aria-label="Bilan des transactions filtrées">
+      <div><dt>Platine reçu</dt><dd>{display(tradeTotals.received)}</dd></div>
+      <div><dt>Platine dépensé</dt><dd>{display(tradeTotals.spent)}</dd></div>
+      <div><dt>Solde</dt><dd>{display(tradeTotals.balance, signed)}</dd></div>
+      <div><dt>Volume</dt><dd>{display(tradeTotals.volume)}</dd></div>
+      <div><dt>Ventes</dt><dd>{display(tradeTotals.sales)}</dd></div>
+      <div><dt>Achats</dt><dd>{display(tradeTotals.purchases)}</dd></div>
+      <div><dt>Échanges</dt><dd>{display(tradeTotals.swaps)}</dd></div>
+      <div><dt>Jours actifs</dt><dd>{count.format(activeDays)}</dd></div>
+    </dl>
+  {/if}
+  {#if yearComparison}
+    {@const { current, previous, balanceChange, volumeChange } = yearComparison}
+    <details class="trade-flow">
+      <summary id="trade-years-summary">Comparatif annuel</summary>
+      <p>Transactions importées du 1er janvier au même jour de chaque année, indépendamment des filtres du journal.</p>
+      {#if !current.transactions || !previous.transactions}
+        <p>Aucune transaction importée pour
+          {#if !current.transactions && !previous.transactions}les deux périodes.
+          {:else}{(!current.transactions ? current : previous).to.slice(0, 4)} sur cette période.{/if}
+        </p>
+      {/if}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+      <div class="inventory-table trade-years-table" role="region" aria-labelledby="trade-years-summary" tabindex="0">
+        <table>
+          <thead><tr>
+            <th scope="col">Mesure</th>
+            <th scope="col">Au {tradeDay.format(new Date(current.to + 'T00:00:00Z'))}</th>
+            <th scope="col">Au {tradeDay.format(new Date(previous.to + 'T00:00:00Z'))}</th>
+            <th scope="col">Écart</th>
+          </tr></thead>
+          <tbody>
+            {#each [
+              ['received', 'Platine reçu', null], ['spent', 'Platine dépensé', null],
+              ['balance', 'Solde', balanceChange], ['volume', 'Volume', volumeChange],
+              ['transactions', 'Transactions', null],
+            ] as [key, label, variation] (key)}
+              {@const formatter = key === 'balance' ? signed : count}
+              <tr>
+                <th scope="row">{label}</th>
+                <td>{current.transactions ? display(current[key], formatter) : '—'}</td>
+                <td>{previous.transactions ? display(previous[key], formatter) : '—'}</td>
+                <td>{displayVariation(variation)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  {/if}
+  {#if trading && visibleFlows.length}
+    <details class="trade-flow">
+      <summary>Flux de platine par période</summary>
+      <div class="trade-flow-controls" role="group" aria-label="Regrouper les flux">
+        <button type="button" aria-pressed={granularity === 'day'} onclick={() => { granularity = 'day'; resetFlow(); page = 0; }}>Par jour</button>
+        <button type="button" aria-pressed={granularity === 'month'} onclick={() => { granularity = 'month'; resetFlow(); page = 0; }}>Par mois</button>
+      </div>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+      <div class="inventory-table trade-flow-table" role="region" aria-label="Flux de platine par période" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Période</th><th scope="col">Reçu</th><th scope="col">Dépensé</th><th scope="col">Solde</th><th scope="col">Transactions</th></tr></thead>
+          <tbody>{#each visibleFlows as flow (flow.period)}
+            <tr>
+              <th scope="row"><button type="button" aria-pressed={selectedFlow?.period === flow.period}
+                onclick={() => selectFlow(flow.period)}>{flowLabel(flow.period)}</button></th>
+              <td>{display(flow.received)}</td><td>{display(flow.spent)}</td><td>{display(flow.balance, signed)}</td>
+              <td>{count.format(flow.transactions)}</td>
+            </tr>
+          {/each}</tbody>
+        </table>
+      </div>
+      {#if flowPages > 1}
+        <div class="inventory-pages" aria-label="Pages des flux">
+          <button type="button" disabled={activeFlowPage === 0} onclick={() => { flowPage = activeFlowPage - 1; }}>Précédente</button>
+          <span>{activeFlowPage + 1} / {flowPages}</span>
+          <button type="button" disabled={activeFlowPage + 1 === flowPages} onclick={() => { flowPage = activeFlowPage + 1; }}>Suivante</button>
+        </div>
+      {/if}
+    </details>
+  {/if}
+  {#if chartResource && !reversed}<HistoryChart {rows} resource={chartResource} {metric} />{/if}
+  {#if !trading && !reversed && activityRows.length}
+    <details class="trade-flow">
+      <summary>Compteurs de la période</summary>
+      <div class="history-counters">
+        {#each activityCounters as counter (counter[0])}
+          <HistoryChart rows={activityRows} {counter} />
+        {/each}
+      </div>
+      <p>Les compteurs couvrent tous les relevés de la période, même si le tableau est filtré par ressource.</p>
+      {#if resource}
+        <button type="button" onclick={() => { resource = ''; page = 0; }}>Voir tous les relevés</button>
+      {/if}
+    </details>
+  {/if}
+  {#if trading && rows.length}
+    <details class="trade-flow">
+      <summary id="trade-items-summary">Bilan par objet · {count.format(matchingItems.length)} objets</summary>
+      <p>Les montants et prix moyens proviennent des achats ou ventes d’un seul type d’objet identifié. Les quantités incluent aussi les lots. Une cote du marché est une estimation distincte.</p>
+      <p>{display(tradeItems.unallocated)} platine sans attribution par objet
+        {#if tradeItems.unidentified} · {display(tradeItems.unidentified)} unité(s) sans identifiant exploitable{/if}
+      </p>
+      {#if visibleItems.length}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+        <div class="inventory-table trade-items-table" role="region" aria-labelledby="trade-items-summary" tabindex="0">
+          <table>
+            <thead><tr>
+              <th scope="col">Objet</th><th scope="col">Achats</th><th scope="col">Ventes</th>
+              <th scope="col">Trocs</th><th scope="col">Observations</th>
+            </tr></thead>
+            <tbody>{#each visibleItems as item (item.key)}
+              <tr>
+                <th scope="row">{item.name}<small>{item.identifier}</small></th>
+                <td>{display(item.bought)} unité(s)
+                  {#if item.spent !== null}
+                    <small>{display(item.spent)} pl. payés · {displayAverage(item.spent, item.pricedBought)} pl./u. sur {display(item.pricedBought)} u.</small>
+                  {/if}
+                </td>
+                <td>{display(item.sold)} unité(s)
+                  {#if item.received !== null}
+                    <small>{display(item.received)} pl. reçus · {displayAverage(item.received, item.pricedSold)} pl./u. sur {display(item.pricedSold)} u.</small>
+                  {/if}
+                </td>
+                <td>{display(item.swappedIn)} reçue(s) · {display(item.swappedOut)} donnée(s)</td>
+                <td>{item.other ? `${display(item.other)} unité(s) en contrepartie ou de sens inconnu` : '—'}</td>
+              </tr>
+            {/each}</tbody>
+          </table>
+        </div>
+      {/if}
+      {#if itemPages > 1}
+        <div class="inventory-pages" aria-label="Pages des objets échangés">
+          <button type="button" disabled={activeItemPage === 0} onclick={() => { itemPage = activeItemPage - 1; }}>Précédente</button>
+          <span>{activeItemPage + 1} / {itemPages}</span>
+          <button type="button" disabled={activeItemPage + 1 === itemPages} onclick={() => { itemPage = activeItemPage + 1; }}>Suivante</button>
+        </div>
+      {/if}
+    </details>
+  {/if}
+  {#if trading && (data.duplicates || data.rejected || data.rejectedItems)}
+    <p>{data.duplicates} doublons · {data.rejected} transactions écartées · {data.rejectedItems} objets écartés</p>
+  {/if}
+  {#if rows.length}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+    <div class="inventory-table history-table" role="region" aria-labelledby="history-results" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Date</th>
+          {#if trading}
+            <th scope="col">Type</th><th scope="col">Objets</th><th scope="col">Platine</th><th scope="col">Crédits</th><th scope="col">Taxe</th>
+          {:else}
+            <th scope="col">{metric === 'delta' ? 'Variation' : 'Solde'}</th><th scope="col">Reliques ouvertes</th><th scope="col">Échanges</th><th scope="col">Jours joués</th>
+          {/if}
+        </tr></thead>
+        <tbody>
+          {#each visible as row}
+            <tr>
+              <th scope="row">{trading ? time.format(new Date(row.date)) : row.date}</th>
+              {#if trading}
+                <td>{row.kind}</td><td>{row.items.map(item => item.direction + ' · ' + item.name + ' ×' + display(item.quantity)).join(' / ') || '—'}</td>
+                <td>{display(row.platinum)}</td><td>{display(row.credits)}</td><td>{display(row.tax)}</td>
+              {:else}
+                <td>{row.resources.filter(entry => !resource || entry.id === resource).map(entry => entry.label + ' ' + display(entry[metric], metric === 'delta' ? signed : count)).join(' · ') || '—'}</td>
+                <td>{display(row.relics)}</td><td>{display(row.trades)}</td><td>{display(row.days)}</td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+  {#if pages > 1}
+    <div class="inventory-pages">
+      <button onclick={() => { page = activePage - 1; }} disabled={activePage === 0}>Précédente</button>
+      <span>{activePage + 1} / {pages}</span>
+      <button onclick={() => { page = activePage + 1; }} disabled={activePage + 1 === pages}>Suivante</button>
+    </div>
+  {/if}
+{/if}
+
+<style>
+  .history-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: 1rem; }
+  .history-import input { max-width: 100%; }
+  .stats-follow .notice:empty { margin: 0; }
+  .history-export { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
+  .history-dates { min-inline-size: 0; margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; }
+  .history-presets, .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }
+  .history-boundaries { margin-top: .65rem; }
+  .history-boundaries > div { display: grid; gap: .25rem; }
+  .history-boundaries label { font-size: .86rem; color: var(--muted); }
+  .trade-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; }
+  .trade-totals > div { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem; }
+  .trade-totals dt { color: var(--muted); }
+  .trade-totals dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .trade-flow { margin-block: 1rem; }
+  .trade-flow summary { cursor: pointer; }
+  .trade-flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .6rem; }
+  .trade-flow-table { max-block-size: 45vh; }
+  .trade-flow-table table { min-inline-size: 30rem; }
+  .trade-flow-table td { font-variant-numeric: tabular-nums; }
+  .trade-years-table td, .trade-years-table thead th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .trade-years-table tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .trade-items-table { max-block-size: 45vh; }
+  .trade-items-table table { min-inline-size: 40rem; }
+  .trade-items-table th, .trade-items-table td { vertical-align: top; }
+  .trade-items-table tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .trade-items-table thead { z-index: 1; }
+  .trade-items-table small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+  .history-table table { min-inline-size: 32rem; }
+  .history-table th:first-child { white-space: nowrap; }
+  .history-counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem; }
+</style>

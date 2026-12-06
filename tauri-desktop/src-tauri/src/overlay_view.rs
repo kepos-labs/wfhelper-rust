@@ -1,0 +1,544 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+use tauri::Manager;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum OverlayCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub(crate) struct OverlayLayout {
+    corner: OverlayCorner,
+    percent: u8,
+}
+
+impl Default for OverlayLayout {
+    fn default() -> Self {
+        Self {
+            corner: OverlayCorner::TopRight,
+            percent: 100,
+        }
+    }
+}
+
+impl OverlayLayout {
+    fn valid(self) -> bool {
+        (75..=150).contains(&self.percent)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn native(self) -> wfhelper_rust::overlay::Layout {
+        use wfhelper_rust::overlay::{Corner, Layout};
+        let corner = match self.corner {
+            OverlayCorner::TopLeft => Corner::TopLeft,
+            OverlayCorner::TopRight => Corner::TopRight,
+            OverlayCorner::BottomLeft => Corner::BottomLeft,
+            OverlayCorner::BottomRight => Corner::BottomRight,
+        };
+        Layout::new(corner, self.percent).unwrap_or_default()
+    }
+}
+
+fn layout_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("overlay-layout.json"))
+        .map_err(|error| error.to_string())
+}
+
+fn read_layout(file: &Path) -> OverlayLayout {
+    fn read(file: &Path) -> Option<OverlayLayout> {
+        let mut bytes = Vec::new();
+        fs::File::open(file)
+            .ok()?
+            .take(1024)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() == 1024 {
+            return None;
+        }
+        serde_json::from_slice::<OverlayLayout>(&bytes)
+            .ok()
+            .filter(|layout| layout.valid())
+    }
+    read(file).unwrap_or_default()
+}
+
+fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
+    if !layout.valid() {
+        return Err("L’échelle doit être comprise entre 75 et 150 %.".into());
+    }
+    let dir = file.parent().ok_or("Dossier des réglages indisponible.")?;
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let nonce = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary = dir.join(format!(
+        ".overlay-layout-{}-{nonce}.tmp",
+        std::process::id()
+    ));
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    let written = serde_json::to_writer(&mut output, &layout)
+        .map_err(|error| error.to_string())
+        .and_then(|_| {
+            output
+                .flush()
+                .and_then(|_| output.sync_all())
+                .map_err(|error| error.to_string())
+        });
+    drop(output);
+    let result =
+        written.and_then(|_| fs::rename(&temporary, file).map_err(|error| error.to_string()));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn overlay_layout(app: tauri::AppHandle) -> Result<OverlayLayout, String> {
+    tauri::async_runtime::spawn_blocking(move || layout_path(&app).map(|path| read_layout(&path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn save_overlay_layout(
+    app: tauri::AppHandle,
+    layout: OverlayLayout,
+) -> Result<OverlayLayout, String> {
+    let backend = app.clone();
+    tauri::async_runtime::spawn_blocking(move || write_layout(&layout_path(&backend)?, layout))
+        .await
+        .map_err(|error| error.to_string())??;
+    #[cfg(windows)]
+    {
+        let native = layout.native();
+        app.run_on_main_thread(move || {
+            GAME.with(|game| {
+                if let Some(game) = game.borrow().as_ref() {
+                    game.set_layout(native);
+                }
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(layout)
+}
+
+#[cfg(windows)]
+thread_local! {
+    static GAME: std::cell::RefCell<Option<wfhelper_rust::overlay::GameOverlay>> = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Fissure {
+    tier: String,
+    node: String,
+    end: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RelicReward {
+    name: String,
+    chance: f64,
+}
+
+fn one_line(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(limit)
+        .collect()
+}
+
+fn relic_preview_text(value: RelicPreview) -> Result<(String, String), String> {
+    if value.rewards.is_empty() || value.rewards.len() > 6 {
+        return Err("L’aperçu nécessite entre une et six récompenses.".into());
+    }
+    let mode = match value.players {
+        1 => "Solo".into(),
+        players @ 2..=4 => format!("{players} joueurs"),
+        _ => return Err("Taille d’escouade invalide.".into()),
+    };
+    let mut lines = Vec::with_capacity(value.rewards.len());
+    for reward in value.rewards {
+        if !(0.0..=100.0).contains(&reward.chance) {
+            return Err("Probabilité de récompense invalide.".into());
+        }
+        let percent = format!("{:.2}", reward.chance).replace('.', ",");
+        lines.push(format!("{} · {percent} %", one_line(&reward.name, 52)));
+    }
+    Ok((
+        format!(
+            "{} · {} · {mode}",
+            one_line(&value.name, 44),
+            one_line(&value.grade, 24)
+        ),
+        lines.join("\n"),
+    ))
+}
+
+fn preview_text(rows: Vec<Fissure>, now: u64) -> String {
+    let mut active: Vec<_> = rows.into_iter().filter(|row| row.end > now).collect();
+    active.sort_by_key(|row| row.end);
+    if active.is_empty() {
+        return "Aucune fissure active dans le dernier relevé. Actualise le Monde.".into();
+    }
+    active
+        .into_iter()
+        .take(3)
+        .map(|row| {
+            let tier: String = row
+                .tier
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(24)
+                .collect();
+            let node: String = row
+                .node
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(80)
+                .collect();
+            format!("{tier} · {node} · {} min", (row.end - now).div_ceil(60_000))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) async fn overlay_preview(
+    window: tauri::Window,
+    show: bool,
+    rows: Vec<Fissure>,
+) -> Result<(), String> {
+    use std::time::UNIX_EPOCH;
+    if rows.len() > 200 {
+        return Err("Trop de fissures dans le relevé.".into());
+    }
+    let text = preview_text(
+        rows,
+        UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as u64,
+    );
+    show_native_preview(
+        window,
+        show.then(|| ("Aperçu · Fissures actives".into(), text)),
+    )
+    .await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) async fn overlay_relic_preview(
+    window: tauri::Window,
+    payload: Option<RelicPreview>,
+) -> Result<(), String> {
+    let content = payload.map(relic_preview_text).transpose()?;
+    show_native_preview(window, content).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) async fn overlay_relic_shortcut(
+    window: tauri::Window,
+    payload: Option<RelicPreview>,
+    selection: Option<RelicSelection>,
+) -> Result<(), String> {
+    use wfhelper_rust::overlay::GameOverlay;
+    let content = shortcut_content(payload, selection)?;
+    let layout = if content.is_some() {
+        overlay_layout(window.app_handle().clone()).await?.native()
+    } else {
+        Default::default()
+    };
+    let (respond, mut reply) = tauri::async_runtime::channel(1);
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = GAME.with(|game| {
+                let mut game = game.borrow_mut();
+                let Some((title, body)) = content else {
+                    game.take();
+                    return Ok(());
+                };
+                if let Some(overlay) = game.as_ref() {
+                    overlay.set_layout(layout);
+                    return overlay
+                        .set_content(&title, &body)
+                        .map_err(|error| error.to_string());
+                }
+                let hwnd = owner.hwnd().map_err(|error| error.to_string())?;
+                let overlay =
+                    GameOverlay::new(hwnd.0, &title, &body).map_err(|error| error.to_string())?;
+                overlay.set_layout(layout);
+                *game = Some(overlay);
+                Ok(())
+            });
+            let _ = respond.try_send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    reply
+        .recv()
+        .await
+        .ok_or_else(|| "Raccourci indisponible.".to_owned())?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn overlay_relic_shortcut(
+    payload: Option<RelicPreview>,
+    selection: Option<RelicSelection>,
+) -> Result<(), String> {
+    let _ = (payload, selection);
+    Err("Le raccourci natif est disponible sous Windows.".into())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RelicPreview {
+    name: String,
+    grade: String,
+    players: u8,
+    rewards: Vec<RelicReward>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RelicSelection {
+    players: u8,
+    total: usize,
+    rows: Vec<RelicSelectionRow>,
+}
+
+#[derive(Deserialize)]
+struct RelicSelectionRow {
+    name: String,
+    grade: u8,
+    owned: u64,
+}
+
+fn shortcut_content(
+    payload: Option<RelicPreview>,
+    selection: Option<RelicSelection>,
+) -> Result<Option<(String, String)>, String> {
+    let Some(selection) = selection else {
+        return payload.map(relic_preview_text).transpose();
+    };
+    if payload.is_some()
+        || !(1..=4).contains(&selection.players)
+        || selection.rows.is_empty()
+        || selection.rows.len() > 6
+        || selection.total < selection.rows.len()
+        || selection.total > 10_000
+    {
+        return Err("Sélection de reliques invalide.".into());
+    }
+    let mut lines = Vec::with_capacity(selection.rows.len());
+    for row in selection.rows {
+        let grade = ["Intacte", "Exceptionnelle", "Impeccable", "Éclatante"]
+            .get(usize::from(row.grade))
+            .ok_or("Raffinement invalide.")?;
+        if row.owned == 0 {
+            return Err("La sélection requiert des reliques en stock.".into());
+        }
+        lines.push(format!(
+            "{} · {grade} · ×{}",
+            one_line(&row.name, 44),
+            row.owned
+        ));
+    }
+    let group = if selection.players == 1 {
+        "Solo".into()
+    } else {
+        format!("{} joueurs", selection.players)
+    };
+    Ok(Some((
+        format!("Reliques · {} / {} · {group}", lines.len(), selection.total),
+        lines.join("\n"),
+    )))
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn overlay_relic_preview(payload: Option<RelicPreview>) -> Result<(), String> {
+    let _ = payload;
+    Err("L’aperçu natif est disponible sous Windows.".into())
+}
+
+#[cfg(windows)]
+pub(crate) async fn show_native_preview(
+    window: tauri::Window,
+    content: Option<(String, String)>,
+) -> Result<(), String> {
+    use std::cell::RefCell;
+    use wfhelper_rust::overlay::Overlay;
+    thread_local! {
+        static PREVIEW: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    }
+    let layout = if content.is_some() {
+        overlay_layout(window.app_handle().clone()).await?.native()
+    } else {
+        Default::default()
+    };
+    let (respond, mut reply) = tauri::async_runtime::channel(1);
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = PREVIEW.with(|preview| {
+                let mut preview = preview.borrow_mut();
+                let Some((title, text)) = content else {
+                    preview.take();
+                    return Ok(());
+                };
+                let hwnd = owner.hwnd().map_err(|error| error.to_string())?;
+                if preview.is_none() {
+                    *preview = Some(Overlay::new(hwnd.0).map_err(|error| error.to_string())?);
+                }
+                let preview = preview.as_ref().unwrap();
+                preview.set_layout(layout);
+                preview
+                    .show_preview(&title, &text)
+                    .map_err(|error| error.to_string())
+            });
+            let _ = respond.try_send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    reply
+        .recv()
+        .await
+        .ok_or_else(|| "Fenêtre d’aperçu indisponible.".to_owned())?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn overlay_preview(show: bool, rows: Vec<Fissure>) -> Result<(), String> {
+    let _ = (show, rows);
+    Err("L’aperçu natif est disponible sous Windows.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_selection_preserves_ranked_order_and_rejects_unowned_relics() {
+        let selection = |owned| RelicSelection {
+            players: 2,
+            total: 14,
+            rows: vec![
+                RelicSelectionRow {
+                    name: "Axi A1".into(),
+                    grade: 3,
+                    owned,
+                },
+                RelicSelectionRow {
+                    name: "Lith A4".into(),
+                    grade: 0,
+                    owned: 8,
+                },
+            ],
+        };
+        let (title, body) = shortcut_content(None, Some(selection(2))).unwrap().unwrap();
+        assert_eq!(title, "Reliques · 2 / 14 · 2 joueurs");
+        assert_eq!(body, "Axi A1 · Éclatante · ×2\nLith A4 · Intacte · ×8");
+        assert!(shortcut_content(None, Some(selection(0))).is_err());
+    }
+
+    #[test]
+    fn saved_overlay_layout_round_trips_and_invalid_changes_preserve_it() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&dir).unwrap();
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let file = Scratch(dir.join(format!("overlay-layout-test-{}.json", std::process::id())));
+        assert_eq!(read_layout(&file.0), OverlayLayout::default());
+        let layout = OverlayLayout {
+            corner: OverlayCorner::BottomLeft,
+            percent: 125,
+        };
+        write_layout(&file.0, layout).unwrap();
+        assert_eq!(read_layout(&file.0), layout);
+        assert!(write_layout(
+            &file.0,
+            OverlayLayout {
+                percent: 151,
+                ..layout
+            }
+        )
+        .is_err());
+        assert_eq!(read_layout(&file.0), layout);
+        let next = OverlayLayout {
+            corner: OverlayCorner::TopLeft,
+            percent: 75,
+        };
+        write_layout(&file.0, next).unwrap();
+        assert_eq!(read_layout(&file.0), next);
+    }
+
+    #[test]
+    fn relic_preview_preserves_the_reward_order_and_validates_probabilities() {
+        let rewards = vec![
+            RelicReward {
+                name: "Schéma\nPrime".into(),
+                chance: 4.0,
+            },
+            RelicReward {
+                name: "Forma".into(),
+                chance: 25.33,
+            },
+        ];
+        let payload = |rewards| RelicPreview {
+            name: "Lith A10".into(),
+            grade: "Exceptionnelle".into(),
+            players: 2,
+            rewards,
+        };
+        let (title, body) = relic_preview_text(payload(rewards)).unwrap();
+        assert_eq!(title, "Lith A10 · Exceptionnelle · 2 joueurs");
+        assert_eq!(body, "SchémaPrime · 4,00 %\nForma · 25,33 %");
+        let invalid = RelicReward {
+            name: "Test".into(),
+            chance: 101.0,
+        };
+        assert!(relic_preview_text(payload(vec![invalid])).is_err());
+    }
+
+    #[test]
+    fn preview_shows_only_the_three_upcoming_fissures() {
+        let rows = [
+            ("later", 240_001),
+            ("expired", 1),
+            ("third", 180_001),
+            ("first", 60_001),
+            ("second", 120_001),
+        ]
+        .map(|(node, end)| Fissure {
+            tier: "Lith".into(),
+            node: node.into(),
+            end,
+        });
+        assert_eq!(
+            preview_text(rows.into(), 1),
+            "Lith · first · 1 min\nLith · second · 2 min\nLith · third · 3 min"
+        );
+    }
+}

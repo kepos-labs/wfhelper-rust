@@ -1,0 +1,446 @@
+use crate::fetch_bytes;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tauri::Manager;
+use wfhelper_rust::market::{self, MarketCatalog, MarketItem, OfferFilters, Order};
+
+#[derive(Default)]
+pub(crate) struct CatalogCache(Option<Arc<MarketCatalog>>);
+
+const REWARD_QUOTE_TTL: Duration = Duration::from_secs(300);
+const MAX_REWARD_QUOTES: usize = 1024;
+
+#[derive(Default)]
+pub(crate) struct RewardQuotes(Mutex<BTreeMap<String, (Instant, f64)>>);
+
+impl RewardQuotes {
+    fn remember(&self, quotes: &BTreeMap<String, Option<f64>>, now: Instant) {
+        let Ok(mut entries) = self.0.lock() else { return };
+        entries.retain(|_, (time, _)| now.saturating_duration_since(*time) < REWARD_QUOTE_TTL);
+        for (id, price) in quotes {
+            if let Some(price) = price.filter(|price| price.is_finite() && *price > 0.0) {
+                entries.insert(id.clone(), (now, price));
+            } else {
+                entries.remove(id);
+            }
+        }
+        while entries.len() > MAX_REWARD_QUOTES {
+            let Some(id) = entries.iter().min_by_key(|(_, (time, _))| *time).map(|(id, _)| id.clone()) else { break };
+            entries.remove(&id);
+        }
+    }
+
+    pub(crate) fn price(&self, id: &str, now: Instant) -> Option<f64> {
+        let entries = self.0.lock().ok()?;
+        let (time, price) = entries.get(id)?;
+        (now.saturating_duration_since(*time) < REWARD_QUOTE_TTL).then_some(*price)
+    }
+}
+
+fn market_fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last_request = LAST_REQUEST.lock().map_err(|error| error.to_string())?;
+        if let Some(last) = *last_request {
+            std::thread::sleep(Duration::from_millis(400).saturating_sub(last.elapsed()));
+        }
+        *last_request = Some(Instant::now());
+    }
+    fetch_bytes(url, limit)
+}
+
+fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, String> {
+    let state = app.state::<Mutex<CatalogCache>>();
+    let mut cached = state.lock().map_err(|error| error.to_string())?;
+    if let Some(catalog) = &cached.0 {
+        return Ok(Arc::clone(catalog));
+    }
+    let bytes = market_fetch(market::ITEMS_URL, 8 * 1024 * 1024)?;
+    let catalog = Arc::new(MarketCatalog::parse(&bytes).map_err(|error| error.to_string())?);
+    cached.0 = Some(Arc::clone(&catalog));
+    Ok(catalog)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Item {
+    slug: String,
+    name: String,
+    max_rank: Option<u16>,
+    subtypes: Vec<String>,
+}
+
+impl From<&MarketItem> for Item {
+    fn from(item: &MarketItem) -> Self {
+        Self {
+            slug: item.slug.clone(),
+            name: item.name.clone(),
+            max_rank: item.max_rank,
+            subtypes: item.subtypes.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Listing {
+    platinum: u64,
+    quantity: u64,
+    per_trade: u64,
+    rank: Option<u16>,
+    subtype: Option<String>,
+    player: Option<String>,
+    status: Option<&'static str>,
+    amber_stars: Option<u16>,
+    cyan_stars: Option<u16>,
+}
+
+impl From<Order> for Listing {
+    fn from(order: Order) -> Self {
+        Self {
+            platinum: order.platinum,
+            quantity: order.quantity,
+            per_trade: order.per_trade,
+            rank: order.rank,
+            subtype: order.subtype,
+            player: order.player,
+            status: order.status,
+            amber_stars: order.amber_stars,
+            cyan_stars: order.cyan_stars,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "by", content = "value", rename_all = "camelCase")]
+pub(crate) enum ItemKey {
+    Slug(String),
+    GameRef(String),
+}
+
+#[derive(Serialize)]
+pub(crate) struct Offers {
+    item: Item,
+    buy: Vec<Listing>,
+    sell: Vec<Listing>,
+}
+
+#[derive(Serialize)]
+struct TradeItem {
+    slug: String,
+    name: String,
+    trading_tax: Option<u32>,
+    req_mastery_rank: Option<u32>,
+    ducats: Option<u32>,
+    quantity_in_set: Option<u32>,
+}
+
+impl TradeItem {
+    fn from_market(raw: &Value) -> Option<Self> {
+        let slug = raw["slug"].as_str()?;
+        market::item_set_url(slug)?;
+        let number = |name| u32::try_from(raw[name].as_u64()?).ok();
+        let name = ["fr", "en"]
+            .into_iter()
+            .filter_map(|language| raw["i18n"][language]["name"].as_str())
+            .map(str::trim)
+            .find(|name| {
+                !name.is_empty() && name.len() <= 240 && !name.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| slug.replace('_', " "));
+        Some(Self {
+            slug: slug.into(),
+            name,
+            trading_tax: number("tradingTax"),
+            req_mastery_rank: number("reqMasteryRank"),
+            ducats: number("ducats"),
+            quantity_in_set: number("quantityInSet").filter(|quantity| *quantity > 0),
+        })
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct ItemSet {
+    item: TradeItem,
+    root: Option<TradeItem>,
+    components: Vec<TradeItem>,
+    incomplete: bool,
+}
+
+fn parse_item_set(bytes: &[u8], slug: &str) -> Result<ItemSet, String> {
+    let response: Value =
+        serde_json::from_slice(bytes).map_err(|_| "Fiche du Marché illisible.")?;
+    if !response["error"].is_null() {
+        return Err("Warframe Market a signalé une erreur pour cette fiche.".into());
+    }
+    let data = &response["data"];
+    let unexpected = "Format de fiche du Marché inattendu.";
+    let id = data["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(unexpected)?;
+    let items = data["items"]
+        .as_array()
+        .filter(|items| items.len() <= 128)
+        .ok_or(unexpected)?;
+    let requested = items
+        .iter()
+        .find(|row| row["id"].as_str() == Some(id) && row["slug"].as_str() == Some(slug))
+        .ok_or(unexpected)?;
+    let item = TradeItem::from_market(requested).ok_or(unexpected)?;
+    let root_row = items
+        .iter()
+        .find(|row| row["setRoot"].as_bool() == Some(true));
+    let root = root_row.and_then(TradeItem::from_market);
+    let expected = requested["setParts"]
+        .as_array()
+        .or_else(|| root_row.and_then(|row| row["setParts"].as_array()));
+    let mut seen = BTreeSet::new();
+    let mut incomplete = expected.is_none() && (items.len() > 1 || root_row.is_some());
+    let mut components = Vec::new();
+    for part in expected.into_iter().flatten() {
+        let Some(part_id) = part.as_str().filter(|id| !id.is_empty()) else {
+            incomplete = true;
+            continue;
+        };
+        if !seen.insert(part_id) || root_row.is_some_and(|row| row["id"].as_str() == Some(part_id))
+        {
+            continue;
+        }
+        let piece = items
+            .iter()
+            .find(|row| row["id"].as_str() == Some(part_id))
+            .and_then(TradeItem::from_market);
+        if let Some(piece) = piece {
+            components.push(piece);
+        } else {
+            incomplete = true;
+        }
+    }
+    Ok(ItemSet {
+        item,
+        root,
+        components,
+        incomplete,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn market_item_set(slug: String) -> Result<ItemSet, String> {
+    let url = market::item_set_url(&slug).ok_or("Objet du Marché invalide.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = market_fetch(&url, 128 * 1024)?;
+        parse_item_set(&bytes, &slug)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn market_search(
+    app: tauri::AppHandle,
+    query: String,
+) -> Result<Vec<Item>, String> {
+    if query.trim().is_empty() || query.len() > 480 {
+        return Err("Indique un nom d’objet à rechercher.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(catalog(&app)?
+            .search(&query, 50)
+            .into_iter()
+            .map(Item::from)
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn market_offers(
+    app: tauri::AppHandle,
+    key: ItemKey,
+    rank: Option<u16>,
+    subtype: Option<String>,
+    full: Option<bool>,
+) -> Result<Offers, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = catalog(&app)?;
+        let item = match &key {
+            ItemKey::Slug(slug) => catalog.by_slug(slug).ok_or("Objet absent du catalogue.")?,
+            ItemKey::GameRef(id) => catalog.by_game_ref(id).ok_or(
+                "Aucune correspondance unique pour cet objet. Recherche son nom dans le catalogue.",
+            )?,
+        };
+        let filters = OfferFilters { rank, subtype };
+        let orders = if full.unwrap_or_default() {
+            let url = filters
+                .book_url(item)
+                .ok_or("Cette variante est absente du catalogue.")?;
+            let bytes = market_fetch(&url, market::ORDER_BOOK_MAX_BYTES as u64)?;
+            market::parse_order_book(&bytes, &filters)
+        } else {
+            let url = filters
+                .url(item)
+                .ok_or("Cette variante est absente du catalogue.")?;
+            let bytes = market_fetch(&url, 256 * 1024)?;
+            market::parse_contactable_orders(&bytes)
+        }
+        .map_err(|error| error.to_string())?;
+        let listings = |orders: Vec<Order>| {
+            orders
+                .into_iter()
+                .filter(|order| filters.matches(order))
+                .map(Listing::from)
+                .collect()
+        };
+        Ok(Offers {
+            item: Item::from(item),
+            buy: listings(orders.buy),
+            sell: listings(orders.sell),
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+pub(crate) struct Quotes {
+    pub(crate) prices: BTreeMap<String, Option<f64>>,
+    pub(crate) ducats: BTreeMap<String, u16>,
+    pub(crate) warning: Option<String>,
+}
+
+fn min_unit_price(orders: &[Order]) -> Option<f64> {
+    orders
+        .iter()
+        .filter(|order| order.per_trade > 0 && order.quantity >= order.per_trade)
+        .map(|order| order.platinum as f64 / order.per_trade as f64)
+        .min_by(f64::total_cmp)
+}
+
+#[tauri::command]
+pub(crate) async fn relic_quotes(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<Quotes, String> {
+    if ids.len() > 16
+        || ids
+            .iter()
+            .any(|id| id.len() > 240 || !id.starts_with("/Lotus/"))
+    {
+        return Err("Identifiants de récompense invalides.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = catalog(&app)?;
+        let mut prices = BTreeMap::new();
+        let mut ducats = BTreeMap::new();
+        let mut warning = None;
+        for id in ids {
+            if prices.contains_key(&id) {
+                continue;
+            }
+            if id == crate::FORMA_BLUEPRINT {
+                prices.insert(id, Some(0.0));
+                continue;
+            }
+            let price = if let Some(item) = catalog.by_game_ref(&id) {
+                if let Some(value) = item.ducats {
+                    ducats.insert(id.clone(), value);
+                }
+                let Some(url) = market::top_orders_url(&item.slug, None, None) else {
+                    prices.insert(id, None);
+                    continue;
+                };
+                match market_fetch(&url, 256 * 1024).and_then(|bytes| {
+                    market::parse_top_orders(&bytes).map_err(|error| error.to_string())
+                }) {
+                    Ok(orders) => min_unit_price(&orders.sell),
+                    Err(error) => {
+                        warning = Some(format!("{} · {error}", item.name));
+                        break;
+                    }
+                }
+            } else {
+                None
+            };
+            prices.insert(id, price);
+        }
+        app.state::<RewardQuotes>().remember(&prices, Instant::now());
+        Ok(Quotes { prices, ducats, warning })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trading_details_keep_the_requested_member_and_only_documented_components() {
+        let response = br#"{"data":{"id":"b","items":[
+            {"id":"set","slug":"duo_set","setRoot":true,"tradingTax":7000,"i18n":{"en":{"name":"Duo Set"}}},
+            {"id":"a","slug":"duo_part_a","quantityInSet":2,"tradingTax":0},
+            {"id":"b","slug":"duo_part_b","setParts":["a","b","missing"],"ducats":15,"reqMasteryRank":8,"tradingTax":2000},
+            {"id":"extra","slug":"other_part","quantityInSet":1}
+        ]},"error":null}"#;
+        let details = parse_item_set(response, "duo_part_b").unwrap();
+        assert_eq!(details.item.trading_tax, Some(2000));
+        assert_eq!(details.item.ducats, Some(15));
+        assert_eq!(details.item.req_mastery_rank, Some(8));
+        assert_eq!(details.root.unwrap().trading_tax, Some(7000));
+        assert_eq!(details.components.len(), 2);
+        assert_eq!(details.components[0].slug, "duo_part_a");
+        assert_eq!(details.components[0].quantity_in_set, Some(2));
+        assert_eq!(details.components[0].trading_tax, Some(0));
+        assert_eq!(details.components[1].quantity_in_set, None);
+        assert!(details.incomplete);
+        assert!(parse_item_set(response, "duo_part_a").is_err());
+        let standalone = parse_item_set(
+            br#"{"data":{"id":"a","items":[{"id":"a","slug":"solo"}]}}"#,
+            "solo",
+        )
+        .unwrap();
+        assert!(standalone.components.is_empty());
+        assert!(standalone.root.is_none());
+        assert!(!standalone.incomplete);
+    }
+
+    #[test]
+    fn overlay_reads_only_a_recent_positive_quote_for_the_exact_reward() {
+        let cache = RewardQuotes::default();
+        let start = Instant::now();
+        cache.remember(&BTreeMap::from([("/Lotus/Fixture".into(), Some(8.5)), (crate::FORMA_BLUEPRINT.into(), Some(0.0))]), start);
+        assert_eq!(cache.price("/Lotus/Fixture", start + Duration::from_secs(299)), Some(8.5));
+        assert_eq!(cache.price("/Lotus/Fixture", start + REWARD_QUOTE_TTL), None);
+        assert_eq!(cache.price("/Lotus/Other/Fixture", start), None);
+        assert_eq!(cache.price(crate::FORMA_BLUEPRINT, start), None);
+        cache.remember(&BTreeMap::from([("/Lotus/Fixture".into(), None)]), start + Duration::from_secs(1));
+        assert_eq!(cache.price("/Lotus/Fixture", start + Duration::from_secs(2)), None);
+    }
+
+    #[test]
+    fn quote_compares_prices_per_item_and_ignores_unavailable_lots() {
+        let order = |platinum, quantity, per_trade| Order {
+            platinum,
+            quantity,
+            per_trade,
+            rank: None,
+            subtype: None,
+            charges: None,
+            amber_stars: None,
+            cyan_stars: None,
+            player: None,
+            status: None,
+        };
+        assert_eq!(
+            min_unit_price(&[order(10, 2, 1), order(48, 30, 6), order(1, 1, 6)]),
+            Some(8.0)
+        );
+        assert_eq!(min_unit_price(&[order(1, 1, 6)]), None);
+    }
+}

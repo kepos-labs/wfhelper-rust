@@ -1,0 +1,340 @@
+<script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
+  import { describeRivenChallenge } from './rivenChallenge.js';
+
+  const tabs = [['unveiled', 'Dévoilés'], ['veiled', 'Voilés'], ['all', 'Tous']];
+  const number = new Intl.NumberFormat('fr-FR');
+  const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
+  const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
+  const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  let snapshot = $state.raw(null);
+  let busy = $state(false);
+  let warning = $state('');
+  let tab = $state('unveiled');
+  let query = $state('');
+  let category = $state('');
+  let sort = $state('name');
+  let statSign = $state('');
+  let grade = $state('');
+  let attributeGrade = $state('');
+  let selected = $state.raw(null);
+  let previewRank = $state(null);
+  const challenge = $derived(selected?.challenge ? describeRivenChallenge(selected.challenge) : null);
+  const canPreviewRanks = $derived(selected?.attributes.some(attribute => attribute.rank_values));
+  let offers = $state.raw(null);
+  let offerBusy = $state(false);
+  let offerError = $state('');
+  let offerFilters = $state({
+    kind: '', priceMin: undefined, priceMax: undefined, rerollsMin: undefined, rerollsMax: undefined,
+    activeOnly: false, hideOne: false,
+  });
+  const grades = ['S', 'A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'F'];
+  const sellerStatus = { online: 'En ligne', ingame: 'En jeu', offline: 'Hors ligne' };
+  let matchStats = $state(false);
+  let offerGeneration = 0;
+  const rows = $derived((snapshot?.rows ?? []).filter((row) => tab === 'all' || row.filter === tab));
+  const categories = $derived([...new Set(rows.map((row) => row.category))].sort());
+  const shown = $derived(rows.filter((row) =>
+    (!category || row.category === category) &&
+    (!statSign || row.attributes.some((attribute) => attribute.positive === (statSign === 'bonus'))) &&
+    matchesRivenGrades(row, grade, attributeGrade) &&
+    fold([row.name, row.category, row.state, ...row.attributes.flatMap((attribute) => [attribute.label, attribute.tag])].join(' ')).includes(fold(query.trim()))
+  ).sort((a, b) => sort === 'rerolls'
+    ? (b.rerolls ?? -1) - (a.rerolls ?? -1) || collator.compare(a.name, b.name)
+    : sort === 'grade'
+      ? gradeOrder(a.grade) - gradeOrder(b.grade) || collator.compare(a.name, b.name)
+      : collator.compare(a.name, b.name)));
+  const total = $derived(shown.reduce((sum, row) => sum + BigInt(row.quantity), 0n));
+  const shownOffers = $derived(filterRivenOffers(offers?.rows ?? [], offerFilters));
+  const invalidPrices = $derived(!validBounds(offerFilters.priceMin, offerFilters.priceMax));
+  const invalidRerolls = $derived(!validBounds(offerFilters.rerollsMin, offerFilters.rerollsMax));
+  const comparable = $derived(selected?.attributes.filter((attribute) => attribute.market_key) ?? []);
+
+  function gradeOrder(grade) {
+    const index = grades.indexOf(grade);
+    return index < 0 ? 99 : index;
+  }
+
+  function select(row) {
+    selected = row;
+    previewRank = null;
+    offerGeneration += 1;
+    offers = null;
+    offerError = '';
+    offerBusy = false;
+    matchStats = false;
+  }
+
+  async function compareOffers() {
+    if (!selected?.weapon || offerBusy) return;
+    const generation = ++offerGeneration;
+    offerBusy = true;
+    offerError = '';
+    try {
+      const marketKeys = (positive) => matchStats ? [...new Set(comparable
+        .filter((attribute) => attribute.positive === positive)
+        .map((attribute) => attribute.market_key))] : [];
+      const result = await invoke('riven_market_offers', {
+        gameRef: selected.weapon, positiveStats: marketKeys(true), negativeStats: marketKeys(false),
+      });
+      if (generation === offerGeneration) offers = result;
+    } catch (reason) {
+      if (generation === offerGeneration) offerError = String(reason);
+    } finally {
+      if (generation === offerGeneration) offerBusy = false;
+    }
+  }
+
+  function displayValue(attribute, value = attribute.value) {
+    if (value == null) return '—';
+    if (attribute.unit === 'multiplier') return '×' + number.format(value);
+    return signed.format(value) + (attribute.unit === 'percent' ? ' %' : '');
+  }
+
+  async function refresh(loadValues = false) {
+    if (busy) return;
+    busy = true;
+    try {
+      const keepId = selected?.id;
+      snapshot = await invoke('riven_snapshot', { loadValues });
+      select(keepId ? snapshot.rows.find((row) => row.id === keepId) ?? null : null);
+      if (!categories.includes(category)) category = '';
+      warning = snapshot.warning ?? '';
+    } catch (reason) {
+      warning = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
+  onMount(() => { refresh(); });
+</script>
+
+<header>
+  <div>
+    <h1>Rivens</h1>
+    <p>{snapshot?.source ? new Date(snapshot.source * 1000).toLocaleString('fr-FR') : 'Inventaire indisponible'}</p>
+  </div>
+  <button onclick={() => refresh()} disabled={busy}>Actualiser</button>
+</header>
+
+<div class="eras" role="group" aria-label="État des Rivens">
+  {#each tabs as [value, label] (value)}
+    <button aria-pressed={tab === value} onclick={() => { tab = value; category = statSign = grade = attributeGrade = ''; select(null); }}>{label}</button>
+  {/each}
+</div>
+<div class="filters">
+  <label class="search">Recherche<input type="search" bind:value={query} placeholder="Arme ou attribut" /></label>
+  <label>Catégorie<select bind:value={category}>
+    <option value="">Toutes</option>
+    {#each categories as value (value)}<option {value}>{value}</option>{/each}
+  </select></label>
+  <label>Ordre<select bind:value={sort}><option value="name">Nom</option><option value="grade">Qualité du jet</option><option value="rerolls">Relances</option></select></label>
+  {#if tab !== 'veiled'}
+    <label>Attributs<select bind:value={statSign}><option value="">Tous</option><option value="bonus">Avec bonus</option><option value="malus">Avec malus</option></select></label>
+    <div class="filter-field">
+      <label for="riven-grade-family">Qualité du jet</label>
+      <select id="riven-grade-family" bind:value={grade}>
+        <option value="">Toutes</option>
+        {#each gradeFamilies as value (value)}<option {value}>{value}</option>{/each}
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="riven-attribute-grade">Qualité d’au moins un attribut</label>
+      <select id="riven-attribute-grade" bind:value={attributeGrade}>
+        <option value="">Toutes</option>
+        {#each grades as value (value)}<option {value}>{value}</option>{/each}
+      </select>
+    </div>
+  {/if}
+</div>
+
+{#if warning}<p class="notice" role="alert">{warning}</p>{/if}
+{#if snapshot?.values_warning}<p class="notice" role="status">{snapshot.values_warning}</p>{/if}
+{#if busy && !snapshot}
+  <p role="status">Lecture de l’inventaire…</p>
+{:else if snapshot?.source}
+  <p class="mode">{number.format(total)} {total === 1n ? 'Riven' : 'Rivens'} · {shown.length} {shown.length === 1 ? 'ligne' : 'lignes'}</p>
+  {#if shown.length}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+    <div class="inventory-table" role="region" aria-label="Rivens filtrés" tabindex="0">
+      <table>
+        <thead><tr>
+          <th scope="col">Arme ou type</th><th scope="col">État</th><th scope="col">Jet</th>
+          <th scope="col">Relances</th><th scope="col">Quantité</th>
+        </tr></thead>
+        <tbody>
+          {#each shown as row (row)}
+            <tr class:selected={selected === row}>
+              <th scope="row"><button aria-pressed={selected === row} onclick={() => select(row)}>{row.name}</button></th>
+              <td>{row.state}</td><td>{row.grade ?? '—'}</td>
+              <td>{row.rerolls ?? '—'}</td><td>{number.format(BigInt(row.quantity))}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else}
+    <p class="empty">Aucun Riven pour ces filtres.</p>
+  {/if}
+{/if}
+
+{#if selected && shown.includes(selected)}
+  <section class="riven-detail" aria-label="Mod sélectionné">
+    <h2>{selected.name}</h2>
+    <p>{selected.category} · {selected.state}</p>
+    <dl>
+      <div><dt>Rang du mod</dt><dd>{selected.rank ?? '—'}</dd></div>
+      <div><dt>Maîtrise requise</dt><dd>{selected.mastery ?? '—'}</dd></div>
+      <div><dt>Polarité</dt><dd>{selected.polarity ?? '—'}</dd></div>
+      {#if selected.disposition != null}<div><dt>Disposition</dt><dd>{number.format(selected.disposition)}</dd></div>{/if}
+    </dl>
+    {#if selected.attributes.length}
+      <h3>Attributs</h3>
+      {#if !snapshot?.values_ready}
+        <button onclick={() => refresh(true)} disabled={busy}>Charger les valeurs des jets</button>
+      {/if}
+      {#if canPreviewRanks}
+        <div class="riven-rank-preview">
+          <label for="riven-preview-rank">Simuler un rang</label>
+          <select id="riven-preview-rank" bind:value={previewRank}>
+            <option value={null}>Rang actuel</option>
+            {#each Array.from({ length: 9 }, (_, rank) => rank) as rank (rank)}
+              <option value={rank}>Rang {rank}{rank === 8 ? ' · maximum' : ''}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+      <div class="inventory-table riven-traits" role="region" aria-label="Valeurs et qualité des attributs" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Attribut</th><th scope="col">Valeur actuelle</th>
+            {#if previewRank !== null}<th scope="col">Rang {previewRank}</th>{/if}
+            <th scope="col">Note du jet</th>
+          </tr></thead>
+          <tbody>{#each selected.attributes as attribute}
+            <tr>
+              <th scope="row">{attribute.label}<small>{attribute.positive ? 'Bonus' : 'Malus'}</small></th>
+              <td>{displayValue(attribute)}</td>
+              {#if previewRank !== null}<td>{displayValue(attribute, attribute.rank_values?.[previewRank] ?? null)}</td>{/if}
+              <td>{attribute.grade ?? '—'}</td>
+            </tr>
+          {/each}</tbody>
+        </table>
+      </div>
+    {/if}
+    {#if challenge}
+      <h3>Défi</h3>
+      <p>{challenge.goal}</p>
+      {#if challenge.condition}<p>{challenge.condition}</p>{/if}
+      {#if challenge.fraction !== null}
+        <label class="riven-progress" for="riven-challenge-progress">
+          Progression · {number.format(challenge.progress)} / {number.format(challenge.required)}
+          <progress id="riven-challenge-progress" value={challenge.fraction} max="1"></progress>
+        </label>
+      {:else if challenge.progress !== null}
+        <p>Progression relevée · {number.format(challenge.progress)}</p>
+      {/if}
+    {:else if selected.filter === 'veiled'}
+      <h3>Défi</h3>
+      <p>Aucun défi assigné dans l’instantané.</p>
+    {/if}
+    {#if selected.weapon}
+      <div class="offer-heading">
+        <h3>Offres de la même arme</h3>
+        <button onclick={compareOffers} disabled={offerBusy}>Consulter warframe.market</button>
+      </div>
+      {#if comparable.length}
+        <label class="offer-option"><input type="checkbox" bind:checked={matchStats} disabled={offerBusy} onchange={() => { offers = null; offerError = ''; }} /> Rechercher les mêmes bonus et malus ({comparable.length})</label>
+      {/if}
+      {#if offerBusy}<p role="status">Recherche d’offres publiques…</p>{/if}
+      {#if offerError}<p class="notice" role="alert">{offerError}</p>{/if}
+      {#if offers}
+        <fieldset class="offer-filters">
+          <legend>Filtres des annonces</legend>
+          <div class="filters">
+            <div class="filter-field">
+              <label for="riven-offer-kind">Type d’annonce</label>
+              <select id="riven-offer-kind" bind:value={offerFilters.kind}>
+                <option value="">Toutes</option><option value="direct">Ventes directes</option><option value="auction">Enchères</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label for="riven-price-min">Platine minimum</label>
+              <input id="riven-price-min" type="number" min="0" step="1" bind:value={offerFilters.priceMin}
+                aria-invalid={invalidPrices} aria-describedby={invalidPrices ? 'riven-price-error' : undefined} />
+            </div>
+            <div class="filter-field">
+              <label for="riven-price-max">Platine maximum</label>
+              <input id="riven-price-max" type="number" min="0" step="1" bind:value={offerFilters.priceMax}
+                aria-invalid={invalidPrices} aria-describedby={invalidPrices ? 'riven-price-error' : undefined} />
+            </div>
+            <div class="filter-field">
+              <label for="riven-rolls-min">Relances minimum</label>
+              <input id="riven-rolls-min" type="number" min="0" step="1" bind:value={offerFilters.rerollsMin}
+                aria-invalid={invalidRerolls} aria-describedby={invalidRerolls ? 'riven-rerolls-error' : undefined} />
+            </div>
+            <div class="filter-field">
+              <label for="riven-rolls-max">Relances maximum</label>
+              <input id="riven-rolls-max" type="number" min="0" step="1" bind:value={offerFilters.rerollsMax}
+                aria-invalid={invalidRerolls} aria-describedby={invalidRerolls ? 'riven-rerolls-error' : undefined} />
+            </div>
+          </div>
+          <div class="offer-checks">
+            <label class="offer-option" for="riven-offer-active"><input id="riven-offer-active" type="checkbox" bind:checked={offerFilters.activeOnly} /> Vendeurs en ligne ou en jeu</label>
+            <label class="offer-option" for="riven-offer-hide-one"><input id="riven-offer-hide-one" type="checkbox" bind:checked={offerFilters.hideOne} /> Masquer les annonces à 1 platine</label>
+          </div>
+          {#if invalidPrices}<p id="riven-price-error" class="notice">Saisis des prix entiers positifs ou nuls, du minimum au maximum.</p>{/if}
+          {#if invalidRerolls}<p id="riven-rerolls-error" class="notice">Saisis des nombres entiers de relances, du minimum au maximum.</p>{/if}
+        </fieldset>
+        <p role="status">{number.format(shownOffers.length)} / {number.format(offers.rows.length)} annonces{shownOffers.length > 20 ? ' · 20 affichées' : ''}</p>
+        <div class="offer-grid">
+          {#each shownOffers.slice(0, 20) as offer (offer.id)}
+            <article>
+              <h4>{number.format(offer.price)} plat. · {offer.direct ? 'Vente directe' : offer.starting_price ? 'Prix de départ' : 'Achat immédiat'}</h4>
+              {#if !offer.direct && offer.starting_price && offer.buyout_price}
+                <p>Achat immédiat · {number.format(offer.buyout_price)} plat.</p>
+              {/if}
+              <p>{sellerStatus[offer.seller_status] ?? 'Présence inconnue'} · {offer.rerolls != null ? number.format(offer.rerolls) + ' relances' : 'Relances inconnues'}</p>
+              {#if offer.attributes.length}
+                <ul>
+                  {#each offer.attributes as attr}<li><span>{attr.label}</span><strong>{attr.positive ? '+' : '−'}{number.format(Math.abs(attr.value))}</strong></li>{/each}
+                </ul>
+              {/if}
+            </article>
+          {:else}
+            <p>Aucune offre pour ce filtre.</p>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .riven-detail { margin-top: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+  dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  h3 { margin-bottom: .35rem; }
+  ul { list-style: none; padding: 0; margin: 0; max-width: 35rem; }
+  li { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-top: 1px solid var(--border); }
+  li strong { color: var(--accent); }
+  .offer-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-block: 1.25rem .5rem; }
+  .offer-option { display: flex; align-items: center; gap: .4rem; margin-block: .75rem; }
+  .offer-filters { min-inline-size: 0; margin: .75rem 0 0; border: 1px solid var(--border); border-radius: 6px; }
+  .offer-checks { display: flex; flex-wrap: wrap; column-gap: 1rem; }
+  .offer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .6rem; }
+  .offer-grid article { padding: .8rem; border: 1px solid var(--border); border-radius: 6px; }
+  .offer-grid h4, .offer-grid p { margin: 0 0 .4rem; }
+  .riven-rank-preview { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .6rem; }
+  .riven-traits { max-block-size: 15rem; }
+  .riven-traits table { min-inline-size: 24rem; }
+  .riven-traits tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .riven-traits thead { z-index: 1; }
+  .riven-traits small { display: block; color: var(--muted); font-weight: normal; }
+  .riven-progress { display: grid; width: fit-content; gap: .25rem; }
+  .riven-progress progress { accent-color: var(--accent); }
+</style>

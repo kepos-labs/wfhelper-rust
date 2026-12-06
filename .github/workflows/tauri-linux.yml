@@ -1,0 +1,116 @@
+name: WFHelper Rust Linux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/tauri-linux.yml'
+      - 'tauri-desktop/**'
+      - 'rust-desktop/**'
+      - 'src/data/**'
+      - 'assets/**'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tauri-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tauri-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf xdg-utils
+      - run: npm ci
+      - name: Test inventory and desktop models
+        run: |
+          node --test src/*.test.js
+          cargo test --locked --manifest-path ../rust-desktop/Cargo.toml --lib
+          npm run build
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Build Debian and AppImage packages
+        run: npm run tauri build -- --ci --no-sign -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wfhelper-rust-linux-x64
+          path: |
+            tauri-desktop/src-tauri/target/release/bundle/deb/*.deb
+            tauri-desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  launch:
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wfhelper-rust-linux-x64
+          path: packages
+      - name: Install display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool
+      - name: Open each packaged application in a virtual display
+        shell: bash
+        run: |
+          shopt -s nullglob globstar
+          debs=(packages/**/*.deb)
+          images=(packages/**/*.AppImage)
+          if (( ${#debs[@]} != 1 || ${#images[@]} != 1 )); then
+            echo 'Expected exactly one Debian package and one AppImage.' >&2
+            exit 1
+          fi
+          test_root=$(mktemp -d)
+          trap 'rm -rf -- "$test_root"' EXIT
+
+          check_window() {
+            local profile=$1
+            shift
+            mkdir -p "$profile/config" "$profile/data" "$profile/cache"
+            XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
+              WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a bash -euo pipefail -c '
+                "$@" &
+                app=$!
+                trap '\''kill "$app" 2>/dev/null || true'\'' EXIT
+                for ((attempt=0; attempt<60; attempt++)); do
+                  if xdotool search --onlyvisible --name "^WFHelper Rust$" >/dev/null 2>&1; then
+                    echo "WFHelper Rust opened a window."
+                    exit 0
+                  fi
+                  if ! kill -0 "$app" 2>/dev/null; then
+                    echo "Application exited before opening a window." >&2
+                    exit 1
+                  fi
+                  sleep 0.5
+                done
+                echo "No WFHelper Rust window after 30 seconds." >&2
+                exit 1
+              ' bash "$@"
+          }
+
+          chmod +x "${images[0]}"
+          check_window "$test_root/appimage-profile" env APPIMAGE_EXTRACT_AND_RUN=1 "$(realpath "${images[0]}")"
+
+          deb=$(realpath "${debs[0]}")
+          dpkg-deb --info "$deb"
+          depends=$(dpkg-deb --field "$deb" Depends)
+          for library in libgtk-3-0 libwebkit2gtk-4.1-0 libssl3; do
+            if ! grep -Fqw "$library" <<< "$depends"; then
+              echo "Missing Debian runtime dependency: $library" >&2
+              exit 1
+            fi
+          done
+          sudo apt-get install -y "$deb"
+          check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri

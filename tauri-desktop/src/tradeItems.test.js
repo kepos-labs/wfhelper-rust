@@ -1,0 +1,39 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { averagePrice, summarizeTradeItems } from './tradeItems.js';
+
+const item = (internalName, direction, quantity, name = 'Objet') => ({ internalName, direction, quantity, name });
+const trade = (kind, platinum, items, itemsIncomplete = false) => ({ kind, platinum, items, itemsIncomplete });
+
+test('only an unambiguous single-item transaction contributes to realized prices', () => {
+  const rows = [
+    trade('Vente', '9007199254740993', [item('/a', 'Donné', '2'), item('/a', 'Donné', '1')]),
+    trade('Vente', '60', [item('/a', 'Donné', '3'), item('/b', 'Donné', '1')]),
+    trade('Vente', '35', [item('/a', 'Donné', '1'), item('/b', 'Reçu', '2')]),
+    trade('Achat', '40', [item('/a', 'Reçu', '2')], true),
+    trade('Achat', '20', [item('/a', 'Reçu', '3')]),
+    trade('Échange', '0', [item('/a', 'Donné', '5'), item('/b', 'Reçu', '1')]),
+    trade('Vente', '15', [item(null, 'Donné', '1')]),
+  ];
+  const result = summarizeTradeItems(rows);
+  assert.equal(result.items.length, 2, 'identical labels with distinct IDs never merge');
+  const [a, b] = result.items;
+  assert.deepEqual([a.sold, a.bought, a.swappedOut], [7n, 5n, 5n]);
+  assert.deepEqual([a.received, a.pricedSold, a.spent, a.pricedBought], [9007199254740993n, 3n, 20n, 3n]);
+  assert.deepEqual([b.sold, b.swappedIn, b.other, b.received], [1n, 1n, 2n, null]);
+  assert.equal(result.unallocated, 150n);
+  assert.equal(result.unidentified, 1n);
+  assert.deepEqual(averagePrice(a.received, a.pricedSold), [3002399751580331n, '00']);
+  assert.deepEqual(averagePrice(a.spent, a.pricedBought), [6n, '67']);
+});
+
+test('same identifier at distinct observed ranks does not collapse into one priced lot', () => {
+  const result = summarizeTradeItems([
+    trade('Vente', '10', [item('/a', 'Donné', '1', 'Arcane (Rank 1)'), item('/a', 'Donné', '2', 'Arcane (Rank 5)')]),
+    trade('Vente', '50', [item('/generic-riven', 'Donné', '1', 'Paris Visi-toxican (Riven Rank 5)')]),
+  ]);
+  assert.equal(result.items.length, 2);
+  assert.equal(result.unallocated, 60n);
+  assert.equal(result.unidentified, 1n);
+  assert.ok(result.items.every(item => item.received === null));
+});
