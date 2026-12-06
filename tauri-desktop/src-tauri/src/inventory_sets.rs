@@ -23,7 +23,16 @@ static DEFINITIONS: LazyLock<Vec<Definition>> =
 static MASTERY_DEFINITIONS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     serde_json::from_str(MASTERY_DATA).expect("catalogue des ensembles de maîtrise")
 });
+static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(|| {
+    DEFINITIONS
+        .iter()
+        .chain(MASTERY_DEFINITIONS.iter())
+        .map(|row| (row.0, row))
+        .collect()
+});
 const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+
+type MissingParts = Vec<(&'static str, u64)>;
 
 #[derive(Serialize)]
 pub(crate) struct PrimeSet {
@@ -55,17 +64,14 @@ pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
 pub(crate) fn missing_prime_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
-) -> impl Iterator<Item = (&'static str, Vec<(&'static str, u64)>)> + 'a {
+) -> impl Iterator<Item = (&'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
     DEFINITIONS.iter().filter_map(move |definition| {
         if !eligible.contains(definition.0) {
             return None;
         }
-        let exact = MASTERY_DEFINITIONS
-            .iter()
-            .find(|row| row.0 == definition.0)
-            .unwrap_or(definition);
+        let exact = ALL_DEFINITIONS[definition.0];
         let missing: Vec<_> = exact
             .2
             .iter()
@@ -76,6 +82,45 @@ pub(crate) fn missing_prime_set_parts<'a>(
             .collect();
         (!missing.is_empty()).then_some((definition.0, missing))
     })
+}
+
+pub(crate) fn missing_mastery_set_parts<'a>(
+    inventory: &'a Inventory,
+    eligible: &'a BTreeSet<&'a str>,
+) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
+    let stock = stock_by_item(&inventory.rows);
+    let pending = pending_blueprints(inventory);
+    let definitions = eligible.iter().filter_map(|id| ALL_DEFINITIONS.get(id).copied());
+    let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(definitions.clone()));
+    definitions.filter_map(move |Definition(id, category, components, _)| {
+        let missing = components
+            .iter()
+            .filter_map(|&(id, required)| {
+                let available = equipment
+                    .get(id)
+                    .copied()
+                    .unwrap_or_else(|| part_owned(id, &stock, &pending));
+                let in_foundry = pending.get(id).copied().unwrap_or_default();
+                let unfilled = required.saturating_sub(available.saturating_add(in_foundry));
+                (unfilled > 0).then_some((id, unfilled))
+            })
+            .collect::<MissingParts>();
+        (!missing.is_empty()).then_some((*id, *category, missing))
+    })
+}
+
+fn equipment_part_ids<'a>(
+    definitions: impl Iterator<Item = &'a Definition> + 'a,
+) -> impl Iterator<Item = &'static str> + 'a {
+    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    definitions
+        .flat_map(|definition| &definition.2)
+        .map(|&(id, _)| id)
+        .filter(move |id| {
+            masterable.contains(id)
+                || id.contains("/SentinelPowersuits/")
+                || id.contains("/SentinelWeapons/")
+        })
 }
 
 fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
@@ -103,17 +148,7 @@ fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
                 .iter()
                 .map(|definition| (definition.0, definition)),
         );
-        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
-        let ids = MASTERY_DEFINITIONS
-            .iter()
-            .flat_map(|definition| &definition.2)
-            .map(|&(id, _)| id)
-            .filter(|id| {
-                masterable.contains(id)
-                    || id.contains("/SentinelPowersuits/")
-                    || id.contains("/SentinelWeapons/")
-            });
-        sellable_equipment(inventory.snapshot(), ids)
+        sellable_equipment(inventory.snapshot(), equipment_part_ids(MASTERY_DEFINITIONS.iter()))
     });
     definitions
         .into_values()

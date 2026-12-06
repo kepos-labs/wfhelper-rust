@@ -116,18 +116,34 @@ struct PlatinumPart {
     missing: u64,
 }
 
-fn platinum_routes(inventory: &wfhelper_rust::Inventory, targets: &BTreeMap<&str, Option<u64>>) -> Vec<PlatinumRoute> {
+fn platinum_routes(
+    inventory: &wfhelper_rust::Inventory,
+    targets: &BTreeMap<&str, Option<u64>>,
+) -> Vec<PlatinumRoute> {
     let eligible: BTreeSet<_> = targets.keys().copied().collect();
-    crate::inventory_sets::missing_prime_set_parts(inventory, &eligible)
-        .map(|(id, parts)| {
+    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible)
+        .map(|(id, group, parts)| {
             let metadata = crate::item_catalog::presentation(id);
-            let category = category(id, None);
-            let is_suit = id.contains("/Powersuits/") || id.contains("/SentinelPowersuits/");
+            let category = match group {
+                "Primary" => "Principales",
+                "Secondary" => "Secondaires",
+                "Melee" => "Mêlée",
+                "Archwing" | "Arch-Gun" | "Arch-Melee" => "Archwing",
+                "Sentinels" | "SentinelWeapons" | "Companions" => "Compagnons",
+                "Necramechs" => "Nécramechs",
+                _ if id.contains("/EntratiMech/") => "Nécramechs",
+                _ => category(id, None),
+            };
+            let xp = targets[id].or_else(|| match group {
+                "Archwing" | "Sentinels" | "Warframes" if category != "Nécramechs" => Some(6000),
+                "Primary" | "Secondary" | "Melee" | "Arch-Gun" | "Arch-Melee" | "SentinelWeapons" => Some(3000),
+                _ => None,
+            });
             PlatinumRoute {
                 id,
                 name: metadata.name,
                 category,
-                xp: targets[id].or_else(|| if is_suit { Some(6000) } else if id.contains("/Weapons/") { Some(3000) } else { None }),
+                xp,
                 image: metadata.image,
                 fallback_image: metadata.fallback_image,
                 parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
@@ -736,6 +752,42 @@ mod tests {
         assert_eq!(routes[0].parts[0].id, helmet);
         assert_eq!(routes[0].parts[0].missing, 1);
         assert!(platinum_routes(&inventory, &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn platinum_route_includes_vandal_sets_and_skips_parts_already_in_foundry() {
+        let dera = "/Lotus/Weapons/ClanTech/Energy/DeraVandal";
+        let stock = "/Lotus/Types/Recipes/Weapons/WeaponParts/DeraVandalStock";
+        let rhino = "/Lotus/Powersuits/Rhino/RhinoPrime";
+        let helmet = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint";
+        let snapshot = json!({
+            "Recipes":[
+                {"ItemType":"/Lotus/Types/Recipes/Weapons/DeraVandalBlueprint","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsBlueprint","ItemCount":1}
+            ],
+            "MiscItems":[
+                {"ItemType":"/Lotus/Types/Recipes/Weapons/WeaponParts/DeraVandalBarrel","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/Weapons/WeaponParts/DeraVandalReceiver","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/Weapons/WeaponParts/BratonVandalStock","ItemCount":9}
+            ],
+            "PendingRecipes":[{"ItemType":helmet}]
+        });
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-platinum-vandal-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]));
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].id, dera);
+        assert_eq!(routes[0].category, "Principales");
+        assert_eq!(routes[0].xp, Some(3000));
+        assert_eq!(routes[0].parts.len(), 1);
+        assert_eq!(routes[0].parts[0].id, stock);
+        assert_eq!(routes[0].parts[0].missing, 1);
     }
 
     #[test]
