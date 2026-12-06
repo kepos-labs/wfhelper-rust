@@ -1,18 +1,9 @@
-import { deepEqual, equal, throws } from 'node:assert/strict';
+import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { mergeProfileScans, parseProfileScans, selectCodexRows } from './masteryCodex.js';
+import { mergeProfileScans, selectCodexRows } from './masteryCodex.js';
 
 const row = (id, name, faction = 'corpus', scans = null, required = 20) =>
   ({ id: '/Lotus/' + id, name, faction, scans, required, planets: [] });
-
-test('accepts both upstream profile layouts, retaining only validated scan counts', () => {
-  const raw = [{ type: '/Lotus/Foo', scans: 0 }, { type: '/Lotus/Foo', scans: 3 },
-    { type: '/Lotus/Safe', scans: 0 }, { type: '/Lotus/Invalid', scans: '99' }];
-  for (const profile of [{ Stats: { Scans: raw } }, { Results: [{ Stats: { Scans: raw } }] }]) {
-    deepEqual([...parseProfileScans(profile)], [['/Lotus/Foo', 3], ['/Lotus/Safe', 0]]);
-  }
-  throws(() => parseProfileScans({ MiscItems: [] }));
-});
 
 test('joins unique profile aliases without merging Eximus or local fragments from another source', () => {
   const rows = [

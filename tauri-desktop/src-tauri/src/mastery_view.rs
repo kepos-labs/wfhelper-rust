@@ -10,7 +10,7 @@ use tauri::Manager;
 use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, recipes, world};
 
 #[path = "mastery_codex.rs"]
-mod codex;
+pub(crate) mod codex;
 
 #[path = "mastery_completion.rs"]
 mod completion;

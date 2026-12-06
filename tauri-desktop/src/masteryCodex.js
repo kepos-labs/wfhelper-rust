@@ -1,22 +1,5 @@
-const maxEntries = 10_000;
 const collator = new Intl.Collator('fr-FR', { sensitivity: 'base' });
-const idPattern = /^\/Lotus\/[A-Za-z0-9_/-]+$/;
 const leaderSuffix = /(?:AgentLeader|AvatarLeader|LeaderAvatar|Leader)$/i;
-
-export function parseProfileScans(profile) {
-  const rows = profile?.Stats?.Scans ?? profile?.Results?.[0]?.Stats?.Scans;
-  if (!Array.isArray(rows) || rows.length > maxEntries) {
-    throw new Error('Cet export doit contenir Stats.Scans avec au plus 10 000 entrées.');
-  }
-  const scans = new Map();
-  for (const row of rows) {
-    if (typeof row?.type !== 'string' || row.type.length > 512 || !idPattern.test(row.type) ||
-        !Number.isSafeInteger(row?.scans) || row.scans < 0) continue;
-    scans.set(row.type, Math.max(scans.get(row.type) ?? 0, row.scans));
-  }
-  if (rows.length && !scans.size) throw new Error('Aucun relevé de scan valide dans cet export.');
-  return scans;
-}
 
 function alias(id, leafOnly = false) {
   const stripped = id.replace(leaderSuffix, '').replace(/(?:Avatar|Agent|Deco)$/i, '');

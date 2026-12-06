@@ -1,6 +1,73 @@
+use crate::history_view::follow;
 use serde::Serialize;
-use serde_json::Value;
-use std::{collections::BTreeMap, sync::LazyLock};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    sync::{LazyLock, Mutex},
+};
+
+static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
+
+fn parse_profile(content: &str) -> Result<Value, String> {
+    let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
+        .map_err(|_| "Cet export ne contient pas de JSON lisible.")?;
+    let rows = profile
+        .pointer("/Stats/Scans")
+        .filter(|row| !row.is_null())
+        .or_else(|| profile.pointer("/Results/0/Stats/Scans"))
+        .and_then(Value::as_array)
+        .filter(|rows| rows.len() <= 10_000)
+        .ok_or("Cet export doit contenir Stats.Scans avec au plus 10 000 entrées.")?;
+    let mut scans = BTreeMap::<&str, u64>::new();
+    for row in rows {
+        let Some(id) = row["type"].as_str().filter(|id| {
+            id.len() <= 512
+                && id.strip_prefix("/Lotus/").is_some_and(|tail| {
+                    !tail.is_empty()
+                        && tail.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'-')
+                        })
+                })
+        }) else {
+            continue;
+        };
+        let Some(count) = row["scans"]
+            .as_u64()
+            .filter(|count| *count <= 9_007_199_254_740_991)
+        else {
+            continue;
+        };
+        let previous = scans.entry(id).or_default();
+        *previous = (*previous).max(count);
+    }
+    if scans.is_empty() && !rows.is_empty() {
+        return Err("Aucun relevé de scan valide dans cet export.".into());
+    }
+    Ok(json!({"scans": scans.into_iter().collect::<Vec<_>>()}))
+}
+
+#[tauri::command]
+pub(crate) async fn choose_codex_profile(
+    window: tauri::WebviewWindow,
+) -> Result<Option<Value>, String> {
+    follow::choose(
+        window,
+        &PROFILE,
+        "Choisir l’export JSON des scans du Codex",
+        parse_profile,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn poll_codex_profile(seen: Option<u32>) -> Result<Option<Value>, String> {
+    follow::poll(&PROFILE, seen, parse_profile).await
+}
+
+#[tauri::command]
+pub(crate) fn stop_codex_profile() -> Result<(), String> {
+    follow::stop(&PROFILE)
+}
 
 static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../src/data/codexScanRequirements.json"))
@@ -81,7 +148,10 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                         .flatten()
                         .filter_map(|row| row.as_str().map(str::to_owned))
                         .collect(),
-                    wiki_page: info["link"].as_str().filter(|link| !link.is_empty()).map(str::to_owned),
+                    wiki_page: info["link"]
+                        .as_str()
+                        .filter(|link| !link.is_empty())
+                        .map(str::to_owned),
                 },
             );
         }
@@ -95,6 +165,43 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn followed_profile_preserves_last_good_scans_during_rewrites_without_leaking_other_fields() {
+        let profile = |count| {
+            json!({"Results":[{"Stats":{"Scans":[
+            {"type":"/Lotus/TestAvatar","scans":count},{"type":"/Lotus/TestAvatar","scans":1},
+            {"type":"/Lotus/Invalid","scans":"70"},{"type":"https://outside.test","scans":8}
+        ]}}],"unused":{"private":"must not project"}})
+        };
+        let (initial, change) = (profile(3), profile(24));
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-codex-{}-{}.json",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, initial.to_string()).unwrap();
+        let mut source =
+            crate::history_view::follow::Source::open(path.clone(), 1, parse_profile).unwrap();
+        let first = source.report(None, None);
+        assert_eq!(
+            first["snapshot"]["scans"],
+            json!([["/Lotus/TestAvatar", 3]])
+        );
+        assert!(!first.to_string().contains("must not project"));
+        std::fs::write(&path, "{").unwrap();
+        assert!(source.refresh(parse_profile).is_err());
+        assert_eq!(source.snapshot["scans"], first["snapshot"]["scans"]);
+        std::fs::write(&path, change.to_string()).unwrap();
+        assert!(source.refresh(parse_profile).unwrap());
+        assert_eq!(source.snapshot["scans"], json!([["/Lotus/TestAvatar", 24]]));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            parse_profile(r#"{"Stats":{"Scans":[]}}"#).unwrap(),
+            json!({"scans":[]})
+        );
+        assert!(parse_profile(r#"{"Stats":{"Scans":[{"type":"bad","scans":0}]}}"#).is_err());
+    }
 
     #[test]
     fn fragments_use_local_counts_and_enemies_keep_unknown_progress() {

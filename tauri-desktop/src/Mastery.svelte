@@ -3,7 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
-  import { mergeProfileScans, parseProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
+  import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   import { collectionStatus, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   let { initialItem } = $props();
@@ -50,6 +50,10 @@
   let codexSort = $state('name');
   let codexImportError = $state('');
   let codexImportBusy = $state(false);
+  let codexWarning = $state('');
+  let codexPolling = false;
+  let codexGeneration = 0;
+  let disposed = false;
   const completionGroups = [
     { title: 'Carte céleste', rows: [
       ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
@@ -165,6 +169,7 @@
     incarnonDetail = null;
     try { localStorage.setItem(viewKey, name); } catch {}
     if (name === 'Codex' && !data?.codex) refresh();
+    if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
   }
 
@@ -211,31 +216,61 @@
     try { localStorage.setItem(breakdownKey, value); } catch {}
   }
 
-  async function importCodex(event) {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file || codexImportBusy) return;
+  function applyCodexProfile(report) {
+    if (report.snapshot) {
+      codexProfile = { name: report.filename, revision: report.revision, scans: new Map(report.snapshot.scans) };
+    }
+    codexWarning = report.warning ?? '';
+  }
+
+  async function importCodex() {
+    if (codexImportBusy) return;
+    const generation = ++codexGeneration;
     codexImportBusy = true;
     codexImportError = '';
     try {
-      if (file.size > 40_000_000) throw new Error('Cet export dépasse la limite de 40 Mo.');
-      const scans = parseProfileScans(JSON.parse(await file.text()));
-      codexProfile = { name: file.name, scans };
+      const report = await invoke('choose_codex_profile');
+      if (!report || disposed || generation !== codexGeneration) return;
+      applyCodexProfile(report);
       family = '';
       limit = 40;
     } catch (reason) {
-      codexImportError = reason instanceof SyntaxError ? 'Cet export ne contient pas de JSON lisible.' : String(reason.message ?? reason);
+      if (!disposed && generation === codexGeneration) codexImportError = String(reason);
     } finally {
-      input.value = '';
       codexImportBusy = false;
     }
   }
 
-  function clearCodexProfile() {
-    codexProfile = null;
+  async function pollCodexProfile() {
+    if (codexPolling || codexImportBusy || disposed) return;
+    const generation = codexGeneration;
+    codexPolling = true;
+    try {
+      const report = await invoke('poll_codex_profile', { seen: codexProfile?.revision ?? null });
+      if (!disposed && generation === codexGeneration) {
+        if (report) applyCodexProfile(report);
+        else { codexProfile = null; codexWarning = ''; }
+      }
+    } catch (reason) {
+      if (!disposed && generation === codexGeneration) codexWarning = String(reason);
+    } finally { codexPolling = false; }
+  }
+
+  async function clearCodexProfile() {
+    if (codexImportBusy) return;
+    const generation = ++codexGeneration;
+    codexImportBusy = true;
     codexImportError = '';
-    family = '';
-    limit = 40;
+    try {
+      await invoke('stop_codex_profile');
+      if (disposed || generation !== codexGeneration) return;
+      codexProfile = null;
+      codexWarning = '';
+      family = '';
+      limit = 40;
+    } catch (reason) {
+      if (!disposed && generation === codexGeneration) codexImportError = String(reason);
+    } finally { codexImportBusy = false; }
   }
 
   async function openWiki(page) {
@@ -320,14 +355,23 @@
         detailHeading?.focus();
       });
     } else refresh(tab === 'Incarnon');
+    if (tab === 'Codex') pollCodexProfile();
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
-    return () => clearInterval(timer);
+    const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearInterval(codexTimer);
+    };
   });
 </script>
 
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
-  <button onclick={() => refresh(tab === 'Incarnon', false, acquisitionsLoaded, completionOpen && tab === 'Collection')} disabled={busy}>Actualiser</button>
+  <button onclick={() => {
+    refresh(tab === 'Incarnon', false, acquisitionsLoaded, completionOpen && tab === 'Collection');
+    if (tab === 'Codex') pollCodexProfile();
+  }} disabled={busy}>Actualiser</button>
 </header>
 <div class="eras" aria-label="Vues de maîtrise">
   {#each views as name}
@@ -695,15 +739,16 @@
   <section class="codex-section" aria-labelledby="codex-heading">
     <div class="roadmap-heading"><h2 id="codex-heading">Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
     {#if codexProfile}
-      <p>Source des scans · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés</p>
+      <p>Fichier suivi · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés</p>
     {:else}
       <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
     {/if}
     <div class="filters">
-      <label>Importer les scans d’un profil JSON<input type="file" accept=".json,application/json" disabled={codexImportBusy} onchange={importCodex}></label>
+      <button type="button" disabled={codexImportBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
     </div>
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
+    <p class:notice={Boolean(codexWarning)} role="status">{codexWarning ? `Dernier relevé conservé · ${codexWarning}` : ''}</p>
     {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
     {#if data?.codex}
       <div class="eras" role="group" aria-label="Factions du Codex">
