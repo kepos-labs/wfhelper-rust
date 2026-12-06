@@ -10,7 +10,7 @@
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
   import SyndicateReservations from './SyndicateReservations.svelte';
   import { recipeNodeAt, replaySacrificeRecipe } from './syndicateRecipeRefresh.js';
-  import { baroLastSeen } from './syndicateBaro.js';
+  import { baroCurrentOffer, baroLastSeen } from './syndicateBaro.js';
 
   let { item, relicStock, inventoryRevision, stockFresh, recipeProtection, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes, loadBaroHistory } = $props();
@@ -26,7 +26,19 @@
   let baroHistory = $state.raw(null);
   let baroBusy = $state(false);
   let baroError = $state('');
+  let baroNow = $state(Date.now());
   const baroDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
+  const baroTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+
+  $effect(() => {
+    const now = baroNow;
+    const expiry = baroHistory?.history?.visits?.reduce((next, visit) =>
+      visit.activation <= now && now < visit.expiry ? Math.min(next, visit.expiry) : next,
+    Infinity);
+    if (!Number.isFinite(expiry)) return;
+    const timer = setTimeout(() => { baroNow = Date.now(); }, Math.min(expiry - now, 2_147_483_647));
+    return () => clearTimeout(timer);
+  });
   let detailedSource = $state.raw(null);
   let recipeTree = $state.raw(null);
   let recipeRequest = $state.raw(null);
@@ -134,6 +146,7 @@
   }
 
   async function showBaro() {
+    baroNow = Date.now();
     if (baroHistory?.history || baroBusy) return;
     baroBusy = true;
     baroError = '';
@@ -657,15 +670,17 @@
 {/snippet}
 
 {#snippet baroDetails(target)}
-  {@const seen = baroLastSeen(baroHistory, target.id)}
+  {@const current = baroCurrentOffer(baroHistory, target.id, baroNow)}
+  {@const seen = baroLastSeen(baroHistory, target.id, baroNow)}
   <details ontoggle={(event) => { if (event.currentTarget.open) void showBaro(); }}>
     <summary>Historique chez Baro</summary>
+    {#if current}<p>En vente chez Baro · offre observée pendant la visite active, jusqu’au {baroTime.format(current.expiry)}.</p>{/if}
     {#if seen != null}<p>Dernière apparition enregistrée · {baroDate.format(seen)}</p>
     {:else if baroBusy}<p role="status">Recherche dans l’historique de Baro…</p>
     {:else if baroError || baroHistory?.historyWarning || !baroHistory?.history}
       <p role="status">Historique de Baro indisponible.</p>
       <button type="button" onclick={showBaro}>Réessayer</button>
-    {:else}<p>Aucune apparition de cet objet dans l’historique disponible.</p>{/if}
+    {:else if !current}<p>Aucune apparition de cet objet dans l’historique disponible.</p>{/if}
   </details>
 {/snippet}
 
