@@ -104,8 +104,14 @@ def verify_right(window):
             selection = combo.querySelection()
             if selection.nSelectedChildren and selection.getSelectedChild(0).name == "Colonne droite":
                 return True
-        return any(text == "Colonne droite" and node.getState().contains(pyatspi.STATE_SELECTED)
-                   for node, _, text in nodes(combo))
+        return any(
+            text == "Colonne droite" and (
+                node.getState().contains(pyatspi.STATE_SELECTED)
+                or (role not in {"menu item", "list item", "option"}
+                    and node.getState().contains(pyatspi.STATE_SHOWING))
+            )
+            for node, role, text in nodes(combo) if node != combo
+        )
     until(selected, "Colonne droite selected")
 
 

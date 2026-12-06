@@ -18,6 +18,8 @@ jobs:
         format: [debian, appimage]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
       - name: Fetch and verify the release candidate packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,7 +58,7 @@ jobs:
         if: matrix.format == 'appimage'
         shell: bash
         run: |
-          git worktree add --detach "$RUNNER_TEMP/exact-candidate" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/exact-candidate" c722c383d8d050e9a2a651a538c4654549b0f522
           bash tauri-desktop/scripts/qa-linux-appimage-notifications.sh "$CANDIDATE_APPIMAGE" "$RUNNER_TEMP/exact-candidate" "$RUNNER_TEMP"
       - name: Save desktop diagnostics
         if: always()
