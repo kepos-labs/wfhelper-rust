@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
-  import { filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
+  import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
   let { item, onSources, onMarket, onClose } = $props();
@@ -22,13 +22,15 @@
   let recipeBusy = $state(false);
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
+  let recipeBranches = $state({});
   let recipeHeading = $state(null);
   let selectedComponent = $state(null);
   let componentHeading = $state(null);
   let componentRecipeButton = $state(null);
   let hideCompleted = $state(false);
   let hideBlueprints = $state(false);
-  const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, { hideCompleted, hideBlueprints }));
+  const treeFilters = $derived({ hideCompleted, hideBlueprints });
+  const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, treeFilters));
   const recipeSummary = $derived(recipeTree && summarizeRecipeTree(recipeTree.root));
   const consumerButtons = new Map();
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
@@ -139,10 +141,11 @@
         return;
       }
       if (recipeTree) {
-        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id, component }];
+        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id, component, branches: recipeBranches }];
       }
       selectedComponent = null;
       recipeTree = next;
+      recipeBranches = {};
       await tick();
       recipeHeading?.focus();
     } catch (reason) {
@@ -155,6 +158,7 @@
     if (!previous || recipeBusy) return;
     recipeHistory = recipeHistory.slice(0, -1);
     recipeTree = previous.tree;
+    recipeBranches = previous.branches;
     selectedComponent = previous.component;
     recipeStatus = '';
     await tick();
@@ -164,6 +168,30 @@
   function rememberConsumer(button, id) {
     consumerButtons.set(id, button);
     return { destroy: () => { if (consumerButtons.get(id) === button) consumerButtons.delete(id); } };
+  }
+
+  async function toggleRecipeBranch(node, path, ancestors) {
+    const key = JSON.stringify(path);
+    if (recipeBranches[key]?.children) {
+      recipeBranches[key].open = !recipeBranches[key].open;
+      return;
+    }
+    if (recipeBranches[key]?.busy || recipeBranches[key]?.unavailable) return;
+    recipeBranches[key] = { open: false, busy: true, children: null, status: '', unavailable: false };
+    const branch = recipeBranches[key];
+    try {
+      const recipe = await invoke('item_recipe_tree', { itemId: node.id, quantity: node.missing });
+      if (!recipe?.root.children.length || ancestors.includes(recipe.root.id)) {
+        branch.status = 'Aucune recette supplémentaire pour ce composant.';
+        branch.unavailable = true;
+        return;
+      }
+      branch.children = recipe.root.children.map(child => ({ ...child, children: [] }));
+      branch.product = recipe.root.id;
+      branch.open = true;
+    } catch {
+      branch.status = 'La recette du composant est indisponible.';
+    } finally { branch.busy = false; }
   }
 </script>
 
@@ -191,11 +219,17 @@
   {/if}
 {/snippet}
 
-{#snippet recipeNode(node, showName = true)}
+{#snippet recipeNode(node, ancestors = [], expansionDepth = 0)}
+  {@const path = [...ancestors, node.id]}
+  {@const branch = recipeBranches[JSON.stringify(path)]}
+  {@const canExpand = ancestors.length && expansionDepth < 3 && !node.children.length && !node.childrenHidden
+    && BigInt(node.missing) > 0n && !ancestors.includes(node.id)}
+  {@const expanded = branch?.open ? filterExpandedRecipeChildren(branch.children, treeFilters) : []}
+  {@const expandedPath = branch?.open && branch.product !== node.id ? [...path, branch.product] : path}
   <li>
     <div class="detail-title">
       <RelicImage image={node.image} fallback={node.fallback_image} size={24} />
-      {#if showName}
+      {#if ancestors.length}
         {#if !node.children.length}
           <button type="button" aria-label={node.name + ' · sources d’acquisition'}
             onclick={(event) => inspectComponent(node, event.currentTarget)}>{node.name}</button>
@@ -211,10 +245,23 @@
         {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
         {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
     {/if}
-    {#if node.children.length}
+    {#if canExpand}
+      <button type="button" aria-expanded={branch?.open ?? false} aria-disabled={branch?.busy || branch?.unavailable || false}
+        aria-label={(branch?.open ? 'Replier la recette de ' : 'Déplier la recette de ') + node.name}
+        onclick={() => toggleRecipeBranch(node, path, ancestors)}>
+        {branch?.open ? 'Replier la recette' : 'Déplier la recette'}
+      </button>
+      {#if branch?.busy}<small>Recherche de la recette…</small>{/if}
+      {#if branch?.status}<p role="status">{branch.status}</p>{/if}
+      {#if branch?.open && !expanded.length}<p>Aucun composant visible avec ces filtres.</p>{/if}
+    {/if}
+    {#if node.children.length || expanded.length}
       <ul class="recipe-tree">
         {#each node.children as child}
-          {@render recipeNode(child)}
+          {@render recipeNode(child, path, expansionDepth)}
+        {/each}
+        {#each expanded as child}
+          {@render recipeNode(child, expandedPath, expansionDepth + 1)}
         {/each}
       </ul>
     {/if}
@@ -267,7 +314,11 @@
         <label><input type="checkbox" bind:checked={hideBlueprints} /> Masquer les schémas</label>
       </div>
       <SyndicateRecipeViewport>
-        <ul class="recipe-tree">{@render recipeNode(visibleRecipe, false)}</ul>
+        {#if visibleRecipe}
+          <ul class="recipe-tree">{@render recipeNode(visibleRecipe)}</ul>
+        {:else}
+          <p>Aucune branche visible avec ces filtres.</p>
+        {/if}
       </SyndicateRecipeViewport>
       <h4>Récapitulatif de fabrication</h4>
       <dl>

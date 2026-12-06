@@ -1,13 +1,19 @@
 const maximum = (a, b) => a > b ? a : b;
 
-export function filterRecipeTree(root, { hideBlueprints, hideCompleted }) {
+export function filterRecipeTree(root, { hideBlueprints, hideCompleted }, isTreeRoot = true) {
   function visit(node, isRoot = false) {
-    if (hideBlueprints && node.is_blueprint) return null;
-    const children = node.children.map((child) => visit(child)).filter(Boolean);
-    if (hideCompleted && !isRoot && children.length === 0 && BigInt(node.missing) === 0n) return null;
-    return { ...node, children };
+    if (hideBlueprints && !isRoot && node.is_blueprint) return null;
+    const retained = hideBlueprints ? node.children.filter(child => !child.is_blueprint) : node.children;
+    const children = retained.map((child) => visit(child)).filter(Boolean);
+    if (hideCompleted && children.length === 0 && BigInt(node.missing) === 0n
+      && (!isRoot || retained.length === 0)) return null;
+    return { ...node, children, childrenHidden: children.length < node.children.length };
   }
-  return visit(root, true);
+  return visit(root, isTreeRoot);
+}
+
+export function filterExpandedRecipeChildren(children, filters) {
+  return children.map(child => filterRecipeTree(child, filters, false)).filter(Boolean);
 }
 
 export function summarizeRecipeTree(root) {

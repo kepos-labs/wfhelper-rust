@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
+import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
 
 const row = (id, needed, owned, options = {}) => ({
   id, name: id, needed: String(needed), owned: String(owned),
@@ -36,4 +36,15 @@ test('recap counts recipe batches and shares observed stock across repeated mate
   assert.deepEqual(result.blueprints.map(item => [item.name, item.missing]), [['Reusable', 1n]]);
   assert.deepEqual(result.materials.map(item => [item.name, item.missing]), [['Ore', 2n], ['Missing', 1n]]);
   assert.equal(summarizeRecipeTree({ ...root, seconds: null, credits: null }).minSeconds, null);
+});
+
+test('filtering leaves no expansion on hidden branches and hides completed deferred ingredients', () => {
+  const filters = { hideBlueprints: true, hideCompleted: true };
+  const blueprint = row('Hidden blueprint', 1, 0, { is_blueprint: true });
+  const stock = row('Owned', 2, 2);
+  const missing = row('Missing', 2, 1);
+  assert.equal(filterRecipeTree(row('Root', 1, 1, { children: [blueprint] }), filters), null);
+  assert.deepEqual(filterExpandedRecipeChildren([blueprint, stock, missing], filters).map(node => node.id), ['Missing']);
+  const hidden = filterRecipeTree(row('Root', 1, 0, { children: [row('Part', 1, 0, { children: [stock] })] }), filters);
+  assert.equal(hidden.children[0].childrenHidden, true);
 });
