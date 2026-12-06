@@ -78,13 +78,14 @@ async function connectToPage(description, matches) {
   return connection;
 }
 
-async function openInstalledApp() {
+async function openInstalledApp({ reuseProfile = false } = {}) {
   const listener = createServer();
   listener.listen(0, '127.0.0.1');
   await once(listener, 'listening');
   port = listener.address().port;
   listener.close();
   await once(listener, 'close');
+  if (!reuseProfile) launch++;
   child = spawn(executable, [], {
     env: {
       ...process.env,
@@ -94,7 +95,7 @@ async function openInstalledApp() {
       } : {}),
       APPDATA: appdata,
       LOCALAPPDATA: join(synthetic, 'local'),
-      WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${++launch}`),
+      WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${launch}`),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
     stdio: 'ignore',
@@ -326,6 +327,66 @@ async function exerciseSyndicateRecipe() {
   return changed;
 }
 
+async function exerciseSidebarPersistence() {
+  await clickView('Réglages');
+  await click('main summary', 'Barre latérale');
+  await waitFor('the installed sidebar width control to apply 276 pixels', () => evaluate(`
+    (() => {
+      const width = document.querySelector('#sidebar-width-control');
+      if (!width) return false;
+      width.value = '276';
+      width.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `));
+  await waitFor('the new sidebar width preference', () => evaluate(
+    "JSON.parse(localStorage.getItem('wfhelper-sidebar-v1'))?.width === 276"));
+  await waitFor('the installed Monde sidebar control to change its label', () => evaluate(`
+    (() => {
+      const label = document.querySelector('input[aria-label="Libellé · Monde"]');
+      if (!label) return false;
+      label.value = 'Rotations CI';
+      label.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `));
+  await waitFor('the new Monde label in navigation', () => hasText('nav button', 'Rotations CI'));
+  await waitFor('the installed Wiki visibility control', () => evaluate(`
+    (() => {
+      const wiki = document.querySelector('input[aria-label="Afficher · Wiki"]');
+      if (!wiki) return false;
+      if (wiki.checked) wiki.click();
+      return true;
+    })()
+  `));
+  await click('button.sidebar-toggle', '«');
+  const compactPreferences = `
+    (() => {
+      const toggle = document.querySelector('.sidebar-toggle');
+      const buttons = [...document.querySelectorAll('nav button')];
+      return toggle?.getAttribute('aria-expanded') === 'false'
+        && buttons.some(button => button.getAttribute('aria-label') === 'Rotations CI')
+        && !buttons.some(button => button.getAttribute('aria-label') === 'Wiki');
+    })()
+  `;
+  await waitFor('compact navigation with the edited labels and visibility', () => evaluate(compactPreferences));
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await waitFor('the same compact navigation after reopening the installed app', () => evaluate(compactPreferences));
+  await click('button.sidebar-toggle', '»');
+  await clickView('Réglages');
+  await click('main summary', 'Barre latérale');
+  await waitFor('the previous expanded width after reopening', () =>
+    evaluate("document.querySelector('#sidebar-width-control')?.value === '276'"));
+  await click('main button', 'Rétablir la barre latérale');
+  await waitFor('restored sidebar defaults', () => evaluate(`
+    document.querySelector('#sidebar-width-control')?.value === '196'
+      && [...document.querySelectorAll('nav button')].some(button => button.textContent.trim() === 'Wiki')
+      && [...document.querySelectorAll('nav button')].some(button => button.textContent.trim() === 'Monde')
+  `));
+  console.log('Installed Windows sidebar restored compact mode, width, labels and visibility after reopening, then reset to defaults.');
+}
+
 async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
   await seedSyndicateRecipes();
@@ -353,6 +414,7 @@ async function exerciseInventoryAndWorkspace() {
   await openInstalledApp();
   await clickView('Réglages');
   await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
+  await exerciseSidebarPersistence();
   await clickView('Inventaire');
   await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
   await clickView('Maîtrise');

@@ -57,6 +57,18 @@ def button(window, name):
     click(node, name)
 
 
+def verify_sidebar_modes(window):
+    button(window, "Réduire la barre latérale")
+    find(window, "the compact sidebar expand control",
+         lambda role, name: role in BUTTON_ROLES and name == "Développer la barre latérale")
+    button(window, "Réglages")
+    visible_content(window, "Apparence")
+    button(window, "Développer la barre latérale")
+    find(window, "the expanded sidebar collapse control",
+         lambda role, name: role in BUTTON_ROLES and name == "Réduire la barre latérale")
+    print("Verified that the installed sidebar can collapse, navigate by its accessible labels, and expand.")
+
+
 def visible_content(window, text):
     # WebKitGTK can expose the same HTML text as a heading, a document frame
     # or a generic container. Exclude controls so sidebar labels cannot pass.
@@ -225,6 +237,7 @@ if mode == "world-notification":
 
 if mode == "without-inventory":
     button(window, "Continuer sans inventaire")
+    verify_sidebar_modes(window)
 
 button(window, "Syndicats")
 visible_content(window, "Syndicats")
