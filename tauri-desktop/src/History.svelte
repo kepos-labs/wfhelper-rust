@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
+  import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import HistoryChart from './HistoryChart.svelte';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
@@ -41,10 +42,13 @@
   let itemPage = $state(0);
   let status = $state(null);
   let localStats = $state.raw(null);
+  let localClock = $state.raw(new Date());
   let showArchive = $state(Boolean(data));
   let localPending = false;
   let localWarning = $state('');
   const activeData = $derived(trading || showArchive ? data : localStats?.snapshot);
+  const session = $derived(!trading && !showArchive
+    ? localSession(localStats?.snapshot, localClock) : null);
   let followedFile = $state('');
   let followWarning = $state('');
   let followBusy = $state(false);
@@ -135,6 +139,7 @@
   }
 
   async function pollLocalStats() {
+    localClock = new Date();
     if (localPending) return;
     localPending = true;
     try {
@@ -305,6 +310,33 @@
 {#if error}<p class="notice" role="alert">{data ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
 <p role="status">{exportStatus}</p>
 {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
+
+{#if !trading && !showArchive && localStats}
+  <details class="session-summary" open>
+    <summary>Résumé du jour · relevés locaux</summary>
+    {#if session}
+      <p>Variations enregistrées aujourd’hui entre les relevés d’inventaire acceptés. Les soldes correspondent au dernier relevé connu de chaque ressource.</p>
+      {#if localStats.recording === false || localWarning}
+        <p>Derniers relevés valides conservés.</p>
+      {/if}
+      {#if session.resources.length}
+        <div class="inventory-table">
+          <table>
+            <thead><tr><th scope="col">Ressource</th><th scope="col">Variation</th><th scope="col">Dernier solde connu</th></tr></thead>
+            <tbody>
+              {#each session.resources as entry (entry.id)}
+                <tr><th scope="row">{entry.label}</th><td>{display(entry.delta, signed)}</td><td>{display(entry.balance)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+      {#if session.relics != null}<p>Reliques ouvertes (estimation) · {display(session.relics)}</p>{/if}
+    {:else}
+      <p>Aucun relevé d’inventaire accepté aujourd’hui.</p>
+    {/if}
+  </details>
+{/if}
 
 {#if activeData}
   <fieldset class="history-dates">
@@ -537,6 +569,7 @@
   .history-import input { max-width: 100%; }
   .stats-follow .notice:empty { margin: 0; }
   .stats-mode { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .session-summary { margin-block: 1rem; }
   .history-export { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
   .history-dates { min-inline-size: 0; margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; }
   .history-presets, .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }
