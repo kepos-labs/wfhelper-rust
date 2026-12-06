@@ -5,6 +5,7 @@
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, parseProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   import { collectionStatus, summarizeCollection } from './masteryCollection.js';
+  import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -23,7 +24,9 @@
   let filter = $state('all');
   let family = $state('');
   let sort = $state('name');
-  let pins = $state([]);
+  let savedPins = $state.raw({ ids: [], keep: [] });
+  const pins = $derived(savedPins.ids);
+  let completedPins = $state.raw([]);
   let pinnedOnly = $state(false);
   let pinError = $state('');
   let materialsFor = $state('');
@@ -242,13 +245,38 @@
   }
 
   function togglePin(id) {
-    const next = pins.includes(id) ? pins.filter((item) => item !== id) : [...pins, id];
-    if (next.length > 200) { pinError = 'La liste peut contenir jusqu’à 200 objectifs.'; return; }
+    const next = toggleMasteryPin(savedPins, id, collectionById.get(id)?.mastered === true);
+    if (!next) { pinError = 'La liste peut contenir jusqu’à 200 objectifs.'; return; }
+    savePins(next);
+  }
+
+  function savePins(next) {
     try {
-      localStorage.setItem('wfhelper.mastery.pins', JSON.stringify(next));
-      pins = next;
+      localStorage.setItem(masteryPinKey, JSON.stringify(next));
+      savedPins = next;
       pinError = '';
-    } catch { pinError = 'Impossible d’enregistrer les objectifs.'; }
+      return true;
+    } catch {
+      pinError = 'Impossible d’enregistrer les objectifs.';
+      return false;
+    }
+  }
+
+  function removeCompletedPins(report) {
+    const finished = masteredPins(savedPins, report.collection ?? [], report.source != null && !report.warning);
+    if (!finished.length) return false;
+    const removed = new Set(finished.map(row => row.id));
+    const next = { ids: pins.filter(id => !removed.has(id)), keep: savedPins.keep };
+    if (!savePins(next)) return false;
+    completedPins = [...completedPins.filter(row => !removed.has(row.id)), ...finished];
+    return true;
+  }
+
+  function undoCompletedPins() {
+    const next = restoreMasteryPins(savedPins, completedPins.map(row => row.id));
+    if (!savePins(next)) return;
+    completedPins = completedPins.filter(row => !next.ids.includes(row.id));
+    if (completedPins.length) pinError = 'La liste est pleine. Retire un objectif pour restaurer les autres.';
   }
 
   async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded, loadCompletion = false) {
@@ -257,6 +285,7 @@
     try {
       const objectiveIds = [...pins];
       data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion, loadSets: tab === 'Collection' && family === setCategory });
+      const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
         incarnonRotation = {
           circuit: data.circuit, warning: data.catalog_warning,
@@ -264,7 +293,7 @@
         };
       }
       acquisitionsLoaded = data.acquisitions !== null;
-      materialsFor = JSON.stringify(objectiveIds);
+      materialsFor = JSON.stringify(autoRemoved ? pins : objectiveIds);
       error = data.warning ?? '';
     } catch (problem) {
       error = String(problem);
@@ -274,9 +303,7 @@
   }
   onMount(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('wfhelper.mastery.pins') ?? '[]');
-      if (Array.isArray(saved)) pins = [...new Set(saved.filter((item) =>
-        typeof item === 'string' && item.length > 0 && item.length <= 500))].slice(0, 200);
+      savedPins = decodeMasteryPins(localStorage.getItem(masteryPinKey));
     } catch {}
     try {
       const lastView = localStorage.getItem(viewKey);
@@ -309,6 +336,17 @@
 </div>
 {#if error}<p class="notice" role="status">{error}</p>{/if}
 {#if pinError}<p class="notice" role="alert">{pinError}</p>{/if}
+<div class="mastery-completed" class:inventory-detail={completedPins.length > 0}>
+  <p role="status">{#if completedPins.length}{completedPins.length === 1
+      ? `${completedPins[0].name} est maîtrisé et a été retiré des objectifs.`
+      : `${count.format(completedPins.length)} équipements maîtrisés ont été retirés des objectifs.`}{/if}</p>
+  {#if completedPins.length}
+    <div>
+      <button type="button" onclick={undoCompletedPins}>Restaurer {completedPins.length === 1 ? 'l’objectif' : 'les objectifs'}</button>
+      <button type="button" onclick={() => { completedPins = []; }}>Fermer le message</button>
+    </div>
+  {/if}
+</div>
 {#if busy}<p role="status">Actualisation de la maîtrise…</p>{/if}
 {#if tab !== 'Objectifs'}
 <div class="filters">
@@ -785,6 +823,8 @@
   }
   .shard-kind { display: flex; align-items: center; gap: .35rem; }
   .mastery-upgrade { display: block; color: var(--muted); font-size: .85em; }
+  .mastery-completed { flex-wrap: wrap; }
+  .mastery-completed p:empty { margin: 0; }
   .incarnon-link { display: flex; align-items: center; gap: .6rem; }
   .incarnon-card progress { max-inline-size: 8rem; }
   .mastery-table { overflow: auto; }

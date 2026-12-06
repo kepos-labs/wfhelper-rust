@@ -4,6 +4,7 @@
   import { GROUPS, inventoryGroup } from './inventoryGroups.js';
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
+  import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import RelicImage from './RelicImage.svelte';
   let { onMarket, onSources, initialItem } = $props();
 
@@ -133,9 +134,7 @@
     try {
       let objectiveIds = [];
       try {
-        const savedPins = JSON.parse(localStorage.getItem('wfhelper.mastery.pins') ?? '[]');
-        if (Array.isArray(savedPins)) objectiveIds = [...new Set(savedPins.filter((id) =>
-          typeof id === 'string' && id.length > 0 && id.length <= 500))].slice(0, 200);
+        objectiveIds = decodeMasteryPins(localStorage.getItem(masteryPinKey)).ids;
       } catch { reservationError = 'Les objectifs de maîtrise enregistrés sont indisponibles.'; }
       const [foundry] = await Promise.allSettled([invoke('foundry_snapshot')]);
       const [mastery] = await Promise.allSettled([
