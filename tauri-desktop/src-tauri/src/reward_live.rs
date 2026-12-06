@@ -53,8 +53,75 @@ pub(crate) async fn set_reward_live(window: Window, enabled: bool) -> Result<(),
     }
 }
 
+#[cfg(any(windows, test))]
+mod scan_schedule {
+    use std::time::{Duration, Instant};
+
+    pub(super) const WINDOW: Duration = Duration::from_secs(8);
+    const SETTLE: Duration = Duration::from_millis(650);
+    const RETRY: Duration = Duration::from_millis(375);
+    const RETRY_WINDOW: Duration = Duration::from_secs(2);
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Scan {
+        pub(super) trigger: &'static str,
+        pub(super) detected: Instant,
+        pub(super) next: Instant,
+    }
+
+    impl Scan {
+        pub(super) fn journal(now: Instant) -> Self {
+            Self {
+                trigger: "journal",
+                detected: now,
+                next: now + SETTLE,
+            }
+        }
+
+        pub(super) fn shortcut(now: Instant) -> Self {
+            Self {
+                trigger: "shortcut",
+                detected: now,
+                next: now,
+            }
+        }
+
+        pub(super) fn ready(&mut self, now: Instant) {
+            if self.trigger == "journal" {
+                self.next = self.next.min(now);
+            }
+        }
+
+        pub(super) fn retry(self, now: Instant) -> Option<Self> {
+            let next = now + RETRY;
+            (self.trigger == "journal" && next <= self.detected + RETRY_WINDOW)
+                .then_some(Self { next, ..self })
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn icon_ready_accelerates_only_a_pending_journal_scan_and_retry_is_bounded() {
+            let now = Instant::now();
+            let mut scan = Scan::journal(now);
+            assert_eq!(scan.next, now + SETTLE);
+            scan.ready(now + Duration::from_millis(200));
+            assert_eq!(scan.next, now + Duration::from_millis(200));
+            let retry = scan.retry(scan.next).unwrap();
+            assert_eq!(retry.next, scan.next + RETRY);
+            assert_eq!(retry.detected, now);
+            assert!(retry.retry(now + RETRY_WINDOW).is_none());
+            assert!(Scan::shortcut(now).retry(now).is_none());
+        }
+    }
+}
+
 #[cfg(windows)]
 pub(crate) mod native {
+    use super::scan_schedule::{Scan, WINDOW};
     use super::*;
     use crate::{
         overlay_view::{self, PanelContent},
@@ -109,8 +176,6 @@ pub(crate) mod native {
     thread_local! {
         static PANEL: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     }
-
-    const DISPLAY_TIME: Duration = Duration::from_secs(8);
 
     pub(super) fn active(window: &Window) -> bool {
         window.state::<Session>().0.lock().is_ok_and(|session| {
@@ -286,7 +351,7 @@ pub(crate) mod native {
         layout: Layout,
         shortcut: Option<CaptureShortcut>,
     ) {
-        let mut candidate = None;
+        let mut candidate: Option<Scan> = None;
         let mut visible: Option<(usize, Instant)> = None;
         let mut picker_visible = false;
         let mut picker_era = None;
@@ -311,10 +376,13 @@ pub(crate) mod native {
                             visible = None;
                             hide(&window);
                         }
-                        let now = Instant::now();
-                        candidate = Some((now + Duration::from_millis(650), ("journal", now)))
+                        candidate = Some(Scan::journal(Instant::now()));
                     }
-                    RewardSignal::Ready => {}
+                    RewardSignal::Ready => {
+                        if let Some(scan) = &mut candidate {
+                            scan.ready(Instant::now());
+                        }
+                    }
                     RewardSignal::Closed => {
                         candidate = None;
                         if !picker_visible && visible.take().is_some() {
@@ -420,13 +488,12 @@ pub(crate) mod native {
                     visible = None;
                     hide(&window);
                 }
-                let now = Instant::now();
-                candidate = Some((now, ("shortcut", now)));
+                candidate = Some(Scan::shortcut(Instant::now()));
             }
-            if let Some((start, attempt)) = candidate.filter(|(start, _)| *start <= Instant::now())
-            {
+            if let Some(scheduled) = candidate.filter(|scan| scan.next <= Instant::now()) {
                 candidate = None;
-                let expires = start + DISPLAY_TIME;
+                let expires = scheduled.detected + WINDOW;
+                let attempt = (scheduled.trigger, scheduled.detected);
                 match scan(&window, expires) {
                     Ok((anchor, cards)) => {
                         let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
@@ -454,7 +521,16 @@ pub(crate) mod native {
                             record(&window, &flag, Outcome::Expired, Some(attempt));
                         }
                     }
-                    Err(outcome) => record(&window, &flag, outcome, Some(attempt)),
+                    Err(outcome) => {
+                        if matches!(outcome, Outcome::Unrecognized | Outcome::CaptureUnavailable)
+                            && foreground_game().is_some()
+                        {
+                            candidate = scheduled.retry(Instant::now());
+                        }
+                        if candidate.is_none() {
+                            record(&window, &flag, outcome, Some(attempt));
+                        }
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(150));

@@ -126,6 +126,20 @@ jobs:
           sudo apt-get install -y "$deb"
           check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri
 
+      - name: Verify standing pools without a mastery rank
+        shell: bash
+        run: |
+          shopt -s nullglob globstar
+          images=(packages/**/*.AppImage)
+          if (( ${#images[@]} != 1 )); then
+            echo 'Expected exactly one AppImage.' >&2
+            exit 1
+          fi
+          smoketest="$PWD/tauri-desktop/scripts/smoke-linux-syndicate-pools.py"
+          for executable in /usr/bin/wfhelper-tauri "$(realpath "${images[0]}")"; do
+            xvfb-run -a dbus-run-session -- /usr/bin/python3 "$smoketest" "$executable"
+          done
+
       - name: Deliver a scheduled Arbitration reminder to the desktop
         shell: bash
         run: |
