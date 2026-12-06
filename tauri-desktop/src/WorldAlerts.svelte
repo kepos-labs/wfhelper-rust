@@ -62,11 +62,13 @@
     save({ ...current, seen });
     pending = [...pending, ...due].slice(-30);
     for (const entry of due) {
-      if (entry.kind === 'appearance' && entry.nativeId) {
-        invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end }).catch(() => {
-          notificationWarning = 'Notification système indisponible. L’alerte reste visible ici.';
-        });
-      }
+      if (!entry.nativeId) continue;
+      const request = entry.kind === 'appearance'
+        ? invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end })
+        : invoke('notify_world_expiration', { kind: entry.kind, id: entry.nativeId, end: entry.end, minutes: current.settings.minutes });
+      request.catch(() => {
+        notificationWarning = 'Notification système indisponible. L’alerte reste visible ici.';
+      });
     }
     announcement = due.length === 1 ? due[0].label + ' à ' + worldDate.format(due[0].end)
       : due.length + ' nouvelles alertes de rotation.';
@@ -118,7 +120,7 @@
   {#if controls}
   <details>
     <summary bind:this={settingsControl}>Alertes de rotation</summary>
-    <p>Les rappels restent visibles dans les autres onglets. Les nouvelles fissures correspondantes déclenchent aussi une notification système.</p>
+    <p>Les rappels restent visibles dans les autres onglets et déclenchent aussi une notification système.</p>
     <label for="rotation-minutes">Anticipation</label>
     <select id="rotation-minutes" value={state.settings.minutes}
       onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>

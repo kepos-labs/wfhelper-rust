@@ -711,6 +711,7 @@ fn main() {
             reward_live::set_reward_live,
             world_view::world_snapshot,
             world_view::fissure_notifications::notify_new_fissure,
+            world_view::fissure_notifications::notify_world_expiration,
             world_windows::open_world_window,
             world_view::tracking::world_tracker_evidence,
             world_view::nightwave_offerings,

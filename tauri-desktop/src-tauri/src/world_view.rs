@@ -161,11 +161,15 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
         );
         let mut current_activities = activities(&payload, now, &stock);
         current_activities["circuitCalendar"] = circuit_calendar;
-        Ok(json!({
+        let snapshot = json!({
             "source": state.source_timestamp_ms, "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
             "activities": current_activities,
-        }))
+        });
+        if window.label() == "main" {
+            fissure_notifications::observe_expirations(state.source_timestamp_ms, &snapshot, now);
+        }
+        Ok(snapshot)
     }).await.map_err(|error| error.to_string())?
 }
 

@@ -1,4 +1,4 @@
-export const MINUTES = [5, 15, 30, 60];
+export const MINUTES = [3, 5, 15, 30, 60];
 export const CYCLES = ['Terre', 'Cetus', 'Vallée Orbis', 'Puy de Cambion', 'Duviri'];
 export const TIERS = ['Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia'];
 export const PLANETS = ['Ceres','Earth','Eris','Europa','Jupiter','Kuva Fortress','Lua','Mars','Mercury',
@@ -84,21 +84,21 @@ export function newFissureAlerts(previous, current, settings, seen, now) {
 
 export function dueWorldAlerts(data, settings, seen, now) {
   const due = new Map();
-  const add = (kind, identity, label, end) => {
+  const add = (kind, identity, label, end, nativeId) => {
     if (!Number.isSafeInteger(end) || end <= now || end > now + settings.minutes * 60_000) return;
     const id = kind + ':' + JSON.stringify([...identity, end]);
-    if (id.length < 512 && !Object.hasOwn(seen, id)) due.set(id, { id, kind, label, end });
+    if (id.length < 512 && !Object.hasOwn(seen, id)) due.set(id, { id, kind, label, end, nativeId });
   };
   if (settings.baro && Number.isSafeInteger(data?.baro?.start) && data.baro.start <= now) {
-    add('baro', [data.baro.start], 'Départ de Baro Ki’Teer', data.baro.end);
+    add('baro', [data.baro.start], 'Départ de Baro Ki’Teer', data.baro.end, 'departure');
   }
   for (const cycle of data?.cycles ?? []) {
-    if (settings.cycles.includes(cycle.name)) add('cycle', [cycle.name], 'Fin du cycle · ' + cycle.name, cycle.end);
+    if (settings.cycles.includes(cycle.name)) add('cycle', [cycle.name], 'Fin du cycle · ' + cycle.name, cycle.end, cycle.name);
   }
   for (const fissure of data?.fissures ?? []) {
     if (settings.tiers.includes(fissure.tier)) {
       add('fissure', [fissure.tier, fissure.mode, fissure.node, fissure.mission],
-        'Fin de la fissure ' + fissure.tier + ' · ' + fissure.node + ' · ' + fissure.mode, fissure.end);
+        'Fin de la fissure ' + fissure.tier + ' · ' + fissure.node + ' · ' + fissure.mode, fissure.end, fissure.id);
     }
   }
   return [...due.values()].sort((a, b) => a.end - b.end);

@@ -12,14 +12,15 @@ test('only active, selected rotations inside the lead window alert once across r
     baro: { start: now - minute, end, location: 'Relais' },
     cycles: [{ name: 'Terre', phase: 'Jour', end }, { name: 'Cetus', end }],
     fissures: [
-      { tier: 'Axi', mode: 'Normale', node: 'Nœud A', end },
-      { tier: 'Axi', mode: 'Normale', node: 'Nœud A', end },
+      { id: 'public-fissure-a', tier: 'Axi', mode: 'Normale', node: 'Nœud A', end },
+      { id: 'public-fissure-a', tier: 'Axi', mode: 'Normale', node: 'Nœud A', end },
       { tier: 'Lith', mode: 'Normale', node: 'Nœud B', end },
     ],
   };
   assert.deepEqual(dueWorldAlerts(data, settings, {}, now - 1), []);
   const due = dueWorldAlerts(data, settings, {}, now);
   assert.deepEqual(due.map(entry => entry.kind), ['baro', 'cycle', 'fissure']);
+  assert.deepEqual(due.map(entry => entry.nativeId), ['departure', 'Terre', 'public-fissure-a']);
   const remembered = JSON.parse(JSON.stringify(Object.fromEntries(due.map(entry => [entry.id, entry.end]))));
   assert.deepEqual(dueWorldAlerts(data, settings, remembered, now + 1), []);
   assert.deepEqual(dueWorldAlerts(data, settings, {}, end), []);
