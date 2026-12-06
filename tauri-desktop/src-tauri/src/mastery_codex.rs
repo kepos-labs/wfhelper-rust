@@ -35,19 +35,48 @@ fn ayatan_treasure(lowercase_id: &str) -> Option<&'static str> {
     AYATAN_TREASURES.get(prop.strip_suffix("deco").unwrap_or(prop)).copied()
 }
 
-static WILDLIFE_VARIANTS: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+struct ExtraEntry<'a> {
+    primary: &'a str,
+    members: Vec<&'a str>,
+    factions: Vec<(&'a str, usize)>,
+    eximus_scans: Option<u64>,
+}
+
+impl<'a> ExtraEntry<'a> {
+    fn faction(&self) -> Option<&'a str> {
+        // Keep the first faction in catalogue order when counts tie.
+        self.factions.iter().rev().max_by_key(|(_, count)| *count).map(|(faction, _)| *faction)
+    }
+}
+
+fn extra_entries(catalog: &Value) -> Vec<ExtraEntry<'_>> {
     let mut groups = BTreeMap::new();
-    CATALOG["extraInfo"].as_object().into_iter().flatten()
-        .filter_map(|(id, info)| {
-            if info["faction"].as_str() != Some("wildlife") || CATALOG["requirements"].get(id).is_some() {
-                return None;
+    for (id, info) in catalog["extraInfo"].as_object().into_iter().flatten() {
+        if catalog["requirements"].get(id).is_some() { continue; }
+        let Some(name) = info["name"].as_str().filter(|name| !name.trim().is_empty()) else { continue };
+        let group = groups.entry((name, info["scans"].as_u64())).or_insert_with(|| ExtraEntry {
+            primary: id, members: Vec::new(), factions: Vec::new(), eximus_scans: None,
+        });
+        group.members.push(id);
+        if let Some(faction) = info["faction"].as_str() {
+            if let Some((_, count)) = group.factions.iter_mut().find(|(key, _)| *key == faction) {
+                *count += 1;
+            } else {
+                group.factions.push((faction, 1));
             }
-            let name = info["name"].as_str().filter(|name| !name.trim().is_empty())?;
-            let group = (name, info["scans"].as_u64());
-            let primary = *groups.entry(group).or_insert(id.as_str());
-            Some((id.to_ascii_lowercase(), primary))
-        })
-        .collect()
+        }
+        if group.eximus_scans.is_none() {
+            group.eximus_scans = info["eximusScans"].as_u64().filter(|count| *count > 0);
+        }
+    }
+    groups.into_values().collect()
+}
+
+static EXTRA_VARIANTS: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+    extra_entries(&CATALOG).into_iter().flat_map(|group| {
+        let primary = group.primary;
+        group.members.into_iter().map(move |id| (id.to_ascii_lowercase(), primary))
+    }).collect()
 });
 
 fn parse_profile(content: &str) -> Result<Value, String> {
@@ -99,11 +128,12 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
         let lowercase_id = id.to_ascii_lowercase();
         let binding = &CATALOG["avatars"][&lowercase_id];
         let canonical_id = match binding["key"].as_str() {
-            Some(key) if binding["eximus"].as_bool() == Some(true) => {
-                format!("{key}{EXIMUS_SUFFIX}")
+            Some(key) => {
+                let key = EXTRA_VARIANTS.get(&key.to_ascii_lowercase()).copied().unwrap_or(key);
+                if binding["eximus"].as_bool() == Some(true) { format!("{key}{EXIMUS_SUFFIX}") }
+                else { key.to_owned() }
             }
-            Some(key) => key.to_owned(),
-            None => WILDLIFE_VARIANTS.get(&lowercase_id).copied()
+            None => EXTRA_VARIANTS.get(&lowercase_id).copied()
                 .or_else(|| ayatan_treasure(&lowercase_id)).unwrap_or(id).to_owned(),
         };
         let previous = scans.entry(canonical_id).or_default();
@@ -277,17 +307,16 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
         *previous = (*previous).max(count);
     }
     let mut entries = BTreeMap::new();
+    let extra: BTreeMap<_, _> = extra_entries(catalog).into_iter().map(|group| (group.primary, group)).collect();
     for section in ["extraInfo", "requirements"] {
         for (id, info) in catalog[section].as_object().into_iter().flatten() {
-            let faction = info["faction"].as_str();
-            let extra_wildlife = section == "extraInfo" && faction == Some("wildlife");
-            if extra_wildlife && WILDLIFE_VARIANTS.get(&id.to_ascii_lowercase())
-                .is_some_and(|primary| *primary != id) {
-                continue;
-            }
+            let group = (section == "extraInfo").then(|| extra.get(id.as_str())).flatten();
+            if section == "extraInfo" && group.is_none() { continue; }
             let Some(name) = info["name"].as_str().filter(|name| !name.trim().is_empty()) else {
                 continue;
             };
+            let faction = group.and_then(ExtraEntry::faction).or_else(|| info["faction"].as_str());
+            let extra_wildlife = group.is_some() && faction == Some("wildlife");
             let scans = (faction == Some("lore"))
                 .then(|| {
                     counts
@@ -316,7 +345,9 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                     .filter(|link| !link.is_empty())
                     .map(str::to_owned),
             };
-            if let Some(required) = info["eximusScans"].as_u64().filter(|count| *count > 0) {
+            let eximus_scans = group.and_then(|group| group.eximus_scans)
+                .or_else(|| info["eximusScans"].as_u64().filter(|count| *count > 0));
+            if let Some(required) = eximus_scans {
                 let id = format!("{id}{EXIMUS_SUFFIX}");
                 entries.insert(
                     id.clone(),
@@ -341,6 +372,22 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_groups_extra_enemies_across_factions_without_folding_distinct_requirements() {
+        let report = parse_profile(r#"{"Stats":{"Scans":[
+            {"type":"/Lotus/Types/Enemies/NewWar/Archons/ArchonBorealAvatarPNW","scans":1}
+        ]}}"#).unwrap();
+        let rows = project(None).rows;
+        let boreal: Vec<_> = rows.iter().filter(|row| row.name == "Archon Boreal").collect();
+        assert_eq!(boreal.len(), 1);
+        assert_eq!(boreal[0].faction.as_deref(), Some("sentient"));
+        assert_eq!(report["scans"], json!([[boreal[0].id, 1]]));
+        let trooper: Vec<_> = rows.iter().filter(|row| row.name == "Narmer Trooper").collect();
+        assert_eq!(trooper.len(), 2);
+        assert!(trooper.iter().any(|row| row.required.is_none()));
+        assert!(trooper.iter().any(|row| row.required == Some(20)));
+    }
 
     #[test]
     fn conservation_variants_share_one_entry_and_the_upstream_scan_threshold() {
