@@ -184,6 +184,42 @@ const stock = (count, rank, forma = 1, bladeGallium = null) => JSON.stringify({
 
 const hasMasteryRank = rank => hasText('main section[aria-label="Progression du compte"] h2', `Rang de maîtrise ${rank}`);
 
+async function exerciseMasteryCollectionFilters() {
+  const filters = () => evaluate(`
+    (() => {
+      const category = document.querySelector('#mastery-category');
+      const status = document.querySelector('#mastery-status');
+      return category && status && !category.disabled && { category: category.value, status: status.value };
+    })()
+  `);
+  await click('main button', 'Collection');
+  await waitFor('the installed Collection filters', filters);
+  await waitFor('the Warframes category and mastered status', () => evaluate(`
+    (() => {
+      const category = document.querySelector('#mastery-category');
+      const status = document.querySelector('#mastery-status');
+      if (!category || !status || category.disabled ||
+          ![...category.options].some(option => option.value === 'Warframes')) return false;
+      category.value = 'Warframes';
+      category.dispatchEvent(new Event('change', { bubbles: true }));
+      status.value = 'mastered';
+      status.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `));
+  const saved = async () => {
+    const state = await filters();
+    return state?.category === 'Warframes' && state.status === 'mastered';
+  };
+  await click('main button', 'Feuille de route');
+  await click('main button', 'Collection');
+  await waitFor('the same Collection filters after visiting the roadmap', saved);
+  await clickView('Inventaire');
+  await clickView('Maîtrise');
+  await waitFor('the same Collection filters after reopening Mastery', saved);
+  console.log('Installed Windows Mastery preserved Collection category and status.');
+}
+
 async function seedSyndicateRecipes() {
   const directory = join(appdata, 'WFHelper Rust');
   await mkdir(directory, { recursive: true });
@@ -275,6 +311,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Inventaire');
   await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
   await clickView('Maîtrise');
+  await exerciseMasteryCollectionFilters();
   await click('main button', 'Feuille de route');
   await waitFor('the initial earned rank on the open Mastery roadmap', () => hasMasteryRank(8));
   await writeSnapshot(stock(27, 9));
