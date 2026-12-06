@@ -13,6 +13,7 @@
   import History from './History.svelte';
   import Activity from './Activity.svelte';
   import Settings from './Settings.svelte';
+  import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
   import { compareRelicRows } from './relicSort.js';
@@ -360,8 +361,13 @@
     }
   }
 
+  let inventorySetup = $state(null);
+
   onMount(() => {
     refreshWorld();
+    invoke('inventory_source').then((source) => {
+      if (!source.configured) inventorySetup = 'first';
+    }).catch(() => {});
     const timer = setInterval(() => {
       if (view === 'Reliques') {
         quoteClock = Date.now();
@@ -415,7 +421,9 @@
     {:else if view === 'Analyse de partie'}
       <Activity bind:histories={activityHistory} />
     {:else if view === 'Réglages'}
-      <Settings data={world} refresh={refreshWorld} />
+      {#key inventorySetup === 'settings'}
+        <Settings data={world} refresh={refreshWorld} openInventorySetup={() => { inventorySetup = 'settings'; }} />
+      {/key}
     {:else}
     <header>
       <div>
@@ -635,6 +643,11 @@
     {/if}
   </main>
 </div>
+
+{#if inventorySetup}
+  <InventorySetup onComplete={() => { inventorySetup = null; }}
+    onCancel={inventorySetup === 'settings' ? () => { inventorySetup = null; } : undefined} />
+{/if}
 
 <style>
   .relic-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }

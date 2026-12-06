@@ -39,6 +39,8 @@ const BROWSE_EXPORT: &str = "https://browse.wf/warframe-public-export-plus";
 struct Library {
     inventory: Inventory,
     inventory_override: Option<PathBuf>,
+    inventory_disabled: bool,
+    inventory_configured: bool,
     catalog: Option<relics::Catalog>,
     components: std::collections::BTreeMap<String, (Option<String>, Option<u64>)>,
     recipes: Option<wfhelper_rust::recipes::RecipeBook>,
@@ -203,6 +205,9 @@ fn source_time(inventory: &Inventory) -> Option<u64> {
 }
 
 fn refresh_inventory(library: &mut Library) -> Result<bool, String> {
+    if library.inventory_disabled {
+        return Ok(false);
+    }
     let path = library
         .inventory_override
         .clone()
@@ -624,13 +629,8 @@ fn main() {
             #[cfg(windows)]
             app.manage(reward_live::native::Session::default());
             let state = app.state::<Mutex<Library>>();
-            state
-                .lock()
-                .map_err(|error| error.to_string())?
-                .inventory_override = std::env::args_os()
-                .nth(1)
-                .map(PathBuf::from)
-                .or_else(|| inventory_source::saved_override(app.handle()));
+            let mut library = state.lock().map_err(|error| error.to_string())?;
+            inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -638,6 +638,7 @@ fn main() {
             inventory_snapshot,
             inventory_source::inventory_source,
             inventory_source::change_inventory_source,
+            inventory_source::set_inventory_disabled,
             inventory_source::pick_inventory_file,
             inventory_source::export_inventory,
             history_view::import_stats,

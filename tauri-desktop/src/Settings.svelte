@@ -6,7 +6,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh } = $props();
+  let { data, refresh, openInventorySetup } = $props();
   let visible = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -98,7 +98,9 @@
     try {
       inventory = await invoke('change_inventory_source', { path: value });
       path = '';
-      inventoryStatus = 'Source enregistrée. Inventaire chargé.';
+      inventoryStatus = inventory.state === 'ready'
+        ? 'Source enregistrée. Inventaire chargé.'
+        : 'Source enregistrée. En attente d’un instantané valide.';
     } catch (reason) {
       inventoryError = String(reason);
     } finally { inventoryBusy = false; }
@@ -211,9 +213,11 @@
 <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
   <h2 id="inventory-source-title">Source d’inventaire</h2>
   {#if inventory}
-    <p>{inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper' : 'Fichier JSON personnalisé'}</p>
-    <code>{inventory.path ?? 'Chemin indisponible'}</code>
-    <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
+    <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper' : 'Fichier JSON personnalisé'}</p>
+    {#if !inventory.disabled}
+      <code>{inventory.path ?? 'Chemin indisponible'}</code>
+      <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
+    {/if}
     {#if inventory.last_import}<p>Instantané du {new Date(inventory.last_import * 1000).toLocaleString('fr-FR')}</p>{/if}
     {#if inventory.warning}<p class="notice">{inventory.warning}</p>{/if}
   {/if}
@@ -237,7 +241,8 @@
   <p role="status">{inventoryStatus}</p>
   {#if inventoryError}<p class="notice" id="inventory-source-error" role="alert">{inventoryError}</p>{/if}
   <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={refreshInventorySource}>Vérifier la source</button>
-  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={exportInventory}>Exporter l’inventaire…</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy || inventory?.disabled} onclick={exportInventory}>Exporter l’inventaire…</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={openInventorySetup}>Choisir un mode d’inventaire…</button>
   <p role="status">{exportStatus}</p>
   {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
 </section>

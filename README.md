@@ -6,7 +6,9 @@ Compagnon Warframe non officiel pour Windows. Ce fork de [WFHelper 2.1.1](https:
 
 Téléchargez `WFHelper-Rust-0.1.0-windows-x64-setup.exe` dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Cette préversion est destinée à **Windows x64**, utilise WebView2 et propose un installateur non signé. Les paquets Linux sont prévus avec une validation séparée.
 
-Dans **Réglages → Source d’inventaire**, l’application indique la source, la date du dernier instantané accepté et son état. Elle peut suivre le JSON produit par le fournisseur d’inventaire de WFHelper ou ouvrir un export compatible. La production autonome d’un nouvel instantané avec WFHelper Electron fermé reste à valider.
+Au premier lancement du build de développement, l’assistant propose le suivi de l’instantané local du helper sous Windows, l’import d’un inventaire JSON compatible et le mode **Continuer sans inventaire**. Sous Windows, le bouton d’aide ouvre la page officielle du helper. L’assistant est aussi accessible depuis **Réglages → Source d’inventaire**, qui indique la date du dernier instantané accepté et son état.
+
+Sans inventaire, les vues Monde et Marché public restent accessibles. Les quantités possédées et les calculs basés sur le stock nécessitent un instantané. Le téléchargement automatique du helper, l’import du cache chiffré AlecaFrame et la collecte directe sous Linux ne sont pas inclus dans ce build.
 
 ## Fonctionnalités et parité
 

@@ -38,7 +38,7 @@ jobs:
           cache-dependency-path: tauri-desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - name: Build and reinstall the Windows x64 setup
+      - name: Build, launch and reinstall the Windows x64 setup
         shell: pwsh
         run: |
           npm run tauri build -- --ci --no-sign -- --locked
@@ -49,12 +49,37 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP "wfhelper-install-$env:GITHUB_RUN_ID"
           $app = Join-Path $installDir 'wfhelper-tauri.exe'
           $uninstaller = Join-Path $installDir 'uninstall.exe'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "wfhelper-webview-$env:GITHUB_RUN_ID"
+
+          function Test-InstalledWindow {
+            $process = Start-Process -FilePath $app -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(45)
+              while ([DateTime]::UtcNow -lt $deadline) {
+                $process.Refresh()
+                if ($process.HasExited) { throw "WFHelper Rust exited before opening a window. Exit: $($process.ExitCode)" }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'WFHelper Rust') {
+                  Write-Output 'Installed WFHelper Rust opened its main window.'
+                  return
+                }
+                Start-Sleep -Milliseconds 500
+              }
+              throw 'Installed WFHelper Rust did not open a window within 45 seconds.'
+            } finally {
+              $process.Refresh()
+              if (!$process.HasExited -and (!$process.CloseMainWindow() -or !$process.WaitForExit(5000))) {
+                Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+                $process.WaitForExit()
+              }
+            }
+          }
 
           foreach ($phase in @('install', 'reinstall')) {
             $installer = Start-Process -FilePath $setup -ArgumentList "/S /D=$installDir" -WindowStyle Hidden -PassThru -Wait
             if ($installer.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstaller)) {
               throw "WFHelper Rust $phase failed. Installer exit code: $($installer.ExitCode)."
             }
+            Test-InstalledWindow
           }
 
           $removal = Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$installDir" -WindowStyle Hidden -PassThru -Wait

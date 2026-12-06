@@ -16,6 +16,8 @@ const SETTINGS_LIMIT: u64 = 64 * 1024;
 pub(crate) struct Source {
     path: Option<String>,
     automatic: bool,
+    configured: bool,
+    disabled: bool,
     last_import: Option<u64>,
     state: SourceState,
     warning: Option<String>,
@@ -36,9 +38,16 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn saved_override(app: &tauri::AppHandle) -> Option<PathBuf> {
+#[derive(Debug, PartialEq, serde::Deserialize, Serialize)]
+#[serde(untagged)]
+enum Preference {
+    Disabled { disabled: bool },
+    Path(Option<PathBuf>),
+}
+
+fn read_preference(file: &Path) -> Option<Preference> {
     let mut bytes = Vec::new();
-    fs::File::open(settings_path(app).ok()?)
+    fs::File::open(file)
         .ok()?
         .take(SETTINGS_LIMIT + 1)
         .read_to_end(&mut bytes)
@@ -46,12 +55,26 @@ pub(crate) fn saved_override(app: &tauri::AppHandle) -> Option<PathBuf> {
     if bytes.len() as u64 > SETTINGS_LIMIT {
         return None;
     }
-    serde_json::from_slice::<Option<PathBuf>>(&bytes)
-        .ok()?
-        .filter(|path| path.is_absolute())
+    match serde_json::from_slice(&bytes).ok()? {
+        Preference::Path(Some(path)) if !path.is_absolute() => None,
+        Preference::Disabled { disabled: false } => None,
+        preference => Some(preference),
+    }
 }
 
-fn save_override(file: &Path, path: Option<&Path>) -> Result<(), String> {
+pub(crate) fn initialize(app: &tauri::AppHandle, library: &mut Library, argument: Option<PathBuf>) {
+    let preference = argument
+        .map(|path| Preference::Path(Some(path)))
+        .or_else(|| settings_path(app).ok().and_then(|path| read_preference(&path)));
+    library.inventory_configured = preference.is_some();
+    match preference {
+        Some(Preference::Path(path)) => library.inventory_override = path,
+        Some(Preference::Disabled { disabled }) => library.inventory_disabled = disabled,
+        None => library.inventory_disabled = true,
+    }
+}
+
+fn save_preference(file: &Path, preference: &Preference) -> Result<(), String> {
     let directory = file.parent().ok_or("Dossier des réglages indisponible.")?;
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let nonce = UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
@@ -64,7 +87,7 @@ fn save_override(file: &Path, path: Option<&Path>) -> Result<(), String> {
         .create_new(true)
         .open(&temporary)
         .map_err(|error| error.to_string())?;
-    let written = serde_json::to_writer(&mut output, &path)
+    let written = serde_json::to_writer(&mut output, preference)
         .map_err(|error| error.to_string())
         .and_then(|_| {
             output
@@ -89,12 +112,13 @@ fn source(library: &Library, warning: Option<String>) -> Source {
         (None, _) => SourceState::Unavailable,
     };
     Source {
-        path: library
-            .inventory_override
-            .clone()
-            .or_else(default_inventory_path)
+        path: (!library.inventory_disabled)
+            .then(|| library.inventory_override.clone().or_else(default_inventory_path))
+            .flatten()
             .map(|path| path.to_string_lossy().into_owned()),
-        automatic: library.inventory_override.is_none(),
+        automatic: !library.inventory_disabled && library.inventory_override.is_none(),
+        configured: library.inventory_configured,
+        disabled: library.inventory_disabled,
         last_import,
         state,
         warning,
@@ -131,6 +155,28 @@ pub(crate) fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persisted_inventory_preference_distinguishes_skip_from_legacy_automatic() {
+        let nonce = UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-source-preference-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let disabled = Preference::Disabled { disabled: true };
+        assert!(read_preference(&path).is_none());
+        save_preference(&path, &disabled).unwrap();
+        assert_eq!(read_preference(&path), Some(disabled));
+        let mut library = Library { inventory_disabled: true, ..Library::default() };
+        assert_eq!(refresh_inventory(&mut library), Ok(false));
+        let disabled_source = source(&library, None);
+        assert!(disabled_source.path.is_none());
+        assert!(!disabled_source.automatic);
+        save_preference(&path, &Preference::Path(None)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "null");
+        assert_eq!(read_preference(&path), Some(Preference::Path(None)));
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn source_reports_a_preserved_snapshot_only_after_a_successful_import() {
@@ -278,11 +324,36 @@ pub(crate) async fn change_inventory_source(
         }
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
-        let inventory =
-            Inventory::load(&candidate, None)?.ok_or("Impossible de charger cet inventaire.")?;
-        save_override(&settings_path(&app)?, proposed.as_deref())?;
+        let (inventory, warning) = match Inventory::load(&candidate, None) {
+            Ok(Some(inventory)) => (inventory, None),
+            Err(error) if proposed.is_none() => (Inventory::default(), Some(error)),
+            Err(error) => return Err(error),
+            Ok(None) => return Err("Impossible de charger cet inventaire.".into()),
+        };
+        save_preference(&settings_path(&app)?, &Preference::Path(proposed.clone()))?;
         library.inventory_override = proposed;
+        library.inventory_disabled = false;
+        library.inventory_configured = true;
         library.inventory = inventory;
+        Ok(source(&library, warning))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn set_inventory_disabled(app: tauri::AppHandle, disabled: bool) -> Result<Source, String> {
+    if !disabled {
+        return change_inventory_source(app, None).await;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        save_preference(&settings_path(&app)?, &Preference::Disabled { disabled })?;
+        library.inventory_override = None;
+        library.inventory_disabled = true;
+        library.inventory_configured = true;
+        library.inventory = Inventory::default();
         Ok(source(&library, None))
     })
     .await

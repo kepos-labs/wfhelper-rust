@@ -7,6 +7,7 @@ fn public_url(key: &str) -> Option<&'static str> {
         "world" => Some("https://github.com/WFCD/warframe-worldstate-data"),
         "browse" => Some("https://browse.wf/"),
         "market" => Some("https://docs.warframe.market/docs/intro/"),
+        "helper" => Some("https://github.com/Sainan/warframe-api-helper/releases"),
         _ => None,
     }
 }
