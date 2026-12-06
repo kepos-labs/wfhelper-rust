@@ -29,7 +29,16 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
         if self.path != "/pc":
             self.send_error(404)
             return
-        body = json.dumps(self.server.payload).encode()
+        payload = self.server.payload.copy()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if self.server.cycle_switch.exists():
+            payload["timestamp"] = now.isoformat()
+            payload["cetusCycle"] = {
+                "activation": (now - datetime.timedelta(seconds=1)).isoformat(),
+                "expiry": self.server.night_end.isoformat(),
+                "isDay": False,
+            }
+        body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -45,8 +54,15 @@ if __name__ == "__main__":
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), WorldFixture) as server:
         server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server.tls.load_cert_chain(directory / "server.crt", directory / "server.key")
+        server.cycle_switch = directory / "cetus-night"
+        server.night_end = now + datetime.timedelta(hours=1)
         server.payload = {
             "timestamp": now.isoformat(),
+            "cetusCycle": {
+                "activation": (now - datetime.timedelta(minutes=1)).isoformat(),
+                "expiry": (now + datetime.timedelta(minutes=15)).isoformat(),
+                "isDay": True,
+            },
             "voidTrader": {
                 "activation": (now - datetime.timedelta(hours=1)).isoformat(),
                 "expiry": (now + datetime.timedelta(minutes=8)).isoformat(),

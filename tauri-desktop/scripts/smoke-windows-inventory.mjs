@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { basename, join, win32 } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
@@ -266,7 +266,7 @@ async function exerciseInventoryAndWorkspace() {
   }
 }
 
-async function exerciseBaro() {
+async function exerciseWorldNotifications() {
   // The upgrade fixture can contain a BOM from PowerShell. Use canonical JSON
   // for this independent launch and restore the original bytes in finally.
   await writeFile(preference, JSON.stringify({ disabled: true }));
@@ -274,27 +274,39 @@ async function exerciseBaro() {
   await waitFor('startup without inventory configuration', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Monde');
   await click('summary', 'Alertes de rotation');
-  await waitFor('the Baro departure checkbox', () => evaluate(`
+  await waitFor('the Baro and Cetus notification checkboxes', () => evaluate(`
     (() => {
-      const label = [...document.querySelectorAll('.world-alerts label')]
-        .find(node => node.textContent.trim() === 'Départ de Baro');
-      const control = label?.querySelector('input[type="checkbox"]');
-      if (!control) return false;
-      if (!control.checked) control.click();
-      return control.checked;
+      const labels = [...document.querySelectorAll('.world-alerts label')];
+      return ['Départ de Baro', 'Cetus'].every(text => {
+        const label = labels.find(node => node.textContent.trim() === text);
+        const control = label?.querySelector('input[type="checkbox"]');
+        if (!control) return false;
+        if (!control.checked) control.click();
+        return control.checked;
+      });
     })()
   `));
-  await clickView('Syndicats');
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
-    'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId], {
+  const checkNotification = (...extra) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+    'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId, ...extra], {
     timeout: 55_000,
     windowsHide: true,
     stdio: 'inherit',
   });
+  checkNotification();
+  const directory = win32.normalize(process.env.WFHELPER_SMOKE_WORLD_FIXTURE ?? '');
+  assert.equal(dirname(directory).toLowerCase(), win32.normalize(process.env.RUNNER_TEMP).toLowerCase());
+  assert.equal(basename(directory), 'wfhelper-world-' + process.env.GITHUB_RUN_ID);
+  const alertLedger = join(roaming, applicationId, 'world-expirations.json');
+  const baseline = JSON.parse(await readFile(alertLedger, 'utf8'));
+  assert(!baseline.some(entry => entry.id === 'cycle-start:Cetus'), 'The initial Cetus phase scheduled a transition.');
+  await writeFile(join(directory, 'cetus-night'), 'night', { flag: 'wx' });
+  await click('main header button', 'Actualiser');
+  await clickView('Syndicats');
+  checkNotification('-Cycle');
 }
 
 try {
-  if (process.env.WFHELPER_SMOKE_BARO_MARKER) await exerciseBaro();
+  if (process.env.WFHELPER_SMOKE_BARO_MARKER) await exerciseWorldNotifications();
   else await exerciseInventoryAndWorkspace();
 } finally {
   try {

@@ -191,6 +191,7 @@ jobs:
               throw "Could not add the fixture CA. certutil exit code: $($trust.ExitCode)."
             }
             $env:WFHELPER_SMOKE_BARO_MARKER = 'WFHelper-Baro-' + [Guid]::NewGuid().ToString('N')
+            $env:WFHELPER_SMOKE_WORLD_FIXTURE = $fixture
             $proxy = Start-Process -FilePath (Get-Command python.exe).Source -WindowStyle Hidden -PassThru `
               -ArgumentList @('scripts/smoke-world-notification-fixture.py', ('"{0}"' -f $fixture), $env:WFHELPER_SMOKE_BARO_MARKER)
             $portFile = Join-Path $fixture 'proxy-port'
@@ -202,13 +203,14 @@ jobs:
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
             $env:NO_PROXY = 'localhost,127.0.0.1'
-            Write-Host 'Checking the installed Windows Baro reminder with the loopback World feed.'
+            Write-Host 'Checking installed Windows Baro and Cetus notifications with the loopback World feed.'
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
-            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows Baro validation failed.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows World notification validation failed.' }
           } finally {
             $env:HTTPS_PROXY = $oldHttpsProxy
             $env:NO_PROXY = $oldNoProxy
             Remove-Item Env:WFHELPER_SMOKE_BARO_MARKER -ErrorAction SilentlyContinue
+            Remove-Item Env:WFHELPER_SMOKE_WORLD_FIXTURE -ErrorAction SilentlyContinue
             if ($proxy -and !$proxy.HasExited) { Stop-Process -Id $proxy.Id; $proxy.WaitForExit() }
             $installedCa = "Cert:\LocalMachine\Root\$thumbprint"
             if (Test-Path -LiteralPath $installedCa) { Remove-Item -LiteralPath $installedCa }
