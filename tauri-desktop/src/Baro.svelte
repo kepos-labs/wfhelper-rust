@@ -4,9 +4,10 @@
   import { worldDate, remaining } from './worldDisplay.js';
   import { baroOffersForVisit } from './baroVisits.js';
   import RelicImage from './RelicImage.svelte';
+  import { BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
 
   let { visit, now } = $props();
-  const WISHES = 'wfhelper-rust:baro-wishes';
+
   const number = new Intl.NumberFormat('fr-FR');
   const collator = new Intl.Collator('fr-FR');
   let data = $state.raw(null);
@@ -20,6 +21,7 @@
   let visitsShown = $state(10);
   let openVisits = $state.raw(new Set());
   let favorites = $state({});
+  let wishAlerts = $state(false);
   let wishQuery = $state('');
   let wishResults = $state.raw([]);
   let wishStatus = $state('');
@@ -105,8 +107,17 @@
     } else {
       delete favorites[offer.id];
     }
-    try { localStorage.setItem(WISHES, JSON.stringify(favorites)); }
+    try { localStorage.setItem(BARO_WISHES_KEY, JSON.stringify(favorites)); }
     catch { error = 'Les favoris sont conservés pour cette session.'; }
+    window.dispatchEvent(new Event(BARO_WISHES_EVENT));
+  }
+
+  function setWishAlerts(checked) {
+    wishAlerts = checked;
+    try {
+      localStorage.setItem(BARO_ALERTS_KEY, checked ? '1' : '0');
+      window.dispatchEvent(new Event(BARO_WISHES_EVENT));
+    } catch { error = 'Impossible d’enregistrer le réglage des alertes.'; }
   }
 
   function toggleVisit(id, isOpen) {
@@ -132,16 +143,27 @@
     chooseVisit('');
   }
 
-  onMount(() => {
+  function syncWishes() {
     try {
-      const saved = JSON.parse(localStorage.getItem(WISHES) ?? '{}');
+      wishAlerts = localStorage.getItem(BARO_ALERTS_KEY) === '1';
+      const saved = JSON.parse(localStorage.getItem(BARO_WISHES_KEY) ?? '{}');
       favorites = Object.fromEntries(Object.entries(saved)
         .filter(([id, item]) => id.startsWith('/Lotus/') && item && typeof item.name === 'string'
           && Number.isInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 99));
     } catch {}
+  }
+
+  function onStorage(event) {
+    if (event.key === null || [BARO_ALERTS_KEY, BARO_WISHES_KEY].includes(event.key)) syncWishes();
+  }
+
+  onMount(() => {
+    syncWishes();
     load();
   });
 </script>
+
+<svelte:window onstorage={onStorage} />
 
 <section aria-labelledby="baro-title">
   <header>
@@ -159,6 +181,8 @@
   {#if data?.historyWarning}
     <p class="notice" role="status">{data.history ? '' : 'Historique indisponible · '}{data.historyWarning}</p>
   {/if}
+  <label><input type="checkbox" checked={wishAlerts}
+    onchange={(event) => setWishAlerts(event.currentTarget.checked)}> M’alerter si Baro propose un favori</label>
   <details class="baro-catalog-search">
     <summary>Ajouter un objet du catalogue aux favoris</summary>
     <div class="baro-catalog-field">

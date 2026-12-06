@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { availableBaroWishes, BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
   import { invoke } from '@tauri-apps/api/core';
   import Inventory from './Inventory.svelte';
   import Foundry from './Foundry.svelte';
@@ -174,6 +175,7 @@
     worldBusy = true;
     try {
       world = await invoke('world_snapshot');
+      checkBaroWishes(world);
       worldError = '';
     } catch (reason) {
       worldError = String(reason);
@@ -362,8 +364,49 @@
   }
 
   let inventorySetup = $state(null);
+  const baroSeenKey = 'wfhelper-rust:baro-wish-seen';
+  let baroAlerts = $state(false);
+  let baroNotice = $state.raw(null);
+  let baroSeen;
+
+  function checkBaroWishes(snapshot = world) {
+    try {
+      baroAlerts = localStorage.getItem(BARO_ALERTS_KEY) === '1';
+      if (!baroAlerts) {
+        baroNotice = null;
+        return;
+      }
+      const wishes = JSON.parse(localStorage.getItem(BARO_WISHES_KEY) ?? '{}') ?? {};
+      const prior = baroSeen ?? JSON.parse(localStorage.getItem(baroSeenKey) ?? 'null');
+      const visit = snapshot?.baro;
+      if (baroNotice && (baroNotice.start !== visit?.start || Date.now() >= visit.end)) baroNotice = null;
+      const matches = availableBaroWishes(visit, wishes, Date.now(), prior);
+      if (!matches.length) return;
+      const ids = [...new Set([...(prior?.start === visit.start && Array.isArray(prior.ids) ? prior.ids : []),
+        ...matches.map(item => item.id)])].slice(-500);
+      baroSeen = { start: visit.start, ids };
+      baroNotice = { start: visit.start, matching: [...(baroNotice?.matching ?? []), ...matches] };
+      localStorage.setItem(baroSeenKey, JSON.stringify(baroSeen));
+    } catch {}
+  }
+
+  function dismissBaroNotice() {
+    baroNotice = null;
+    document.querySelector('nav [aria-current=page]')?.focus();
+  }
 
   onMount(() => {
+    checkBaroWishes();
+    const updateWishes = () => {
+      checkBaroWishes();
+      if (baroAlerts && (!world?.source || Date.now() - world.source >= 5 * 60_000)) refreshWorld();
+    };
+    const storageChanges = event => {
+      if (event.key === null || [BARO_ALERTS_KEY, BARO_WISHES_KEY].includes(event.key)) updateWishes();
+    };
+    window.addEventListener(BARO_WISHES_EVENT, updateWishes);
+    window.addEventListener('storage', storageChanges);
+    const baroTimer = setInterval(() => { if (baroAlerts) refreshWorld(); }, 5 * 60_000);
     refreshWorld();
     invoke('inventory_source').then((source) => {
       if (!source.configured) inventorySetup = 'first';
@@ -374,7 +417,12 @@
         refresh(false);
       }
     }, 3500);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearInterval(baroTimer);
+      window.removeEventListener(BARO_WISHES_EVENT, updateWishes);
+      window.removeEventListener('storage', storageChanges);
+    };
   });
 </script>
 
@@ -394,6 +442,15 @@
     </nav>
   </aside>
   <main>
+    <p class="sr-only" role="status">{baroNotice && !inventorySetup
+      ? 'Baro propose ' + baroNotice.matching.length + ' de tes objets favoris.' : ''}</p>
+    {#if baroNotice && !inventorySetup}
+      <section class="notice baro-wish-notice" aria-label="Favoris disponibles chez Baro">
+        <p><strong>Favoris disponibles chez Baro</strong> · {baroNotice.matching.map(item => item.name).join(', ')}</p>
+        <button type="button" onclick={() => openWorld('Baro')}>Voir Baro</button>
+        <button type="button" onclick={dismissBaroNotice}>Fermer l’alerte</button>
+      </section>
+    {/if}
     {#if view === 'Tableau de bord'}
       <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry} {tradeHistory} bind:activityHistory openHistory={navigate} />
     {:else if view === 'Inventaire'}
