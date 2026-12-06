@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites } from './marketFavorites.js';
+import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites, marketAlertRows, marketAlertObservation, MARKET_OBSERVATION_TTL } from './marketFavorites.js';
 
 test('favorites restore distinct rank zero and exact variant shortcuts, deduplicating only identical contracts', () => {
   const base = { slug: 'test_relic', name: 'Test' };
@@ -30,4 +30,28 @@ test('a sell alert uses buy orders and sees no price if that side has no availab
   assert.equal(evaluatedMarketAlert(offers, marketAlert('sell', '10')).met, true);
   assert.equal(marketAlert('sell', '0'), null);
   assert.equal(marketAlert('sell', '3.001'), null);
+});
+
+test('dashboard ranks exact current alerts without treating another variant or stale price as a hit', () => {
+  const sh = { slug: 'test_relic', name: 'Test' };
+  const favorites = marketFavorites([
+    { ...sh, subtype: 'radiant', alert: { side: 'buy', price: '9' } },
+    { ...sh, subtype: 'intact', alert: { side: 'buy', price: '9' } },
+    { ...sh, rank: 0, alert: { side: 'sell', price: '8' } },
+    { slug: 'unwatched', name: 'Not an alert' },
+  ]);
+  const now = 60 * 60_000;
+  const quote = { sell: [{ platinum: 17, per_trade: 2, quantity: 2, player: 'source-name' }] };
+  const observed = new Map([
+    [favoriteKey(favorites[0]), marketAlertObservation(quote, now - 100)],
+    [favoriteKey(favorites[2]), { date: now - MARKET_OBSERVATION_TTL, book: { buy: [{ platinum: 20, per_trade: 2, quantity: 2 }] } }],
+  ]);
+  const list = marketAlertRows(favorites, observed, now);
+  assert.deepEqual(list.map(({ item, status }) => [item.subtype, item.rank, status]), [
+    ['radiant', null, 'hit'], [null, 0, 'stale'], ['intact', null, 'unchecked'],
+  ]);
+  assert.deepEqual(list[0].order, { platinum: 17, per_trade: 2, quantity: 2 });
+  assert.equal(list[1].order, null);
+  const updated = [{ ...favorites[0], alert: { side: 'buy', price: '7' } }];
+  assert.equal(marketAlertRows(updated, observed, now)[0].status, 'miss');
 });

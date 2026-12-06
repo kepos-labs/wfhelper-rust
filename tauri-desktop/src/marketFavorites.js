@@ -49,3 +49,40 @@ export function marketFavorites(value) {
   }
   return [...items.values()];
 }
+
+export const MARKET_OBSERVATION_TTL = 5 * 60_000;
+export const MARKET_FAVORITES_KEY = 'wfhelper.market.favorites';
+
+export const marketSubtypeName = value => ({
+  intact: 'Intacte', exceptional: 'Exceptionnelle', flawless: 'Impeccable',
+  radiant: 'Éclatante', blueprint: 'Schéma', regular: 'Standard', atragraph: 'Atragraph',
+})[value] ?? value;
+
+export function marketFavoriteLabel(item) {
+  return [item.name, item.rank == null ? null : 'Rang ' + item.rank, marketSubtypeName(item.subtype)].filter(Boolean).join(' · ');
+}
+
+export function marketAlertObservation(book, date) {
+  function amounts(order) {
+    return order ? { platinum: order.platinum, per_trade: order.per_trade, quantity: order.quantity } : null;
+  }
+  return {
+    date,
+    book: {
+      sell: [amounts(bestMarketOrder(book, 'buy'))].filter(Boolean),
+      buy: [amounts(bestMarketOrder(book, 'sell'))].filter(Boolean),
+    },
+  };
+}
+
+export function marketAlertRows(favorites, observed, now) {
+  return favorites.flatMap(item => {
+    if (!item.alert) return [];
+    const observation = observed.get(favoriteKey(item));
+    if (!observation || observation.date > now) return [{ item, status: 'unchecked', date: null, order: null }];
+    const { date, book } = observation;
+    if (now - date >= MARKET_OBSERVATION_TTL) return [{ item, status: 'stale', date, order: null }];
+    const matched = evaluatedMarketAlert(book, item.alert);
+    return [{ item, status: matched ? (matched.met ? 'hit' : 'miss') : 'no-offer', date, order: matched?.order ?? null }];
+  }).sort((a, b) => Number(b.status === 'hit') - Number(a.status === 'hit') || (b.date ?? 0) - (a.date ?? 0));
+}
