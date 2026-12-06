@@ -41,6 +41,11 @@
   let missionType = $state('');
   let profitTakerSquad = $state('all');
   let profitTakerStatus = $state('all');
+  let showProfitTakerDuplicates = $state(false);
+  let customFrom = $state('');
+  let customTo = $state('');
+  const reversedPeriod = $derived(kind === 'profit-taker' && period === 'custom'
+    && Boolean(customFrom && customTo && customFrom > customTo));
   let busy = $state(false);
   let error = $state('');
   let page = $state(0);
@@ -63,11 +68,14 @@
 
   const filtered = $derived.by(() => {
     const text = search.trim().toLocaleLowerCase('fr');
-    const { from, to } = historyRange(period, day);
+    if (reversedPeriod) return [];
+    const { from, to } = kind === 'profit-taker' && period === 'custom'
+      ? { from: customFrom, to: customTo }
+      : historyRange(period, day);
     return (source?.rows ?? []).filter(row =>
       dayInRange(dayKey(new Date(row.date)), from, to)
       && (!missionType || row.type === missionType)
-      && (kind !== 'profit-taker' || matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus))
+      && (kind !== 'profit-taker' || matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates))
       && (!text || [row.node, row.label, typeName(row.type)].some(value => value?.toLocaleLowerCase('fr').includes(text))
         || row.items?.some(item => item.name.toLocaleLowerCase('fr').includes(text) || item.key.toLocaleLowerCase('fr').includes(text))));
   });
@@ -80,7 +88,7 @@
   const totalMissions = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.count), 0n) : 0n);
   const totalCredits = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.credits), 0n) : 0n);
   const totalEndo = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.endo), 0n) : 0n);
-  const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => row.timings?.exclusion === null) :
+  const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => !row.duplicate && row.timings?.exclusion === null) :
     rows.filter(row => !row.truncated && row.duration > 0));
   const best = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) =>
     kind === 'arbitrations' ? Math.max(time, row.duration) : Math.min(time, row.duration),
@@ -117,6 +125,7 @@
 
   function chooseRunKind(value) {
     runKind = value;
+    if (value !== 'profit-taker' && period === 'custom') period = 'all';
     openProfitTaker = [];
     search = missionType = error = '';
     page = 0;
@@ -329,7 +338,26 @@
     {#each periods as [value, label] (value)}
       <button aria-pressed={period === value} onclick={() => { period = value; resetResults(); }}>{label}</button>
     {/each}
+    {#if kind === 'profit-taker'}
+      <button type="button" aria-pressed={period === 'custom'} onclick={() => { period = 'custom'; resetResults(); }}>Période personnalisée</button>
+    {/if}
   </div>
+  {#if kind === 'profit-taker' && period === 'custom'}
+    <fieldset class="filters">
+      <legend>Dates du début de partie (heure locale)</legend>
+      <div class="filter-field">
+        <label for="profit-taker-from">Du</label>
+        <input id="profit-taker-from" type="date" bind:value={customFrom} oninput={resetResults}
+          aria-invalid={reversedPeriod} aria-describedby={reversedPeriod ? 'profit-taker-date-error' : undefined} />
+      </div>
+      <div class="filter-field">
+        <label for="profit-taker-to">Au</label>
+        <input id="profit-taker-to" type="date" bind:value={customTo} oninput={resetResults}
+          aria-invalid={reversedPeriod} aria-describedby={reversedPeriod ? 'profit-taker-date-error' : undefined} />
+      </div>
+      {#if reversedPeriod}<p id="profit-taker-date-error" class="notice" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
+    </fieldset>
+  {/if}
   <search class="filters" aria-label="Filtres de l’historique">
     <div class="filter-field">
       <label for="activity-search">Recherche</label>
@@ -366,6 +394,9 @@
           <option value="incomplete">Incomplète ou abandonnée</option>
         </select>
       </div>
+      {#if source.rows.some(row => row.duplicate)}
+        <label><input type="checkbox" bind:checked={showProfitTakerDuplicates} onchange={resetResults} /> Afficher les doublons</label>
+      {/if}
     {/if}
   </search>
   {#if selectedReward}

@@ -51,14 +51,15 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
     let id = row["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 64)?;
-    if row["duplicateOf"].is_string() {
+    let arb = kind == "arbitrations";
+    let duplicate = row["duplicateOf"].is_string();
+    if arb && duplicate {
         return None;
     }
     let started = timestamp(&row["startedAt"])?;
     let duration = row["durationSec"]
         .as_f64()
         .filter(|seconds| *seconds >= 0.0 && *seconds <= 86400.0 * 7.0)?;
-    let arb = kind == "arbitrations";
     if (arb && !row["rotations"].is_u64()) || (!arb && !row["phases"].is_array()) {
         return None;
     }
@@ -93,7 +94,7 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         "aborted": row["aborted"].as_bool(), "bugged": row["bugged"].as_bool(),
         "phase_count": row["phases"].as_array().map(Vec::len),
         "timings": detail, "enemies": row["totalEnemies"].as_u64(), "squad_size": squad_size,
-        "truncated": row["endReason"] == "log-truncated"
+        "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate
     }))
 }
 
@@ -279,16 +280,22 @@ mod tests {
     }
 
     #[test]
-    fn run_projection_leaves_duplicate_and_private_fields_out() {
+    fn run_projection_keeps_profit_taker_duplicate_status_without_private_fields() {
         let payload = json!({"schemaVersion":1,"runs":[
             {"id":"a","startedAt":1767390000000u64,"durationSec":90.25,"phases":[{}],"complete":true,"players":["Player 1"," player 1 ","Player 2",""],"notes":"private"},
             {"id":"b","startedAt":1767390000001u64,"durationSec":90.25,"phases":[{}],"duplicateOf":"a"}
         ]});
         let parsed = parse(&payload.to_string(), "profit-taker").unwrap();
-        assert_eq!(parsed["skipped"], 1);
-        assert_eq!(parsed["rows"][0]["duration"], 90.25);
-        assert_eq!(parsed["rows"][0]["phase_count"], 1);
-        assert_eq!(parsed["rows"][0]["squad_size"], 2);
-        assert!(parsed["rows"][0].get("players").is_none());
+        assert_eq!(parsed["skipped"], 0);
+        let rows = parsed["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["duplicate"], true);
+        assert_eq!(rows[0]["timings"]["exclusion"], "Doublon");
+        assert_eq!(rows[1]["duplicate"], false);
+        assert_eq!(rows[1]["duration"], 90.25);
+        assert_eq!(rows[1]["phase_count"], 1);
+        assert_eq!(rows[1]["squad_size"], 2);
+        assert!(rows.iter().all(|row| row.get("players").is_none()
+            && row.get("notes").is_none() && row.get("duplicateOf").is_none()));
     }
 }

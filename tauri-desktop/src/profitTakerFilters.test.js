@@ -34,3 +34,13 @@ test('recorded squad size and status combine without treating invalid timing as 
   assert.deepEqual(matchingDuoIds('bugged'), ['bugged-duo']);
   assert.deepEqual(matchingDuoIds('incomplete'), ['aborted-duo', 'legacy-duo']);
 });
+
+test('legacy rows stay visible and explicit duplicates can be listed but never enter the eligible cohort', () => {
+  const clean = { squad_size: 1, complete: true, timings: { exclusion: null } };
+  const duplicate = { ...clean, duplicate: true };
+  assert.equal(matchesProfitTakerFilters(clean, '1', 'eligible'), true);
+  assert.equal(matchesProfitTakerFilters(duplicate, '1', 'all'), false);
+  assert.equal(matchesProfitTakerFilters(duplicate, '1', 'all', true), true);
+  assert.equal(matchesProfitTakerFilters(duplicate, '1', 'eligible', true), false);
+  assert.equal(matchesProfitTakerFilters(duplicate, '2', 'all', true), false);
+});
