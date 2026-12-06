@@ -187,6 +187,19 @@ struct Snapshot {
 }
 
 #[derive(Serialize)]
+struct FittedPart {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct InventoryBuild {
+    key: String,
+    kind: &'static str,
+    parts: Vec<FittedPart>,
+}
+
+#[derive(Serialize)]
 struct InventoryRow {
     id: String,
     category: String,
@@ -194,6 +207,8 @@ struct InventoryRow {
     quantity: String,
     image: Option<String>,
     fallback_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<InventoryBuild>,
 }
 
 #[derive(Serialize)]
@@ -573,6 +588,60 @@ mod tests {
     }
 }
 
+fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
+    let mut built = std::collections::HashMap::new();
+    for build in &inventory.modular_builds {
+        *built.entry((build.category.as_str(), build.chassis.as_str())).or_insert(0_u64) += 1;
+    }
+    inventory
+        .rows
+        .iter()
+        .filter_map(|(category, id, quantity)| {
+            let built_count = built.get(&(category.as_str(), id.as_str())).copied().unwrap_or(0);
+            if built_count > 0 && *quantity <= built_count {
+                return None;
+            }
+            let metadata = item_catalog::presentation(id);
+            Some(InventoryRow {
+                id: id.clone(),
+                category: category.clone(),
+                name: metadata.name.to_owned(),
+                quantity: (quantity - built_count).to_string(),
+                image: metadata.image,
+                fallback_image: metadata.fallback_image,
+                build: None,
+            })
+        })
+        .chain(inventory.modular_builds.iter().map(|build| {
+            let base = item_catalog::presentation(&build.chassis);
+            let defining = build.defining_part()
+                .filter(|id| item_catalog::canonical_name(id).is_some())
+                .map(item_catalog::presentation);
+            let name = defining.as_ref().map(|entry| entry.name)
+                .or_else(|| item_catalog::canonical_name(&build.chassis).map(|_| base.name))
+                .unwrap_or(build.kind);
+            let (image, fallback_image) = defining.map(|entry| (entry.image, entry.fallback_image))
+                .unwrap_or_default();
+            InventoryRow {
+                id: build.chassis.clone(),
+                category: build.category.clone(),
+                name: name.to_owned(),
+                quantity: "1".into(),
+                image: image.or(base.image),
+                fallback_image: fallback_image.or(base.fallback_image),
+                build: Some(InventoryBuild {
+                    key: build.key.clone(),
+                    kind: build.kind,
+                    parts: build.parts.iter().map(|id| FittedPart {
+                        id: id.clone(),
+                        name: item_catalog::name(id).to_owned(),
+                    }).collect(),
+                }),
+            }
+        }))
+        .collect()
+}
+
 #[tauri::command]
 async fn inventory_snapshot(
     app: tauri::AppHandle,
@@ -593,21 +662,7 @@ async fn inventory_snapshot(
         if !force && seen == revision {
             return Ok(None);
         }
-        let rows = inventory
-            .rows
-            .iter()
-            .map(|(category, id, quantity)| {
-                let metadata = item_catalog::presentation(id);
-                InventoryRow {
-                    id: id.clone(),
-                    category: category.clone(),
-                    name: metadata.name.to_owned(),
-                    quantity: quantity.to_string(),
-                    image: metadata.image,
-                    fallback_image: metadata.fallback_image,
-                }
-            })
-            .collect();
+        let rows = inventory_display_rows(inventory);
         Ok(Some(InventorySnapshot {
             rows,
             sets: inventory_sets::prime_sets(inventory),

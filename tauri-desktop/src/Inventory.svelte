@@ -22,7 +22,7 @@
     MechSuits: 'Necramechs', Hoverboards: 'K-Drives', FusionTreasures: 'Trésors Ayatan',
   };
   const categoryName = (category) => labels[category] ?? category;
-  const displayCategory = (row) => row.group === 'arcanes' ? 'Arcanes' : categoryName(row.category);
+  const displayCategory = (row) => row.build?.kind ?? (row.group === 'arcanes' ? 'Arcanes' : categoryName(row.category));
   const normal = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
@@ -194,10 +194,11 @@
           const group = inventoryGroup(row);
           return {
             ...row,
-            key: prefix + occurrence,
+            key: row.build ? 'build:' + row.build.key : prefix + occurrence,
             group,
             quantity: BigInt(row.quantity),
-            search: normal([row.name, row.id, displayCategory({ ...row, group }), categoryName(row.category)].join(' ')),
+            search: normal([row.name, row.id, displayCategory({ ...row, group }), categoryName(row.category),
+              ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
           };
         });
         sets = (snapshot.sets ?? []).map((row) => ({
@@ -343,75 +344,87 @@
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
     <code>{details.id}</code>
-    <button onclick={() => onMarket(details)}>Voir les offres du marché</button>
-    <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
     <button onclick={() => { selected = null; }}>Fermer le détail</button>
-    {#if details.parts}
-      <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
-        {#each details.parts as part (part.id)}
-          <li>
-            <span>{part.name}</span>
-            <strong>{number.format(part.owned)} / {number.format(part.required)}{#if part.missing > 0n}
-              <small> · {number.format(part.missing)} {part.missing === 1n ? 'manquant' : 'manquants'}</small>
-            {/if}</strong>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <details class="stock-reservations">
-      <summary>Stock réservé aux objectifs</summary>
-      <button type="button" disabled={reservationBusy || !source} onclick={loadReservations}>
-        {reservations ? 'Recalculer les réservations' : 'Calculer les réservations'}
-      </button>
-      {#if reservationBusy}<p role="status">Calcul des besoins…</p>{/if}
-      {#if reservationError}<p class="notice" role="alert">{reservationError}</p>{/if}
-      {#if reservations}
-        {#if foundryReport?.incomplete}<p>Fonderie · Le rapport est incomplet. Vérifie le catalogue de recettes et les objectifs.</p>
-        {:else if foundrySet}
-          {@render setNeeds('Fonderie', foundrySet)}
-        {:else if foundryReport}
-          <p>Fonderie · {number.format(foundryObject?.reserved ?? 0n)} réservés{foundryObject?.missing > 0n ? ' · ' + number.format(foundryObject.missing) + ' manquants' : ''}.
-            {#if exactStack && details.quantity >= (foundryObject?.reserved ?? 0n)}
-              {number.format(details.quantity - (foundryObject?.reserved ?? 0n))} hors besoins de fonderie.
-            {/if}
-          </p>
-        {/if}
-        {#if reservations.hasMasteryGoals}
-          {#if masteryReport?.incomplete}<p>Maîtrise · Rapport incomplet. Charge les recettes dans la feuille de route et vérifie les objectifs.</p>
-          {:else if masterySet}
-            {@render setNeeds('Maîtrise', masterySet)}
-          {:else if masteryReport && !details.parts}
-            <p>Maîtrise · {number.format(masteryObject?.reserved ?? 0n)} réservés{masteryObject?.missing > 0n ? ' · ' + number.format(masteryObject.missing) + ' manquants' : ''}.</p>
-          {/if}
-        {/if}
-        {#if (reservations.foundry && !foundryReport) || (reservations.mastery && !masteryReport)}
-          <p role="status">L’instantané a changé. Recalcule les réservations pour voir les quantités à jour.</p>
-        {/if}
-        {#if foundryReport && masteryReport}<p>Un même exemplaire peut figurer dans les deux rapports.</p>{/if}
+    {#if details.build}
+      {#if details.build.parts.length}
+        <ul class="set-parts" aria-label="Pièces montées">
+          {#each details.build.parts as part}
+            <li><span>{part.name}</span><code>{part.id}</code></li>
+          {/each}
+        </ul>
+      {:else}
+        <p>Pièces montées non renseignées dans l’inventaire.</p>
       {/if}
-    </details>
-    {#key protectionKey(details)}
+    {:else}
+      <button onclick={() => onMarket(details)}>Voir les offres du marché</button>
+      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
+      {#if details.parts}
+        <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
+          {#each details.parts as part (part.id)}
+            <li>
+              <span>{part.name}</span>
+              <strong>{number.format(part.owned)} / {number.format(part.required)}{#if part.missing > 0n}
+                <small> · {number.format(part.missing)} {part.missing === 1n ? 'manquant' : 'manquants'}</small>
+              {/if}</strong>
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <details class="stock-reservations">
-        <summary>Protection manuelle pour la revente</summary>
-        <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
-          <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
-          <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
-            aria-describedby="inventory-item-reserve-help"></label>
-          <button type="submit">Enregistrer</button>
-        </form>
-        <p id="inventory-item-reserve-help">Laisse le champ vide pour appliquer la réserve globale de {number.format(defaultReserve)}.</p>
-        {#if protectionError}<p class="notice" role="alert">{protectionError}</p>{/if}
-        <p role="status">{protectionStatus === protectionKey(details) ? 'Protection enregistrée.' : ''}</p>
-        {#if manual}
-          <p>{number.format(manual.reserved)} protégés · {number.format(manual.free)} hors protection manuelle.</p>
-        {:else if itemProtection?.locked}
-          <p>Toutes les piles de cet identifiant sont exclues.</p>
-        {:else if itemReserve}
-          <p>{number.format(itemReserve)} à conserver pour cet identifiant, sur l’ensemble de ses piles.</p>
+        <summary>Stock réservé aux objectifs</summary>
+        <button type="button" disabled={reservationBusy || !source} onclick={loadReservations}>
+          {reservations ? 'Recalculer les réservations' : 'Calculer les réservations'}
+        </button>
+        {#if reservationBusy}<p role="status">Calcul des besoins…</p>{/if}
+        {#if reservationError}<p class="notice" role="alert">{reservationError}</p>{/if}
+        {#if reservations}
+          {#if foundryReport?.incomplete}<p>Fonderie · Le rapport est incomplet. Vérifie le catalogue de recettes et les objectifs.</p>
+          {:else if foundrySet}
+            {@render setNeeds('Fonderie', foundrySet)}
+          {:else if foundryReport}
+            <p>Fonderie · {number.format(foundryObject?.reserved ?? 0n)} réservés{foundryObject?.missing > 0n ? ' · ' + number.format(foundryObject.missing) + ' manquants' : ''}.
+              {#if exactStack && details.quantity >= (foundryObject?.reserved ?? 0n)}
+                {number.format(details.quantity - (foundryObject?.reserved ?? 0n))} hors besoins de fonderie.
+              {/if}
+            </p>
+          {/if}
+          {#if reservations.hasMasteryGoals}
+            {#if masteryReport?.incomplete}<p>Maîtrise · Rapport incomplet. Charge les recettes dans la feuille de route et vérifie les objectifs.</p>
+            {:else if masterySet}
+              {@render setNeeds('Maîtrise', masterySet)}
+            {:else if masteryReport && !details.parts}
+              <p>Maîtrise · {number.format(masteryObject?.reserved ?? 0n)} réservés{masteryObject?.missing > 0n ? ' · ' + number.format(masteryObject.missing) + ' manquants' : ''}.</p>
+            {/if}
+          {/if}
+          {#if (reservations.foundry && !foundryReport) || (reservations.mastery && !masteryReport)}
+            <p role="status">L’instantané a changé. Recalcule les réservations pour voir les quantités à jour.</p>
+          {/if}
+          {#if foundryReport && masteryReport}<p>Un même exemplaire peut figurer dans les deux rapports.</p>{/if}
         {/if}
-        <p>Les objectifs de Fonderie et de Maîtrise ont leurs propres estimations ci-dessus.</p>
       </details>
-    {/key}
+      {#key protectionKey(details)}
+        <details class="stock-reservations">
+          <summary>Protection manuelle pour la revente</summary>
+          <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
+            <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
+            <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
+              aria-describedby="inventory-item-reserve-help"></label>
+            <button type="submit">Enregistrer</button>
+          </form>
+          <p id="inventory-item-reserve-help">Laisse le champ vide pour appliquer la réserve globale de {number.format(defaultReserve)}.</p>
+          {#if protectionError}<p class="notice" role="alert">{protectionError}</p>{/if}
+          <p role="status">{protectionStatus === protectionKey(details) ? 'Protection enregistrée.' : ''}</p>
+          {#if manual}
+            <p>{number.format(manual.reserved)} protégés · {number.format(manual.free)} hors protection manuelle.</p>
+          {:else if itemProtection?.locked}
+            <p>Toutes les piles de cet identifiant sont exclues.</p>
+          {:else if itemReserve}
+            <p>{number.format(itemReserve)} à conserver pour cet identifiant, sur l’ensemble de ses piles.</p>
+          {/if}
+          <p>Les objectifs de Fonderie et de Maîtrise ont leurs propres estimations ci-dessus.</p>
+        </details>
+      {/key}
+    {/if}
   </section>
 {/if}
 

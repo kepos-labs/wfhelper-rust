@@ -99,9 +99,80 @@ fn stamp(meta: fs::Metadata) -> std::io::Result<Stamp> {
     })
 }
 
+pub struct ModularBuild {
+    pub key: String,
+    pub category: String,
+    pub chassis: String,
+    pub kind: &'static str,
+    pub parts: Vec<String>,
+}
+
+impl ModularBuild {
+    pub fn defining_part(&self) -> Option<&str> {
+        self.parts.iter().find_map(|part| {
+            let path = part.to_ascii_lowercase();
+            let matches = match self.kind {
+                "Kitgun" => path.contains("/barrel/") || path.contains("/barrels/"),
+                "Zaw" => path.contains("/tip/") || path.contains("/tips/"),
+                "Amp" => path.contains("/barrel/"),
+                "K-Drive" => path.ends_with("deck"),
+                "Moa" => path.contains("moapethead"),
+                "Hound" => path.contains("zanukapetparthead"),
+                _ => false,
+            };
+            matches.then_some(part.as_str())
+        })
+    }
+
+    fn from_entry(
+        category: &str,
+        chassis: &str,
+        instance: Option<&str>,
+        index: usize,
+        entry: &Value,
+    ) -> Option<Self> {
+        let kind = match category {
+            "LongGuns" | "Pistols" => "Kitgun",
+            "Melee" => "Zaw",
+            "OperatorAmps" => "Amp",
+            "Hoverboards" => "K-Drive",
+            "MoaPets" if chassis.to_ascii_lowercase().contains("/zanukapets/") => "Hound",
+            "MoaPets" => "Moa",
+            "KubrowPets" => "Compagnon",
+            _ => return None,
+        };
+        let parts: Vec<_> = entry["ModularParts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|part| !part.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        if parts.is_empty() && !matches!(category, "Hoverboards" | "MoaPets") {
+            return None;
+        }
+        let key = match instance {
+            Some(id) => serde_json::json!([category, chassis, id]),
+            None => serde_json::json!([category, chassis, index, parts]),
+        }
+        .to_string();
+        Some(Self {
+            key,
+            category: category.into(),
+            chassis: chassis.into(),
+            kind,
+            parts,
+        })
+    }
+}
+
+type StockRows = Vec<(String, String, u64)>;
+
 #[derive(Default)]
 pub struct Inventory {
-    pub rows: Vec<(String, String, u64)>,
+    pub rows: StockRows,
+    pub modular_builds: Vec<ModularBuild>,
     pub rivens: Vec<rivens::Riven>,
     snapshot: Value,
     accepted: Option<(PathBuf, Stamp)>,
@@ -164,10 +235,11 @@ impl Inventory {
         let content = if aleca { decode_aleca_cache(&mut bytes)? } else { &bytes };
         let json = content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content);
         let value = unwrap_snapshot(serde_json::from_slice(json).map_err(|e| e.to_string())?)?;
-        let rows = inventory_rows(&value)?;
+        let (rows, modular_builds) = project_inventory(&value)?;
         let rivens = rivens::project(&value)?;
         Ok(Some(Self {
             rows,
+            modular_builds,
             rivens,
             snapshot: value,
             accepted: Some((path.to_owned(), after)),
@@ -208,7 +280,8 @@ fn unwrap_snapshot(mut value: Value) -> Result<Value, String> {
     Err("Trop de niveaux d’enveloppes dans l’inventaire".into())
 }
 
-fn inventory_rows(value: &Value) -> Result<Vec<(String, String, u64)>, String> {
+fn project_inventory(value: &Value) -> Result<(StockRows, Vec<ModularBuild>), String> {
+    let mut builds = Vec::new();
     let mut counts = BTreeMap::<(&str, &str), u64>::new();
     let mut instances = HashSet::new();
     for (strict, categories) in [(true, CATEGORIES), (false, EXTRA_CATEGORIES)] {
@@ -222,7 +295,7 @@ fn inventory_rows(value: &Value) -> Result<Vec<(String, String, u64)>, String> {
                 }
                 continue;
             };
-            for entry in entries {
+            for (index, entry) in entries.iter().enumerate() {
                 let Some(id) = entry["ItemType"].as_str().filter(|s| !s.trim().is_empty()) else {
                     if strict {
                         return Err(format!("Identifiant manquant dans {category}"));
@@ -237,14 +310,15 @@ fn inventory_rows(value: &Value) -> Result<Vec<(String, String, u64)>, String> {
                     },
                     _ => 1,
                 };
-                if let Some(instance) = entry["ItemId"]["$oid"]
+                let instance = entry["ItemId"]["$oid"]
                     .as_str()
                     .or_else(|| entry["ItemId"].as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    if !instances.insert((id, instance)) {
-                        continue;
-                    }
+                    .filter(|s| !s.is_empty());
+                if instance.is_some_and(|instance| !instances.insert((id, instance))) {
+                    continue;
+                }
+                if let Some(build) = ModularBuild::from_entry(category, id, instance, index, entry) {
+                    builds.push(build);
                 }
                 let total = counts.entry((category, id)).or_default();
                 *total = total
@@ -253,10 +327,11 @@ fn inventory_rows(value: &Value) -> Result<Vec<(String, String, u64)>, String> {
             }
         }
     }
-    Ok(counts
+    let rows = counts
         .into_iter()
         .map(|((category, id), quantity)| (category.to_owned(), id.to_owned(), quantity))
-        .collect())
+        .collect();
+    Ok((rows, builds))
 }
 
 #[cfg(test)]
@@ -264,9 +339,9 @@ mod tests {
     use super::*;
 
     fn parse_rows(bytes: &[u8]) -> Result<Vec<(String, String, u64)>, String> {
-        inventory_rows(&unwrap_snapshot(
+        project_inventory(&unwrap_snapshot(
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?,
-        )?)
+        )?).map(|(rows, _)| rows)
     }
     use std::{
         env, fs,
@@ -317,6 +392,33 @@ mod tests {
                 ("Upgrades".into(), "Arcane".into(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn inventory_keeps_two_modular_builds_of_the_same_chassis_distinct() {
+        // IDs from the v2.1.1 built modular equipment and detailKeys fixtures.
+        let chassis = "/Lotus/Weapons/SolarisUnited/Secondary/LotusModularSecondary";
+        let chamber_b = "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelBPart";
+        let chamber_a = "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelAPart";
+        let grip = "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCapIClipPart";
+        let hound = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetPowerSuit";
+        let kitgun = serde_json::json!({"ItemType":chassis, "ItemId":{"$oid":"aaa"}, "ModularParts":[grip,chamber_b]});
+        let fixture = serde_json::json!({
+            "Pistols": [kitgun.clone(), {"ItemType":chassis, "ItemId":"bbb", "ModularParts":[chamber_a]},kitgun],
+            "MoaPets": [{"ItemType":hound, "ItemId":"h1"}],
+            "MiscItems": [{"ItemType":grip, "ItemCount":2}]
+        });
+        let (stock, builds) = project_inventory(&fixture).unwrap();
+        assert_eq!(stock[2], ("Pistols".into(), chassis.into(), 2));
+        assert_eq!(stock[0], ("MiscItems".into(), grip.into(), 2));
+        assert_eq!(builds.len(), 3);
+        assert_ne!(builds[0].key, builds[1].key);
+        assert_eq!(builds[0].parts, [grip, chamber_b]);
+        assert_eq!(builds[0].defining_part(), Some(chamber_b));
+        assert_eq!(builds[1].parts, [chamber_a]);
+        assert_eq!(builds[1].defining_part(), Some(chamber_a));
+        assert_eq!(builds[2].kind, "Hound");
+        assert!(builds[2].parts.is_empty());
     }
 
     #[test]
