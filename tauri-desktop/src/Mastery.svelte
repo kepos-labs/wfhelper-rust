@@ -460,6 +460,12 @@
     catch (reason) { linkError = String(reason); }
   }
 
+  async function openMarket(gameRef) {
+    linkError = '';
+    try { await invoke('market_open_item', { gameRef }); }
+    catch (reason) { if (!disposed && detailId === gameRef) linkError = String(reason); }
+  }
+
   function showMaterialSources(item) {
     onSources({ id: item.id, name: item.name, mode: 'item' });
   }
@@ -1408,6 +1414,7 @@
         </div>
       {/if}
       <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
+      <button type="button" onclick={() => openMarket(selectedEquipment.id)}>Ouvrir sur warframe.market</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}

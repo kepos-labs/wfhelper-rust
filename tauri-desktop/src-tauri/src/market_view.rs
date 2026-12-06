@@ -409,9 +409,34 @@ pub(crate) async fn market_closed_average(
     .map_err(|error| error.to_string())?
 }
 
+fn market_item_url(
+    slug: Option<&str>,
+    game_ref: Option<&str>,
+    load_catalog: impl FnOnce() -> Result<Arc<MarketCatalog>, String>,
+) -> Result<String, String> {
+    let url = match (slug, game_ref) {
+        (Some(slug), None) => market::item_page_url(slug),
+        (None, Some(id)) if id.starts_with("/Lotus/") && id.len() <= 240 => {
+            let catalog = load_catalog().map_err(|error| format!("Catalogue de warframe.market indisponible · {error}"))?;
+            let item = catalog.by_game_ref(id)
+                .ok_or("Aucune correspondance unique pour cet objet sur warframe.market.")?;
+            market::item_page_url(&item.slug)
+        }
+        (None, Some(_)) => return Err("Identifiant d’objet Warframe invalide.".into()),
+        _ => return Err("Indique un seul identifiant pour ouvrir warframe.market.".into()),
+    };
+    url.ok_or_else(|| "Identifiant du Marché invalide.".into())
+}
+
 #[tauri::command]
-pub(crate) async fn market_open_item(slug: String) -> Result<(), String> {
-    let url = market::item_page_url(&slug).ok_or("Identifiant du Marché invalide.")?;
+pub(crate) async fn market_open_item(
+    app: tauri::AppHandle,
+    slug: Option<String>,
+    game_ref: Option<String>,
+) -> Result<(), String> {
+    let url = tauri::async_runtime::spawn_blocking(move || {
+        market_item_url(slug.as_deref(), game_ref.as_deref(), || catalog(&app))
+    }).await.map_err(|error| error.to_string())??;
     crate::settings_about::open_in_browser(url).await
 }
 
@@ -472,6 +497,28 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_open_resolves_exact_id_without_guessing_a_homonym() {
+        let fixtures = br#"{"data":[
+            {"slug":"rhino_prime_set","gameRef":"/Lotus/RhinoPrime","i18n":{"en":{"name":"Rhino Prime"}}},
+            {"slug":"rhino_prime_other","gameRef":"/Lotus/RhinoPrimeOther","i18n":{"en":{"name":"Rhino Prime"}}},
+            {"slug":"ambiguous_a","gameRef":"/Lotus/Ambiguous"},
+            {"slug":"ambiguous_b","gameRef":"/Lotus/Ambiguous"}
+        ]}"#;
+        let catalog = MarketCatalog::parse(fixtures).unwrap();
+        let lookup = || Ok(Arc::new(MarketCatalog::parse(fixtures).unwrap()));
+        assert_eq!(market_item_url(None, Some("/Lotus/RhinoPrime"), lookup).unwrap(),
+            "https://warframe.market/items/rhino_prime_set");
+        assert!(market_item_url(None, Some("/Lotus/Ambiguous"), || Ok(Arc::new(catalog))).is_err());
+        assert!(market_item_url(None, Some("/lotus/RhinoPrime"), lookup).is_err());
+        let unused = || panic!("invalid or slug-only requests must not fetch the catalog");
+        assert_eq!(market_item_url(Some("known_slug"), None, unused).unwrap(),
+            "https://warframe.market/items/known_slug");
+        assert!(market_item_url(Some("https://example.test/"), None, unused).is_err());
+        assert!(market_item_url(Some("known_slug"), Some("/Lotus/RhinoPrime"), unused).is_err());
+        assert!(market_item_url(None, None, unused).is_err());
+    }
 
     #[test]
     fn closed_average_cache_rejects_other_items_and_expires_at_the_window_boundary() {
