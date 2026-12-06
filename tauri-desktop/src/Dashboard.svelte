@@ -4,6 +4,7 @@
   import DashboardMasteryGoals from './DashboardMasteryGoals.svelte';
   import DashboardMarketAlerts from './DashboardMarketAlerts.svelte';
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
+  import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
 
@@ -20,7 +21,7 @@
     masteryGoals: 'Objectifs de Maîtrise',
     inventoryValue: 'Valeur du stock',
     marketAlerts: 'Alertes du Marché',
-    trades: 'Derniers échanges',
+    trades: 'Résumé des échanges',
     mission: 'Dernière mission',
     arbitration: 'Arbitrages récents',
   };
@@ -36,6 +37,8 @@
     { label: 'Fabrication', order: ['foundry', 'goals', 'masteryGoals', 'cycles', 'baro', 'fissures', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['fissures', 'marketAlerts', ...historyModules] },
   ];
   const number = new Intl.NumberFormat('fr-FR');
+  const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
+  const monthFormat = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 
   function loadLayout() {
     try {
@@ -73,6 +76,9 @@
   const fissures = $derived((data?.fissures ?? []).filter(row => row.end > now).sort((a, b) => a.end - b.end));
   const visit = $derived(data?.baro);
   const baroPresent = $derived(visit != null && now >= visit.start && now < visit.end);
+  const tradeMonth = $derived(tradePeriod(now, 'month'));
+  const monthLabel = $derived(monthFormat.format(new Date(tradeMonth + '-01T12:00:00')));
+  const monthlyTrades = $derived(tradeHistory && summarizeTradeMonth(tradeHistory.rows ?? [], tradeMonth));
   const latestTrades = $derived(latestHistoryRows(tradeHistory, 3));
   const lastMission = $derived(latestHistoryRows(activityHistory.missions)[0]);
   const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, 5));
@@ -272,18 +278,36 @@
       {:else if section === 'marketAlerts'}
         <DashboardMarketAlerts observed={marketObservations} {now} {openMarket} />
       {:else if section === 'trades'}
-        {#each latestTrades as row}
-          <article>
-            <h3>{row.kind}{row.platinum == null ? '' : ' · ' + number.format(BigInt(row.platinum)) + ' platines'}</h3>
-            <p>{worldDate.format(row.date)}</p>
-            {#if row.items?.length}
-              <p>{row.items.slice(0, 3).map((item) => `${item.direction} · ${item.name} ×${number.format(BigInt(item.quantity))}`).join(' / ')}
-                {row.items.length > 3 ? ` · +${row.items.length - 3} lignes` : ''}</p>
-            {/if}
-          </article>
-        {:else}
-          <p>{tradeHistory ? 'Aucun échange dans cet historique.' : 'Aucun historique d’échanges chargé.'}</p>
-        {/each}
+        <article class="trade-summary">
+          <h3>Ce mois-ci · {monthLabel}</h3>
+          {#if monthlyTrades?.transactions}
+            <dl aria-label="Flux mensuels en platines">
+              <div><dt>Platines reçus</dt><dd>{number.format(monthlyTrades.received)}</dd></div>
+              <div><dt>Platines dépensés</dt><dd>{number.format(monthlyTrades.spent)}</dd></div>
+              <div><dt>Solde</dt><dd>{signed.format(monthlyTrades.balance)}</dd></div>
+            </dl>
+            <p>{number.format(monthlyTrades.sales)} vente(s) · {number.format(monthlyTrades.purchases)} achat(s){monthlyTrades.swaps ? ' · ' + number.format(monthlyTrades.swaps) + ' troc(s)' : ''}</p>
+          {:else}
+            <p>{tradeHistory ? 'Aucun échange enregistré ce mois-ci.' : 'Aucun historique d’échanges chargé.'}</p>
+          {/if}
+          {#if latestTrades.length}
+            <details>
+              <summary>Derniers échanges</summary>
+              <ul>
+                {#each latestTrades as row}
+                  <li>
+                    <strong>{row.kind}{row.platinum == null ? '' : ' · ' + number.format(BigInt(row.platinum)) + ' platines'}</strong>
+                    <p>{worldDate.format(row.date)}</p>
+                    {#if row.items?.length}
+                      <p>{row.items.slice(0, 3).map((item) => `${item.direction} · ${item.name} ×${number.format(BigInt(item.quantity))}`).join(' / ')}
+                        {row.items.length > 3 ? ` · +${row.items.length - 3} lignes` : ''}</p>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
+        </article>
       {:else if section === 'mission'}
         {#if lastMission}
           <article>
@@ -317,5 +341,10 @@
   .dashboard-block { margin-block-start: 1.4rem; }
   .dashboard-block header { align-items: center; }
   .dashboard-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin-block-start: .6rem; }
+  .trade-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .6rem; }
+  .trade-summary dd { margin: .2rem 0 0; font-size: 1.15rem; font-weight: 650; overflow-wrap: anywhere; }
+  .trade-summary summary { cursor: pointer; }
+  .trade-summary ul { list-style: none; padding: 0; }
+  .trade-summary li { padding: .5rem 0; border-top: 1px solid var(--border); }
   h3 { margin: 0; font-size: 1rem; }
 </style>

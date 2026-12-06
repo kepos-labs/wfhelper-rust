@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades } from './tradeSummary.js';
+import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTradeMonth, summarizeTrades } from './tradeSummary.js';
 
 test('Trade totals preserve exact platinum and do not count swaps as sales', () => {
   const totals = summarizeTrades([
@@ -87,4 +87,26 @@ test('Recent local days cover the ten-day window across a year boundary and dist
   assert.equal(days[8].swaps, 1);
   assert.equal(days[9].sales, 1);
   assert.equal(days[9].purchases, 1);
+});
+
+test('Dashboard monthly totals are local-calendar aggregates independent of recent-list count', () => {
+  const local = (month, day, hour = 0) => new Date(2026, month - 1, day, hour).getTime();
+  const rows = [
+    { date: local(11, 30, 23), kind: 'Vente', platinum: '100' },
+    { date: local(12, 1), kind: 'Vente', platinum: '9007199254740993' },
+    { date: local(12, 23), kind: 'Achat', platinum: '4' },
+    { date: local(12, 31, 23), kind: 'Échange', platinum: '0' },
+    { date: local(12, 7), kind: 'Vente', platinum: '9' },
+    { date: new Date(2027, 0, 1).getTime(), kind: 'Vente', platinum: '400' },
+    { date: 'invalid', kind: 'Vente', platinum: '700' },
+  ];
+  const flow = summarizeTradeMonth(rows, '2026-12');
+  assert.equal(flow.transactions, 4);
+  assert.equal(flow.sales, 2);
+  assert.equal(flow.purchases, 1);
+  assert.equal(flow.swaps, 1);
+  assert.equal(flow.received, 9007199254741002n);
+  assert.equal(flow.spent, 4n);
+  assert.equal(flow.balance, 9007199254740998n);
+  assert.equal(summarizeTradeMonth(rows, '2026-10').transactions, 0);
 });
