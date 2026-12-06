@@ -43,6 +43,7 @@
   let recipeSort = $state('');
   let planMode = $state('direct');
   let missingOnly = $state(false);
+  let loadedBuildableSets = $state(false);
   const normalize = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
 
@@ -55,6 +56,7 @@
     return (data?.recipes ?? []).filter((row) => {
       if (recipeCategory && (row.category ?? 'Misc') !== recipeCategory) return false;
       if (recipeStatus === 'ready' && row.ready !== true) return false;
+      if (recipeStatus === 'buildable-sets' && row.buildable_set !== true) return false;
       if (recipeStatus === 'owned' && !(row.blueprints && BigInt(row.blueprints) > 0n)) return false;
       if (recipeStatus === 'missing' && row.ready !== false) return false;
       if (recipeStatus === 'unknown' && row.ready !== null) return false;
@@ -81,7 +83,7 @@
     });
   });
 
-  async function update(action, args) {
+  async function update(action, args, watching = false) {
     if (working) return;
     working = true;
     try {
@@ -90,9 +92,12 @@
         selected = null;
         recipePlan = null;
       }
-      data = await invoke('foundry_snapshot');
+      const includeBuildableSets = recipeStatus === 'buildable-sets';
+      const previousRevision = data?.source_revision;
+      data = await invoke('foundry_snapshot', { includeBuildableSets });
+      loadedBuildableSets = includeBuildableSets;
       if (action === 'load_foundry_catalog' || action === 'import_recipes') catalogStatus = `${number.format(data.recipes.length)} recettes enregistrées pour les prochaines sessions.`;
-      if (selected) {
+      if (selected && (!watching || data.source_revision !== previousRevision)) {
         recipePlan = null;
         recipePlan = await invoke('recipe_plan', { id: selected, expand: planMode === 'chain' });
       }
@@ -103,6 +108,12 @@
       working = false;
     }
   }
+
+  $effect(() => {
+    if (tab === 'Recettes' && recipeStatus === 'buildable-sets' && !working && !loadedBuildableSets && !error) {
+      void update();
+    }
+  });
 
   async function inspect(id, expand = false) {
     if (working) return;
@@ -145,7 +156,9 @@
     if (tabs.includes(initialTab)) tab = initialTab;
     update();
     const timer = setInterval(() => { now = Date.now(); }, 1000);
-    const refresh = setInterval(() => { if (tab === 'En cours') update(); }, 10000);
+    const refresh = setInterval(() => {
+      if (tab === 'En cours' || (tab === 'Recettes' && recipeStatus === 'buildable-sets')) update(undefined, undefined, true);
+    }, 10000);
     return () => { clearInterval(timer); clearInterval(refresh); };
   });
 </script>
@@ -230,7 +243,9 @@
   <search class="filters inventory-filters" aria-label="Filtrer les recettes" onchange={() => { limit = 30; }}>
     <label class="search">Recherche<input type="search" name="recipe" bind:value={query} placeholder="Recette ou matériau" oninput={() => { limit = 30; }}></label>
     <label>Disponibilité<select bind:value={recipeStatus}><option value="">Toutes</option>
-      <option value="ready">Fabricables directement</option><option value="owned">Schéma disponible</option><option value="missing">Éléments manquants</option><option value="unknown">Stock inconnu</option>
+      <option value="ready">Fabricables directement</option>
+      <option value="buildable-sets">Ensembles complets fabricables</option>
+      <option value="owned">Schéma disponible</option><option value="missing">Éléments manquants</option><option value="unknown">Stock inconnu</option>
     </select></label>
     <label>Catégorie<select bind:value={recipeCategory}>
       <option value="">Toutes</option>
