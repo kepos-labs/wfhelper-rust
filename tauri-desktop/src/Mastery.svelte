@@ -2,9 +2,12 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import { incarnonFilters, incarnonStatus, incarnonSummary, validIncarnonFilter } from './masteryIncarnon.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
+  const viewKey = 'wfhelper.mastery.view';
+  const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
@@ -31,6 +34,11 @@
   let linkError = $state('');
   let linkedId = $state(null);
   let completionOpen = $state(false);
+  let incarnonFilter = $state('all');
+  let incarnonRotation = $state.raw(null);
+  let incarnonDetail = $state(null);
+  let incarnonDetailHeading = $state(null);
+  let incarnonTrigger;
   const completionGroups = [
     { title: 'Carte céleste', rows: [
       ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
@@ -85,12 +93,19 @@
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
     match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
     .sort((a, b) => collator.compare(a.name, b.name)));
-  const incarnons = $derived((data?.incarnons ?? []).filter((row) =>
+  const incarnonRows = $derived((data?.incarnons ?? []).map(row => ({
+    ...row,
+    weeks: incarnonRotation?.weeks.get(row.id ?? row.name) ?? null,
+  })));
+  const incarnation = $derived(incarnonSummary(incarnonRows));
+  const incarnonGroups = [
+    { key: 'Genesis', label: 'Adaptateurs Genesis' }, { key: 'Natif', label: 'Armes Incarnon natives' },
+    { key: 'Type inconnu', label: 'Type à confirmer' },
+  ];
+  const incarnons = $derived(incarnonRows.filter(row =>
     (!family || row.slot === family) && (match(row.name) || match(row.id)) &&
-    (filter === 'all' || (filter === 'unlocked' && row.unlocked) ||
-      (filter === 'adapter' && !row.unlocked && BigInt(row.adapters) > 0n) ||
-      (filter === 'upcoming' && row.weeks != null) ||
-      (filter === 'unknown' && row.owned === null))));
+    (incarnonFilter === 'all' || (incarnonFilter === 'upcoming' ? row.weeks != null : incarnonStatus(row) === incarnonFilter))));
+  const selectedIncarnon = $derived(incarnonRows.find(row => (row.id ?? row.name) === incarnonDetail));
   const mastered = $derived((data?.collection ?? []).filter((row) => row.mastered).length);
   const objectives = $derived.by(() => {
     const equipment = new Map((data?.collection ?? []).map((row) => [row.id, row]));
@@ -129,7 +144,39 @@
     limit = 40;
     detailId = null;
     linkedId = null;
+    incarnonDetail = null;
+    try { localStorage.setItem(viewKey, name); } catch {}
     if (name === 'Codex' && !data?.codex) refresh();
+    if (name === 'Incarnon') refresh(true);
+  }
+
+  function chooseIncarnonFilter(value) {
+    incarnonFilter = value;
+    limit = 40;
+    try { localStorage.setItem(incarnonFilterKey, value); } catch {}
+  }
+
+  async function showIncarnon(row, event) {
+    incarnonTrigger = event.currentTarget;
+    incarnonDetail = row.id ?? row.name;
+    linkError = '';
+    await tick();
+    incarnonDetailHeading?.focus();
+  }
+
+  function closeIncarnon() {
+    incarnonDetail = null;
+    incarnonTrigger?.focus();
+  }
+
+  async function openIncarnonRecipes(row) {
+    if (busy) return;
+    chooseTab('Collection');
+    detailTrigger = null;
+    detailId = row.id;
+    await tick();
+    detailHeading?.focus();
+    await refresh(false, true, true);
   }
 
   function chooseFamily(value) {
@@ -163,6 +210,12 @@
     try {
       const objectiveIds = [...pins];
       data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion, loadSets: tab === 'Collection' && family === setCategory });
+      if (loadCircuit) {
+        incarnonRotation = {
+          circuit: data.circuit, warning: data.catalog_warning,
+          weeks: new Map(data.incarnons.filter(row => row.weeks != null).map(row => [row.id ?? row.name, row.weeks])),
+        };
+      }
       acquisitionsLoaded = data.acquisitions !== null;
       materialsFor = JSON.stringify(objectiveIds);
       error = data.warning ?? '';
@@ -178,6 +231,11 @@
       if (Array.isArray(saved)) pins = [...new Set(saved.filter((item) =>
         typeof item === 'string' && item.length > 0 && item.length <= 500))].slice(0, 200);
     } catch {}
+    try {
+      const lastView = localStorage.getItem(viewKey);
+      if (!initialItem && views.includes(lastView)) tab = lastView;
+      incarnonFilter = validIncarnonFilter(localStorage.getItem(incarnonFilterKey));
+    } catch {}
     if (initialItem) {
       linkedId = initialItem.id;
       detailId = initialItem.id;
@@ -186,7 +244,9 @@
         await tick();
         detailHeading?.focus();
       });
-    } else refresh();
+    } else refresh(tab === 'Incarnon');
+    const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
+    return () => clearInterval(timer);
   });
 </script>
 
@@ -205,7 +265,7 @@
 {#if tab !== 'Objectifs'}
 <div class="filters">
   <label class="search">Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }}></label>
-  {#if tab !== 'Feuille de route'}
+  {#if tab !== 'Feuille de route' && tab !== 'Incarnon'}
     <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
       <option value="all">Tous</option>
       {#if tab === 'Collection'}
@@ -216,8 +276,6 @@
         {/if}
       {:else if tab === 'Codex'}
         <option value="observed">Scans renseignés localement</option>
-      {:else}
-        <option value="unlocked">Déverrouillés</option><option value="adapter">Adaptateur disponible</option><option value="upcoming">Rotation connue</option><option value="unknown">Possession inconnue</option>
       {/if}
     </select></label>
   {/if}
@@ -531,21 +589,64 @@
     <p class="codex-credit">Exigences et lieux issus de Warframe Wiki (CC BY-SA) et données complémentaires de l’export public de Digital Extremes.</p>
   </section>
 {:else}
-  <div class="roadmap-heading"><h2>Circuit de la Route de l’Acier</h2><button disabled={busy} onclick={() => refresh(true)}>Actualiser la rotation</button></div>
-  {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
-  {#if data?.circuit?.length}<p>Cette semaine · {data.circuit.join(', ')}</p>{/if}
-  <p>{count.format(incarnons.length)} armes et familles</p>
-  <div class="cards">
-    {#each incarnons.slice(0, limit) as item}
-      <article><h2>{item.name}</h2><p>{item.kind}{item.slot ? ' · ' + item.slot : ''}</p>
-        <p>{item.unlocked ? 'Déverrouillé' : item.owned === null ? 'Possession inconnue' : item.owned ? 'Arme possédée' : 'Arme non possédée'}
-          {#if item.blueprint} · Schéma possédé{/if}</p>
-        <p>Adaptateurs ×{count.format(BigInt(item.adapters))}{#if item.evolution !== null} · Évolution {item.evolution} / 5{/if}</p>
-        {#if item.weeks != null}<p class="rotation">{item.weeks === 0 ? 'Disponible cette semaine' : 'Dans ' + item.weeks + (item.weeks === 1 ? ' semaine' : ' semaines')}</p>{/if}
-      </article>
+  <div class="roadmap-heading"><h2>Armes Incarnon</h2><button disabled={busy} onclick={() => refresh(true)}>Actualiser la rotation</button></div>
+  {#if incarnonRotation?.warning}<p class="notice" role="status">Catalogue ou rotation · {incarnonRotation.warning}</p>{/if}
+  {#if incarnonRotation?.circuit.length}<p>Circuit de la Route de l’Acier cette semaine · {incarnonRotation.circuit.join(', ')}</p>{/if}
+  <p>{count.format(incarnation.unlocked)} / {count.format(incarnation.total)} déverrouillés
+    {#if incarnation.unknown} · {count.format(incarnation.unknown)} statuts inconnus{/if}</p>
+  {#if data && !data.source}<p>L’inventaire est indisponible. Les conditions de possession restent à confirmer.</p>{/if}
+  <div class="eras" role="group" aria-label="État des armes Incarnon">
+    {#each Object.entries(incarnonFilters) as [key, label] (key)}
+      <button type="button" aria-pressed={incarnonFilter === key} onclick={() => chooseIncarnonFilter(key)}>{label}</button>
     {/each}
   </div>
+  {#if data && !incarnons.length}<p class="empty">Aucune arme pour ces filtres.</p>{/if}
+  {#each incarnonGroups as group (group.key)}
+    {@const groupRows = incarnons.slice(0, limit).filter(row => row.kind === group.key)}
+    {#if groupRows.length}
+      <section>
+        <h3>{group.label}</h3>
+        <div class="cards">
+          {#each groupRows as item (item.id ?? item.name)}
+            {@const status = incarnonStatus(item)}
+            <article class="incarnon-card">
+              <button type="button" class="equipment-link incarnon-link" aria-pressed={incarnonDetail === (item.id ?? item.name)}
+                onclick={(event) => showIncarnon(item, event)}>
+                <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
+                <strong>{item.name}</strong>
+              </button>
+              <p>{status === 'unlocked' ? 'Déverrouillé' : status === 'adapter' ? 'Adaptateur en stock' :
+                status === 'missing' ? 'Manquant' : 'État inconnu'}{item.slot ? ' · ' + item.slot : ''}</p>
+              {#if BigInt(item.adapters) > 0n}<p>Adaptateurs ×{count.format(BigInt(item.adapters))}</p>{/if}
+              {#if item.blueprint}<p>Schéma possédé</p>{/if}
+              {#if status === 'adapter' && item.owned !== true}<p>{item.owned === false ? 'Arme de base manquante' : 'Possession de l’arme à confirmer'}</p>{/if}
+              {#if item.evolution !== null}
+                <p>Évolution {item.evolution} / 5</p>
+                <progress aria-label={'Évolution de ' + item.name} max="5" value={item.evolution}></progress>
+              {/if}
+              {#if item.weeks != null}<p class="rotation">{item.weeks === 0 ? 'Disponible cette semaine' : 'Dans ' + item.weeks + (item.weeks === 1 ? ' semaine' : ' semaines')}</p>{/if}
+            </article>
+          {/each}
+        </div>
+      </section>
+    {/if}
+  {/each}
   {#if limit < incarnons.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  {#if selectedIncarnon}
+    <section class="equipment-detail" aria-labelledby="incarnon-detail-title">
+      <div class="roadmap-heading">
+        <h3 id="incarnon-detail-title" tabindex="-1" bind:this={incarnonDetailHeading}>{selectedIncarnon.name}</h3>
+        <button type="button" onclick={closeIncarnon}>Fermer la fiche</button>
+      </div>
+      <p>{selectedIncarnon.owned === null ? 'Possession inconnue' : selectedIncarnon.owned ? 'Arme possédée' : 'Arme non possédée'}</p>
+      {#if selectedIncarnon.kind === 'Genesis'}<p>Adaptateur Genesis pour la famille {selectedIncarnon.name}</p>{/if}
+      {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+      <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
+      {#if collectionById.has(selectedIncarnon.id)}
+        <button type="button" disabled={busy} onclick={() => openIncarnonRecipes(selectedIncarnon)}>Voir les recettes dans la Collection</button>
+      {/if}
+    </section>
+  {/if}
 {/if}
 
 <style>
@@ -567,6 +668,8 @@
   .completion-table th { text-align: start; }
   .shard-kind { display: flex; align-items: center; gap: .35rem; }
   .mastery-upgrade { display: block; color: var(--muted); font-size: .85em; }
+  .incarnon-link { display: flex; align-items: center; gap: .6rem; }
+  .incarnon-card progress { max-inline-size: 8rem; }
   .mastery-table { overflow: auto; }
   .mastery-table table { min-inline-size: 46rem; }
   .pin { padding: .2rem .4rem; min-block-size: 24px; color: var(--accent); }

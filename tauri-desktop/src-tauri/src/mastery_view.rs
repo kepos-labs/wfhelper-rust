@@ -273,6 +273,8 @@ fn equipment_recipes(
 struct Incarnon {
     id: Option<String>,
     name: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
     kind: &'static str,
     slot: Option<&'static str>,
     owned: Option<bool>,
@@ -317,9 +319,10 @@ fn action_label(access: roadmap::Access) -> &'static str {
     }
 }
 
+static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
+
 fn catalog() -> Result<&'static Value, String> {
-    static CATALOG: OnceLock<Value> = OnceLock::new();
-    if let Some(value) = CATALOG.get() {
+    if let Some(value) = INCARNON_CATALOG.get() {
         return Ok(value);
     }
     let names: HashMap<String, String> =
@@ -346,7 +349,7 @@ fn catalog() -> Result<&'static Value, String> {
             }));
         }
     }
-    Ok(CATALOG.get_or_init(|| Value::Object(entries)))
+    Ok(INCARNON_CATALOG.get_or_init(|| Value::Object(entries)))
 }
 
 fn foundry_suggestions(
@@ -717,7 +720,7 @@ pub async fn mastery_snapshot(
             });
             let warning = [catalog.as_ref().err(), circuit.as_ref().err()].into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ");
             (catalog.ok(), circuit.unwrap_or_default(), (!warning.is_empty()).then_some(warning))
-        } else { (None, Vec::new(), None) };
+        } else { (INCARNON_CATALOG.get(), Vec::new(), None) };
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err()
@@ -827,7 +830,12 @@ pub async fn mastery_snapshot(
             }
         });
         let hard: Vec<_> = circuit.iter().map(String::as_str).collect();
-        let incarnons = incarnon::project(snapshot, incarnon_catalog, &hard).into_iter().map(|item| Incarnon {
+        let incarnons = incarnon::project(snapshot, incarnon_catalog, &hard).into_iter().map(|item| {
+            let (image, fallback_image) = item.item_type.as_deref().map(|id| {
+                let metadata = crate::item_catalog::presentation(id);
+                (metadata.image, metadata.fallback_image)
+            }).unwrap_or_default();
+            Incarnon {
             name: item.item_type.as_deref().map(item_name).filter(|name| *name != item.item_type.as_deref().unwrap_or_default().rsplit('/').next().unwrap_or_default()).unwrap_or(&item.name).into(),
             id: item.item_type,
             kind: match item.kind {
@@ -846,7 +854,9 @@ pub async fn mastery_snapshot(
             unlocked: item.unlocked,
             evolution: item.evolution,
             weeks: item.circuit_weeks,
-        }).collect();
+            image,
+            fallback_image,
+        }}).collect();
         let objective_materials = if source_time(inventory).is_some() && !objective_ids.is_empty() {
             library.recipes.as_ref().map(|book| objective_materials(&objective_ids, &collection, inventory, book))
         } else { None };
