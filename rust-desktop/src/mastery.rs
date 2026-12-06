@@ -21,6 +21,46 @@ const WEAPON_COLLECTIONS: &[&str] = &[
     "OperatorAmps",
 ];
 
+const MOA_CHASSIS: &str = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit";
+const MOA_HEADS: [&str; 4] = [
+    "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo",
+    "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadMelee",
+    "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadOloro",
+    "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadPara",
+];
+const HOUND_MODELS: [(&str, &str); 3] = [
+    (
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetAPowerSuit",
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA",
+    ),
+    (
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetBPowerSuit",
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadB",
+    ),
+    (
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetCPowerSuit",
+        "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadC",
+    ),
+];
+
+fn hound_head(chassis: &str) -> Option<&'static str> {
+    HOUND_MODELS.iter().find_map(|&(id, head)| (id == chassis).then_some(head))
+}
+
+fn companion_head<'a>(chassis: &str, entry: &'a Value) -> Option<&'a str> {
+    let hound = hound_head(chassis);
+    entry["ModularParts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|part| {
+            (chassis == MOA_CHASSIS && MOA_HEADS.contains(part))
+                || (hound.is_some() && HOUND_MODELS.iter().any(|&(_, head)| head == *part))
+        })
+        .or(hound)
+}
+
 #[derive(Clone, Copy)]
 enum Affinity {
     Suit,
@@ -169,8 +209,8 @@ fn mastered_flag(entry: &Value) -> bool {
 
 /// Tracks observed equipment and historical evidence, with separate live and banked ranks.
 ///
-/// The full catalog is needed for missing items, canonical modular model identities, and some
-/// rank caps. An unclassified history record or unresolved modular build has no inferred credit.
+/// The full catalog is needed for missing items and some rank caps.
+/// An unclassified history record or unresolved modular build has no inferred credit.
 /// These rows do not represent total account mastery (junctions and intrinsics are absent).
 pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
     tracked_with_catalog(snapshot, |_| (None, None))
@@ -193,15 +233,35 @@ pub fn tracked_with_catalog(
     ] {
         for &collection in collections {
             for (id, entry) in entries(snapshot, collection) {
+                let companion = if matches!(collection, "MoaPets" | "KubrowPets") {
+                    companion_head(id, entry)
+                } else {
+                    None
+                };
+                if id == MOA_CHASSIS && companion.is_none() {
+                    continue;
+                }
+                let id = companion.unwrap_or(id);
                 let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
                 item.owned = true;
                 item.affinity.get_or_insert(affinity);
                 item.max_rank = item.max_rank.max(Some(cap));
-                let current = owned_rank(entry, affinity, cap);
+                let gilded = entry["Features"].as_u64().unwrap_or(0) & 8 != 0;
+                let current = if companion.is_some() && !gilded {
+                    item.needs_gilding = true;
+                    item.credited_rank = item.credited_rank.max(Some(0));
+                    Some(0)
+                } else {
+                    owned_rank(entry, affinity, cap)
+                };
                 item.current_rank = item.current_rank.max(current);
+                if companion.is_some() && !gilded {
+                    continue;
+                }
 
-                let modular = entry["ModularParts"].is_array() || collection == "MoaPets";
+                let modular = companion.is_none()
+                    && (entry["ModularParts"].is_array() || collection == "MoaPets");
                 if modular {
                     item.has_unresolved_modular_copy = true;
                     if matches!(
@@ -212,7 +272,7 @@ pub fn tracked_with_catalog(
                             | "LongGuns"
                             | "Pistols"
                             | "Melee"
-                    ) && entry["Features"].as_u64().unwrap_or(0) & 8 == 0
+                    ) && !gilded
                     {
                         item.needs_gilding = true;
                     }
@@ -226,6 +286,10 @@ pub fn tracked_with_catalog(
     }
 
     for (id, entry) in entries(snapshot, "XPInfo") {
+        if id == MOA_CHASSIS {
+            continue;
+        }
+        let id = hound_head(id).unwrap_or(id);
         let item = items.entry(id).or_default();
         if item.has_unresolved_modular_copy && !item.has_eligible_copy {
             continue;
@@ -268,6 +332,42 @@ pub fn tracked_with_catalog(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn modular_companions_credit_their_exact_heads_once_and_require_gilding() {
+        let moa = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit";
+        let lambeo = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo";
+        let dorma = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetAPowerSuit";
+        let dorma_head = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA";
+        let bhaira_head = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadB";
+        let hec = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetCPowerSuit";
+        let hec_head = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadC";
+        let inventory = json!({
+            "MoaPets": [
+                {"ItemType":moa, "XP":900000, "Features":8, "ModularParts":[lambeo]},
+                {"ItemType":moa, "XP":625000, "Features":1, "ModularParts":[lambeo]},
+                {"ItemType":dorma, "XP":400000, "Features":8},
+                {"ItemType":hec, "XP":900000, "Features":1, "Mastered":true, "ModularParts":[hec_head]}
+            ],
+            "XPInfo": [
+                {"ItemType":lambeo, "XP":900000},
+                {"ItemType":dorma, "XP":900000},
+                {"ItemType":dorma_head, "XP":625000},
+                {"ItemType":bhaira_head, "XP":900000}
+            ]
+        });
+        let rows = tracked(&inventory);
+        assert_eq!(rows.len(), 4);
+        let row = |id| rows.iter().find(|row| row.item_type == id).unwrap();
+        assert_eq!((row(lambeo).owned, row(lambeo).mastery_xp, row(lambeo).needs_gilding),
+            (true, Some(6000), false));
+        assert_eq!((row(dorma_head).current_rank, row(dorma_head).mastery_xp),
+            (Some(20), Some(6000)));
+        assert_eq!((row(hec_head).current_rank, row(hec_head).mastery_xp, row(hec_head).needs_gilding),
+            (Some(0), Some(0), true));
+        assert_eq!((row(bhaira_head).owned, row(bhaira_head).current_rank, row(bhaira_head).mastery_xp),
+            (false, None, Some(6000)));
+    }
 
     #[test]
     fn public_caps_handle_exact_owned_and_historical_equipment() {

@@ -1197,6 +1197,29 @@ mod tests {
     }
 
     #[test]
+    fn observed_account_xp_counts_modular_companion_heads_once() {
+        let moa = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo";
+        let hound = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA";
+        let suit = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetAPowerSuit";
+        let snapshot = json!({
+            "MoaPets": [
+                {"ItemType":"/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit", "ModularParts":[moa], "XP":900000, "Features":8},
+                {"ItemType":suit, "XP":900000, "Features":8},
+                {"ItemType":suit, "XP":900000, "Features":8}
+            ],
+            "XPInfo":[{"ItemType":hound,"XP":900000}]
+        });
+        let tracked = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = crate::inventory_sets::equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        assert!(tracked.iter().any(|entry| entry.item_type == moa && entry.owned));
+        assert!(tracked.iter().any(|entry| entry.item_type == hound && entry.owned));
+        assert!(!tracked.iter().any(|entry| entry.item_type == suit));
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(12_000));
+    }
+
+    #[test]
     fn account_mastery_uses_observed_xp_without_overriding_the_earned_rank_or_exported_total() {
         let frame = "/Lotus/Powersuits/Excalibur/Excalibur";
         let inventory = json!({
