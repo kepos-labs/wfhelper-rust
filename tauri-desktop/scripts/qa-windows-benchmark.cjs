@@ -74,6 +74,10 @@ async function benchmark(app, n) {
       page=await instance.firstWindow({timeout:30000});
       await page.evaluate(() => { localStorage.setItem('setup-completed-v2','1'); localStorage.setItem('setup-completed','1'); });
       await page.reload({waitUntil:'domcontentloaded'});
+      const window = await instance.browserWindow(page);
+      // WFHelper automatically applies a display-derived zoom factor in Electron.
+      // Set the test window to neutral zoom so device emulation yields the same CSS viewport.
+      await window.evaluate(window => window.webContents.setZoomFactor(1));
       const client = await page.context().newCDPSession(page);
       await client.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
       await page.locator('#sidebar [data-view="inventory"]').evaluate(button=>button.click());
@@ -81,6 +85,7 @@ async function benchmark(app, n) {
       await page.locator('.item-card').getByText(/Braton Prime/i).first().waitFor({state:'attached',timeout:30000});
     }
     const readyMs=Math.round(performance.now()-started);
+    await page.waitForFunction(() => innerWidth === 800 && innerHeight === 600);
     const dimensions=await page.evaluate(()=>[innerWidth,innerHeight]);
     assert.deepEqual(dimensions,[800,600]);
     const itemCards = app === 'Tauri' ? page.locator('.inventory-cards > button') : page.locator('.item-card');
