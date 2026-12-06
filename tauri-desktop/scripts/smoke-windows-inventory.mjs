@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
@@ -128,6 +128,26 @@ const hasSyntheticStock = count => evaluate(`
     row.lastElementChild.textContent.trim() === ${text(String(count))})
 `);
 
+async function waitForAutomaticSource(description, expectedStatus) {
+  const normalizePath = value => win32.normalize(value).toLowerCase();
+  let state;
+  try {
+    await waitFor(description, async () => {
+      const displayedPath = await evaluate(`document.querySelector('${settings} code')?.textContent.trim()`);
+      state = {
+        settingsVisible: await evaluate(`Boolean(document.querySelector('${settings}'))`),
+        expectedStatus: await hasText(`${settings} [role="status"]`, expectedStatus),
+        fixturePath: Boolean(displayedPath) && normalizePath(displayedPath) === normalizePath(snapshot),
+        hasSourceError: await evaluate(`Boolean(document.querySelector('${settings} [role=alert]'))`),
+      };
+      return state.expectedStatus && state.fixturePath;
+    });
+  } catch (error) {
+    console.error('Automatic source diagnostics:', state);
+    throw error;
+  }
+}
+
 async function writeSnapshot(raw) {
   const pending = `${snapshot}.next`;
   await writeFile(pending, raw, { flag: 'wx' });
@@ -142,9 +162,7 @@ try {
   await clickWizard('Suivre l’instantané');
   await waitFor('the first-run assistant to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Réglages');
-  await waitFor('the missing automatic snapshot', async () =>
-    await hasText(`${settings} [role="status"]`, 'Aucun inventaire disponible')
-      && await hasText(`${settings} code`, snapshot));
+  await waitForAutomaticSource('the missing automatic snapshot', 'Aucun inventaire disponible');
   await clickView('Inventaire');
   await writeSnapshot(stock(12));
   await waitFor('the first synthetic stock on the open Inventory view', () => hasSyntheticStock(12));
@@ -162,9 +180,7 @@ try {
 
   await openInstalledApp();
   await clickView('Réglages');
-  await waitFor('the restored automatic source', async () =>
-    await hasText(`${settings} [role="status"]`, 'Inventaire chargé')
-      && await hasText(`${settings} code`, snapshot));
+  await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
   await clickView('Inventaire');
   await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
   await clickView('Réglages');
