@@ -2,6 +2,15 @@ name: WFHelper Rust Linux
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'rust/**'
+    paths:
+      - '.github/workflows/tauri-linux.yml'
+      - 'tauri-desktop/**'
+      - 'rust-desktop/**'
+      - 'src/data/**'
+      - 'assets/**'
   pull_request:
     paths:
       - '.github/workflows/tauri-linux.yml'
