@@ -606,7 +606,7 @@
     {:else if view === 'Analyse des échanges'}
       <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource />
     {:else if view === 'Missions'}
-      <Activity missionMode bind:histories={activityHistory} />
+      <Activity missionMode bind:histories={activityHistory} onRewardSources={showItemSources} />
     {:else if view === 'Analyse de partie'}
       <Activity bind:histories={activityHistory} />
     {:else if view === 'Réglages'}

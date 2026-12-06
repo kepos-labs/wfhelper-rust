@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
-  import { missionHistoryOverview, rewardSummary, withReward } from './missionRewardSummary.js';
+  import { missionHistoryOverview, missionRewardSource, rewardSummary, withReward } from './missionRewardSummary.js';
   import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
@@ -16,7 +16,7 @@
   import ProfitTakerReplay from './ProfitTakerReplay.svelte';
   import ArbitrationReplay from './ArbitrationReplay.svelte';
 
-  let { missionMode = false, histories = $bindable({}) } = $props();
+  let { missionMode = false, histories = $bindable({}), onRewardSources = null } = $props();
   let runKind = $state('arbitrations');
   const kind = $derived(missionMode ? 'missions' : runKind);
   const source = $derived(histories[kind]);
@@ -299,8 +299,18 @@
   }
 </script>
 
+{#snippet rewardSources(item)}
+  {@const destination = onRewardSources && missionRewardSource(item)}
+  {#if destination}
+    <button class="activity-reward-link" type="button" aria-label={`Voir les sources de ${item.name}`}
+      onclick={() => onRewardSources(destination)}>Voir les sources</button>
+  {/if}
+{/snippet}
+
 {#snippet missionItems(items)}
-  <ul>{#each items as item (item.key)}<li>{item.name} ×{number.format(BigInt(item.quantity))}</li>{/each}</ul>
+  <ul>{#each items as item (item.key)}
+    <li>{item.name} ×{number.format(BigInt(item.quantity))} {@render rewardSources(item)}</li>
+  {/each}</ul>
 {/snippet}
 
 <header>
@@ -326,7 +336,7 @@
   <input id="activity-file" type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followAction} />
 </div>
 {#if missionMode}
-  <MissionReplay rewardReports={source?.rows ?? []} />
+  <MissionReplay rewardReports={source?.rows ?? []} {onRewardSources} />
 {:else if kind === 'profit-taker'}
   <ProfitTakerReplay />
 {:else if kind === 'arbitrations'}
@@ -473,12 +483,13 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
         <div class="activity-table" role="region" aria-label="Récompenses de la période" tabindex="0">
           <table>
-            <thead><tr><th scope="col">Objet</th><th scope="col">Quantité totale</th><th scope="col">Relevés</th></tr></thead>
+            <thead><tr><th scope="col">Objet</th><th scope="col">Quantité totale</th><th scope="col">Relevés</th>{#if onRewardSources}<th scope="col">Sources</th>{/if}</tr></thead>
             <tbody>{#each visibleRewards as reward (reward.key)}
               <tr><th scope="row">
                 <button type="button" class="activity-reward-link" title={reward.key} aria-pressed={selectedReward?.key === reward.key}
                   onclick={() => selectReward(reward.key)}>{reward.name}</button>
-              </th><td>{number.format(reward.quantity)}</td><td>{number.format(reward.reports)}</td></tr>
+              </th><td>{number.format(reward.quantity)}</td><td>{number.format(reward.reports)}</td>
+                {#if onRewardSources}<td>{@render rewardSources(reward)}</td>{/if}</tr>
             {/each}</tbody>
           </table>
         </div>

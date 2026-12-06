@@ -25,6 +25,14 @@ export function withReward(rows, key) {
   return key ? rows.filter(row => row.items?.some(item => item.key === key)) : rows;
 }
 
+export function missionRewardSource(item) {
+  const name = typeof item?.name === 'string' ? item.name.trim() : '';
+  const key = item?.key;
+  if (!name || new TextEncoder().encode(name).length > 480
+    || typeof key !== 'string' || !/^\/Lotus(?:\/[A-Za-z0-9._-]+)+$/.test(key) || key.length > 256) return null;
+  return { id: key, name };
+}
+
 export function missionHistoryOverview(rows, localDay) {
   let latest = null;
   let today = 0n;
