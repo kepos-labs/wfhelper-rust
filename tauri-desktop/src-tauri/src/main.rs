@@ -832,6 +832,7 @@ fn main() {
             reward_live::reward_live_status,
             reward_live::set_reward_live,
             reward_live::set_relic_picker_players,
+            reward_live::set_relic_picker_filters,
             reward_live::preview_live_relic_picker,
             world_view::world_snapshot,
             world_view::fissure_notifications::configure_world_alerts,

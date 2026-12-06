@@ -103,7 +103,7 @@ pub(crate) fn favorite_candidates(query: &str, exclude: &[String]) -> Vec<Favori
     }).collect()
 }
 
-fn fold(value: &str) -> String {
+pub(crate) fn fold(value: &str) -> String {
     value.chars().flat_map(char::to_lowercase).map(|character| match character {
         'à' | 'â' | 'ä' => 'a',
         'ç' => 'c',
