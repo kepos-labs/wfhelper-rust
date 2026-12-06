@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { collectionStatus, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
+import { collectionStatus, matchesEquipmentAvailability, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
 
 test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
   const rows = [
@@ -29,4 +29,13 @@ test('foundry filters distinguish ready jobs, immediately buildable equipment an
   equal(matchesFoundryState('building', 'not-ready', true), true);
   equal(matchesFoundryState(undefined, 'not-ready', false), false);
   equal(matchesFoundryState(undefined, 'all', false), true);
+});
+
+test('Prime and vault filters combine without treating missing vault data as availability', () => {
+  equal(matchesEquipmentAvailability({ prime: true, vaulted: false }, 'prime', 'unvaulted'), true);
+  equal(matchesEquipmentAvailability({ prime: true, vaulted: true }, 'regular', 'vaulted'), false);
+  equal(matchesEquipmentAvailability({ prime: true, vaulted: null }, 'prime', 'unvaulted'), false);
+  equal(matchesEquipmentAvailability({ prime: false, vaulted: null }, 'regular', 'all'), true);
+  equal(matchesEquipmentAvailability(undefined, 'prime', 'all'), false);
+  equal(matchesEquipmentAvailability(undefined, 'all', 'all'), true);
 });

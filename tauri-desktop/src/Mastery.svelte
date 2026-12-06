@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
-  import { collectionStatus, foundryCollectionLabels, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
+  import { collectionStatus, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
@@ -42,6 +42,8 @@
   let completedPins = $state.raw([]);
   let pinnedOnly = $state(false);
   let foundryFilter = $state('all');
+  let primeFilter = $state('all');
+  let vaultFilter = $state('all');
   let pinError = $state('');
   let materialsFor = $state('');
   let plannerSort = $state('xp');
@@ -115,6 +117,7 @@
   const collection = $derived((data?.collection ?? []).filter((row) =>
     (!linkedId || linkedId === row.id) &&
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
+    matchesEquipmentAvailability(row, primeFilter, vaultFilter) &&
     matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
     (match(row.name) || match(row.id)) && (filter === 'all' ||
       (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
@@ -131,6 +134,7 @@
     const equipment = collectionById.get(set.id);
     return (match(set.name) || set.parts.some(part => match(part.name))) &&
       (!pinnedOnly || pins.includes(set.id)) &&
+      matchesEquipmentAvailability(set, primeFilter, vaultFilter) &&
       matchesFoundryState(foundryStateById.get(set.id), effectiveFoundryFilter, data?.foundry_states_available) &&
       (filter === 'all' || (filter === 'mastered' && equipment?.mastered) ||
         (filter === 'owned' && equipment?.owned && !equipment.mastered) ||
@@ -506,6 +510,12 @@
       <option value={setCategory}>Ensembles incomplets</option>
       {#each categories as group (group)}<option value={group}>{group}</option>{/each}
     </select></div>
+    <label>Variante<select bind:value={primeFilter} onchange={() => { limit = 40; }}>
+      <option value="all">Toutes</option><option value="prime">Prime</option><option value="regular">Non-Prime</option>
+    </select></label>
+    <label>Voûte<select bind:value={vaultFilter} onchange={() => { limit = 40; }}>
+      <option value="all">Tous les états</option><option value="vaulted">En voûte</option><option value="unvaulted">Hors voûte</option>
+    </select></label>
     <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
     <label>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
       foundryFilter = event.currentTarget.value;
@@ -651,6 +661,7 @@
               <div>
                 <h2>{set.name}</h2>
                 <p>{equipment?.mastered ? 'Maîtrisé' : equipment?.owned ? 'Équipement possédé' : 'Maîtrise inconnue ou incomplète'}</p>
+                {#if set.vaulted}<p>En voûte</p>{/if}
               </div>
             </div>
             <ul>
@@ -681,6 +692,7 @@
             <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}
               {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
               {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
+              {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
               {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
             </td>
             <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>
@@ -701,6 +713,7 @@
       <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
         selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
       {#if selectedEquipment.subsumed != null}<p>Helminth · {selectedEquipment.subsumed ? 'Absorbé' : 'À absorber'}</p>{/if}
+      {#if selectedEquipment.vaulted != null}<p>Voûte · {selectedEquipment.vaulted ? 'En voûte' : 'Hors voûte'} · Catalogue WFCD</p>{/if}
       {#if selectedShardCopies.length}
         <h3>Éclats implantés</h3>
         <div class="completion-groups">

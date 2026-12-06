@@ -18,6 +18,14 @@ export function matchesFoundryState(state, filter, available) {
   return state === filter;
 }
 
+export function matchesEquipmentAvailability(equipment, prime, vault) {
+  if (prime === 'prime' && equipment?.prime !== true) return false;
+  if (prime === 'regular' && equipment?.prime !== false) return false;
+  if (vault === 'vaulted' && equipment?.vaulted !== true) return false;
+  if (vault === 'unvaulted' && equipment?.vaulted !== false) return false;
+  return true;
+}
+
 export function summarizeCollection(rows, observed) {
   if (!observed) return null;
   const empty = () => ({ total: 0, mastered: 0, progress: 0, untracked: 0 });

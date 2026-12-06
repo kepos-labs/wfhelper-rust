@@ -59,6 +59,8 @@ struct Equipment {
     remaining_xp: Option<u64>,
     gilding: bool,
     subsumed: Option<bool>,
+    prime: Option<bool>,
+    vaulted: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -765,6 +767,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mastery_equipment_status_never_substitutes_a_base_item_or_an_unknown_modular_id() {
+        let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+        let prime = "/Lotus/Powersuits/Rhino/RhinoPrime";
+        let braton = "/Lotus/Weapons/Tenno/Rifle/BratonPrime";
+        assert_eq!(crate::inventory_sets::equipment_status(rhino), (Some(false), None));
+        assert_eq!(crate::inventory_sets::equipment_status(prime), (Some(true), Some(true)));
+        assert_eq!(crate::inventory_sets::equipment_status(braton), (Some(true), Some(false)));
+        assert_eq!(crate::inventory_sets::equipment_status("/Lotus/Unknown/RhinoPrime"), (None, None));
+    }
+
+    #[test]
     fn roadmap_recommends_only_confirmed_market_blueprints_whose_ingredients_are_held() {
         let rhino = "/Lotus/Powersuits/Rhino/Rhino";
         let boltor = "/Lotus/Weapons/Tenno/Rifle/BoltoRifle";
@@ -1204,7 +1217,9 @@ pub async fn mastery_snapshot(
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
-        let mut collection: Vec<_> = tracked.iter().map(|item| Equipment {
+        let mut collection: Vec<_> = tracked.iter().map(|item| {
+            let (prime, vaulted) = crate::inventory_sets::equipment_status(item.item_type);
+            Equipment {
             name: item_name(item.item_type).into(),
             id: item.item_type.into(),
             category: category(item.item_type, observed.get(item.item_type).copied()),
@@ -1222,14 +1237,18 @@ pub async fn mastery_snapshot(
                 }),
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
-        }).collect();
+            prime, vaulted,
+        }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
         if source_time(inventory).is_some() {
-            collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| Equipment {
+            collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
+                let (prime, vaulted) = crate::inventory_sets::equipment_status(id);
+                Equipment {
                 name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum: None, xp: None, remaining_xp: None, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
-            }));
+                prime, vaulted,
+            }}));
         }
         let mut account = roadmap::account_progress(snapshot).map(|progress| Account {
             rank: progress.rank,

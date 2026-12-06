@@ -101,3 +101,20 @@ const marketBlueprintData = purchasable
   .join('\n') + '\n';
 writeFileSync(new URL('./mastery-market-blueprints.tsv', import.meta.url), marketBlueprintData);
 console.log(`mastery-market-blueprints.tsv: ${purchasable.length} exact blueprints`);
+
+const masterable = new Set(readFileSync(new URL('../wfcd-masterable-1.1276.6.txt', import.meta.url), 'utf8')
+  .split(/\r?\n/u));
+const masteryEquipment = new Map();
+for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
+  for (const item of json(`data/json/${category}.json`)) {
+    const id = item.uniqueName;
+    if (!masterable.has(id) && !sets.has(id) && !masterySets.has(id)) continue;
+    if (typeof item.isPrime !== 'boolean') continue;
+    const vault = typeof item.vaulted === 'boolean' ? Number(item.vaulted) : '-';
+    const previous = masteryEquipment.get(id);
+    if (!previous || (previous[1] === '-' && vault !== '-')) masteryEquipment.set(id, [Number(item.isPrime), vault]);
+  }
+}
+const masteryStatus = [...masteryEquipment.keys()].sort().map(id => [id, ...masteryEquipment.get(id)].join('\t')).join('\n') + '\n';
+writeFileSync(new URL('./mastery-equipment-status.tsv', import.meta.url), masteryStatus);
+console.log(`mastery-equipment-status.tsv: ${masteryEquipment.size} exact equipment records`);

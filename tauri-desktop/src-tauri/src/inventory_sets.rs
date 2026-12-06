@@ -32,6 +32,18 @@ static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(||
 });
 const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
+pub(crate) fn equipment_status(id: &str) -> (Option<bool>, Option<bool>) {
+    static STATUS: LazyLock<BTreeMap<&str, (Option<bool>, Option<bool>)>> = LazyLock::new(|| {
+        let flag = |raw| match raw { "0" => Some(false), "1" => Some(true), _ => None };
+        include_str!("item_catalog/mastery-equipment-status.tsv").lines().filter_map(|row| {
+            let (id, fields) = row.split_once('\t')?;
+            let (prime, vault) = fields.split_once('\t')?;
+            Some((id, (flag(prime), flag(vault))))
+        }).collect()
+    });
+    STATUS.get(id).copied().unwrap_or_default()
+}
+
 type MissingParts = Vec<(&'static str, u64)>;
 
 #[derive(Serialize)]
@@ -39,6 +51,8 @@ pub(crate) struct PrimeSet {
     id: &'static str,
     category: &'static str,
     name: String,
+    prime: Option<bool>,
+    vaulted: Option<bool>,
     quantity: String,
     image: Option<String>,
     fallback_image: Option<String>,
@@ -284,10 +298,13 @@ fn set_view(
     }
     let metadata = item_catalog::presentation(id);
     let item_name = display_name.unwrap_or(metadata.name).to_owned();
+    let (prime, vaulted) = equipment_status(id);
     Some(PrimeSet {
         id,
         category,
         name: format!("Ensemble {item_name}"),
+        prime,
+        vaulted,
         quantity: complete.to_string(),
         image: metadata.image,
         fallback_image: metadata.fallback_image,
