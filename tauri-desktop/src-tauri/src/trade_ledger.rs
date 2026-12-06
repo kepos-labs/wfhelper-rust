@@ -148,11 +148,26 @@ fn write(path: &Path, ledger: &Ledger) -> Result<(), String> {
 }
 
 pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> {
-    let (incoming, _, mut report) = rows(bytes)?;
     let _guard = WRITE
         .lock()
         .map_err(|_| "Registre temporairement indisponible.")?;
     let mut ledger = read(path)?;
+    let report = merge(&mut ledger, bytes)?;
+    if report.added > 0 {
+        write(path, &ledger)?;
+    }
+    Ok(report)
+}
+
+pub(crate) fn preview(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> {
+    merge(&mut read(path)?, bytes)
+}
+
+fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
+    let (incoming, _, mut report) = rows(bytes)?;
+    if incoming.is_empty() && report.rejected > 0 {
+        return Err("Aucun échange valide dans cet export JSON WFHelper.".into());
+    }
     let mut ids = HashMap::new();
     let mut source_ids = HashMap::new();
     for (pos, row) in ledger.rows.iter().enumerate() {
@@ -190,9 +205,6 @@ pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> 
         }
         ledger.rows.push(row);
         report.added += 1;
-    }
-    if report.added > 0 {
-        write(path, &ledger)?;
     }
     Ok(report)
 }
@@ -279,6 +291,33 @@ mod tests {
             "date":"2026-01-02T03:04:05Z", "type":"sale", "platChange":25,
             "credits":0, "tradeTax":150, "items":[]
         })
+    }
+
+    #[test]
+    fn preview_writes_nothing_and_confirmation_recounts_against_current_ledger() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let mut bad = event("bad", "bad-record");
+        bad["date"] = json!("invalid");
+        let preview_file = json!([event("original", "row-1"), event("second", "row-2"), bad])
+            .to_string();
+        let candidate = preview_file.as_bytes();
+        let reviewed = preview(&path, candidate).unwrap();
+        assert_eq!((reviewed.added, reviewed.duplicates, reviewed.rejected), (2, 0, 1));
+        assert!(!path.exists());
+        let other = json!([event("other", "row-1")]).to_string();
+        import(&path, other.as_bytes()).unwrap();
+        let prior = fs::read(&path).unwrap();
+        assert_eq!(preview(&path, candidate).unwrap().duplicates, 1);
+        assert!(preview(&path, br#"{"tradeHistory":[{"price":10}]}"#).is_err());
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        let committed = import(&path, candidate).unwrap();
+        assert_eq!((committed.added, committed.duplicates, committed.rejected), (1, 1, 1));
+        let replay = import(&path, candidate).unwrap();
+        assert_eq!((replay.added, replay.duplicates), (0, 2));
+        let ledger = read(&path).unwrap();
+        assert_eq!(ledger.rows[1]["source"], "gdpr");
+        assert_eq!(ledger.rows[1]["sourceRecordId"], "row-2");
     }
 
     #[test]

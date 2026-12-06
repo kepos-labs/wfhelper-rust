@@ -49,6 +49,9 @@
   let ledgerBusy = $state(false);
   let ledgerError = $state('');
   let ledgerMessage = $state('');
+  let pendingImport = $state.raw(null);
+  let ledgerFileInput = $state(null);
+  let ledgerPreviewHeading = $state(null);
   let editRow = $state.raw(null);
   let editForm = $state(null);
   let editButton = null;
@@ -256,6 +259,7 @@
   function chooseTradeSource(source) {
     if (tradeSource === source) return;
     tradeSource = source;
+    pendingImport = null;
     editRow = null;
     applyPreset('all');
     query = type = error = exportError = exportStatus = '';
@@ -274,30 +278,61 @@
     } finally { ledgerBusy = false; }
   }
 
-  async function importLedger(event) {
+  async function previewLedger(event) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file || ledgerBusy || editRow || exporting) return;
     ledgerError = ledgerMessage = '';
+    pendingImport = null;
     if (file.size > 32 * 1024 * 1024) {
       ledgerError = 'Le fichier dépasse 32 Mio.';
       return;
     }
     ledgerBusy = true;
     try {
-      const { report, snapshot } = await invoke('trade_ledger_import', { content: await file.text() });
+      const content = await file.text();
+      const report = await invoke('trade_ledger_preview', { content });
+      if (unmounted) return;
+      pendingImport = { name: file.name, content, report };
+      await tick();
+      ledgerPreviewHeading?.focus();
+    } catch (reason) {
+      if (!unmounted) ledgerError = String(reason);
+    } finally { ledgerBusy = false; }
+  }
+
+  async function cancelLedgerPreview() {
+    pendingImport = null;
+    ledgerError = '';
+    await tick();
+    ledgerFileInput?.focus();
+  }
+
+  async function confirmLedgerImport(event) {
+    event.preventDefault();
+    if (!pendingImport?.report.added || ledgerBusy) return;
+    ledgerBusy = true;
+    ledgerError = ledgerMessage = '';
+    try {
+      // Reuse the reviewed content even if the original file changed on disk.
+      // The backend checks the current ledger again under the write lock.
+      const { report, snapshot } = await invoke('trade_ledger_import', { content: pendingImport.content });
       if (unmounted) return;
       localTrades = snapshot;
+      pendingImport = null;
       ledgerMessage = `${report.added} ajoutés · ${report.duplicates} doublons · ${report.conflicts} conflits ignorés · ${report.rejected} échanges écartés · ${report.rejected_items} objets écartés`;
       page = 0;
       resetFlow();
+      ledgerBusy = false;
+      await tick();
+      ledgerFileInput?.focus();
     } catch (reason) {
       if (!unmounted) ledgerError = String(reason);
     } finally { ledgerBusy = false; }
   }
 
   async function beginTradeEdit(row, event) {
-    if (ledgerBusy || exporting) return;
+    if (ledgerBusy || pendingImport || exporting) return;
     editButton = event.currentTarget;
     editRow = row;
     ledgerError = ledgerMessage = '';
@@ -389,9 +424,23 @@
   </fieldset>
 {/if}
 {#if usingLedger}
-  <label class="history-import">Ajouter un fichier JSON au registre
-    <input type="file" accept=".json,application/json" onchange={importLedger} disabled={ledgerBusy || Boolean(editRow) || exporting} />
+  <label class="history-import">Prévisualiser un export JSON d’échanges WFHelper
+    <input type="file" accept=".json,application/json" onchange={previewLedger} bind:this={ledgerFileInput}
+      aria-describedby="ledger-format" disabled={ledgerBusy || Boolean(editRow) || exporting} />
   </label>
+  <p id="ledger-format">Les échanges RGPD déjà normalisés par WFHelper sont acceptés. Le format brut fourni par Digital Extremes reste à vérifier.</p>
+  {#if pendingImport}
+    {@const report = pendingImport.report}
+    <form class="ledger-edit" aria-labelledby="ledger-preview-title" onsubmit={confirmLedgerImport}>
+      <h2 id="ledger-preview-title" tabindex="-1" bind:this={ledgerPreviewHeading}>Aperçu de l’import</h2>
+      <p>{pendingImport.name}</p>
+      <p>{report.added} à ajouter · {report.duplicates} doublons · {report.conflicts} conflits à ignorer · {report.rejected} échanges écartés · {report.rejected_items} objets écartés</p>
+      <div class="trade-flow-controls">
+        {#if report.added}<button type="submit" disabled={ledgerBusy}>Confirmer l’ajout au registre</button>{/if}
+        <button type="button" disabled={ledgerBusy} onclick={cancelLedgerPreview}>Annuler l’aperçu</button>
+      </div>
+    </form>
+  {/if}
   {#if !localTrades && ledgerError}
     <button type="button" disabled={ledgerBusy} onclick={loadLedger}>Réessayer la lecture</button>
   {:else if localTrades && !localTrades.rows.length}
@@ -703,7 +752,7 @@
                 <td>{display(row.platinum)}</td><td>{display(row.credits)}</td><td>{display(row.tax)}</td>
                 {#if usingLedger}
                   <td>{row.partner ?? '—'}</td>
-                  <td><button type="button" disabled={ledgerBusy || Boolean(editRow) || exporting} onclick={event => beginTradeEdit(row, event)}
+                  <td><button type="button" disabled={ledgerBusy || Boolean(editRow) || Boolean(pendingImport) || exporting} onclick={event => beginTradeEdit(row, event)}
                     aria-label={`Corriger l’échange du ${time.format(new Date(row.date))}`}>Corriger</button></td>
                 {/if}
               {:else}

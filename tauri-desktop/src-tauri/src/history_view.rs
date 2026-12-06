@@ -161,6 +161,19 @@ pub(crate) async fn trade_ledger_snapshot(app: tauri::AppHandle) -> Result<Value
 
 
 #[tauri::command]
+pub(crate) async fn trade_ledger_preview(
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<ledger::ImportReport, String> {
+    let path = ledger_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ledger::preview(&path, content.trim_start_matches('\u{feff}').as_bytes())
+    })
+    .await
+    .map_err(|_| "Aperçu de l’import interrompu.".to_owned())?
+}
+
+#[tauri::command]
 pub(crate) async fn trade_ledger_import(
     app: tauri::AppHandle,
     content: String,

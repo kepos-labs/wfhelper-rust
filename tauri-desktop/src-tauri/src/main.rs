@@ -696,6 +696,7 @@ fn main() {
             mission_replay::stop_mission_log,
             history_view::import_trades,
             history_view::trade_ledger_snapshot,
+            history_view::trade_ledger_preview,
             history_view::trade_ledger_import,
             history_view::trade_ledger_update,
             history_view::trade_ledger_export,
