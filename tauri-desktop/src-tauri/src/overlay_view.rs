@@ -239,7 +239,7 @@ pub(crate) async fn overlay_preview(
     );
     show_native_preview(
         window,
-        show.then(|| ("Aperçu · Fissures actives".into(), text)),
+        show.then(|| PanelContent::Text("Aperçu · Fissures actives".into(), text)),
     )
     .await
 }
@@ -250,7 +250,11 @@ pub(crate) async fn overlay_relic_preview(
     window: tauri::Window,
     payload: Option<RelicPreview>,
 ) -> Result<(), String> {
-    let content = payload.map(relic_preview_text).transpose()?;
+    let content = payload
+        .map(|payload| {
+            relic_preview_text(payload).map(|(title, body)| PanelContent::Text(title, body))
+        })
+        .transpose()?;
     show_native_preview(window, content).await
 }
 
@@ -381,9 +385,15 @@ pub(crate) async fn overlay_relic_preview(payload: Option<RelicPreview>) -> Resu
 }
 
 #[cfg(windows)]
+pub(crate) enum PanelContent {
+    Text(String, String),
+    Rewards(wfhelper_rust::overlay::RewardCards),
+}
+
+#[cfg(windows)]
 pub(crate) async fn show_native_preview(
     window: tauri::Window,
-    content: Option<(String, String)>,
+    content: Option<PanelContent>,
 ) -> Result<(), String> {
     use std::cell::RefCell;
     use wfhelper_rust::overlay::Overlay;
@@ -401,7 +411,7 @@ pub(crate) async fn show_native_preview(
         .run_on_main_thread(move || {
             let result = PREVIEW.with(|preview| {
                 let mut preview = preview.borrow_mut();
-                let Some((title, text)) = content else {
+                let Some(content) = content else {
                     preview.take();
                     return Ok(());
                 };
@@ -409,11 +419,13 @@ pub(crate) async fn show_native_preview(
                 if preview.is_none() {
                     *preview = Some(Overlay::new(hwnd.0).map_err(|error| error.to_string())?);
                 }
-                let preview = preview.as_ref().unwrap();
+                let preview = preview.as_mut().unwrap();
                 preview.set_layout(layout);
-                preview
-                    .show_preview(&title, &text)
-                    .map_err(|error| error.to_string())
+                match content {
+                    PanelContent::Text(title, body) => preview.show_preview(&title, &body),
+                    PanelContent::Rewards(cards) => preview.show_reward_preview(cards),
+                }
+                .map_err(|error| error.to_string())
             });
             let _ = respond.try_send(result);
         })

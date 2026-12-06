@@ -57,7 +57,8 @@ pub(crate) async fn set_reward_live(window: Window, enabled: bool) -> Result<(),
 pub(crate) mod native {
     use super::*;
     use crate::{
-        overlay_view, relic_picker, reward_capture, reward_ocr,
+        overlay_view::{self, PanelContent},
+        relic_picker, reward_capture, reward_ocr,
         reward_signals::{RewardSignal, RewardTail},
     };
     use std::{
@@ -71,7 +72,7 @@ pub(crate) mod native {
     };
     use tauri::Manager;
     use wfhelper_rust::{
-        overlay::{foreground_game, Layout, Overlay},
+        overlay::{foreground_game, Layout, Overlay, RewardCards},
         reward_frame::{capture_foreground_game, CaptureShortcut},
     };
 
@@ -141,8 +142,7 @@ pub(crate) mod native {
         flag: &Arc<AtomicBool>,
         anchor: usize,
         layout: Layout,
-        title: &'static str,
-        body: String,
+        content: PanelContent,
         expires: Instant,
         attempt: (&'static str, Instant),
     ) {
@@ -159,9 +159,17 @@ pub(crate) mod native {
             let displayed = PANEL.with(|panel| {
                 let mut panel = panel.borrow_mut();
                 if let Ok(hwnd) = owner.hwnd() {
-                    if let Ok(overlay) = Overlay::new(hwnd.0) {
+                    if let Ok(mut overlay) = Overlay::new(hwnd.0) {
                         overlay.set_layout(layout);
-                        if overlay.show_in_game(anchor as _, title, &body).is_ok() {
+                        let result = match content {
+                            PanelContent::Text(title, body) => {
+                                overlay.show_in_game(anchor as _, &title, &body)
+                            }
+                            PanelContent::Rewards(cards) => {
+                                overlay.show_rewards_in_game(anchor as _, cards)
+                            }
+                        };
+                        if result.is_ok() {
                             *panel = Some(overlay);
                             return true;
                         }
@@ -247,7 +255,7 @@ pub(crate) mod native {
         Ok(())
     }
 
-    fn scan(window: &Window, deadline: Instant) -> Result<(usize, String), Outcome> {
+    fn scan(window: &Window, deadline: Instant) -> Result<(usize, RewardCards), Outcome> {
         let frame = capture_foreground_game().map_err(|_| Outcome::CaptureUnavailable)?;
         let candidates =
             reward_ocr::recognize_frame_layouts(&frame.bmp, deadline).map_err(|_| {
@@ -266,8 +274,8 @@ pub(crate) mod native {
         if complete.next().is_some() {
             return Err(Outcome::Unrecognized);
         }
-        reward_capture::overlay_body(&selected)
-            .map(|body| (frame.anchor, body))
+        reward_capture::overlay_cards(selected)
+            .map(|cards| (frame.anchor, cards))
             .map_err(|_| Outcome::Unrecognized)
     }
 
@@ -357,8 +365,7 @@ pub(crate) mod native {
                                     &flag,
                                     anchor,
                                     layout,
-                                    "Choix de la relique",
-                                    body,
+                                    PanelContent::Text("Choix de la relique".into(), body),
                                     expires,
                                     attempt,
                                 );
@@ -397,8 +404,7 @@ pub(crate) mod native {
                                 &flag,
                                 anchor,
                                 layout,
-                                "Choix de la relique",
-                                body,
+                                PanelContent::Text("Choix de la relique".into(), body),
                                 expires,
                                 ("relic-picker", Instant::now()),
                             );
@@ -422,7 +428,7 @@ pub(crate) mod native {
                 candidate = None;
                 let expires = start + DISPLAY_TIME;
                 match scan(&window, expires) {
-                    Ok((anchor, body)) => {
+                    Ok((anchor, cards)) => {
                         let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
                             let open = !signals.iter().any(|signal| {
                                 matches!(
@@ -439,8 +445,7 @@ pub(crate) mod native {
                                 &flag,
                                 anchor,
                                 layout,
-                                "Récompenses de fissure",
-                                body,
+                                PanelContent::Rewards(cards),
                                 expires,
                                 attempt,
                             );

@@ -1,3 +1,6 @@
+mod rewards;
+pub use rewards::{RewardCard, RewardCards};
+
 use std::{
     fmt,
     mem::size_of,
@@ -36,6 +39,7 @@ const BODY_LIMIT: usize = 1024;
 const GAME_HOTKEY: i32 = 1;
 const FOCUS_TIMER: usize = 1;
 const LAYOUT_SLOT: i32 = 0;
+const REWARDS_SLOT: i32 = size_of::<isize>() as i32;
 const CLASS: &[u16] = &[
     87, 70, 72, 101, 108, 112, 101, 114, 82, 117, 115, 116, 79, 118, 101, 114, 108, 97, 121, 0,
 ];
@@ -71,6 +75,7 @@ impl std::error::Error for OverlayError {}
 pub struct Overlay {
     window: HWND,
     owner: HWND,
+    rewards: Option<Box<RewardCards>>,
 }
 
 pub struct GameOverlay(Overlay);
@@ -211,7 +216,7 @@ impl Overlay {
             let mut class: WNDCLASSW = std::mem::zeroed();
             class.lpfnWndProc = Some(window_proc);
             class.hInstance = instance;
-            class.cbWndExtra = size_of::<isize>() as i32;
+            class.cbWndExtra = 2 * size_of::<isize>() as i32;
             class.lpszClassName = CLASS.as_ptr();
             if RegisterClassW(&class) == 0 {
                 let error = OverlayError::last("Enregistrement de l’aperçu");
@@ -236,7 +241,11 @@ impl Overlay {
             if window.is_null() {
                 return Err(OverlayError::last("Création de l’aperçu"));
             }
-            let overlay = Self { window, owner };
+            let overlay = Self {
+                window,
+                owner,
+                rewards: None,
+            };
             if SetLayeredWindowAttributes(window, 0, 245, LWA_ALPHA) == 0 {
                 return Err(OverlayError::last("Activation de la transparence"));
             }
@@ -264,6 +273,45 @@ impl Overlay {
         self.show_at(anchor, HWND_TOPMOST, title, body)
     }
 
+    pub fn show_reward_preview(&mut self, cards: RewardCards) -> Result<(), OverlayError> {
+        self.show_rewards_at(self.owner, HWND_NOTOPMOST, cards)
+    }
+
+    pub fn show_rewards_in_game(
+        &mut self,
+        anchor: HWND,
+        cards: RewardCards,
+    ) -> Result<(), OverlayError> {
+        if unsafe { GetForegroundWindow() } != anchor {
+            return Err(OverlayError {
+                operation: "Affichage en jeu",
+                code: 1400,
+            });
+        }
+        self.show_rewards_at(anchor, HWND_TOPMOST, cards)
+    }
+
+    fn show_rewards_at(
+        &mut self,
+        target: HWND,
+        z_order: HWND,
+        cards: RewardCards,
+    ) -> Result<(), OverlayError> {
+        let count = cards.len();
+        let cards = Box::new(cards);
+        // The window and the box belong to this UI thread. Replace the callback's
+        // pointer before dropping any previous box, and destroy the window first.
+        unsafe {
+            SetWindowLongPtrW(
+                self.window,
+                REWARDS_SLOT,
+                &*cards as *const RewardCards as isize,
+            )
+        };
+        self.rewards = Some(cards);
+        place(self.window, target, z_order, PanelSize::Rewards(count))
+    }
+
     fn show_at(
         &self,
         target: HWND,
@@ -272,7 +320,12 @@ impl Overlay {
         body: &str,
     ) -> Result<(), OverlayError> {
         self.set_content(title, body)?;
-        place(self.window, target, z_order, body.lines().count())
+        place(
+            self.window,
+            target,
+            z_order,
+            PanelSize::Text(body.lines().count()),
+        )
     }
 
     fn set_content(&self, title: &str, body: &str) -> Result<(), OverlayError> {
@@ -292,6 +345,7 @@ impl Overlay {
         if unsafe { SetWindowTextW(self.window, text.as_ptr()) } == 0 {
             return Err(OverlayError::last("Texte de l’aperçu"));
         }
+        unsafe { SetWindowLongPtrW(self.window, REWARDS_SLOT, 0) };
         Ok(())
     }
 
@@ -305,20 +359,33 @@ impl Overlay {
     }
 }
 
+enum PanelSize {
+    Text(usize),
+    Rewards(usize),
+}
+
 fn panel_bounds(
     anchor: RECT,
     work: Option<RECT>,
     layout: Layout,
-    lines: usize,
+    panel: PanelSize,
 ) -> (i32, i32, i32, i32) {
-    let (mut width, mut height) = (
-        layout.scale(WIDTH),
-        layout.scale(HEIGHT.max(52 + lines.min(12) as i32 * 25)),
-    );
-    if let Some(work) = work {
-        width = width.min((work.right - work.left).max(1));
-        height = height.min((work.bottom - work.top).max(1));
-    }
+    let (max_width, max_height) = work
+        .map(|work| {
+            (
+                (work.right - work.left).max(1),
+                (work.bottom - work.top).max(1),
+            )
+        })
+        .unwrap_or((i32::MAX, i32::MAX));
+    let (width, height) = match panel {
+        PanelSize::Text(lines) => (
+            layout.scale(WIDTH).min(max_width),
+            layout.scale(HEIGHT.max(52 + lines.min(12) as i32 * 25)),
+        ),
+        PanelSize::Rewards(count) => rewards::panel_size(layout, count, max_width),
+    };
+    let height = height.min(max_height);
     let margin = layout.scale(MARGIN);
     let mut x = match layout.corner {
         Corner::TopLeft | Corner::BottomLeft => anchor.left + margin,
@@ -335,7 +402,7 @@ fn panel_bounds(
     (x, y, width, height)
 }
 
-fn place(window: HWND, target: HWND, z_order: HWND, lines: usize) -> Result<(), OverlayError> {
+fn place(window: HWND, target: HWND, z_order: HWND, panel: PanelSize) -> Result<(), OverlayError> {
     // SAFETY: callers own the overlay on their UI thread and Win32 validates the target.
     unsafe {
         let mut anchor: RECT = std::mem::zeroed();
@@ -348,7 +415,7 @@ fn place(window: HWND, target: HWND, z_order: HWND, lines: usize) -> Result<(), 
         let work =
             (GetMonitorInfoW(monitor, &mut monitor_info) != 0).then_some(monitor_info.rcWork);
         let layout = Layout::from_packed(GetWindowLongPtrW(window, LAYOUT_SLOT));
-        let (x, y, width, height) = panel_bounds(anchor, work, layout, lines);
+        let (x, y, width, height) = panel_bounds(anchor, work, layout, panel);
         if SetWindowPos(
             window,
             z_order,
@@ -392,7 +459,7 @@ unsafe extern "system" fn window_proc(
                 if SetTimer(window, FOCUS_TIMER, 150, None) != 0 {
                     // This window's user data holds the exact foreground anchor while visible.
                     SetWindowLongPtrW(window, GWLP_USERDATA, game as isize);
-                    if place(window, game, HWND_TOPMOST, lines).is_err() {
+                    if place(window, game, HWND_TOPMOST, PanelSize::Text(lines)).is_err() {
                         KillTimer(window, FOCUS_TIMER);
                     }
                 }
@@ -416,6 +483,12 @@ unsafe extern "system" fn window_proc(
             let mut area: RECT = std::mem::zeroed();
             GetClientRect(window, &mut area);
             let layout = Layout::from_packed(GetWindowLongPtrW(window, LAYOUT_SLOT));
+            let cards = GetWindowLongPtrW(window, REWARDS_SLOT) as *const RewardCards;
+            if let Some(cards) = cards.as_ref() {
+                rewards::paint(dc, area, layout, cards);
+                EndPaint(window, &paint);
+                return 0;
+            }
             let brush = GetStockObject(DC_BRUSH);
             SetDCBrushColor(dc, 0x002f_261f);
             FillRect(dc, &area, brush);
@@ -523,13 +596,13 @@ mod tests {
         };
         assert_eq!(Layout::from_packed(0), Layout::default());
         assert_eq!(
-            panel_bounds(anchor, Some(work), Layout::default(), 2),
+            panel_bounds(anchor, Some(work), Layout::default(), PanelSize::Text(2)),
             (-472, 112, 360, 110)
         );
         let large = Layout::new(Corner::BottomLeft, 150).unwrap();
         assert_eq!(Layout::from_packed(large.packed()), large);
         assert_eq!(
-            panel_bounds(anchor, Some(work), large, 4),
+            panel_bounds(anchor, Some(work), large, PanelSize::Text(4)),
             (-882, 454, 540, 228)
         );
         let small = RECT {
@@ -540,7 +613,7 @@ mod tests {
         };
         let bottom_right = Layout::new(Corner::BottomRight, 150).unwrap();
         assert_eq!(
-            panel_bounds(anchor, Some(small), bottom_right, 6),
+            panel_bounds(anchor, Some(small), bottom_right, PanelSize::Text(6)),
             (-300, 24, 300, 200)
         );
         assert!(Layout::new(Corner::TopLeft, 151).is_none());
@@ -566,16 +639,39 @@ mod tests {
             );
             assert!(!owner.is_null());
             let foreground = GetForegroundWindow();
-            let overlay = Overlay::new(owner).expect("native preview window");
+            let mut overlay = Overlay::new(owner).expect("native preview window");
             let needed = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             assert_eq!(
                 GetWindowLongPtrW(overlay.window, GWL_EXSTYLE) as u32 & needed,
                 needed
             );
             assert!(!overlay.is_visible());
+            let cards = RewardCards::new(vec![
+                RewardCard {
+                    name: Some("Récompense A".into()),
+                    platinum: Some(5.0),
+                    ducats: Some(15),
+                    owned: Some(true),
+                },
+                RewardCard {
+                    name: Some("Récompense B".into()),
+                    platinum: None,
+                    ducats: Some(25),
+                    owned: None,
+                },
+            ])
+            .unwrap();
+            overlay.show_reward_preview(cards).unwrap();
+            assert!(overlay.is_visible());
+            assert_ne!(GetWindowLongPtrW(overlay.window, REWARDS_SLOT), 0);
+            let mut bounds = std::mem::zeroed();
+            assert_ne!(GetClientRect(overlay.window, &mut bounds), 0);
+            assert_eq!(bounds.right, 394);
+            assert_eq!(bounds.bottom, 150);
             overlay
                 .show_preview("Aperçu", "Récompenses de relique")
                 .unwrap();
+            assert_eq!(GetWindowLongPtrW(overlay.window, REWARDS_SLOT), 0);
             assert!(overlay.is_visible());
             assert_ne!(GetForegroundWindow(), overlay.window);
             assert_ne!(foreground, overlay.window);

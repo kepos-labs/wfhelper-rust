@@ -15,6 +15,12 @@ use wfhelper_rust::relics::Reward;
 const PRICE_URL: &str = "https://api.wfhelper.com/v1/snapshot?client=closed-average-v3";
 const PRICE_MAX_AGE: u64 = 48 * 60 * 60 * 1000;
 type Prices = BTreeMap<String, (u64, f64)>;
+
+#[cfg(any(windows, test))]
+fn recent_price(bulk: &Prices, slug: &str, now: u64) -> Option<f64> {
+    let &(time, price) = bulk.get(slug)?;
+    (now.checked_sub(time)? <= PRICE_MAX_AGE).then_some(price)
+}
 #[cfg(windows)]
 static PRICES: Mutex<Prices> = Mutex::new(BTreeMap::new());
 #[cfg(windows)]
@@ -66,6 +72,26 @@ pub(crate) fn prewarm(app: tauri::AppHandle) {
     });
 }
 
+#[cfg(windows)]
+pub(crate) fn reward_prices(
+    app: &tauri::AppHandle,
+    ids: impl IntoIterator<Item = String>,
+) -> BTreeMap<String, f64> {
+    let Some(market) = crate::market_view::cached_catalog(app) else {
+        return BTreeMap::new();
+    };
+    let Ok(bulk) = PRICES.lock() else {
+        return BTreeMap::new();
+    };
+    let now = now_ms();
+    ids.into_iter()
+        .filter_map(|id| {
+            let slug = &market.by_game_ref(&id)?.slug;
+            Some((id, recent_price(&bulk, slug, now)?))
+        })
+        .collect()
+}
+
 fn expected(rewards: &[Reward], value: impl Fn(&Reward) -> Option<f64>) -> Option<f64> {
     let total: f64 = rewards.iter().map(|reward| reward.chance).sum();
     if !total.is_finite() || (total - 100.0).abs() > 0.1 {
@@ -98,8 +124,7 @@ pub(crate) fn body(app: &tauri::AppHandle, era: Option<&str>) -> Result<String, 
                 return Some(0.0);
             }
             let slug = &market.as_ref()?.by_game_ref(id)?.slug;
-            let (time, price) = bulk.get(slug)?;
-            (now.saturating_sub(*time) <= PRICE_MAX_AGE).then_some(*price)
+            recent_price(&bulk, slug, now)
         });
         let ducats = expected(&entry.rewards, |reward| {
             let id = reward.item_id.as_deref();
@@ -253,6 +278,21 @@ mod tests {
             prices(&data, now).unwrap(),
             BTreeMap::from([("fresh".into(), (10, 21.2))])
         );
+    }
+
+    #[test]
+    fn cached_reward_price_expires_and_cannot_use_another_slug() {
+        let bulk = BTreeMap::from([("exact_part".into(), (1_000, 12.5))]);
+        assert_eq!(recent_price(&bulk, "exact_part", 999), None);
+        assert_eq!(
+            recent_price(&bulk, "exact_part", 1_000 + PRICE_MAX_AGE),
+            Some(12.5)
+        );
+        assert_eq!(
+            recent_price(&bulk, "exact_part", 1_001 + PRICE_MAX_AGE),
+            None
+        );
+        assert_eq!(recent_price(&bulk, "other_part", 1_000), None);
     }
 
     #[test]

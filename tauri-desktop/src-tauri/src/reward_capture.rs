@@ -101,9 +101,7 @@ pub(crate) async fn reward_capture_preview(
     #[cfg(windows)]
     {
         let content = slots
-            .map(|slots| {
-                overlay_body(&slots).map(|body| ("Aperçu · Récompenses de fissure".into(), body))
-            })
+            .map(|slots| overlay_cards(slots).map(crate::overlay_view::PanelContent::Rewards))
             .transpose()?;
         crate::overlay_view::show_native_preview(window, content).await
     }
@@ -115,48 +113,28 @@ pub(crate) async fn reward_capture_preview(
 }
 
 #[cfg(windows)]
-pub(crate) fn overlay_body(slots: &[Slot]) -> Result<String, String> {
-    if !(1..=4).contains(&slots.len()) || slots.iter().all(|slot| slot.name.is_none()) {
-        return Err("Aucune récompense reconnue à afficher.".to_owned());
-    }
-    let lines = slots
-        .iter()
-        .enumerate()
-        .map(|(index, slot)| {
-            let name: String = slot
-                .name
-                .as_deref()
-                .unwrap_or("Non identifiée")
-                .chars()
-                .filter(|ch| !ch.is_control())
-                .take(72)
-                .collect();
-            let stock = match slot.owned {
-                Some(true) => " · En stock",
-                Some(false) => " · Hors stock",
-                None => "",
-            };
-            let value = slot
-                .ducats
-                .map(|value| format!(" · {value} ducats"))
-                .unwrap_or_default();
-            let price = slot
-                .platinum
-                .filter(|price| price.is_finite() && *price > 0.0)
-                .map(|price| {
-                    format!(
-                        " · ~{} p",
-                        format!("{price:.1}")
-                            .trim_end_matches(".0")
-                            .replace('.', ",")
-                    )
-                })
-                .unwrap_or_default();
-            format!("{} · {name}{price}{value}{stock}", index + 1)
+pub(crate) fn overlay_cards(
+    slots: Vec<Slot>,
+) -> Result<wfhelper_rust::overlay::RewardCards, String> {
+    use wfhelper_rust::overlay::{RewardCard, RewardCards};
+
+    let cards = slots
+        .into_iter()
+        .map(|slot| RewardCard {
+            name: slot.name.and_then(|name| {
+                let name: String = name
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(72)
+                    .collect();
+                (!name.trim().is_empty()).then_some(name)
+            }),
+            platinum: slot.platinum,
+            ducats: slot.ducats,
+            owned: slot.owned,
         })
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(lines)
+        .collect();
+    RewardCards::new(cards).ok_or_else(|| "Aucune récompense reconnue à afficher.".to_owned())
 }
 
 #[tauri::command]
@@ -258,5 +236,29 @@ pub(crate) fn project_layouts(
             })
             .collect()
     };
-    Ok(layouts.into_iter().map(project).collect())
+    let projected: Vec<Vec<Slot>> = layouts.into_iter().map(project).collect();
+    #[cfg(windows)]
+    let projected = {
+        let mut projected = projected;
+        let public_prices = crate::relic_picker::reward_prices(
+            app,
+            projected.iter().flatten().filter_map(|slot| {
+                if slot.platinum.is_some() {
+                    return None;
+                }
+                slot.item_id.clone()
+            }),
+        );
+        for slot in projected.iter_mut().flatten() {
+            if slot.platinum.is_none() {
+                slot.platinum = slot
+                    .item_id
+                    .as_ref()
+                    .and_then(|id| public_prices.get(id))
+                    .copied();
+            }
+        }
+        projected
+    };
+    Ok(projected)
 }
