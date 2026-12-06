@@ -14,6 +14,7 @@
   let searchError = $state('');
   let wikiError = $state('');
   const prices = $state({});
+  const relicSources = $state({});
   let recipeTree = $state.raw(null);
   let recipeVisible = $state(false);
   let recipeBusy = $state(false);
@@ -33,6 +34,7 @@
   const recipeSummary = $derived(recipeTree && summarizeRecipeTree(recipeTree.root));
   const recipeButtons = new Map();
   const inlineDepthLimit = 3;
+  const refinements = [['Intact', 'Intacte'], ['Exceptional', 'Exceptionnelle'], ['Flawless', 'Impeccable'], ['Radiant', 'Éclatante']];
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
@@ -64,10 +66,30 @@
     });
   });
 
-  async function openWiki(target) {
+  async function openWiki(target, relic = false) {
     wikiError = '';
-    try { await invoke('wiki_open_page', { page: target.name }); }
+    try { await invoke('wiki_open_page', { page: target.name, ...(relic ? { relic: true } : {}) }); }
     catch (reason) { wikiError = String(reason); }
+  }
+
+  async function loadRelicSource(query) {
+    relicSources[query] ??= {};
+    const source = relicSources[query];
+    if (source.busy || source.rewards) return;
+    source.busy = true;
+    source.error = '';
+    try {
+      const { relic } = await invoke('wiki_search', { query, mode: 'place', exact: true, page: 0, reload: false });
+      const refinement = refinements.find(([key]) => relic?.[key]?.length)?.[0];
+      if (!refinement) {
+        source.error = 'Aucune récompense trouvée pour cette relique.';
+        return;
+      }
+      source.rewards = relic;
+      source.refinement = refinement;
+    } catch {
+      source.error = 'Les récompenses de cette relique sont indisponibles.';
+    } finally { source.busy = false; }
   }
 
   async function loadMarket(id) {
@@ -301,6 +323,16 @@
   </div>
 {/snippet}
 
+{#snippet sourceRow(row)}
+  <strong>{row.place}</strong>
+  <span>{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
+  {#if row.standing != null}
+    <span>{amount.format(row.standing)} points de réputation</span>
+  {:else if row.chance != null}
+    <span>{amount.format(row.chance)} %</span>
+  {/if}
+{/snippet}
+
 {#snippet acquisition(sources, error)}
   {#if error}
     <p role="alert">{error}</p>
@@ -312,12 +344,35 @@
     <ul class="sources">
       {#each sources.rows as row}
         <li>
-          <strong>{row.place}</strong>
-          <span>{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
-          {#if row.standing != null}
-            <span>{amount.format(row.standing)} points de réputation</span>
-          {:else if row.chance != null}
-            <span>{amount.format(row.chance)} %</span>
+          {#if row.kind === 'Relique' && row.place_query}
+            {@const source = relicSources[row.place_query]}
+            <details class="relic-source" ontoggle={(event) => {
+              if (event.currentTarget.open && !source) void loadRelicSource(row.place_query);
+            }}>
+              <summary>{@render sourceRow(row)}</summary>
+              {#if source?.busy}
+                <p role="status">Recherche des récompenses…</p>
+              {:else if source?.error}
+                <p role="status">{source.error}</p>
+                <button type="button" onclick={() => loadRelicSource(row.place_query)}>Réessayer</button>
+              {:else if source?.refinement}
+                <label>Raffinement
+                  <select bind:value={source.refinement}>
+                    {#each refinements as [key, label] (key)}
+                      {#if source.rewards[key]?.length}<option value={key}>{label}</option>{/if}
+                    {/each}
+                  </select>
+                </label>
+                <ul>
+                  {#each source.rewards[source.refinement] as reward}
+                    <li>{reward.item} · {amount.format(reward.chance)} %</li>
+                  {/each}
+                </ul>
+              {/if}
+              <button type="button" onclick={() => openWiki({ name: row.place_query }, true)}>Ouvrir cette relique sur le Wiki</button>
+            </details>
+          {:else}
+            {@render sourceRow(row)}
           {/if}
         </li>
       {/each}
@@ -502,6 +557,9 @@
   .sources { padding: 0; list-style: none; }
   .sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem;
     border-block-start: 1px solid var(--border); padding-block: .4rem; }
+  .relic-source { inline-size: 100%; }
+  .relic-source summary { cursor: pointer; }
+  .relic-source summary span { margin-inline-start: .6rem; }
   .recipe-tree { list-style: none; padding-inline-start: .65rem; }
   .recipe-tree li { border-inline-start: 1px solid var(--border); padding: .3rem 0 .3rem .6rem; }
   .recipe-tree p { margin: .25rem 0; color: var(--muted); }
