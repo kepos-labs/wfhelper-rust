@@ -73,6 +73,8 @@
       else if (changes.leadMinutes != null) remindersMessage = 'Délai enregistré.';
       else if (changes.favoriteEnabled != null) remindersMessage = changes.favoriteEnabled ? 'Rappels des favoris activés.' : 'Rappels des favoris désactivés.';
       else if (changes.favoriteNode != null) remindersMessage = 'Favoris mis à jour.';
+      else if (changes.systemEnabled != null) remindersMessage = changes.systemEnabled
+        ? 'Notifications système réactivées.' : 'Notifications système suspendues.';
       if (changes.favoriteNode != null) changeFilters();
     } catch (reason) { remindersMessage = String(reason); }
     finally { remindersBusy = false; }
@@ -282,6 +284,10 @@
     <details class="node-filters">
       <summary>Rappels système</summary>
       <p>Les rappels sont envoyés avant le créneau pendant que WFHelper Rust est ouvert, y compris depuis un autre onglet.</p>
+      <label><input type="checkbox" checked={reminders?.systemEnabled !== false} disabled={!reminders || remindersBusy}
+        onchange={(event) => loadReminders({ systemEnabled: event.currentTarget.checked })}>
+        Activer les notifications système des Arbitrages</label>
+      {#if reminders?.systemEnabled === false}<p>Les rappels programmés restent enregistrés pendant la suspension.</p>{/if}
       <button type="button" aria-pressed={reminders?.favoriteEnabled === true}
         disabled={!reminders || remindersBusy}
         onclick={() => loadReminders(reminders.favoriteEnabled

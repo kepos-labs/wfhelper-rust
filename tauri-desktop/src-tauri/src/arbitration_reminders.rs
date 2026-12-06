@@ -82,6 +82,26 @@ mod tests {
     }
 
     #[test]
+    fn disabling_system_notifications_preserves_unexpired_bells_and_legacy_preferences() {
+        let now = 120 * MINUTE;
+        let mut settings: Settings = serde_json::from_str(r#"{"leadMinutes":5}"#).unwrap();
+        assert!(settings.system_enabled);
+        settings.system_enabled = false;
+        settings.rows.push(Reminder {
+            key: format!("{}:SolNode1", now + MINUTE),
+            start: now + MINUTE,
+            node: "Hydron".into(),
+            sent: false,
+        });
+        assert!(settings.take_due(now, &BTreeMap::new()).is_empty());
+        assert!(!settings.rows[0].sent);
+        assert!(settings.delivered.is_empty());
+        settings.system_enabled = true;
+        assert_eq!(settings.take_due(now, &BTreeMap::new()).len(), 1);
+        assert!(settings.take_due(now, &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
     fn exact_listed_occurrence_is_required_for_scheduling() {
         let now = 60 * MINUTE;
         let mut reminders = ReminderState::default();
@@ -176,6 +196,7 @@ struct Reminder {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     lead_minutes: u8,
+    system_enabled: bool,
     rows: Vec<Reminder>,
     favorite_enabled: bool,
     favorite_nodes: BTreeSet<String>,
@@ -186,6 +207,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             lead_minutes: 10,
+            system_enabled: true,
             rows: Vec::new(),
             favorite_enabled: false,
             favorite_nodes: BTreeSet::new(),
@@ -198,6 +220,9 @@ impl Settings {
     fn take_due(&mut self, now: i64, schedule: &BTreeMap<String, Reminder>) -> Vec<Reminder> {
         self.rows.retain(|row| row.start > now);
         self.delivered.retain(|_, start| *start > now);
+        if !self.system_enabled {
+            return Vec::new();
+        }
         let lead = i64::from(self.lead_minutes) * MINUTE;
         let mut due = Vec::new();
         for row in &mut self.rows {
@@ -431,8 +456,9 @@ fn wait_and_deliver(app: tauri::AppHandle) {
     };
     loop {
         let due = update_delivery(path, &mut state, now_ms()).unwrap_or_default();
-        let favorites =
-            state.settings.favorite_enabled && !state.settings.favorite_nodes.is_empty();
+        let favorites = state.settings.system_enabled
+            && state.settings.favorite_enabled
+            && !state.settings.favorite_nodes.is_empty();
         let wait_seconds = if state.settings.rows.is_empty() && !favorites {
             30
         } else {
@@ -520,6 +546,7 @@ pub(crate) async fn arbitration_reminders(
     favorite_enabled: Option<bool>,
     favorite_nodes: Option<Vec<String>>,
     favorite_node: Option<String>,
+    system_enabled: Option<bool>,
 ) -> Result<Settings, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app.state::<Reminders>();
@@ -536,8 +563,12 @@ pub(crate) async fn arbitration_reminders(
             || favorite_enabled.is_some()
             || favorite_nodes.is_some()
             || favorite_node.is_some()
+            || system_enabled.is_some()
         {
             let mut next = state.updated(key.as_deref(), enabled, lead_minutes, now_ms())?;
+            if let Some(enabled) = system_enabled {
+                next.system_enabled = enabled;
+            }
             if let Some(enabled) = favorite_enabled {
                 next.favorite_enabled = enabled;
             }
