@@ -7,6 +7,7 @@
   import { collectionStatus, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
+  import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -154,8 +155,16 @@
     return pins.map((id) => equipment.get(id) ?? { id, name: id.split('/').at(-1), remaining_xp: null });
   });
   const foundryAction = $derived(new Map((data?.roadmap ?? []).map((item) => [item.id, item.action])));
-  const knownXp = $derived(objectives.reduce((sum, item) => sum + (item.remaining_xp ?? 0), 0));
-  const unknownXp = $derived(objectives.filter((item) => item.remaining_xp == null).length);
+  const objectiveXp = $derived(sumMasteryXp(objectives.map(item => item.remaining_xp)));
+  const knownXp = $derived(objectiveXp.known);
+  const unknownXp = $derived(objectiveXp.unknown);
+  const trustedAccount = $derived(data?.source != null && !data?.warning);
+  const easyXp = $derived(sumMasteryXp((data?.roadmap ?? []).map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
+  const readyItems = $derived((data?.roadmap ?? []).filter(item => item.ready));
+  const readyXp = $derived(sumMasteryXp(readyItems.map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
+  const easyProjection = $derived(masteryProjection(data?.account, data?.account?.easy_rank, trustedAccount));
+  const readyProjection = $derived(masteryProjection(data?.account, data?.account?.ready_rank, trustedAccount));
+  const objectiveProjection = $derived(masteryProjection(data?.account, materialsFor === JSON.stringify(pins) ? data?.account?.objective_rank : null, trustedAccount));
   const neededXp = $derived(data?.account?.xp_into_rank != null && data.account.xp_required != null
     ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
@@ -703,6 +712,16 @@
       <progress aria-label="Progression vers le prochain rang" max="1000" value={data.account.progress}></progress>
     {/if}
   </section>
+  {#if easyProjection?.pending}
+    <p>L’XP acquise couvre déjà le rang {easyProjection.banked} · {count.format(easyProjection.pending)} {easyProjection.pending === 1 ? 'test en attente' : 'tests en attente'}.</p>
+  {/if}
+  {#if readyItems.length && trustedAccount}
+    <p>{count.format(readyItems.length)} {readyItems.length === 1 ? 'équipement prêt' : 'équipements prêts'} en Fonderie
+      {#if readyXp.known > 0} · {count.format(readyXp.known)} XP connus après maîtrise{/if}
+      {#if readyXp.unknown} · {count.format(readyXp.unknown)} sans estimation{/if}
+      {#if readyProjection?.projected != null} · Rang {readyProjection.projected} {readyXp.unknown ? 'au moins' : 'atteignable'}{/if}
+    </p>
+  {/if}
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
@@ -783,6 +802,12 @@
     {/if}
   {:else}
   <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>
+  {#if data?.roadmap?.length && trustedAccount}
+    <p>{count.format(easyXp.known)} XP connus parmi les actions accessibles
+      {#if easyXp.unknown} · {count.format(easyXp.unknown)} sans estimation{/if}
+      {#if easyProjection?.projected != null} · Rang {easyProjection.projected} {easyXp.unknown ? 'au moins' : 'atteignable'}{/if}
+    </p>
+  {/if}
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
   <div class="cards">
     {#each suggestions.slice(0, limit) as item (item.id)}
@@ -825,6 +850,11 @@
       <div>
         <h3>{unknownXp === pins.length ? 'Gain de maîtrise inconnu' : count.format(knownXp) + (unknownXp ? ' XP de maîtrise estimés' : ' XP de maîtrise à gagner')}</h3>
         <p>{count.format(pins.length)} objectifs{unknownXp ? ' · ' + count.format(unknownXp) + ' sans estimation' : ''}</p>
+        {#if objectiveProjection?.projected != null}
+          <p>Rang {objectiveProjection.projected} {unknownXp ? 'au moins' : 'atteignable'} avec ces objectifs.</p>
+        {:else if objectiveProjection?.pending}
+          <p>Ton XP acquise couvre déjà le rang {objectiveProjection.banked}.</p>
+        {/if}
         {#if neededXp === null}<p>Le prochain seuil ne peut pas être comparé aux objectifs avec cet instantané.</p>
         {:else if neededXp === 0}<p>Le seuil du prochain rang est déjà atteint.</p>
         {:else}

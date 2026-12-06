@@ -68,6 +68,25 @@ struct Account {
     xp_required: Option<u64>,
     progress: Option<u16>,
     test_ready: Option<bool>,
+    banked_rank: Option<u32>,
+    easy_rank: Option<u32>,
+    ready_rank: Option<u32>,
+    objective_rank: Option<u32>,
+}
+
+fn covered_mastery_rank(xp: u64) -> u32 {
+    let (mut low, mut high) = (0, u32::MAX);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if roadmap::threshold_xp(mid) <= xp { low = mid; }
+        else { high = mid - 1; }
+    }
+    low
+}
+
+fn projected_mastery_rank(rank: Option<u32>, total: Option<u64>, gain: u64) -> Option<u32> {
+    let xp = total?.checked_add(gain)?;
+    Some(rank?.max(covered_mastery_rank(xp)))
 }
 
 #[derive(Serialize)]
@@ -76,6 +95,7 @@ struct Suggestion {
     name: String,
     xp: Option<u64>,
     action: &'static str,
+    ready: bool,
 }
 
 #[derive(Serialize)]
@@ -496,6 +516,7 @@ fn foundry_suggestions(
             name: item_name(id).into(),
             xp: None,
             action: action_label(access),
+            ready: access == roadmap::Access::Claimable,
         })
         .collect()
 }
@@ -610,6 +631,18 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mastery_rank_projection_conserves_banked_tests_at_legendary_boundaries() {
+        assert_eq!(covered_mastery_rank(2_249_999), 29);
+        assert_eq!(covered_mastery_rank(2_250_000), 30);
+        assert_eq!(covered_mastery_rank(2_397_499), 30);
+        assert_eq!(covered_mastery_rank(2_397_500), 31);
+        assert_eq!(projected_mastery_rank(Some(29), Some(2_250_000), 147_500), Some(31));
+        assert_eq!(projected_mastery_rank(Some(31), Some(2_250_000), 0), Some(31));
+        assert_eq!(projected_mastery_rank(Some(29), None, 147_500), None);
+        assert_eq!(projected_mastery_rank(Some(29), Some(u64::MAX), 1), None);
+    }
 
     #[test]
     fn platinum_route_keeps_exact_missing_parts_for_only_eligible_equipment() {
@@ -902,22 +935,37 @@ pub async fn mastery_snapshot(
                 subsumed: subsumed(id, item_name(id), category(id, None)),
             }));
         }
-        let account = roadmap::account_progress(snapshot).map(|progress| Account {
+        let mut account = roadmap::account_progress(snapshot).map(|progress| Account {
             rank: progress.rank,
             total_xp: progress.total_xp,
             xp_into_rank: progress.xp_into_rank,
             xp_required: progress.xp_required,
             progress: progress.percent_to_next,
             test_ready: progress.rank_test_ready,
+            banked_rank: None,
+            easy_rank: None,
+            ready_rank: None,
+            objective_rank: None,
         });
         let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().map(|item| Suggestion {
             id: item.item_type.into(),
             name: item_name(item.item_type).into(),
             xp: item.remaining_xp,
             action: item.access.map(action_label).unwrap_or("Faire progresser"),
+            ready: false,
         }).collect();
         if let Some(book) = library.recipes.as_ref() {
             roadmap.extend(foundry_suggestions(inventory, book, &tracked, &masterable));
+        }
+        if let Some(account) = account.as_mut().filter(|_| source_time(inventory).is_some() && warning.is_none()) {
+            let remaining: BTreeMap<_, _> = collection.iter().map(|item| (item.id.as_str(), item.remaining_xp)).collect();
+            let xp = |item: &Suggestion| item.xp.or(remaining.get(item.id.as_str()).copied().flatten()).unwrap_or_default();
+            account.banked_rank = projected_mastery_rank(account.rank, account.total_xp, 0);
+            account.easy_rank = projected_mastery_rank(account.rank, account.total_xp, roadmap.iter().map(xp).sum());
+            account.ready_rank = projected_mastery_rank(account.rank, account.total_xp, roadmap.iter().filter(|item| item.ready).map(xp).sum());
+            let objective_xp = objective_ids.iter().collect::<BTreeSet<_>>()
+                .into_iter().filter_map(|id| remaining.get(id.as_str()).copied().flatten()).sum();
+            account.objective_rank = projected_mastery_rank(account.rank, account.total_xp, objective_xp);
         }
         let equipment_detail = detail_id.and_then(|id| {
             let equipment = collection.iter().find(|row| row.id == id)?;
