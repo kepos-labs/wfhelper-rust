@@ -75,7 +75,7 @@ def includes_content(window, text):
     return find(window, f"content containing {text!r}", contains)
 
 
-def choose_syndicate_rank_one(window, faction):
+def choose_syndicate_rank(window, faction, rank=1):
     wiki = find(
         window, f"{faction} Wiki control",
         lambda role, name: role in BUTTON_ROLES and name == f"Wiki · {faction}",
@@ -83,17 +83,18 @@ def choose_syndicate_rank_one(window, faction):
     # Use the nearest ancestor with rank controls. WebKitGTK can expose the
     # syndicate card as an article or a generic container.
     card = wiki.parent
+    rank_label = f"Rang {rank}"
     while card is not None and card != window:
         targets = [node for node, role, name in descendants(card)
-                   if role in BUTTON_ROLES and name == "Rang 1"]
+                   if role in BUTTON_ROLES and name == rank_label]
         if targets:
             if len(targets) != 1:
-                raise RuntimeError(f"The {faction} card does not provide a unique rank 1 control")
-            click(targets[0], f"{faction} rank 1")
+                raise RuntimeError(f"The {faction} card does not provide a unique {rank_label} control")
+            click(targets[0], f"{faction} · {rank_label}")
             break
         card = card.parent
     else:
-        raise RuntimeError(f"No {faction} rank 1 control in the accessible card")
+        raise RuntimeError(f"No {faction} {rank_label} control in the accessible card")
 
 
 def shared_syndicate_costs(window):
@@ -103,7 +104,7 @@ def shared_syndicate_costs(window):
 
 
 def syndicate_rank_flow(window):
-    choose_syndicate_rank_one(window, "Arbiters of Hexis")
+    choose_syndicate_rank(window, "Arbiters of Hexis")
     includes_content(window, "Rang 0 · Neutre")
     includes_content(window, "Adhésion comprise")
     includes_content(window, "90 000 crédits · 10 000 manquant(s)")
@@ -113,21 +114,30 @@ def syndicate_rank_flow(window):
     modal = find(window, "Forma sacrifice dialog", lambda role, name: role == "dialog" and name == "Forma")
     for label in ("En stock", "Nécessaire", "Manquant"):
         visible_content(modal, label)
-    if "WFHELPER_SMOKE_WIKI_URL" in os.environ:
-        destination = Path(os.environ["WFHELPER_SMOKE_WIKI_URL"])
-        button(modal, "Ouvrir sur le Wiki")
-        for _ in range(40):
-            if destination.exists() and destination.stat().st_size:
-                break
-            time.sleep(0.25)
-        expected = "https://wiki.warframe.com/w/Special:Search?search=Forma\n"
-        if not destination.exists() or destination.read_text(encoding="utf-8") != expected:
-            raise RuntimeError("The installed Forma sacrifice did not open its exact Wiki destination.")
-        print("Verified the installed Forma sacrifice Wiki link.")
     button(modal, "Fermer")
 
-    choose_syndicate_rank_one(window, "Cephalon Suda")
+    if "WFHELPER_SMOKE_WIKI_URL" in os.environ:
+        verify_sacrifice_wiki(window)
+    choose_syndicate_rank(window, "Cephalon Suda")
     shared_syndicate_costs(window)
+
+
+def verify_sacrifice_wiki(window):
+    choose_syndicate_rank(window, "Cephalon Suda", 3)
+    title = "Catalyseur Orokin"
+    button(window, f"{title} · fiche de sacrifice")
+    modal = find(window, f"{title} sacrifice dialog", lambda role, name: role == "dialog" and name == title)
+    destination = Path(os.environ["WFHELPER_SMOKE_WIKI_URL"])
+    expected = "https://wiki.warframe.com/w/Special:Search?search=Orokin%20Catalyst\n"
+    button(modal, "Ouvrir sur le Wiki")
+    for _ in range(40):
+        if destination.exists() and destination.stat().st_size:
+            break
+        time.sleep(0.25)
+    if not destination.exists() or destination.read_text(encoding="utf-8") != expected:
+        raise RuntimeError("The installed localized sacrifice did not open the exact Orokin Catalyst Wiki destination.")
+    print("Verified the installed Catalyseur Orokin sacrifice opened its canonical Wiki destination.")
+    button(modal, "Fermer")
 
 
 desktop = pyatspi.Registry.getDesktop(0)
