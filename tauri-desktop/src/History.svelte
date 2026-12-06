@@ -4,10 +4,12 @@
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { compareTradeYears, groupTradeFlows, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import HistoryChart from './HistoryChart.svelte';
+  import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, summarizeTradeItems } from './tradeItems.js';
 
   let { mode, data = $bindable(null) } = $props();
   const trading = $derived(mode === 'trades');
+  let profile = $state(false);
   const count = new Intl.NumberFormat('fr-FR');
   const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
   const display = (amount, formatter = count) => amount == null ? '—' : formatter.format(BigInt(amount));
@@ -218,15 +220,25 @@
 
 <header>
   <div><h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
-    <p>{trading ? 'Journal des transactions' : data?.basis ?? 'Historique des ressources'}</p>
+    <p>{trading ? 'Journal des transactions' : profile ? 'Profil local' : data?.basis ?? 'Historique des ressources'}</p>
   </div>
-  {#if data}
+  {#if data && (trading || !profile)}
     <div class="history-export">
       {#if trading}<button disabled={busy || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
       <button disabled={busy || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>Exporter JSON…</button>
     </div>
   {/if}
 </header>
+
+{#if !trading}
+  <div class="eras" aria-label="Vues des statistiques">
+    <button type="button" aria-pressed={!profile} onclick={() => { profile = false; }}>Historique</button>
+    <button type="button" aria-pressed={profile} onclick={() => { profile = true; }}>Profil</button>
+  </div>
+{/if}
+{#if !trading && profile}
+  <PersonalLoadouts />
+{:else}
 
 <label class="history-import">Importer un historique JSON
   <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy} />
@@ -470,6 +482,8 @@
       <button onclick={() => { page = activePage + 1; }} disabled={activePage + 1 === pages}>Suivante</button>
     </div>
   {/if}
+{/if}
+
 {/if}
 
 <style>

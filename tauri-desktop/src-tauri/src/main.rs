@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity_view;
+mod personal_loadouts;
 mod arbitration_reminders;
 mod foundry_view;
 mod history_view;
@@ -668,6 +669,7 @@ fn main() {
             history_view::stop_stats_source,
             history_view::export_history,
             activity_view::import_activity,
+            personal_loadouts::personal_loadouts,
             activity_view::choose_activity_source,
             activity_view::poll_activity_source,
             activity_view::stop_activity_source,
