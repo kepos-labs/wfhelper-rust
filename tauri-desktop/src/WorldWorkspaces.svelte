@@ -5,6 +5,8 @@
 
   let name = $state('');
   let entries = $state.raw(null);
+  let savedStartup = $state('');
+  let startup = $state('');
   let busy = $state(false);
   let status = $state('');
   let error = $state('');
@@ -17,9 +19,11 @@
     busy = true;
     status = error = '';
     try {
-      const request = selected == null ? { action } : { action, name: selected };
+      const request = selected == null && action !== 'set_startup' ? { action } : { action, name: selected };
       const result = await invoke('world_workspaces', { request });
       entries = result.entries;
+      savedStartup = result.restore_on_launch ?? '';
+      startup = savedStartup;
       return result;
     } catch (reason) {
       error = String(reason);
@@ -66,6 +70,15 @@
     if (await perform('apply', selected)) status = 'Espace « ' + selected + ' » appliqué.';
   }
 
+  async function saveStartup(event) {
+    event.preventDefault();
+    const selected = startup || null;
+    if (await perform('set_startup', selected)) {
+      status = selected ? 'Espace « ' + selected + ' » choisi pour le démarrage.'
+        : 'Restauration au démarrage désactivée.';
+    }
+  }
+
   async function closeAll() {
     if (await perform('close_all')) status = 'Panneaux Monde fermés.';
   }
@@ -85,6 +98,20 @@
     <button type="submit" disabled={busy || entries == null}>Enregistrer les panneaux ouverts</button>
     <button type="button" disabled={busy || entries == null} onclick={closeAll}>Fermer les panneaux Monde</button>
   </form>
+  {#if entries?.some(entry => Object.keys(entry.panels).length > 0)}
+    <form class="workspace-form workspace-startup" onsubmit={saveStartup}>
+      <div>
+        <label for="world-workspace-startup">Espace à rouvrir au démarrage</label>
+        <select id="world-workspace-startup" name="startup" bind:value={startup} disabled={busy}>
+          <option value="">Aucun</option>
+          {#each entries.filter(entry => Object.keys(entry.panels).length > 0) as entry (entry.name)}
+            <option value={entry.name}>{entry.name}</option>
+          {/each}
+        </select>
+      </div>
+      <button type="submit" disabled={busy || startup === savedStartup}>Enregistrer le choix de démarrage</button>
+    </form>
+  {/if}
   {#if busy && entries == null}<p role="status">Lecture des espaces…</p>{/if}
   {#if entries?.length}
     <ul class="workspace-list">
@@ -116,6 +143,7 @@
   .world-workspaces { margin-block: 1rem; }
   .world-workspaces summary { cursor: pointer; color: var(--accent); }
   .workspace-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+  .workspace-startup { margin-block-start: .8rem; }
   .workspace-form div { display: grid; gap: .25rem; }
   .workspace-list { padding: 0; list-style: none; }
   .workspace-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding-block: .5rem; border-block-end: 1px solid var(--border); }

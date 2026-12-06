@@ -657,6 +657,7 @@ fn main() {
             let state = app.state::<Mutex<Library>>();
             let mut library = state.lock().map_err(|error| error.to_string())?;
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
+            world_windows::restore_on_launch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(world_windows::scope(tauri::generate_handler![

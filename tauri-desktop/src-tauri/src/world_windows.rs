@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{PhysicalPosition, PhysicalSize, WindowEvent};
 
@@ -14,6 +15,8 @@ const MIN_WIDTH: f64 = 520.0;
 const MIN_HEIGHT: f64 = 360.0;
 const GEOMETRY_DELAY: Duration = Duration::from_millis(450);
 static OPENING: Mutex<()> = Mutex::new(());
+static RESTORE_SESSION: OnceLock<std::fs::File> = OnceLock::new();
+static INTERACTION_STARTED: AtomicBool = AtomicBool::new(false);
 use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 type Panel = (&'static str, &'static str, &'static [&'static str]);
@@ -212,6 +215,7 @@ fn open_panel(
     app: &tauri::AppHandle,
     panel: &Panel,
     override_state: Option<WindowState>,
+    activate: bool,
 ) -> Result<(), String> {
     if app.get_webview_window("main").is_none() {
         return Err("La fenêtre principale a été fermée.".into());
@@ -244,7 +248,10 @@ fn open_panel(
             .map_err(|error| error.to_string())?;
         }
         window.show().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
+        if activate {
+            window.set_focus().map_err(|error| error.to_string())?;
+        }
+        return Ok(());
     }
     let window = WebviewWindowBuilder::new(
         app,
@@ -255,6 +262,8 @@ fn open_panel(
     .inner_size(900., 650.)
     .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
     .always_on_top(saved.pinned)
+    .focused(activate)
+    .focusable(activate)
     .visible(false)
     .center()
     .build()
@@ -284,7 +293,53 @@ fn open_panel(
         close_world_windows(app);
         return Err("La fenêtre principale a été fermée.".into());
     }
-    window.show().map_err(|error| error.to_string())
+    let shown = window.show().map_err(|error| error.to_string());
+    if !activate {
+        let _ = window.set_focusable(true);
+    }
+    shown
+}
+
+fn workspace_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("world-workspaces.json"))
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn restore_on_launch(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(_opening) = OPENING.lock() else { return };
+        if INTERACTION_STARTED.load(Ordering::Acquire) || RESTORE_SESSION.get().is_some() {
+            return;
+        }
+        let Ok(path) = workspace_path(&app) else {
+            return;
+        };
+        let Ok(saved) = Workspaces::read(&path) else {
+            return;
+        };
+        let Some(workspace) = saved.startup() else {
+            return;
+        };
+        let Some(lock) = workspaces::acquire_startup_lock(&path) else {
+            return;
+        };
+        if RESTORE_SESSION.set(lock).is_err() {
+            return;
+        }
+        for panel in PANELS {
+            if INTERACTION_STARTED.load(Ordering::Acquire)
+                || app.get_webview_window("main").is_none()
+            {
+                break;
+            }
+            if let Some(&state) = workspace.panels.get(panel.0) {
+                // A failed panel should not hide or interfere with the main window.
+                let _ = open_panel(&app, panel, Some(state), false);
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -296,10 +351,11 @@ pub(crate) async fn open_world_window(parent: WebviewWindow, panel: String) -> R
         .iter()
         .find(|(id, _, _)| *id == panel)
         .ok_or("Ce panneau Monde ne peut pas être détaché.")?;
+    INTERACTION_STARTED.store(true, Ordering::Release);
     let app = parent.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _opening = OPENING.lock().map_err(|error| error.to_string())?;
-        open_panel(&app, panel, None)
+        open_panel(&app, panel, None, true)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -312,6 +368,7 @@ pub(crate) enum WorkspaceRequest {
     Capture { name: String },
     Apply { name: String },
     Remove { name: String },
+    SetStartup { name: Option<String> },
     CloseAll,
 }
 
@@ -346,7 +403,7 @@ fn apply(app: &tauri::AppHandle, workspace: &Stored) -> Result<(), String> {
     // cause unrelated windows in the current layout to be closed.
     for panel in PANELS {
         if let Some(&state) = workspace.panels.get(panel.0) {
-            open_panel(app, panel, Some(state))?;
+            open_panel(app, panel, Some(state), true)?;
         }
     }
     for (id, window) in live {
@@ -365,14 +422,13 @@ pub(crate) async fn world_workspaces(
     if parent.label() != "main" {
         return Err("Gère les espaces de Monde depuis la fenêtre principale.".into());
     }
+    if !matches!(request, WorkspaceRequest::List) {
+        INTERACTION_STARTED.store(true, Ordering::Release);
+    }
     let app = parent.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _opening = OPENING.lock().map_err(|error| error.to_string())?;
-        let path = app
-            .path()
-            .app_config_dir()
-            .map_err(|error| error.to_string())?
-            .join("world-workspaces.json");
+        let path = workspace_path(&app)?;
         match request {
             WorkspaceRequest::List => Workspaces::read(&path),
             WorkspaceRequest::Capture { name } => {
@@ -394,6 +450,13 @@ pub(crate) async fn world_workspaces(
                 let _guard = state::lock(&path).map_err(|error| error.to_string())?;
                 let mut saved = Workspaces::read(&path)?;
                 saved.remove(&name)?;
+                state::write(&path, &saved).map_err(|error| error.to_string())?;
+                Ok(saved)
+            }
+            WorkspaceRequest::SetStartup { name } => {
+                let _guard = state::lock(&path).map_err(|error| error.to_string())?;
+                let mut saved = Workspaces::read(&path)?;
+                saved.set_startup(name)?;
                 state::write(&path, &saved).map_err(|error| error.to_string())?;
                 Ok(saved)
             }

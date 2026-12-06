@@ -18,6 +18,7 @@ pub(super) struct Stored {
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Workspaces {
     pub(super) entries: Vec<Stored>,
+    pub(super) restore_on_launch: Option<String>,
 }
 
 impl Workspaces {
@@ -28,7 +29,7 @@ impl Workspaces {
             .as_array()
             .ok_or("Le fichier des espaces est illisible. Il a été préservé.")?;
         let mut names = BTreeSet::new();
-        let entries = rows
+        let entries: Vec<Stored> = rows
             .iter()
             .filter_map(|row| {
                 let name = valid_name(row["name"].as_str()?)?;
@@ -55,7 +56,18 @@ impl Workspaces {
             })
             .take(CAPACITY)
             .collect();
-        Ok(Self { entries })
+        let restore_on_launch = value["restore_on_launch"]
+            .as_str()
+            .filter(|name| {
+                entries
+                    .iter()
+                    .any(|entry| entry.name == *name && !entry.panels.is_empty())
+            })
+            .map(str::to_owned);
+        Ok(Self {
+            entries,
+            restore_on_launch,
+        })
     }
 
     pub(super) fn read(path: &Path) -> Result<Self, String> {
@@ -103,7 +115,24 @@ impl Workspaces {
     pub(super) fn remove(&mut self, name: &str) -> Result<(), String> {
         self.get(name)?;
         self.entries.retain(|row| row.name != name);
+        if self.restore_on_launch.as_deref() == Some(name) {
+            self.restore_on_launch = None;
+        }
         Ok(())
+    }
+
+    pub(super) fn set_startup(&mut self, name: Option<String>) -> Result<(), String> {
+        if let Some(name) = &name {
+            if self.get(name)?.panels.is_empty() {
+                return Err("Cet espace ne contient aucun panneau à rouvrir au démarrage.".into());
+            }
+        }
+        self.restore_on_launch = name;
+        Ok(())
+    }
+
+    pub(super) fn startup(&self) -> Option<&Stored> {
+        self.get(self.restore_on_launch.as_deref()?).ok()
     }
 }
 
@@ -119,6 +148,20 @@ pub(super) fn extra_panels<'a>(
 ) -> BTreeSet<&'a str> {
     live.filter(|id| !workspace.panels.contains_key(*id))
         .collect()
+}
+
+pub(super) fn acquire_startup_lock(path: &Path) -> Option<fs::File> {
+    let dir = path.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("world-workspace-session.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
 }
 
 #[cfg(test)]
@@ -191,5 +234,47 @@ mod tests {
         assert!(Workspaces::decode(b"{}").is_err());
         assert!(valid_name("  ").is_none());
         assert!(valid_name(&"é".repeat(61)).is_none());
+    }
+    #[test]
+    fn startup_is_optional_and_deleting_the_selected_space_clears_the_setting() {
+        let baseline = json!({"entries":[
+            {"name":"Baro","panels":{"baro":{"pinned":true}}},
+            {"name":"Fissures","panels":{"fissures":{"pinned":false}}},
+            {"name":"Empty","panels":{}}
+        ]});
+        let mut stored = Workspaces::decode(baseline.to_string().as_bytes()).unwrap();
+        assert!(stored.startup().is_none());
+        assert!(stored.set_startup(Some("Missing".into())).is_err());
+        assert!(stored.set_startup(Some("Empty".into())).is_err());
+        stored.set_startup(Some("Baro".into())).unwrap();
+        let mut reopened = Workspaces::decode(&serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert_eq!(reopened.startup().unwrap().name, "Baro");
+        reopened.remove("Fissures").unwrap();
+        assert!(reopened.startup().is_some());
+        reopened.remove("Baro").unwrap();
+        assert!(reopened.startup().is_none());
+        stored.set_startup(None).unwrap();
+        assert!(stored.startup().is_none());
+        let unknown = json!({"entries":[],"restore_on_launch":"Retired"});
+        assert!(Workspaces::decode(unknown.to_string().as_bytes())
+            .unwrap()
+            .startup()
+            .is_none());
+    }
+
+    #[test]
+    fn startup_lock_excludes_a_second_restore_until_the_session_ends() {
+        let directory = std::env::temp_dir().join(format!(
+            "wfhelper-workspace-session-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let path = directory.join("workspaces.json");
+        let first = acquire_startup_lock(&path).unwrap();
+        assert!(acquire_startup_lock(&path).is_none());
+        drop(first);
+        assert!(acquire_startup_lock(&path).is_some());
+        fs::remove_file(directory.join("world-workspace-session.lock")).unwrap();
+        fs::remove_dir(directory).unwrap();
     }
 }
