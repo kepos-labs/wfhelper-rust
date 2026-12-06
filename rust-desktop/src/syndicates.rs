@@ -384,6 +384,86 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn faction_rank_contract_matches_wfhelper_2_1_1() {
+        // The FNV-1a digests were generated independently with v2.1.1's
+        // syndicateStatus, planSteps and dailyStandingCap on the cases below.
+        let expected = include_str!("syndicates-v2.1.1.tsv");
+        let catalog = CATALOG.as_ref().unwrap();
+        assert_eq!(catalog.len(), expected.lines().count());
+        for (faction, line) in catalog.iter().zip(expected.lines()) {
+            let (tag, digest) = line.split_once('\t').unwrap();
+            assert_eq!(faction.tag, tag);
+            let top = *faction.titles.last_key_value().unwrap().0;
+            let bottom = (*faction.titles.first_key_value().unwrap().0).min(0);
+            let mut cases = Vec::new();
+            for level in bottom..=top {
+                let min = faction.threshold(level).unwrap();
+                let max = faction
+                    .threshold(level + 1)
+                    .or_else(|| faction.titles.get(&level).map(|title| title.max))
+                    .unwrap();
+                for standing in [min, max] {
+                    for initiated in [false, true] {
+                        let input = json!({
+                            "PlayerLevel": {"$numberInt":"20"},
+                            (faction.daily_field.clone()): if initiated { 4_000 } else { 0 },
+                            "Affiliations": [{
+                                "Tag": tag, "Title": level, "Standing": {"$numberLong":standing.to_string()},
+                                "Initiated": initiated,
+                            }],
+                        });
+                        let report = report(&input).unwrap();
+                        let row = report.rows.iter().find(|row| row.tag == tag).unwrap();
+                        assert!(
+                            row.standing_known,
+                            "{tag} level {level} standing {standing}"
+                        );
+                        cases.push(json!([
+                            report.daily_cap,
+                            row.daily_bin,
+                            row.daily_remaining,
+                            row.level,
+                            row.title,
+                            row.standing,
+                            row.next_level,
+                            row.standing_to_next,
+                            row.tier_start,
+                            row.tier_end,
+                            row.initiated,
+                            row.opposed,
+                            row.steps
+                                .iter()
+                                .map(|step| json!([
+                                    step.level,
+                                    step.title,
+                                    step.standing_needed,
+                                    step.credits,
+                                    step.initiation,
+                                    step.items
+                                        .iter()
+                                        .map(|item| json!([item.item_type, item.name, item.count]))
+                                        .collect::<Vec<_>>(),
+                                ]))
+                                .collect::<Vec<_>>()
+                        ]));
+                    }
+                }
+            }
+            let canonical = serde_json::to_string(&cases).unwrap();
+            let hash = canonical
+                .bytes()
+                .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                });
+            assert_eq!(
+                format!("{hash:016x}"),
+                digest,
+                "{tag} rank plan differs from v2.1.1"
+            );
+        }
+    }
+
+    #[test]
     fn computes_negative_and_neutral_tiers_from_bundled_thresholds() {
         let report = report(&json!({
             "PlayerLevel": "20",
@@ -459,7 +539,8 @@ mod tests {
                 {"Tag":"CephalonSudaSyndicate","Title":2},
                 {"Tag":"RedVeilSyndicate","Standing":0,"Title":0},
             ]
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(observed.daily_cap, Some(16000));
         let row = |tag: &str| observed.rows.iter().find(|row| row.tag == tag).unwrap();
         assert!(!row("ArbitersSyndicate").standing_known);
