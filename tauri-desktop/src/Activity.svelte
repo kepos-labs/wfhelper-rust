@@ -7,6 +7,8 @@
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
   import ProfitTakerComparison from './ProfitTakerComparison.svelte';
+  import ProfitTakerTags from './ProfitTakerTags.svelte';
+  import { matchesProfitTakerTag, profitTakerTagStorageKey, readProfitTakerTags, tagKey, writeProfitTakerTags } from './profitTakerTags.js';
   import ProfitTakerTrend from './ProfitTakerTrend.svelte';
   import { profitTakerMetrics } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
@@ -42,6 +44,16 @@
   let profitTakerSquad = $state('all');
   let profitTakerStatus = $state('all');
   let showProfitTakerDuplicates = $state(false);
+  let profitTakerTag = $state('');
+  let tagOverrides = $state.raw(new Map());
+  let tagStorageWarning = $state('');
+  const profitTakerTags = $derived.by(() => {
+    if (kind !== 'profit-taker') return [];
+    const unique = new Map();
+    for (const row of source?.rows ?? []) for (const tag of tagsFor(row)) unique.set(tagKey(tag), tag);
+    return [...unique.entries()].sort(([, a], [, b]) => a.localeCompare(b, 'fr'));
+  });
+  const selectedTag = $derived(profitTakerTags.some(([key]) => key === profitTakerTag) ? profitTakerTag : '');
   let customFrom = $state('');
   let customTo = $state('');
   const reversedPeriod = $derived(kind === 'profit-taker' && period === 'custom'
@@ -75,7 +87,8 @@
     return (source?.rows ?? []).filter(row =>
       dayInRange(dayKey(new Date(row.date)), from, to)
       && (!missionType || row.type === missionType)
-      && (kind !== 'profit-taker' || matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates))
+      && (kind !== 'profit-taker' || (matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates)
+        && matchesProfitTakerTag(tagsFor(row), selectedTag)))
       && (!text || [row.node, row.label, typeName(row.type)].some(value => value?.toLocaleLowerCase('fr').includes(text))
         || row.items?.some(item => item.name.toLocaleLowerCase('fr').includes(text) || item.key.toLocaleLowerCase('fr').includes(text))));
   });
@@ -150,6 +163,37 @@
     if (!card) return;
     card.open = true;
     card.querySelector('summary')?.focus();
+  }
+
+  function tagsFor(row) {
+    return tagOverrides.get(profitTakerTagStorageKey(row)) ?? row.tags ?? [];
+  }
+
+  $effect(() => {
+    if (kind !== 'profit-taker') return;
+    const overrides = new Map();
+    let failed = false;
+    for (const row of source?.rows ?? []) {
+      const key = profitTakerTagStorageKey(row);
+      if (!key) continue;
+      try {
+        const tags = readProfitTakerTags(key);
+        if (tags !== null) overrides.set(key, tags);
+      } catch { failed = true; }
+    }
+    tagOverrides = overrides;
+    tagStorageWarning = failed ? 'Certaines étiquettes locales sont indisponibles.' : '';
+  });
+
+  function saveTags(row, tags) {
+    const key = profitTakerTagStorageKey(row);
+    writeProfitTakerTags(key, tags);
+    const overrides = new Map(tagOverrides);
+    if (tags === null) overrides.delete(key);
+    else overrides.set(key, tags);
+    tagOverrides = overrides;
+    if (profitTakerTag && !profitTakerTags.some(([tag]) => tag === profitTakerTag)) profitTakerTag = '';
+    resetResults();
   }
 
   function resetResults() {
@@ -394,6 +438,16 @@
           <option value="incomplete">Incomplète ou abandonnée</option>
         </select>
       </div>
+      {#if profitTakerTags.length}
+        <div class="filter-field">
+          <label for="profit-taker-tag">Étiquette</label>
+          <select id="profit-taker-tag" value={selectedTag} onchange={event => { profitTakerTag = event.currentTarget.value; resetResults(); }}>
+            <option value="">Toutes</option>
+            {#each profitTakerTags as [key, label] (key)}<option value={key}>{label}</option>{/each}
+          </select>
+        </div>
+      {/if}
+      {#if tagStorageWarning}<p role="status">{tagStorageWarning}</p>{/if}
       {#if source.rows.some(row => row.duplicate)}
         <label><input type="checkbox" bind:checked={showProfitTakerDuplicates} onchange={resetResults} /> Afficher les doublons</label>
       {/if}
@@ -564,6 +618,14 @@
                 </ul>
               {/each}
             </details>
+          {/if}
+        {/if}
+        {#if kind === 'profit-taker' && openProfitTaker.includes(row.id)}
+          {@const tagStorageKey = profitTakerTagStorageKey(row)}
+          {#if tagStorageKey}
+            <ProfitTakerTags tags={tagsFor(row)} override={tagOverrides.has(tagStorageKey)} onSave={tags => saveTags(row, tags)} />
+          {:else if row.tags?.length}
+            <p>Étiquettes importées · {row.tags.join(', ')}</p>
           {/if}
         {/if}
         {#if noteKey}
