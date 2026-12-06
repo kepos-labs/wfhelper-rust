@@ -609,8 +609,43 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
                 "dailyBin": row.daily_bin, "steps": steps, "opposed": row.opposed,
             })
         }).collect();
-        Ok(json!({"source": source, "warning": warning, "cap": report.daily_cap, "credits": report.credits, "rows": rows}))
+        Ok(json!({"source": source, "warning": warning, "cap": report.daily_cap, "credits": report.credits,
+            "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows)}))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn syndicate_relic_stock(rows: &[(String, String, u64)]) -> BTreeMap<String, [u64; 4]> {
+    use wfhelper_rust::relics::{self, QUALITY_LABELS};
+
+    let suffixes = [" Intact", " Exceptional", " Flawless", " Radiant"];
+    let mut stock = BTreeMap::<String, [u64; 4]>::new();
+    for (id, count) in relics::owned(rows) {
+        let (_, refinement) = relics::variant(id);
+        let Some(slot) = QUALITY_LABELS.iter().position(|label| *label == refinement) else { continue };
+        let Some(name) = item_catalog::canonical_name(id).and_then(|name| name.strip_suffix(suffixes[slot])) else {
+            continue;
+        };
+        let key = format!("{} relic", name.strip_suffix(" Relic").unwrap_or(name).to_ascii_lowercase());
+        let counts = stock.entry(key).or_default();
+        counts[slot] = counts[slot].saturating_add(count);
+    }
+    stock
+}
+
+#[cfg(test)]
+#[test]
+fn syndicate_sources_use_exact_catalog_names_and_keep_owned_refinements_separate() {
+    let rows = [
+        ("LevelKeys", "/Lotus/Types/Game/Projections/T1VoidProjectionABronze", 8),
+        ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionABronze", 3),
+        ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionAPlatinum", 2),
+        ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionHydroidPrimeBBronze", 4),
+        ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionNotInCatalogBronze", 9),
+    ].map(|(kind, id, count)| (kind.to_owned(), id.to_owned(), count));
+    let stock = syndicate_relic_stock(&rows);
+    assert_eq!(stock.len(), 2);
+    assert_eq!(stock["lith s1 relic"], [8, 0, 0, 2]);
+    assert_eq!(stock["lith b2 relic"], [4, 0, 0, 0]);
 }

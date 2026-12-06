@@ -33,7 +33,8 @@
     } catch { savedError = 'Les recherches enregistrées sont indisponibles.'; }
     if (initialQuery) {
       query = initialQuery.name;
-      void search({ query, mode: 'item', exact: true, itemId: initialQuery.id }, 0, false, true);
+      mode = initialQuery.mode === 'place' ? 'place' : 'item';
+      void search({ query, mode, exact: true, itemId: initialQuery.id }, 0, false, true, initialQuery.refinement);
     }
   });
 
@@ -53,13 +54,13 @@
     search({ query: text.trim(), mode }).then((ok) => { if (ok) history = []; });
   }
 
-  async function search(criteria, page = 0, reload = false, focusDetail = false) {
+  async function search(criteria, page = 0, reload = false, focusDetail = false, preferredRefinement = 'Intact') {
     if (busy || !criteria.query.trim()) return false;
     busy = true;
     error = '';
     try {
       data = await invoke('wiki_search', { ...criteria, exact: criteria.exact ?? false, page, reload });
-      if (criteria !== submitted) refinement = 'Intact';
+      if (criteria !== submitted) refinement = preferredRefinement;
       submitted = criteria;
       if (!data.relic?.[refinement]) refinement = refinements.find(([key]) => data.relic?.[key])?.[0] ?? 'Intact';
       if (table) table.scrollTop = 0;

@@ -8,7 +8,7 @@
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
-  let { item, onSources, onMarket, onClose } = $props();
+  let { item, relicStock, onSources, onMarket, onClose } = $props();
   let dialog;
   let result = $state.raw(null);
   let searchError = $state('');
@@ -47,6 +47,15 @@
   const searchRecipe = (id, quantity) => invoke('item_recipe_tree', {
     itemId: id, quantity, excludePending: excludeFoundryClaims(),
   });
+  const ownedRelic = row => row.kind === 'Relique' && row.place_query
+    ? relicStock?.[row.place_query.trim().toLowerCase()] : null;
+
+  function ownedSourcesFirst(rows) {
+    const held = [];
+    const rest = [];
+    for (const row of rows) (ownedRelic(row)?.some(Boolean) ? held : rest).push(row);
+    return [...held, ...rest];
+  }
 
   onMount(() => {
     let removeBackdropFallback;
@@ -151,7 +160,8 @@
 
   function navigate(action, target = item) {
     dialog.close();
-    action({ id: target.id, name: target.name });
+    const { id, name, mode, refinement } = target;
+    action({ id, name, mode, refinement });
   }
 
   async function inspectComponent(node, trigger) {
@@ -342,14 +352,20 @@
     <p>Aucune source trouvée dans les tables de butin.</p>
   {:else}
     <ul class="sources">
-      {#each sources.rows as row}
+      {#each ownedSourcesFirst(sources.rows) as row (row)}
         <li>
           {#if row.kind === 'Relique' && row.place_query}
             {@const source = relicSources[row.place_query]}
+            {@const owned = ownedRelic(row)}
             <details class="relic-source" ontoggle={(event) => {
               if (event.currentTarget.open && !source) void loadRelicSource(row.place_query);
             }}>
-              <summary>{@render sourceRow(row)}</summary>
+              <summary>
+                {@render sourceRow(row)}
+                {#if owned?.some(Boolean)}
+                  <span>{refinements.map(([, label], index) => owned[index] ? label + ' × ' + amount.format(owned[index]) : '').filter(Boolean).join(' · ')}</span>
+                {/if}
+              </summary>
               {#if source?.busy}
                 <p role="status">Recherche des récompenses…</p>
               {:else if source?.error}
@@ -369,6 +385,9 @@
                   {/each}
                 </ul>
               {/if}
+              <button type="button" onclick={() => navigate(onSources, {
+                name: row.place_query, mode: 'place', refinement: source?.refinement,
+              })}>Détail de cette relique dans l’onglet Wiki</button>
               <button type="button" onclick={() => openWiki({ name: row.place_query }, true)}>Ouvrir cette relique sur le Wiki</button>
             </details>
           {:else}

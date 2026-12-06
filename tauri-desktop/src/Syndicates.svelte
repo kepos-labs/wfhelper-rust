@@ -287,7 +287,8 @@
 {/if}
 
 {#if selectedSacrifice}
-  <SyndicateSacrificeDetail item={selectedSacrifice} {onSources} {onMarket} onClose={() => { selectedSacrifice = null; }} />
+  <SyndicateSacrificeDetail item={selectedSacrifice} relicStock={data?.relicStock} {onSources} {onMarket}
+    onClose={() => { selectedSacrifice = null; }} />
 {/if}
 
 <style>

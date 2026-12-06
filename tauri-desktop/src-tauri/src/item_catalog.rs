@@ -47,6 +47,10 @@ pub(crate) fn contains(id: &str) -> bool {
     row(id).is_some()
 }
 
+pub(crate) fn canonical_name(id: &str) -> Option<&'static str> {
+    row(id).map(|entry| entry.name).filter(|name| !name.is_empty())
+}
+
 pub(crate) fn name(id: &str) -> &str {
     let basename = id.rsplit('/').next().unwrap_or(id);
     if let Some(bundled) = FRENCH_NAMES.get(id).filter(|name| name.as_str() != basename) {

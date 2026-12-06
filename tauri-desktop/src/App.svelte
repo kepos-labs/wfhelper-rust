@@ -223,7 +223,7 @@
   }
 
   function showItemSources(item) {
-    wikiQuery = { name: item.name, id: item.id ?? null };
+    wikiQuery = { name: item.name, id: item.id ?? null, mode: item.mode, refinement: item.refinement };
     navigate('Wiki');
   }
 
