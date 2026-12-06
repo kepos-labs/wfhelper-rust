@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, updateDashboardLayout } from './dashboardLayout.js';
+
+test('legacy saved layouts migrate order and hidden widgets while keeping two independent size profiles', () => {
+  const layouts = normalizeDashboardLayouts({ order: ['fissures', 'old', 'fissures'], hidden: ['cycles', 'old'] });
+  assert.equal(layouts.narrow.order[0], 'fissures');
+  assert.deepEqual(layouts.narrow.hidden, ['cycles']);
+  assert.deepEqual(layouts.wide.hidden, ['cycles']);
+  const edited = { ...layouts, wide: updateDashboardLayout(layouts.wide, 'fissures', 'full') };
+  assert.equal(edited.wide.spans.fissures, 'full');
+  assert.equal(edited.narrow.spans.fissures, 1);
+  assert.deepEqual(normalizeDashboardLayouts(JSON.parse(JSON.stringify(edited))), edited);
+});
+
+test('width restrictions reject invalid values and presets restore legal defaults', () => {
+  assert.deepEqual(dashboardSpans('arbitration'), [2, 'full']);
+  const layouts = normalizeDashboardLayouts({ wide: {
+    order: ['cycles', 'fissures'], hidden: [], spans: { cycles: 2, fissures: '2', arbitration: 1 },
+  } });
+  assert.deepEqual([layouts.wide.spans.cycles, layouts.wide.spans.fissures, layouts.wide.spans.arbitration], [2, 1, 'full']);
+  assert.equal(updateDashboardLayout(layouts.wide, 'arbitration', 1), layouts.wide);
+  assert.equal(updateDashboardLayout(layouts.wide, 'arbitration', 2).spans.arbitration, 2);
+  const preset = dashboardLayoutForPreset('relics');
+  assert.equal(preset.order[0], 'fissures');
+  assert(preset.hidden.includes('marketAlerts'));
+  assert.equal(preset.spans.cycles, 1);
+});
