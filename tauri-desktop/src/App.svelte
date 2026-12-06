@@ -73,6 +73,7 @@
   let relics = $state.raw([]);
   let searchIndex = new Map();
   let source = $state(null);
+  let relicRevision = $state(null);
   let message = $state('');
   let busy = $state(false);
   let era = $state(readRelicEra(eras));
@@ -223,7 +224,7 @@
     const requested = key(name);
     const matching = relics.filter(relic => key(relic.name) === requested);
     if (matching.length !== 1) return null;
-    return { relic: matching[0], inventorySource: source };
+    return { relic: matching[0], inventoryRevision: relicRevision };
   }
 
   function showRelicSources(relic) {
@@ -350,13 +351,14 @@
     if (busy) return;
     busy = true;
     try {
-      const snapshot = await invoke('relic_snapshot', { force });
+      const snapshot = await invoke('relic_snapshot', { force, seen: relicRevision });
       if (snapshot) {
         // An explicit refresh can load the catalog after an earlier offline start.
         if (force) searchIndex.clear();
         searchIndex = new Map(snapshot.relics.map(relic => [relic.id, searchIndex.get(relic.id) ?? relicSearchTerms(relic)]));
         relics = snapshot.relics;
         source = snapshot.source;
+        relicRevision = snapshot.revision;
         goalsWarning = snapshot.goals_warning;
         masteryWarning = snapshot.mastery_warning;
         if (goalsWarning && rewardStock === 'goal') rewardStock = 'any';

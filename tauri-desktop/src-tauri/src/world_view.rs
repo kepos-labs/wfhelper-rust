@@ -630,7 +630,7 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
                 "dailyBin": row.daily_bin, "steps": steps, "opposed": row.opposed,
             })
         }).collect();
-        Ok(json!({"source": source, "warning": warning, "cap": report.daily_cap, "credits": report.credits,
+        Ok(json!({"source": source, "revision": inventory.revision(), "warning": warning, "cap": report.daily_cap, "credits": report.credits,
             "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows)}))
     })
     .await

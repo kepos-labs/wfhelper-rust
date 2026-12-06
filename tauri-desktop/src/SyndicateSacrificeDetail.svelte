@@ -9,7 +9,7 @@
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
-  let { item, relicStock, inventorySource, onSources, onMarket, onClose,
+  let { item, relicStock, inventoryRevision, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
   let dialog;
   const acquisition = $state({});
@@ -135,7 +135,7 @@
   function openDetailedSource(row, source, trigger) {
     const loaded = lookupLoadedRelic?.(row.place_query);
     const planner = loaded?.relic;
-    const sameInventory = inventorySource != null && loaded?.inventorySource === inventorySource;
+    const sameInventory = inventoryRevision != null && loaded?.inventoryRevision === inventoryRevision;
     detailedSource = {
       trigger,
       grade: refinements.findIndex(([key]) => key === source.refinement),

@@ -177,6 +177,7 @@ struct Relic {
 struct Snapshot {
     relics: Vec<Relic>,
     source: Option<u64>,
+    revision: Option<String>,
     warning: Option<String>,
     goals_warning: Option<String>,
     mastery_warning: Option<String>,
@@ -283,13 +284,9 @@ fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn refresh(library: &mut Library, force: bool) -> Result<Option<Snapshot>, String> {
-    let mut changed = force;
+fn refresh(library: &mut Library, force: bool, seen: Option<String>) -> Result<Option<Snapshot>, String> {
     let mut warning = match refresh_inventory(library) {
-        Ok(updated) => {
-            changed |= updated;
-            None
-        }
+        Ok(_) => None,
         Err(error) => Some(format!("Inventaire local indisponible · {error}")),
     };
     if library.catalog.is_none() && force {
@@ -317,7 +314,8 @@ fn refresh(library: &mut Library, force: bool) -> Result<Option<Snapshot>, Strin
             }
         }
     }
-    if !changed {
+    let revision = library.inventory.revision();
+    if !force && seen == revision {
         if let Some(warning) = warning {
             return Err(warning);
         }
@@ -472,6 +470,7 @@ fn refresh(library: &mut Library, force: bool) -> Result<Option<Snapshot>, Strin
     Ok(Some(Snapshot {
         relics,
         source,
+        revision,
         warning,
         goals_warning,
         mastery_warning,
@@ -619,12 +618,12 @@ async fn inventory_snapshot(
 }
 
 #[tauri::command]
-async fn relic_snapshot(app: tauri::AppHandle, force: bool) -> Result<Option<Snapshot>, String> {
+async fn relic_snapshot(app: tauri::AppHandle, force: bool, seen: Option<String>) -> Result<Option<Snapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
-        refresh(&mut library, force)
+        refresh(&mut library, force, seen)
     })
     .await
     .map_err(|error| error.to_string())?
