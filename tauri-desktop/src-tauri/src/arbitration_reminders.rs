@@ -3,6 +3,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn favorite_and_manual_notifications_share_a_durable_occurrence_claim() {
+        let now = 120 * MINUTE;
+        let start = now + MINUTE;
+        let key = format!("{start}:SolNode1");
+        let mut state = ReminderState::default();
+        let offers = [
+            Entry {
+                epoch_ms: start,
+                node_id: "SolNode1".into(),
+                node: "Hydron".into(),
+                mission: None,
+                faction: None,
+            },
+            Entry {
+                epoch_ms: start,
+                node_id: "SolNode2".into(),
+                node: "Hepit".into(),
+                mission: None,
+                faction: None,
+            },
+        ];
+        state.remember(&offers, now);
+        let mut settings = Settings::default();
+        settings.favorite_nodes.insert("SolNode1".into());
+        assert!(settings.take_due(now, &state.schedule).is_empty());
+        settings.favorite_enabled = true;
+        settings.rows.push(state.schedule[&key].clone());
+        assert_eq!(settings.take_due(now, &state.schedule).len(), 1);
+        assert!(settings.rows[0].sent);
+        assert_eq!(settings.delivered[&key], start);
+        let mut reopened: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        reopened.rows.clear();
+        assert!(reopened.take_due(now, &state.schedule).is_empty());
+        assert!(reopened.take_due(start, &state.schedule).is_empty());
+        assert!(reopened.delivered.is_empty());
+        assert!(
+            serde_json::from_str::<Settings>(r#"{"leadMinutes":10,"rows":[]}"#)
+                .unwrap()
+                .favorite_nodes
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn persist_once_before_delivery_and_skip_closed_or_cancelled_slots() {
         let now = 60 * MINUTE;
         let mut settings = Settings::default();
@@ -23,15 +68,17 @@ mod tests {
             ..slot.clone()
         };
         settings.rows = vec![slot.clone(), late, future];
-        let notifications = settings.take_due(now);
+        let notifications = settings.take_due(now, &BTreeMap::new());
         assert_eq!(notifications, [slot]);
         assert_eq!(settings.rows.len(), 2);
         let reloaded: Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         let mut reloaded = reloaded;
-        assert!(reloaded.take_due(now).is_empty());
+        assert!(reloaded.take_due(now, &BTreeMap::new()).is_empty());
         reloaded.rows.retain(|row| row.key != "future");
-        assert!(reloaded.take_due(now + 59 * MINUTE).is_empty());
+        assert!(reloaded
+            .take_due(now + 59 * MINUTE, &BTreeMap::new())
+            .is_empty());
     }
 
     #[test]
@@ -100,12 +147,12 @@ mod tests {
 use crate::world_view::arbitrations::Entry;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
@@ -114,6 +161,8 @@ const MINUTE: i64 = 60_000;
 const LIMIT: usize = 200;
 const BYTES: u64 = 128 * 1024;
 const HORIZON: i64 = 60 * 24 * 60 * MINUTE;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const WORKER_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Reminder {
@@ -124,10 +173,13 @@ struct Reminder {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     lead_minutes: u8,
     rows: Vec<Reminder>,
+    favorite_enabled: bool,
+    favorite_nodes: BTreeSet<String>,
+    delivered: BTreeMap<String, i64>,
 }
 
 impl Default for Settings {
@@ -135,41 +187,62 @@ impl Default for Settings {
         Self {
             lead_minutes: 10,
             rows: Vec::new(),
+            favorite_enabled: false,
+            favorite_nodes: BTreeSet::new(),
+            delivered: BTreeMap::new(),
         }
     }
 }
 
 impl Settings {
-    fn take_due(&mut self, now: i64) -> Vec<Reminder> {
+    fn take_due(&mut self, now: i64, schedule: &BTreeMap<String, Reminder>) -> Vec<Reminder> {
         self.rows.retain(|row| row.start > now);
+        self.delivered.retain(|_, start| *start > now);
         let lead = i64::from(self.lead_minutes) * MINUTE;
-        self.rows
-            .iter_mut()
-            .filter_map(|row| {
-                if row.sent || row.start - lead > now {
-                    return None;
-                }
-                let notification = row.clone();
+        let mut due = Vec::new();
+        for row in &mut self.rows {
+            if self.delivered.contains_key(&row.key) {
                 row.sent = true;
-                Some(notification)
-            })
-            .collect()
+            } else if row.sent || row.start - lead <= now {
+                if !row.sent {
+                    due.push(row.clone());
+                }
+                row.sent = true;
+                self.delivered.insert(row.key.clone(), row.start);
+            }
+        }
+        if self.favorite_enabled && !self.favorite_nodes.is_empty() {
+            for row in schedule.values() {
+                let Some((_, id)) = row.key.split_once(':') else {
+                    continue;
+                };
+                if row.start > now
+                    && row.start - lead <= now
+                    && self.favorite_nodes.contains(id)
+                    && !self.delivered.contains_key(&row.key)
+                {
+                    due.push(row.clone());
+                    self.delivered.insert(row.key.clone(), row.start);
+                }
+            }
+        }
+        due
     }
 
     fn valid(&self, now: i64) -> bool {
         (1..=120).contains(&self.lead_minutes)
             && self.rows.len() <= LIMIT
-            && self.rows.iter().all(|row| {
-                let epoch = row.start.to_string();
-                row.key.split_once(':').is_some_and(|(start, id)| {
-                    start == epoch.as_str()
-                        && (2..=120).contains(&id.len())
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_./:-".contains(&b))
-                }) && valid_node(&row.node)
-                    && (1..=now.saturating_add(HORIZON)).contains(&row.start)
-            })
+            && self.favorite_nodes.len() <= LIMIT
+            && self.favorite_nodes.iter().all(|id| valid_node_id(id))
+            && self.delivered.len() <= LIMIT * 2
+            && self
+                .delivered
+                .iter()
+                .all(|(key, start)| valid_occurrence(key, *start, now))
+            && self
+                .rows
+                .iter()
+                .all(|row| valid_occurrence(&row.key, row.start, now) && valid_node(&row.node))
     }
 }
 
@@ -177,6 +250,22 @@ impl Settings {
 struct ReminderState {
     settings: Settings,
     schedule: BTreeMap<String, Reminder>,
+    schedule_at: Option<Instant>,
+    fetch_attempted: Option<Instant>,
+}
+
+fn valid_node_id(id: &str) -> bool {
+    (2..=120).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./:-".contains(&b))
+}
+
+fn valid_occurrence(key: &str, start: i64, now: i64) -> bool {
+    (1..=now.saturating_add(HORIZON)).contains(&start)
+        && key
+            .split_once(':')
+            .is_some_and(|(epoch, id)| epoch.parse::<i64>() == Ok(start) && valid_node_id(id))
 }
 
 fn valid_node(node: &str) -> bool {
@@ -185,6 +274,7 @@ fn valid_node(node: &str) -> bool {
 
 impl ReminderState {
     fn remember(&mut self, rows: &[Entry], now: i64) {
+        self.schedule_at = Some(Instant::now());
         self.schedule = rows
             .iter()
             .filter(|row| row.epoch_ms > now && valid_node(&row.node))
@@ -312,7 +402,18 @@ fn update_delivery(
     let _locked = lock_file(path)?;
     let previous = load(path)?;
     let mut next = previous.clone();
-    let due = next.take_due(now);
+    let empty = BTreeMap::new();
+    // At the refresh boundary wait for fresh data before claiming a favorite
+    // occurrence, so a retired slot is not sent from a stale schedule.
+    let schedule = if state
+        .schedule_at
+        .is_some_and(|at| at.elapsed() < REFRESH_INTERVAL)
+    {
+        &state.schedule
+    } else {
+        &empty
+    };
+    let due = next.take_due(now, schedule);
     if next != previous {
         save(path, &next)?;
     }
@@ -330,11 +431,29 @@ fn wait_and_deliver(app: tauri::AppHandle) {
     };
     loop {
         let due = update_delivery(path, &mut state, now_ms()).unwrap_or_default();
-        let wait_seconds = if state.settings.rows.is_empty() {
+        let favorites =
+            state.settings.favorite_enabled && !state.settings.favorite_nodes.is_empty();
+        let wait_seconds = if state.settings.rows.is_empty() && !favorites {
             30
         } else {
             5
         };
+        let refresh_favorites = favorites
+            && state
+                .schedule_at
+                .is_none_or(|at| at.elapsed() >= REFRESH_INTERVAL)
+            && state
+                .fetch_attempted
+                .is_none_or(|at| at.elapsed() >= WORKER_RETRY);
+        if refresh_favorites {
+            state.fetch_attempted = Some(Instant::now());
+            let backend = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Ok((rows, _)) = super::world_view::arbitrations::public_schedule() {
+                    register_schedule(&backend, &rows, now_ms());
+                }
+            });
+        }
         if !due.is_empty() {
             drop(state);
             for slot in due {
@@ -384,9 +503,12 @@ pub(crate) fn initialize(app: &tauri::AppHandle) -> io::Result<()> {
 }
 
 pub(crate) fn register_schedule(app: &tauri::AppHandle, entries: &[Entry], now: i64) {
-    if let Ok(mut state) = app.state::<Reminders>().state.lock() {
-        state.remember(entries, now);
-    }
+    let runtime = app.state::<Reminders>();
+    let Ok(mut state) = runtime.state.lock() else {
+        return;
+    };
+    state.remember(entries, now);
+    runtime.wake.notify_one();
 }
 
 #[tauri::command]
@@ -395,6 +517,9 @@ pub(crate) async fn arbitration_reminders(
     key: Option<String>,
     enabled: Option<bool>,
     lead_minutes: Option<u8>,
+    favorite_enabled: Option<bool>,
+    favorite_nodes: Option<Vec<String>>,
+    favorite_node: Option<String>,
 ) -> Result<Settings, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app.state::<Reminders>();
@@ -405,8 +530,34 @@ pub(crate) async fn arbitration_reminders(
         let mut state = runtime.state.lock().map_err(|error| error.to_string())?;
         let _locked = lock_file(path)?;
         state.settings = load(path)?;
-        if key.is_some() || enabled.is_some() || lead_minutes.is_some() {
-            let next = state.updated(key.as_deref(), enabled, lead_minutes, now_ms())?;
+        if key.is_some()
+            || enabled.is_some()
+            || lead_minutes.is_some()
+            || favorite_enabled.is_some()
+            || favorite_nodes.is_some()
+            || favorite_node.is_some()
+        {
+            let mut next = state.updated(key.as_deref(), enabled, lead_minutes, now_ms())?;
+            if let Some(enabled) = favorite_enabled {
+                next.favorite_enabled = enabled;
+            }
+            if let Some(nodes) = favorite_nodes {
+                if nodes.len() > LIMIT || !nodes.iter().all(|id| valid_node_id(id)) {
+                    return Err("La liste des nœuds favoris est invalide.".into());
+                }
+                next.favorite_nodes = nodes.into_iter().collect();
+            }
+            if let Some(node) = favorite_node {
+                if !valid_node_id(&node) {
+                    return Err("L’identifiant du nœud favori est invalide.".into());
+                }
+                if !next.favorite_nodes.remove(&node) {
+                    if next.favorite_nodes.len() == LIMIT {
+                        return Err("La limite de 200 nœuds favoris est atteinte.".into());
+                    }
+                    next.favorite_nodes.insert(node);
+                }
+            }
             if next != state.settings {
                 save(path, &next)?;
                 state.settings = next;

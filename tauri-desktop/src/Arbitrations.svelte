@@ -68,8 +68,12 @@
         noticeMinutes = incoming.leadMinutes;
       }
       reminders = incoming;
+      if (incoming.favoriteEnabled) favorites = incoming.favoriteNodes;
       if (changes.key != null) remindersMessage = changes.enabled ? 'Rappel enregistré.' : 'Rappel retiré.';
       else if (changes.leadMinutes != null) remindersMessage = 'Délai enregistré.';
+      else if (changes.favoriteEnabled != null) remindersMessage = changes.favoriteEnabled ? 'Rappels des favoris activés.' : 'Rappels des favoris désactivés.';
+      else if (changes.favoriteNode != null) remindersMessage = 'Favoris mis à jour.';
+      if (changes.favoriteNode != null) changeFilters();
     } catch (reason) { remindersMessage = String(reason); }
     finally { remindersBusy = false; }
   }
@@ -113,6 +117,10 @@
   }
 
   function toggleFavorite(id) {
+    if (reminders?.favoriteEnabled) {
+      loadReminders({ favoriteNode: id });
+      return;
+    }
     favorites = toggleArbitrationNode(favorites, id, []);
     changeFilters();
   }
@@ -243,6 +251,7 @@
             <label class="inline"><input type="checkbox" checked={nodeSelection === null || nodeSelection.has(id)}
               onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, nodes.map(([node]) => node)))}>{label}</label>
             <button type="button" class="favorite" aria-label={'Favori · ' + label} aria-pressed={starred.has(id)}
+              disabled={reminders?.favoriteEnabled && remindersBusy}
               onclick={() => toggleFavorite(id)}>{starred.has(id) ? '★' : '☆'}</button>
           </li>
         {:else}
@@ -270,6 +279,16 @@
     <details class="node-filters">
       <summary>Rappels système</summary>
       <p>Les rappels sont envoyés avant le créneau pendant que WFHelper Rust est ouvert, y compris depuis un autre onglet.</p>
+      <button type="button" aria-pressed={reminders?.favoriteEnabled === true}
+        disabled={!reminders || remindersBusy}
+        onclick={() => loadReminders(reminders.favoriteEnabled
+          ? { favoriteEnabled: false }
+          : { favoriteEnabled: true, favoriteNodes: favorites })}>
+        Rappels des nœuds favoris
+      </button>
+      {#if reminders?.favoriteEnabled}
+        <p>{favorites.length ? number.format(favorites.length) + ' nœud(s) suivi(s).' : 'Ajoute un favori dans « Nœuds » pour recevoir ses rappels.'}</p>
+      {/if}
       <form class="arbitration-filters" onsubmit={(event) => {
         event.preventDefault();
         loadReminders({ leadMinutes: noticeMinutes });

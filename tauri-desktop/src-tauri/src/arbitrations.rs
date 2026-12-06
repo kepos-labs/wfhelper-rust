@@ -1,6 +1,23 @@
+use crate::{fetch_bytes, fetch_json};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::UNIX_EPOCH};
+
+pub(crate) fn public_schedule() -> Result<(Vec<Entry>, Option<&'static str>), String> {
+    let raw = fetch_bytes("https://browse.wf/arbys.txt", 2 * 1024 * 1024)?;
+    let raw = std::str::from_utf8(&raw).map_err(|error| error.to_string())?;
+    let (nodes, warning) = match fetch_json(
+        "https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/solNodes.json",
+    ) {
+        Ok(nodes) => (nodes, None),
+        Err(_) => (
+            Value::Null,
+            Some("Les noms de nœuds sont indisponibles. Leurs identifiants restent affichés."),
+        ),
+    };
+    let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+    Ok((schedule(raw, &nodes, now)?, warning))
+}
 
 const HOUR: i64 = 3_600_000;
 const HORIZON: i64 = 60 * 24 * HOUR;
