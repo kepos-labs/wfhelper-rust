@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { missionHistoryOverview, missionRewardSource, rewardSummary, withReward } from './missionRewardSummary.js';
+  import { matchesArbitrationRuns, eligibleArbitrationRun } from './arbitrationRunFilters.js';
   import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
@@ -65,6 +66,8 @@
   let rewardKey = $state('');
   let resultStatus = $state(null);
   let selectedRuns = $state([]);
+  let arbitrationFilters = $state({ vitus: undefined, rotations: undefined, minutes: undefined, source: 'all', showDuplicates: false });
+  const arbitrationSources = { live: 'Suivi direct', imported: 'Journal importé' };
   let arbitrationAverageScope = $state('selection');
   let openProfitTaker = $state([]);
   let entries = $state(null);
@@ -87,6 +90,7 @@
     return (source?.rows ?? []).filter(row =>
       dayInRange(dayKey(new Date(row.date)), from, to)
       && (!missionType || row.type === missionType)
+      && (kind !== 'arbitrations' || matchesArbitrationRuns(row, arbitrationFilters))
       && (kind !== 'profit-taker' || (matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates)
         && matchesProfitTakerTag(tagsFor(row), selectedTag)))
       && (!text || [row.node, row.label, typeName(row.type)].some(value => value?.toLocaleLowerCase('fr').includes(text))
@@ -102,7 +106,7 @@
   const totalCredits = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.credits), 0n) : 0n);
   const totalEndo = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.endo), 0n) : 0n);
   const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => !row.duplicate && row.timings?.exclusion === null) :
-    rows.filter(row => !row.truncated && row.duration > 0));
+    rows.filter(row => eligibleArbitrationRun(row) && row.duration > 0));
   const best = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) =>
     kind === 'arbitrations' ? Math.max(time, row.duration) : Math.min(time, row.duration),
   kind === 'arbitrations' ? 0 : Infinity) : null);
@@ -119,7 +123,7 @@
       median: times.length % 2 ? times[center] : (times[center - 1] + times[center]) / 2 };
   }) : []);
   const arbitrationRuns = $derived(kind === 'arbitrations'
-    ? selectedRuns.map(id => source?.rows.find(row => row.id === id)).filter(Boolean)
+    ? selectedRuns.map(id => source?.rows.find(row => row.id === id)).filter(row => row && !row.duplicate)
     : []);
   const arbitrationPool = $derived(arbitrationRuns.length >= 2
     ? arbitrationAveragePool(arbitrationRuns, rows, source.rows, arbitrationAverageScope)
@@ -427,6 +431,30 @@
         </select>
       </div>
     {/if}
+    {#if kind === 'arbitrations'}
+      <div class="filter-field">
+        <label for="arbi-min-vitus">Vitus minimum</label>
+        <input id="arbi-min-vitus" type="number" min="0" step="1" bind:value={arbitrationFilters.vitus} oninput={resetResults} />
+      </div>
+      <div class="filter-field">
+        <label for="arbi-min-rotations">Rotations minimum</label>
+        <input id="arbi-min-rotations" type="number" min="0" step="1" bind:value={arbitrationFilters.rotations} oninput={resetResults} />
+      </div>
+      <div class="filter-field">
+        <label for="arbi-min-time">Durée minimale (min)</label>
+        <input id="arbi-min-time" type="number" min="0" step="any" bind:value={arbitrationFilters.minutes} oninput={resetResults} />
+      </div>
+      <div class="filter-field">
+        <label for="arbi-run-source">Provenance</label>
+        <select id="arbi-run-source" bind:value={arbitrationFilters.source} onchange={resetResults}>
+          <option value="all">Toutes</option>
+          {#each Object.entries(arbitrationSources) as [key, label] (key)}<option value={key}>{label}</option>{/each}
+        </select>
+      </div>
+      {#if source.rows.some(row => row.duplicate)}
+        <label><input type="checkbox" bind:checked={arbitrationFilters.showDuplicates} onchange={resetResults} /> Afficher les doublons</label>
+      {/if}
+    {/if}
     {#if kind === 'profit-taker'}
       <div class="filter-field">
         <label for="profit-taker-squad">Joueurs relevés</label>
@@ -591,14 +619,16 @@
           <p>{typeName(row.type)} · {number.format(BigInt(row.credits))} crédits · {number.format(BigInt(row.endo))} endo</p>
           {#if row.items.length}{@render missionItems(row.items)}{/if}
         {:else if kind === 'arbitrations'}
-          {#if source.rows.length >= 2}
+          {#if source.rows.length >= 2 && !row.duplicate}
             <button type="button" aria-pressed={selectedRuns.includes(row.id)}
               disabled={selectedRuns.length === maxSelectedRuns && !selectedRuns.includes(row.id)}
               aria-label={`Comparer cette partie · ${row.node ?? typeName(row.type)} · ${date.format(row.date)}`}
               onclick={() => toggleRun(row.id)}>Comparer cette partie</button>
           {/if}
           <p>{typeName(row.type)} · {number.format(row.rotations)} rotations · {row.drones ?? '—'} drones · {row.vitus ?? '—'} essence de Vitus</p>
-          {#if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
+          <p>{arbitrationSources[row.source] ?? 'Provenance inconnue'}</p>
+          {#if row.duplicate}<p>Doublon · hors des statistiques</p>
+          {:else if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
             <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min · {perMinute(row.vitus, row.duration)} Vitus/min</p>
           {/if}
         {:else}
