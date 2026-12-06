@@ -1297,7 +1297,10 @@ pub async fn mastery_snapshot(
         let subsumed = |id, name, category| {
             (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
         };
-        let tracked = mastery::tracked(snapshot);
+        let tracked = mastery::tracked_with_catalog(snapshot, |id| {
+            let equipment = crate::inventory_sets::equipment_status(id);
+            (equipment.mastery_cap, equipment.mastery_xp_per_rank)
+        });
         let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().filter(|id| included(id)).collect();
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
@@ -1308,7 +1311,8 @@ pub async fn mastery_snapshot(
             BTreeMap::new()
         };
         let mut collection: Vec<_> = tracked.iter().filter(|item| included(item.item_type)).map(|item| {
-            let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, .. } = crate::inventory_sets::equipment_status(item.item_type);
+            let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, mastery_xp_per_rank, .. } =
+                crate::inventory_sets::equipment_status(item.item_type);
             Equipment {
             name: item_name(item.item_type).into(),
             id: item.item_type.into(),
@@ -1323,7 +1327,12 @@ pub async fn mastery_snapshot(
                 .or_else(|| {
                     let (rank, maximum, banked) = (item.mastery_rank?, item.max_rank?, item.mastery_xp?);
                     if rank >= maximum { return Some(0); }
-                    (rank > 0).then(|| (u64::from(maximum) - u64::from(rank)) * u64::from(banked / u16::from(rank)))
+                    let per_rank = if rank > 0 {
+                        u64::from(banked / u16::from(rank))
+                    } else {
+                        mastery_xp_per_rank?
+                    };
+                    Some((u64::from(maximum) - u64::from(rank)) * per_rank)
                 }),
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),

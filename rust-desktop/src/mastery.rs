@@ -154,6 +154,19 @@ fn owned_rank(entry: &Value, affinity: Affinity, cap: u8) -> Option<u8> {
 /// rank caps. An unclassified history record or unresolved modular build has no inferred credit.
 /// These rows do not represent total account mastery (junctions and intrinsics are absent).
 pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
+    tracked_with_catalog(snapshot, |_| (None, None))
+}
+
+/// Uses an exact catalog level cap and mastery XP per rank when available.
+/// Observed equipment collections have priority over a catalog rate.
+pub fn tracked_with_catalog(
+    snapshot: &Value,
+    catalog: impl Fn(&str) -> (Option<u8>, Option<u64>),
+) -> Vec<MasteryItem<'_>> {
+    let cap_for = |id, collection| {
+        catalog(id).0.filter(|&cap| (30..=40).contains(&cap))
+            .unwrap_or_else(|| rank_cap(id, collection))
+    };
     let mut items = BTreeMap::<&str, Evidence>::new();
     for (collections, affinity) in [
         (SUIT_COLLECTIONS, Affinity::Suit),
@@ -161,7 +174,7 @@ pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
     ] {
         for &collection in collections {
             for (id, entry) in entries(snapshot, collection) {
-                let cap = rank_cap(id, collection);
+                let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
                 item.owned = true;
                 item.affinity.get_or_insert(affinity);
@@ -197,10 +210,14 @@ pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
         if item.has_unresolved_modular_copy && !item.has_eligible_copy {
             continue;
         }
-        let Some(affinity) = item.affinity.or_else(|| history_affinity(id)) else {
+        let Some(affinity) = item.affinity.or_else(|| match catalog(id).1 {
+            Some(100) => Some(Affinity::Weapon),
+            Some(200) => Some(Affinity::Suit),
+            _ => history_affinity(id),
+        }) else {
             continue;
         };
-        let cap = *item.max_rank.get_or_insert_with(|| rank_cap(id, ""));
+        let cap = *item.max_rank.get_or_insert_with(|| cap_for(id, ""));
         item.affinity = Some(affinity);
         let rank = entry["XP"].as_u64().map(|xp| affinity.rank(xp, cap));
         item.credited_rank = item.credited_rank.max(rank);
@@ -227,6 +244,24 @@ pub fn tracked(snapshot: &Value) -> Vec<MasteryItem<'_>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn public_caps_handle_exact_owned_and_historical_equipment() {
+        let bramma = "/Lotus/Weapons/Grineer/Bows/GrnBow/GrnBowWeapon";
+        let voidrig = "/Lotus/Powersuits/EntratiMech/NechroTech";
+        let data = json!({
+            "LongGuns":[{"ItemType":bramma,"XP":500*36*36,"Polarized":2}],
+            "XPInfo":[{"ItemType":bramma,"XP":500*38*38},{"ItemType":voidrig,"XP":1000*40*40}]
+        });
+        let rows = tracked_with_catalog(&data, |id| {
+            if id == bramma { (Some(40), Some(100)) } else if id == voidrig { (Some(40), Some(200)) } else { (None, None) }
+        });
+        let bow = rows.iter().find(|row| row.item_type == bramma).unwrap();
+        assert_eq!((bow.current_rank, bow.mastery_rank, bow.max_rank, bow.mastery_xp),
+            (Some(34), Some(38), Some(40), Some(3800)));
+        let mech = rows.iter().find(|row| row.item_type == voidrig).unwrap();
+        assert_eq!((mech.owned, mech.mastery_rank, mech.mastery_xp), (false, Some(40), Some(8000)));
+    }
 
     #[test]
     fn keeps_current_rank_and_highest_historical_rank_separate_after_forma() {
