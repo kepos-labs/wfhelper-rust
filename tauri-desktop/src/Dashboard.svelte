@@ -4,7 +4,7 @@
   import DashboardMasteryGoals from './DashboardMasteryGoals.svelte';
   import DashboardMarketAlerts from './DashboardMarketAlerts.svelte';
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
-  import { DASHBOARD_PRESETS, DASHBOARD_WIDGETS as labels, dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, updateDashboardLayout } from './dashboardLayout.js';
+  import { DASHBOARD_PRESETS, DASHBOARD_WIDGETS as labels, dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, planDashboardColumns, updateDashboardLayout } from './dashboardLayout.js';
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
@@ -50,6 +50,7 @@
   let valueWidget = $state(null);
   let goalsWidget = $state(null);
   const sections = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
+  const columnGroups = $derived(breakpoint === 'wide' ? planDashboardColumns(layout) : []);
   const showFoundry = $derived(sections.includes('foundry') || sections.includes('goals'));
   const showArbitrations = $derived(sections.includes('arbitration'));
   const ready = $derived((foundry?.orders ?? []).filter(order =>
@@ -183,6 +184,14 @@
             onchange={event => editLayout(id, event.currentTarget.value === 'full' ? 'full' : Number(event.currentTarget.value))}>
             {#each dashboardSpans(id) as width}<option value={width}>{widthLabel[width]}</option>{/each}
           </select>
+          {#if layout.spans[id] === 1}
+            <select aria-label={'Colonne · ' + labels[id]} value={layout.columns[id] === 0 ? 'left' : layout.columns[id] === 1 ? 'right' : 'auto'}
+              onchange={event => editLayout(id, event.currentTarget.value)}>
+              <option value="auto">Automatique</option>
+              <option value="left">Gauche</option>
+              <option value="right">Droite</option>
+            </select>
+          {/if}
         {/if}
         <button type="button" aria-label={'Monter ' + labels[id]} disabled={index === 0} onclick={() => editLayout(id, 'up')}>↑</button>
         <button type="button" aria-label={'Descendre ' + labels[id]} disabled={index === layout.order.length - 1} onclick={() => editLayout(id, 'down')}>↓</button>
@@ -194,7 +203,27 @@
 
 <div class="dashboard-width">
 <div class="dashboard-grid" bind:this={grid}>
-{#each sections as section (section)}
+{#if breakpoint === 'wide'}
+  {#each columnGroups as group (group.id)}
+    {#if group.full}
+      {@render dashboardWidget(group.id)}
+    {:else}
+      <div class="dashboard-column-group">
+        {#each group.columns as column, index (index)}
+          <div class="dashboard-column" data-column={index}>
+            {#each column as section (section)}{@render dashboardWidget(section)}{/each}
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {/each}
+{:else}
+  {#each sections as section (section)}{@render dashboardWidget(section)}{/each}
+{/if}
+</div>
+</div>
+
+{#snippet dashboardWidget(section)}
   <section class="dashboard-block" data-span={layout.spans[section]} aria-label={labels[section]}>
     <header>
       <h2>{labels[section]}</h2>
@@ -320,9 +349,7 @@
       {/if}
     </div>
   </section>
-{/each}
-</div>
-</div>
+{/snippet}
 
 <style>
   .layout-options { margin-block-start: 1rem; }
@@ -331,6 +358,7 @@
   .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; border: 1px solid var(--border); }
   .module-option { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(2, auto); align-items: center; gap: .45rem; }
   .module-option:has(select) { grid-template-columns: auto minmax(0, 1fr) repeat(3, auto); }
+  .module-option:has(select + select) { grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); }
   .module-option input { accent-color: var(--accent); margin: 0; }
   .module-option label { padding-block: .35rem; }
   .module-option button { min-inline-size: 2rem; }
@@ -338,8 +366,9 @@
   .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.4rem 1rem; margin-block-start: 1.4rem; }
   .dashboard-block { min-inline-size: 0; }
   @container dashboard (inline-size >= 49rem) {
-    .dashboard-grid { --dashboard-layout-mode: wide; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .dashboard-block:not([data-span="1"]) { grid-column: 1 / -1; }
+    .dashboard-grid { --dashboard-layout-mode: wide; }
+    .dashboard-column-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .dashboard-column { display: grid; align-content: start; gap: 1.4rem; min-inline-size: 0; }
   }
   .dashboard-block header { align-items: center; }
   .dashboard-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin-block-start: .6rem; }
