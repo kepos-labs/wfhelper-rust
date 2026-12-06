@@ -40,6 +40,25 @@ pub struct RewardCard {
     pub platinum: Option<f64>,
     pub ducats: Option<u64>,
     pub owned: Option<bool>,
+    pub part_progress: Option<[u64; 2]>,
+    pub set_progress: Option<[u64; 2]>,
+}
+
+impl RewardCard {
+    fn stock_summary(&self) -> String {
+        match (self.part_progress, self.set_progress) {
+            (Some([owned, required]), Some([filled, total]))
+                if required > 0 && total > 0 && filled <= total =>
+            {
+                format!("Pièce {owned}/{required} · Ensemble {filled}/{total}")
+            }
+            _ => match self.owned {
+                Some(true) => "En stock".into(),
+                Some(false) => "Hors stock".into(),
+                None => "Stock inconnu".into(),
+            },
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -357,17 +376,11 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
             };
             label(dc, &value, value_area, px(12), 600, color, single);
 
-            let (stock, chip_width) = match card.owned {
-                Some(true) => ("En stock", 64),
-                Some(false) => ("Hors stock", 76),
-                None => ("Stock inconnu", 96),
-            };
             let mut chip = line(86, 103);
-            chip.right = (chip.left + px(chip_width)).min(chip.right);
             rounded(dc, chip, px(6), CHIP);
             chip.left += px(5);
             chip.top += px(2);
-            label(dc, stock, chip, px(10), 600, MUTED, single);
+            label(dc, &card.stock_summary(), chip, px(10), 600, MUTED, single);
         }
     }
 
@@ -518,6 +531,8 @@ mod tests {
             platinum,
             ducats: Some(100),
             owned: None,
+            part_progress: None,
+            set_progress: None,
         };
         let rewards = RewardCards::new(vec![
             card(None, Some(99.0)),
@@ -547,6 +562,8 @@ mod tests {
             platinum,
             ducats: Some(100),
             owned: Some(false),
+            part_progress: None,
+            set_progress: None,
         };
         let rewards = RewardCards::new(vec![
             card("Unknown", None),
@@ -575,6 +592,33 @@ mod tests {
     }
 
     #[test]
+    fn paint_keeps_prime_set_progress_in_the_original_vote_card() {
+        let card = RewardCard {
+            name: Some("Canon Braton Prime".into()),
+            platinum: Some(5.0),
+            ducats: Some(15),
+            owned: Some(true),
+            part_progress: Some([2, 1]),
+            set_progress: Some([2, 4]),
+        };
+        let plain = RewardCard {
+            part_progress: None,
+            set_progress: None,
+            ..card.clone()
+        };
+        assert_eq!(card.stock_summary(), "Pièce 2/1 · Ensemble 2/4");
+        assert_eq!(plain.stock_summary(), "En stock");
+        let points = (119..134)
+            .flat_map(|y| (65..160).map(move |x| (x, y)))
+            .collect::<Vec<_>>();
+        let rendered = |card| offscreen_colors(&RewardCards::new(vec![card]).unwrap(), &points);
+        assert!(
+            rendered(card) != rendered(plain),
+            "set text extends beyond the plain stock label"
+        );
+    }
+
+    #[test]
     fn large_scale_wraps_four_cards_when_the_monitor_is_narrow() {
         let normal = Layout::default();
         assert_eq!(panel_size(normal, 1, 1920, false), (202, 180));
@@ -596,6 +640,8 @@ mod tests {
                     platinum: entry.map(|(_, price)| price),
                     ducats: None,
                     owned: None,
+                    part_progress: None,
+                    set_progress: None,
                 })
                 .collect(),
         )

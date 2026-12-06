@@ -364,6 +364,54 @@ fn part_owned(id: &str, stock: &BTreeMap<&str, u64>, pending: &BTreeMap<String, 
     count.max(alias_count.saturating_sub(pending.get(alias.as_str()).copied().unwrap_or_default()))
 }
 
+pub(crate) struct RewardSetProgress<'a> {
+    stock: BTreeMap<&'a str, u64>,
+    pending: BTreeMap<String, u64>,
+}
+
+impl<'a> RewardSetProgress<'a> {
+    pub(crate) fn new(inventory: &'a Inventory) -> Self {
+        Self {
+            stock: stock_by_item(&inventory.rows),
+            pending: pending_blueprints(inventory),
+        }
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<([u64; 2], [u64; 2])> {
+        static PARENTS: LazyLock<BTreeMap<&'static str, Option<&'static Definition>>> =
+            LazyLock::new(|| {
+                let mut parents = BTreeMap::new();
+                for definition in DEFINITIONS.iter() {
+                    if definition.2.len() < 2 { continue; }
+                    for &(part, _) in &definition.2 {
+                        parents.entry(part).and_modify(|parent| *parent = None).or_insert(Some(definition));
+                    }
+                }
+                parents
+            });
+        let aliases = crate::reward_aliases(id);
+        let mut matches = std::iter::once(id).chain(aliases.iter().flatten().map(String::as_str))
+            .filter_map(|variant| PARENTS.get_key_value(variant));
+        let (&part, definition) = matches.next()?;
+        // Never attach a part to an arbitrary parent if the catalog disagrees.
+        let definition = *definition.as_ref()?;
+        if matches.any(|(_, other)| !other.is_some_and(|other| other.0 == definition.0)) {
+            return None;
+        }
+        let mut amount = [0, 0];
+        let mut set = [0_u64, 0_u64];
+        for &(piece, required) in &definition.2 {
+            let count = part_owned(piece, &self.stock, &self.pending);
+            set[0] = set[0].saturating_add(count.min(required));
+            set[1] = set[1].saturating_add(required);
+            if piece == part {
+                amount = [count, required];
+            }
+        }
+        Some((amount, set))
+    }
+}
+
 fn set_view(
     definition: &Definition,
     stock: &BTreeMap<&str, u64>,
@@ -417,6 +465,26 @@ fn set_view(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reward_progress_resolves_exact_prime_parts_and_does_not_count_mirrored_or_surplus_stock() {
+        let barrel = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let alias = format!("{barrel}Blueprint");
+        let receiver = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiver";
+        let rows = vec![
+            ("Recipes".into(), alias.clone(), 2),
+            ("MiscItems".into(), barrel.into(), 2),
+            ("MiscItems".into(), receiver.into(), 1),
+        ];
+        let mut inventory = Inventory::default();
+        inventory.rows = rows;
+        let progress = RewardSetProgress::new(&inventory);
+        assert_eq!(progress.get(&alias), Some(([2, 1], [2, 4])));
+        assert_eq!(progress.get(crate::FORMA_BLUEPRINT), None);
+        let empty_inventory = Inventory::default();
+        let empty = RewardSetProgress::new(&empty_inventory);
+        assert_eq!(empty.get(barrel), Some(([0, 1], [0, 4])));
+    }
 
     #[test]
     fn mastery_parts_cover_standard_equipment_without_counting_raw_resources_or_blueprints() {

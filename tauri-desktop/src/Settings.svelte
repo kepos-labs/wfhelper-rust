@@ -7,7 +7,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup } = $props();
+  let { data, refresh, openInventorySetup, onSources } = $props();
   let visible = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -323,7 +323,7 @@
     </button>
   {/if}
 </section>
-{#if windows}<RewardCapture />{/if}
+{#if windows}<RewardCapture {onSources} />{/if}
 <section class="inventory-detail about-settings" aria-labelledby="about-title">
   <h2 id="about-title">À propos</h2>
   <dl>

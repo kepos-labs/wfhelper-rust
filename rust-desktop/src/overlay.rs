@@ -658,12 +658,16 @@ mod tests {
                     platinum: Some(5.0),
                     ducats: Some(15),
                     owned: Some(true),
+                    part_progress: None,
+                    set_progress: None,
                 },
                 RewardCard {
                     name: Some("Récompense B".into()),
                     platinum: None,
                     ducats: Some(25),
                     owned: None,
+                    part_progress: None,
+                    set_progress: None,
                 },
             ])
             .unwrap();
