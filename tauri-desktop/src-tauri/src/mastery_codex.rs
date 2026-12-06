@@ -10,6 +10,7 @@ use std::{
 static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
 static LAST_ONLINE_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
 const EXIMUS_SUFFIX: &str = "#leader";
+const WILDLIFE_REQUIRED_SCANS: u64 = 20;
 
 fn valid_account_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
@@ -33,6 +34,21 @@ fn ayatan_treasure(lowercase_id: &str) -> Option<&'static str> {
     let prop = lowercase_id.strip_prefix("/lotus/objects/gameplay/")?;
     AYATAN_TREASURES.get(prop.strip_suffix("deco").unwrap_or(prop)).copied()
 }
+
+static WILDLIFE_VARIANTS: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+    let mut groups = BTreeMap::new();
+    CATALOG["extraInfo"].as_object().into_iter().flatten()
+        .filter_map(|(id, info)| {
+            if info["faction"].as_str() != Some("wildlife") || CATALOG["requirements"].get(id).is_some() {
+                return None;
+            }
+            let name = info["name"].as_str().filter(|name| !name.trim().is_empty())?;
+            let group = (name, info["scans"].as_u64());
+            let primary = *groups.entry(group).or_insert(id.as_str());
+            Some((id.to_ascii_lowercase(), primary))
+        })
+        .collect()
+});
 
 fn parse_profile(content: &str) -> Result<Value, String> {
     let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
@@ -87,7 +103,8 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
                 format!("{key}{EXIMUS_SUFFIX}")
             }
             Some(key) => key.to_owned(),
-            None => ayatan_treasure(&lowercase_id).unwrap_or(id).to_owned(),
+            None => WILDLIFE_VARIANTS.get(&lowercase_id).copied()
+                .or_else(|| ayatan_treasure(&lowercase_id)).unwrap_or(id).to_owned(),
         };
         let previous = scans.entry(canonical_id).or_default();
         *previous = (*previous).max(count);
@@ -262,10 +279,15 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
     let mut entries = BTreeMap::new();
     for section in ["extraInfo", "requirements"] {
         for (id, info) in catalog[section].as_object().into_iter().flatten() {
+            let faction = info["faction"].as_str();
+            let extra_wildlife = section == "extraInfo" && faction == Some("wildlife");
+            if extra_wildlife && WILDLIFE_VARIANTS.get(&id.to_ascii_lowercase())
+                .is_some_and(|primary| *primary != id) {
+                continue;
+            }
             let Some(name) = info["name"].as_str().filter(|name| !name.trim().is_empty()) else {
                 continue;
             };
-            let faction = info["faction"].as_str();
             let scans = (faction == Some("lore"))
                 .then(|| {
                     counts
@@ -280,7 +302,8 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                 id: id.clone(),
                 name: name.into(),
                 faction: faction.map(str::to_owned),
-                required: info["scans"].as_u64().filter(|required| *required > 0),
+                required: info["scans"].as_u64().filter(|required| *required > 0)
+                    .or(extra_wildlife.then_some(WILDLIFE_REQUIRED_SCANS)),
                 scans,
                 planets: info["planets"]
                     .as_array()
@@ -318,6 +341,21 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn conservation_variants_share_one_entry_and_the_upstream_scan_threshold() {
+        let report = parse_profile(r#"{"Stats":{"Scans":[
+            {"type":"/Lotus/Types/NeutralCreatures/Conservation/BirdOfPrey/CommonFemaleBirdOfPreyAvatar","scans":11},
+            {"type":"/Lotus/Types/NeutralCreatures/Conservation/BirdOfPrey/CommonMaleBirdOfPreyAvatar","scans":20}
+        ]}}"#).unwrap();
+        let rows = project(None).rows;
+        let condrocs: Vec<_> = rows.iter().filter(|row| row.name == "Common Condroc").collect();
+        assert_eq!(condrocs.len(), 1);
+        assert_eq!(condrocs[0].required, Some(20));
+        assert_eq!(condrocs[0].scans, None);
+        assert_eq!(report["scans"], json!([[condrocs[0].id, 20]]));
+        assert!(rows.iter().any(|row| row.name == "Emperor Condroc" && row.id != condrocs[0].id));
+    }
 
     #[test]
     fn ayatan_props_credit_catalogue_entries_without_double_counting() {
