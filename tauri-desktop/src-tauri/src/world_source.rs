@@ -190,6 +190,123 @@ fn enrich_nodes(payload: &mut Value, nodes: &Value) {
             }
         }
     }
+    if let Some(alerts) = payload["alerts"].as_array_mut() {
+        for alert in alerts {
+            enrich_activity_node(&mut alert["mission"], nodes);
+        }
+    }
+    if let Some(invasions) = payload["invasions"].as_array_mut() {
+        for invasion in invasions {
+            enrich_activity_node(invasion, nodes);
+        }
+    }
+}
+
+fn enrich_activity_node(activity: &mut Value, nodes: &Value) {
+    let node = text_field(&activity["node"]);
+    if let Some(name) = node.and_then(|id| text_field(&nodes[id]["value"])) {
+        activity["node"] = json!(name);
+    }
+}
+
+fn text_field(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && text.len() <= 512)
+}
+
+fn activity_reward(reward: &Value) -> Value {
+    let item_name = |value: &Value| {
+        let path = text_field(value)?;
+        let path = path
+            .strip_prefix("/Lotus/StoreItems/")
+            .map_or_else(|| path.to_owned(), |tail| format!("/Lotus/{tail}"));
+        Some(crate::item_catalog::presentation(&path).name.to_string())
+    };
+    // The existing World consumer prefers countedItems, so merge simple items
+    // into the same representation when the raw payload contains both forms.
+    let items: Vec<_> = super::rows(&reward["countedItems"])
+        .take(200)
+        .filter_map(|row| {
+            let name = item_name(&row["ItemType"])?;
+            let count = row["ItemCount"].as_u64().filter(|count| *count > 0)?;
+            Some(json!({"type":name, "count":count}))
+        })
+        .chain(
+            super::rows(&reward["items"])
+                .take(200)
+                .filter_map(|row| Some(json!({"type":item_name(row)?, "count":1}))),
+        )
+        .collect();
+    json!({"countedItems":items, "credits":reward["credits"].as_u64()})
+}
+
+fn alert(entry: &Value, now: i64) -> Option<Value> {
+    let (activation, expiry) = dates(entry)?;
+    if !(activation <= now && now < expiry) {
+        return None;
+    }
+    let info = &entry["MissionInfo"];
+    let node = text_field(&info["location"])?;
+    let id = text_field(&entry["_id"]["$oid"])?;
+    Some(
+        json!({"id":id, "activation":activation, "expiry":expiry, "mission": {
+            "node":node, "type":text_field(&info["missionType"]).map(mission_type),
+            "minEnemyLevel":info["minEnemyLevel"].as_u64(), "maxEnemyLevel":info["maxEnemyLevel"].as_u64(),
+            "reward":activity_reward(&info["missionReward"]),
+        }}),
+    )
+}
+
+fn invasion_faction(raw: &str) -> &str {
+    match raw {
+        "FC_CORPUS" => "Corpus",
+        "FC_GRINEER" => "Grineer",
+        "FC_INFESTATION" => "Infested",
+        "FC_OROKIN" => "Corrupted",
+        "FC_SENTIENT" => "Sentient",
+        "FC_NARMER" => "Narmer",
+        value => value,
+    }
+}
+
+fn invasion(entry: &Value, now: i64) -> Option<Value> {
+    if entry["Completed"] != false || date(&entry["Activation"])? > now {
+        return None;
+    }
+    if entry
+        .get("Expiry")
+        .is_some_and(|expiry| date(expiry).is_none_or(|expiry| now >= expiry))
+    {
+        return None;
+    }
+    let node = text_field(&entry["Node"])?;
+    let attacker = text_field(&entry["Faction"])
+        .or_else(|| text_field(&entry["DefenderMissionInfo"]["faction"]))
+        .map(invasion_faction);
+    let defender = text_field(&entry["DefenderFaction"])
+        .or_else(|| text_field(&entry["AttackerMissionInfo"]["faction"]))
+        .map(invasion_faction);
+    let desc = match entry["LocTag"].as_str() {
+        Some("/Lotus/Language/Menu/CorpusInvasionGeneric") => Some("Corpus Siege"),
+        Some("/Lotus/Language/Menu/GrineerInvasionGeneric") => Some("Grineer Offensive"),
+        Some("/Lotus/Language/Menu/InfestedInvasionGeneric") => Some("Infested Outbreak"),
+        _ => None,
+    };
+    // WFCD's displayed field is signed faction control, not completed-run magnitude.
+    let completion = attacker.and_then(|faction| {
+        let goal = entry["Goal"].as_i64().filter(|goal| *goal > 0)?;
+        let count = entry["Count"].as_i64()?;
+        let initial = if faction == "Infested" { 100.0 } else { 50.0 };
+        let share = (1.0 + count as f64 / goal as f64) * initial;
+        (0.0..=100.0).contains(&share).then_some(share)
+    });
+    Some(json!({
+        "node":node, "desc":desc, "completed":false, "completion":completion,
+        "attacker":{"faction":attacker,"factionKey":attacker,"reward":activity_reward(&entry["AttackerReward"])},
+        "defender":{"faction":defender,"factionKey":defender,"reward":activity_reward(&entry["DefenderReward"])},
+    }))
 }
 
 fn vendor(entries: &Value, character: &str) -> Option<Value> {
@@ -315,6 +432,8 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
         "vaultTrader":vendor(&raw["PrimeVaultTraders"], "Varzia"),
         "nightwave":nightwave,
+        "alerts":super::rows(&raw["Alerts"]).take(512).filter_map(|entry| alert(entry, now)).collect::<Vec<_>>(),
+        "invasions":super::rows(&raw["Invasions"]).take(512).filter_map(|entry| invasion(entry, now)).collect::<Vec<_>>(),
         "cetusCycle": bounty_cycle(raw, "CetusSyndicate", now, "day", "night"),
         "cambionCycle": bounty_cycle(raw, "EntratiSyndicate", now, "fass", "vome"),
         "vallisCycle": vallis_cycle(now),
@@ -329,6 +448,60 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn official_activities_keep_active_windows_rewards_and_signed_invasion_control() {
+        let now = 1_796_575_580_000_i64;
+        let raw = json!({
+            "Time": now / 1000, "ActiveMissions": [],
+            "Alerts":[
+                {"_id":{"$oid":"live-alert"},"Activation":date(now),"Expiry":date(now+1),
+                    "MissionInfo":{"location":"SolNode181","missionType":"MT_CAPTURE","minEnemyLevel":20,"maxEnemyLevel":25,
+                        "missionReward":{"credits":13000,"countedItems":[{"ItemType":"/Lotus/Types/Items/Research/EnergyComponent","ItemCount":3}],
+                            "items":["/Lotus/Types/Items/Research/ChemComponent"]}}},
+                {"_id":{"$oid":"ended-alert"},"Activation":date(now-1000),"Expiry":date(now),
+                    "MissionInfo":{"location":"SolNode181","missionType":"MT_CAPTURE"}}
+            ],
+            "Invasions":[
+                {"Node":"SolNode181","Faction":"FC_CORPUS","DefenderFaction":"FC_GRINEER","Count":-500,"Goal":1000,
+                    "Activation":date(now),"Completed":false,"LocTag":"/Lotus/Language/Menu/CorpusInvasionGeneric",
+                    "AttackerReward":{"countedItems":[{"ItemType":"/Lotus/Types/Items/Research/EnergyComponent","ItemCount":3}]}},
+                {"Node":"SolNode181","Faction":"FC_INFESTATION","DefenderFaction":"FC_CORPUS","Count":-250,"Goal":1000,
+                    "Activation":date(now),"Completed":false},
+                {"Node":"SolNode181","Faction":"FC_GRINEER","DefenderFaction":"FC_CORPUS","Count":0,"Goal":0,
+                    "Activation":date(now),"Completed":false},
+                {"Node":"SolNode181","Activation":date(now+1),"Completed":false},
+                {"Node":"SolNode181","Activation":date(now-100),"Completed":true}
+            ]
+        });
+        let snapshot = load(now, |url| match url {
+            OFFICIAL => Ok(raw.clone()),
+            NODES => Ok(json!({"SolNode181":{"value":"Adaro (Sedna)"}})),
+            _ => Err("offline".into()),
+        })
+        .unwrap();
+        assert!(snapshot.partial);
+        let stock = super::super::baro::stock(None);
+        let shown = super::super::activities(&snapshot.payload, now, &stock);
+        assert_eq!(shown["alerts"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["alerts"][0]["id"], "live-alert");
+        assert_eq!(shown["alerts"][0]["name"], "Adaro (Sedna)");
+        assert_eq!(shown["alerts"][0]["end"], now + 1);
+        assert_eq!(shown["alerts"][0]["maxLevel"], 25);
+        assert_eq!(
+            shown["alerts"][0]["rewards"],
+            json!(["3 × Fieldron", "Injecteur de Détonite", "13000 crédits"])
+        );
+        let entries = shown["invasions"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["name"], "Adaro (Sedna)");
+        assert_eq!(entries[0]["detail"], "Corpus Siege");
+        assert_eq!(entries[0]["attackerKey"], "Corpus");
+        assert_eq!(entries[0]["attackRewards"], json!(["3 × Fieldron"]));
+        assert_eq!(entries[0]["progress"], 25.0);
+        assert_eq!(entries[1]["progress"], 75.0);
+        assert!(entries[2]["progress"].is_null());
     }
 
     #[test]
