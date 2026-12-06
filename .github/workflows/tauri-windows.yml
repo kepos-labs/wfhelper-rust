@@ -132,28 +132,37 @@ jobs:
             $upgradeSetup = $candidates[0].FullName
           }
 
-          $previous = Join-Path $env:RUNNER_TEMP 'WFHelper-Rust-0.1.0-windows-x64-setup.exe'
-          $previousUrl = 'https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.0/WFHelper-Rust-0.1.0-windows-x64-setup.exe'
-          Invoke-WebRequest -Uri $previousUrl -OutFile $previous
-          if ((Get-FileHash -LiteralPath $previous).Hash -ne '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849') {
-            throw 'The downloaded 0.1.0 installer does not match the published SHA-256.'
-          }
-          Install-Setup $previous 'install from public release'
-          $previousExeHash = (Get-FileHash -LiteralPath $app).Hash
+          $publicInstallers = @(
+            @{ Version = '0.1.0'; Sha256 = '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849' }
+            @{ Version = '0.1.1'; Sha256 = 'df2d53560fd7a2c4ef477a5348dac8dc196ecc5ef911420c6e81f22b7c5df7fd' }
+          )
           $configDir = Join-Path $env:APPDATA 'lab.kepos.wfhelper'
           $preference = Join-Path $configDir 'inventory-source.json'
-          New-Item -ItemType Directory -Force -Path $configDir | Out-Null
-          '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
-          $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
+          foreach ($baseline in $publicInstallers) {
+            $version = $baseline.Version
+            $asset = "WFHelper-Rust-$version-windows-x64-setup.exe"
+            $previous = Join-Path $env:RUNNER_TEMP $asset
+            $previousUrl = "https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v$version/$asset"
+            Invoke-WebRequest -Uri $previousUrl -OutFile $previous
+            if ((Get-FileHash -LiteralPath $previous).Hash -ne $baseline.Sha256) {
+              throw "The downloaded $version installer does not match the published SHA-256."
+            }
+            Install-Setup $previous "install public $version"
+            $previousExeHash = (Get-FileHash -LiteralPath $app).Hash
+            New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+            '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
+            $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
 
-          Install-Setup $upgradeSetup 'upgrade from 0.1.0'
-          if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
-            throw 'The upgrade left the original executable in place.'
+            Install-Setup $upgradeSetup "upgrade from $version"
+            if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
+              throw "The upgrade from $version left the original executable in place."
+            }
+            if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
+              throw "The upgrade from $version changed the saved inventory preference."
+            }
+            Write-Host "NSIS replaced public $version with the candidate and preserved the inventory preference."
+            if ($version -ne $publicInstallers[-1].Version) { Uninstall-Setup }
           }
-          if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
-            throw 'The upgrade changed the saved inventory preference.'
-          }
-          Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
           $env:WFHELPER_SMOKE_MASTERY_CACHE = 'true'
           try {
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
