@@ -79,7 +79,7 @@ pub(super) fn verified_stages(job: &Value, pool: &[&str]) -> Option<Value> {
             .filter(|chance| (0.0..=100.0).contains(chance));
         groups[index]
             .1
-            .push(json!({"item": row[1], "chance": chance}));
+            .push(json!({"item": row[1], "chance": chance, "rarity": row[3].as_str()}));
     }
     Some(json!({
         "rotation": key.rsplit_once(':')?.1,
@@ -121,6 +121,22 @@ mod tests {
         assert_eq!(result["groups"][0]["stage"], "Stage 1");
         assert_eq!(result["groups"][0]["rows"][0]["chance"], 20.0);
         assert_eq!(result["groups"][1]["rows"][0]["chance"], 15.49);
+        let gara = |stage: usize| {
+            result["groups"][stage]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["item"] == "Gara Chassis Blueprint")
+                .unwrap()
+        };
+        assert_eq!(
+            (gara(1)["chance"].as_f64(), gara(1)["rarity"].as_str()),
+            (Some(7.52), Some("Rare"))
+        );
+        assert_eq!(
+            (gara(3)["chance"].as_f64(), gara(3)["rarity"].as_str()),
+            (Some(30.56), Some("Uncommon"))
+        );
         assert!(verified_stages(&job, &pool[..8]).is_none());
         job["enemyLevels"] = json!([10, 30]);
         assert!(verified_stages(&job, &pool).is_none());

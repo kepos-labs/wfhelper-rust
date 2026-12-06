@@ -1,4 +1,5 @@
-// Usage: node generate-bounty-stages.mjs <WFCD all.json>
+// Usage: node generate-bounty-stages.mjs <all.json>
+// Source: https://drops.warframestat.us/data/all.json
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const [path] = process.argv.slice(2);
@@ -20,7 +21,7 @@ for (const [family, suffix] of Object.entries(families)) {
       if (!Array.isArray(drops) || !drops.length) continue;
       const key = [type, level[1], level[2], rotation].join(':');
       if (Object.hasOwn(data, key)) throw new Error('Duplicate bounty table ' + key);
-      data[key] = drops.map(item => [item.stage ?? null, item.itemName, item.chance]);
+      data[key] = drops.map(item => [item.stage ?? null, item.itemName, item.chance, item.rarity ?? null]);
     }
   }
 }

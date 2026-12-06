@@ -7,6 +7,7 @@
   const refinements = [['Intact', 'Intacte'], ['Exceptional', 'Exceptionnelle'], ['Flawless', 'Impeccable'], ['Radiant', 'Éclatante']];
   const savedKey = 'wfhelper.wiki.saved-searches';
   const format = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
+  const rarityLabels = { Common: 'Commun', Uncommon: 'Peu commun', Rare: 'Rare', Legendary: 'Légendaire' };
   let mode = $state('item');
   let query = $state('');
   let submitted = $state.raw(null);
@@ -15,11 +16,13 @@
   let busy = $state(false);
   let table = $state(null);
   let resultHeading = $state(null);
+  let bountyHeading = $state(null);
   let history = $state.raw([]);
   let openError = $state('');
   let saved = $state({ item: [], place: [], enemy: [] });
   let savedError = $state('');
   let refinement = $state('Intact');
+  const bounty = $derived((submitted ?? initialQuery)?.bounty);
   const isSaved = $derived(saved[mode].some((entry) => entry.toLowerCase() === query.trim().toLowerCase()));
 
   onMount(() => {
@@ -34,7 +37,7 @@
     if (initialQuery) {
       query = initialQuery.name;
       mode = initialQuery.mode === 'place' ? 'place' : 'item';
-      void search({ query, mode, exact: true, itemId: initialQuery.id }, 0, false, true, initialQuery.refinement);
+      void search({ query, mode, exact: true, itemId: initialQuery.id, bounty: initialQuery.bounty }, 0, false, true, initialQuery.refinement);
     }
   });
 
@@ -59,12 +62,14 @@
     busy = true;
     error = '';
     try {
-      data = await invoke('wiki_search', { ...criteria, exact: criteria.exact ?? false, page, reload });
+      data = await invoke('wiki_search', {
+        query: criteria.query, mode: criteria.mode, itemId: criteria.itemId, exact: criteria.exact ?? false, page, reload,
+      });
       if (criteria !== submitted) refinement = preferredRefinement;
       submitted = criteria;
       if (!data.relic?.[refinement]) refinement = refinements.find(([key]) => data.relic?.[key])?.[0] ?? 'Intact';
       if (table) table.scrollTop = 0;
-      if (focusDetail) requestAnimationFrame(() => resultHeading?.focus());
+      if (focusDetail) requestAnimationFrame(() => (criteria.bounty ? bountyHeading : resultHeading)?.focus());
       return true;
     } catch (reason) {
       error = String(reason);
@@ -138,6 +143,18 @@
   </div>
   {#if savedError}<p class="notice" role="alert">{savedError}</p>{/if}
 </search>
+
+{#if bounty}
+  <section class="wiki-details" aria-labelledby="wiki-bounty-source">
+    <h2 id="wiki-bounty-source" tabindex="-1" bind:this={bountyHeading}>Mise à prix sélectionnée</h2>
+    <p>{bounty.syndicate} · {bounty.job}{#if bounty.levels?.length} · Niveaux {bounty.levels.join('–')}{/if}</p>
+    <dl>
+      <dt>Étape</dt><dd>{bounty.stage ?? 'Inconnue'}{#if bounty.rotation} · Rotation {bounty.rotation}{/if}</dd>
+      <dt>Rareté</dt><dd>{rarityLabels[bounty.rarity] ?? bounty.rarity ?? 'Inconnue'}</dd>
+      <dt>Chance</dt><dd>{bounty.chance == null ? 'Inconnue' : format.format(bounty.chance) + ' %'}</dd>
+    </dl>
+  </section>
+{/if}
 
 {#if busy}<p role="status">Recherche dans les tables de butin…</p>{/if}
 {#if error}<p class="notice" role="alert">{data ? 'Résultats précédents conservés · ' : ''}{error}</p>{/if}

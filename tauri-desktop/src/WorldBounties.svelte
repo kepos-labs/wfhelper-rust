@@ -39,7 +39,7 @@
   }
 </script>
 
-{#snippet rewardName(job, reward)}
+{#snippet rewardName(syndicate, job, reward, source)}
   {@const item = rewardDetails(job, reward)}
   <span class="bounty-reward">
     {#if item?.image || item?.fallbackImage}
@@ -48,7 +48,9 @@
     {/if}
     {#if item?.id && onSources}
       <button type="button" aria-label={'Voir les sources de ' + reward}
-        onclick={() => onSources({ id: item.id, name: reward })}>{reward}</button>
+        onclick={() => onSources({
+          id: item.id, name: reward, bounty: { syndicate, job: job.name, levels: job.levels, ...source },
+        })}>{reward}</button>
     {:else}
       {reward}
     {/if}
@@ -80,12 +82,15 @@
           {#if job.stages}
             <details>
               <summary>Récompenses par étape · Rotation {job.stages.rotation}</summary>
-              {#each job.stages.groups as group}
+              {#each job.stages.groups as stageGroup}
+                {@const stage = stageGroup.stage === 'Final Stage' ? 'Étape finale' : stageGroup.stage}
                 <table class="bounty-stage">
-                  <caption>{group.stage === 'Final Stage' ? 'Étape finale' : group.stage}</caption>
+                  <caption>{stage}</caption>
                   <thead><tr><th scope="col">Récompense</th><th scope="col">Chance</th></tr></thead>
-                  <tbody>{#each group.rows as reward}
-                    <tr><th scope="row">{@render rewardName(job, reward.item)}</th><td>{reward.chance == null ? 'Inconnue' : percent.format(reward.chance) + ' %'}</td></tr>
+                  <tbody>{#each stageGroup.rows as reward}
+                    <tr><th scope="row">{@render rewardName(group.name, job, reward.item, {
+                      stage, rotation: job.stages.rotation, chance: reward.chance, rarity: reward.rarity,
+                    })}</th><td>{reward.chance == null ? 'Inconnue' : percent.format(reward.chance) + ' %'}</td></tr>
                   {/each}</tbody>
                 </table>
               {/each}
@@ -95,7 +100,7 @@
             <details>
               <summary>Récompenses possibles</summary>
               <p>Détail par étape indisponible pour ce relevé.</p>
-              <ul>{#each job.rewards as reward}<li>{@render rewardName(job, reward)}</li>{/each}</ul>
+              <ul>{#each job.rewards as reward}<li>{@render rewardName(group.name, job, reward)}</li>{/each}</ul>
             </details>
           {/if}
         </article>
