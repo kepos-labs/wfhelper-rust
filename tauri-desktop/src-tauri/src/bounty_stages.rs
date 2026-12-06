@@ -8,6 +8,10 @@ static TABLES: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("bounty-stages.json")).expect("bundled bounty tables")
 });
 
+static OBJECTIVES: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("bounty-objectives.json")).expect("bundled bounty objectives")
+});
+
 const ORACLE: &str = "https://oracle.browse.wf/bounty-cycle";
 const BOUNTY_PERIOD: i64 = 9_000_000;
 
@@ -64,6 +68,43 @@ fn oracle_end(value: &Value, now: i64) -> Option<i64> {
     value["expiry"]
         .as_i64()
         .filter(|&end| (1..=BOUNTY_PERIOD).contains(&end.saturating_sub(now)))
+}
+
+fn oracle_objective(tag: &str, row: &Value) -> Option<String> {
+    let family = match tag {
+        "ZarimanSyndicate" => "Zariman/",
+        "EntratiLabSyndicate" => "EntratiLab/",
+        "HexSyndicate" => "Vania/",
+        _ => return None,
+    };
+    let challenge = row["challenge"].as_str()?;
+    if !challenge
+        .strip_prefix("/Lotus/Types/Challenges/")?
+        .starts_with(family)
+    {
+        return None;
+    }
+    let objective = OBJECTIVES.get(challenge)?;
+    if !objective.contains("|ALLY|") {
+        return Some(objective.clone());
+    }
+    let ally = row["ally"]
+        .as_str()
+        .and_then(|path| path.strip_prefix("/Lotus/Types/Gameplay/1999Wf/ProtoframeAllies/"))
+        .and_then(|name| name.strip_suffix("AllyAgent"))
+        .filter(|name| {
+            matches!(
+                *name,
+                "Amir" | "Aoi" | "Arthur" | "Eleanor" | "Lettie" | "Quincy"
+            )
+        });
+    if let Some(ally) = ally {
+        return Some(objective.replace("|ALLY|", ally));
+    }
+    // The exported title is optional; the remaining objective can still be
+    // shown when its text needs no ally substitution.
+    let (_, body) = objective.split_once(" · ")?;
+    (!body.contains("|ALLY|")).then(|| body.to_owned())
 }
 
 pub(super) fn oracle_groups(value: &Value, existing: &[Value], now: i64) -> Vec<Value> {
@@ -139,6 +180,7 @@ pub(super) fn oracle_groups(value: &Value, existing: &[Value], now: i64) -> Vec<
                 Some(json!({
                     "id":format!("{tag}:{min}:{max}"), "name":name, "levels":[min,max], "end":end,
                     "rewards":rewards, "rewardCatalogue":reward_catalogue(&rewards),
+                    "detail": oracle_objective(tag, row),
                     "stages": stage_details(table, None),
                 }))
             })
@@ -247,6 +289,44 @@ fn stage_details(table: &[Value], rotation: Option<&str>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oracle_objectives_keep_exact_challenge_variant_and_ally() {
+        let now = 1_796_515_200_000_i64;
+        let mut oracle = json!({
+            "expiry": now + 60_000, "bounties": { "HexSyndicate": [
+                {"node":"SolNode853"},
+                {"node":"SolNode858"},
+                {"node":"SolNode852","challenge":"/Lotus/Types/Challenges/Vania/VaniaDestroySpeakersNormal",
+                    "ally":"/Lotus/Types/Gameplay/1999Wf/ProtoframeAllies/AmirAllyAgent"},
+                {"node":"SolNode852","challenge":"/Lotus/Types/Challenges/Vania/VaniaDestroySpeakersHard",
+                    "ally":"/Lotus/Types/Gameplay/1999Wf/ProtoframeAllies/QuincyAllyAgent"},
+                {"node":"SolNode856","challenge":"/Lotus/Types/Challenges/Vania/VaniaDestroySpeakersInvented",
+                    "ally":"/Lotus/Types/Gameplay/1999Wf/ProtoframeAllies/QuincyAllyAgent"},
+                {"node":"SolNode851","challenge":"/Lotus/Types/Challenges/Zariman/ZarimanKillAsOperatorEasyChallenge"},
+                {"node":"SolNode852","challenge":"/Lotus/Types/Challenges/Vania/Lich/LichVaniaDestroyProps"}
+            ]}
+        });
+        let before = oracle_groups(&oracle, &[], now);
+        let jobs = before[0]["jobs"].as_array().unwrap();
+        let facts = |row: &Value| row["detail"].as_str().unwrap_or("").to_owned();
+        assert!(facts(&jobs[2]).contains("Amir") && facts(&jobs[2]).contains("10 haut-parleurs"));
+        assert!(facts(&jobs[3]).contains("Quincy") && facts(&jobs[3]).contains("15 haut-parleurs"));
+        assert!(jobs[4]["detail"].is_null());
+        assert!(jobs[5]["detail"].is_null());
+        assert!(facts(&jobs[6]).contains("75 objets stationnaires"));
+        assert!(!facts(&jobs[6]).contains("Allié"));
+
+        oracle["expiry"] = json!(now + 120_000);
+        oracle["bounties"]["HexSyndicate"][2]["challenge"] =
+            json!("/Lotus/Types/Challenges/Vania/VaniaSafeCracker");
+        oracle["bounties"]["HexSyndicate"][2]["ally"] = Value::Null;
+        let rotated = oracle_groups(&oracle, &[], now + 60_000);
+        let refreshed = &rotated[0]["jobs"][2];
+        assert!(facts(refreshed).contains("cache Techrot"));
+        assert!(!facts(refreshed).contains("Amir"));
+        assert_eq!(refreshed["stages"], jobs[2]["stages"]);
+    }
 
     #[test]
     fn oracle_tiers_publish_only_exact_current_final_rewards() {
