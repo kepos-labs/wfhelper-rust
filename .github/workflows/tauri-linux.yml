@@ -74,6 +74,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst
       - name: Open each packaged application in a virtual display
+        id: open-packages
         shell: bash
         run: |
           shopt -s nullglob globstar
@@ -262,6 +263,7 @@ jobs:
           BASH
 
       - name: Exercise packaged World, Syndicates and Mastery
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
           shopt -s nullglob globstar
@@ -434,7 +436,7 @@ jobs:
           fi
 
       - name: Preserve the Linux profile when replacing the public 0.1.1 package
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
           shopt -s nullglob globstar
