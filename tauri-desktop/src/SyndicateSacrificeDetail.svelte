@@ -208,6 +208,7 @@
       recipeBranches = {};
       recipeVisible = true;
       await tick();
+      await fitRecipe();
       recipeHeading?.focus();
     } catch (reason) {
       setStatus(String(reason));
@@ -224,6 +225,7 @@
     selectedComponent = previous.component;
     recipeStatus = '';
     await tick();
+    if (recipeVisible && !selectedComponent) await fitRecipe();
     (previous.component ? componentRecipeButton : recipeButtons.get(previous.returnKey) ?? recipeHeading)?.focus();
   }
 
@@ -278,16 +280,18 @@
     return { destroy: () => { if (recipeButtons.get(key) === button) recipeButtons.delete(key); } };
   }
 
-  async function refitRecipeBranch(trigger) {
+  async function fitRecipe(trigger) {
     await recipeViewport?.fit();
-    if (trigger === document.activeElement) trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (trigger && trigger === document.activeElement) {
+      trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
   async function toggleRecipeBranch(node, path, ancestors, trigger) {
     const key = JSON.stringify(path);
     if (recipeBranches[key]?.children) {
       recipeBranches[key].open = !recipeBranches[key].open;
-      await refitRecipeBranch(trigger);
+      await fitRecipe(trigger);
       return;
     }
     if (recipeBranches[key]?.busy || recipeBranches[key]?.unavailable) return;
@@ -303,7 +307,7 @@
       branch.children = recipe.root.children.map(child => ({ ...child, children: [] }));
       branch.product = recipe.root.id;
       branch.open = true;
-      if (recipeBranches[key] === branch && trigger.isConnected) await refitRecipeBranch(trigger);
+      if (recipeBranches[key] === branch && trigger.isConnected) await fitRecipe(trigger);
     } catch {
       branch.status = 'La recette du composant est indisponible.';
     } finally { branch.busy = false; }
@@ -509,8 +513,8 @@
           ? '' : ' Le sacrifice demande le schéma lui-même.'}</p>
       {/if}
       <div class="recipe-filters">
-        <label><input type="checkbox" bind:checked={hideCompleted} /> Masquer les branches complètes</label>
-        <label><input type="checkbox" bind:checked={hideBlueprints} /> Masquer les schémas</label>
+        <label><input type="checkbox" bind:checked={hideCompleted} onchange={() => fitRecipe()} /> Masquer les branches complètes</label>
+        <label><input type="checkbox" bind:checked={hideBlueprints} onchange={() => fitRecipe()} /> Masquer les schémas</label>
       </div>
       <SyndicateRecipeViewport bind:this={recipeViewport}>
         {#if visibleRecipe}
