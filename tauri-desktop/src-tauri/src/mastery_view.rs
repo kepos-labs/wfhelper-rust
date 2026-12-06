@@ -480,12 +480,33 @@ fn select_acquisition_catalog(
 
 #[derive(Serialize)]
 struct ObjectiveMaterials {
-    credits: Option<String>,
+    credits: Option<ObjectiveCredits>,
     requirements: Vec<Material>,
     unavailable: Vec<String>,
     queued: Vec<String>,
     error: Option<String>,
     goals: Vec<GoalReadiness>,
+}
+
+#[derive(Serialize)]
+struct ObjectiveCredits {
+    needed: Option<String>,
+    owned: Option<String>,
+    missing: Option<String>,
+    unknown_builds: String,
+}
+
+fn objective_credits(plan: &recipes::CraftPlan, balance: Option<u64>) -> ObjectiveCredits {
+    let known_minimum = plan.unknown_credit_builds == 0 || plan.credits > 0;
+    ObjectiveCredits {
+        needed: known_minimum.then(|| plan.credits.to_string()),
+        owned: balance.map(|quantity| quantity.to_string()),
+        missing: balance.and_then(|quantity| {
+            let deficit = plan.credits.saturating_sub(quantity);
+            (plan.unknown_credit_builds == 0 || deficit > 0).then(|| deficit.to_string())
+        }),
+        unknown_builds: plan.unknown_credit_builds.to_string(),
+    }
 }
 
 #[derive(Serialize)]
@@ -972,7 +993,7 @@ fn objective_materials(
             return result;
         }
     };
-    result.credits = Some(plan.credits.to_string());
+    result.credits = Some(objective_credits(&plan, inventory.snapshot()["RegularCredits"].as_u64()));
     result.requirements = plan
         .blueprints
         .into_iter()
@@ -1787,6 +1808,7 @@ mod tests {
         std::fs::write(
             &path,
             json!({
+                "RegularCredits": 30,
                 "MiscItems": [{"ItemType": "/Ore", "ItemCount": 3}],
                 "Recipes": [{"ItemType": "/BpA"}, {"ItemType": "/BpB"}, {"ItemType": "/BpC"}],
                 "PendingRecipes": [{"ItemType": "/BpC"}]
@@ -1811,7 +1833,8 @@ mod tests {
             &book,
         );
         assert!(plan.error.is_none());
-        assert_eq!(plan.credits.as_deref(), Some("35"));
+        let credits = serde_json::to_value(plan.credits.as_ref().unwrap()).unwrap();
+        assert_eq!(credits, json!({"needed":"35","owned":"30","missing":"5","unknown_builds":"0"}));
         assert_eq!(plan.queued, ["C"]);
         assert_eq!(plan.unavailable, ["Unmapped"]);
         let ore = plan
@@ -1827,6 +1850,29 @@ mod tests {
             ),
             ("4", "3", "1")
         );
+    }
+
+    #[test]
+    fn objective_credit_totals_distinguish_covered_unknown_and_partial_costs() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Known": {"resultType": "/A", "buildPrice": 25, "ingredients": []},
+            "/Unknown": {"resultType": "/B", "ingredients": []},
+        })).unwrap();
+        let requirements = |goals| recipes::plan_craft_chain(
+            &book, &recipes::Counts::new(), &recipes::Counts::new(), &goals,
+        ).unwrap().requirements;
+        let known = requirements(recipes::Counts::from([("/Known".into(), 1)]));
+        let covered = objective_credits(&known, Some(25));
+        assert_eq!(covered.missing.as_deref(), Some("0"));
+        assert_eq!(objective_credits(&known, None).missing, None);
+        let unknown = requirements(recipes::Counts::from([("/Unknown".into(), 1)]));
+        let missing_price = objective_credits(&unknown, Some(100));
+        assert_eq!((missing_price.needed, missing_price.missing, missing_price.unknown_builds), (None, None, "1".into()));
+        let mixed = requirements(recipes::Counts::from([("/Known".into(), 1), ("/Unknown".into(), 1)]));
+        let partial = objective_credits(&mixed, Some(10));
+        assert_eq!(partial.needed.as_deref(), Some("25"));
+        assert_eq!(partial.missing.as_deref(), Some("15"));
+        assert_eq!(partial.unknown_builds, "1");
     }
 }
 

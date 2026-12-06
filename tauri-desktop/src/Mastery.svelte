@@ -15,6 +15,8 @@
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
+  const collectionFiltersKey = 'wfhelper.mastery.collection.filters';
+  const collectionStatuses = ['all', 'mastered', 'progress', 'owned', 'history', 'untracked', 'subsumed', 'not-subsumed', 'shards'];
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const breakdownKey = 'wfhelper.mastery.breakdown';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
@@ -216,6 +218,11 @@
     ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
   const sharedMaterials = $derived(selectObjectiveMaterials(materialPlan?.requirements ?? [], showCoveredMaterials));
+  const objectiveCredits = $derived(materialPlan?.credits);
+  const partialCreditCost = $derived(BigInt(objectiveCredits?.unknown_builds ?? 0) > 0n);
+  const creditRowVisible = $derived(objectiveCredits != null && (partialCreditCost
+    || (BigInt(objectiveCredits.needed ?? 0) > 0n && (showCoveredMaterials
+      || objectiveCredits.missing == null || BigInt(objectiveCredits.missing) > 0n))));
   const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
   const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
@@ -240,8 +247,7 @@
   function chooseTab(name) {
     tab = name;
     query = '';
-    filter = 'all';
-    family = '';
+    restoreCollectionFilters();
     limit = 40;
     detailId = null;
     linkedId = null;
@@ -253,6 +259,7 @@
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
     if (name === 'Objectifs' && pins.length && !materialPlan) refresh(false, true);
+    if (name === 'Collection' && family === setCategory && data?.incomplete_sets == null) refresh();
   }
 
   async function showCodexDetail(id, event) {
@@ -328,6 +335,24 @@
     linkedId = null;
     detailId = null;
     if (value === setCategory && data?.incomplete_sets == null) refresh();
+    saveCollectionFilters();
+  }
+
+  function restoreCollectionFilters() {
+    family = '';
+    filter = 'all';
+    if (tab !== 'Collection') return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(collectionFiltersKey) ?? '{}');
+      if (typeof saved?.family === 'string') family = saved.family;
+      if (collectionStatuses.includes(saved?.filter)) filter = saved.filter;
+      if (family === setCategory && ['subsumed', 'not-subsumed', 'shards'].includes(filter)) filter = 'all';
+    } catch {}
+  }
+
+  function saveCollectionFilters() {
+    if (tab !== 'Collection') return;
+    try { localStorage.setItem(collectionFiltersKey, JSON.stringify({ family, filter })); } catch {}
   }
 
   function chooseBreakdown(value) {
@@ -536,6 +561,7 @@
       roadmapMode = validRoadmapMode(localStorage.getItem(roadmapModeKey));
       hideFounder = localStorage.getItem(founderPreferenceKey) === 'true';
     } catch {}
+    if (!initialItem) restoreCollectionFilters();
     if (initialItem) {
       linkedId = initialItem.id;
       detailId = initialItem.id;
@@ -618,7 +644,11 @@
 <div class="filters">
   <label class="search">Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }}></label>
   {#if tab !== 'Feuille de route' && tab !== 'Incarnon'}
-    <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
+    <label for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
+      filter = event.currentTarget.value;
+      limit = 40;
+      saveCollectionFilters();
+    }}>
       <option value="all">Tous</option>
       {#if tab === 'Collection'}
         <option value="mastered">Maîtrisés</option><option value="progress">En cours</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
@@ -1133,18 +1163,26 @@
       {#if materialPlan.queued.length}<p>Déjà en fonderie · {materialPlan.queued.join(', ')}</p>{/if}
       {#if materialPlan.unavailable.length}<p>Recette indisponible · {materialPlan.unavailable.join(', ')}</p>{/if}
       {#if materialPlan.credits !== null}
-        <h3>Composants et ressources en commun</h3>
-        <p>Fabrication · {count.format(BigInt(materialPlan.credits))} crédits</p>
-        {#if materialPlan.requirements.length}
-          <label><input type="checkbox" bind:checked={showCoveredMaterials} /> Afficher les composants déjà disponibles</label>
+        <h3>Composants, ressources et crédits en commun</h3>
+        {#if partialCreditCost}<p class="notice" role="status">Le coût en crédits est inconnu pour une partie des fabrications.</p>{/if}
+        {#if materialPlan.requirements.length || BigInt(objectiveCredits?.needed ?? 0) > 0n}
+          <label><input type="checkbox" bind:checked={showCoveredMaterials} /> Afficher les besoins déjà couverts</label>
         {/if}
-        {#if !sharedMaterials.length}
-          <p>Aucun composant à obtenir pour ces fabrications.</p>
+        {#if !sharedMaterials.length && !creditRowVisible}
+          <p>Tous les besoins calculés sont couverts.</p>
         {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
         <div class="inventory-table" role="region" aria-label="Besoins des objectifs" tabindex="0">
-          <table><thead><tr><th scope="col">Composant</th><th scope="col">Requis</th><th scope="col">En stock</th><th scope="col">Manquant</th></tr></thead>
-            <tbody>{#each sharedMaterials as row}
+          <table><thead><tr><th scope="col">Besoin</th><th scope="col">Requis</th><th scope="col">En stock</th><th scope="col">Manquant</th></tr></thead>
+            <tbody>
+              {#if creditRowVisible}
+                <tr><th scope="row">Crédits</th>
+                  <td>{objectiveCredits.needed == null ? 'Inconnu' : (partialCreditCost ? 'Au moins ' : '') + count.format(BigInt(objectiveCredits.needed))}</td>
+                  <td>{objectiveCredits.owned == null ? 'Inconnu' : count.format(BigInt(objectiveCredits.owned))}</td>
+                  <td>{objectiveCredits.missing == null ? 'Inconnu' : (partialCreditCost ? 'Au moins ' : '') + count.format(BigInt(objectiveCredits.missing))}</td>
+                </tr>
+              {/if}
+              {#each sharedMaterials as row}
               <tr><th scope="row" title={row.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + row.name}
                 onclick={() => showMaterialSources(row)}>{row.name}</button></th><td>{count.format(BigInt(row.needed))}</td><td>{count.format(BigInt(row.owned))}</td><td>{count.format(BigInt(row.missing))}</td></tr>
             {/each}</tbody>

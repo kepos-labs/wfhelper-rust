@@ -159,13 +159,22 @@ fn project(
     }
     let incursions = recent_missions
         .iter()
-        .filter_map(|&(tag, time)| {
-            let index: u8 = tag.strip_prefix("HardDaily")?.parse().ok()?;
-            (time >= day && (1..=5).contains(&index)).then_some(index)
+        .filter(|&&(_, time)| time >= day)
+        .filter_map(|&(tag, _)| {
+            let index = tag.strip_prefix("HardDaily")?;
+            if !index.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            index.parse::<u64>().ok()
         })
         .collect::<BTreeSet<_>>();
     if !incursions.is_empty() {
-        insert("incursions", day + DAY, incursions.len() as u64, None);
+        insert(
+            "incursions",
+            day + DAY,
+            incursions.len().min(5) as u64,
+            None,
+        );
     }
 
     if rows(&inventory["Affiliations"])
@@ -221,6 +230,44 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date": {"$numberLong": ms.to_string()}})
+    }
+
+    #[test]
+    fn incursions_count_distinct_numeric_tags_in_the_observed_utc_day() {
+        let day = time("2026-12-06T00:00:00Z");
+        let now = day + DAY / 2;
+        let check = |tags: &[(&str, i64)], modified, at| {
+            let inventory = json!({"PeriodicMissionCompletions": tags.iter()
+                .map(|(tag, timestamp)| json!({"tag": tag, "date": date(*timestamp)}))
+                .collect::<Vec<_>>()});
+            project(&inventory, modified, &[], at)
+                .get("incursions")
+                .map(|row| (row.count, row.end))
+        };
+        let mut tags = vec![
+            ("HardDaily3", day),
+            ("HardDaily7", day + 1),
+            ("HardDaily7", day + 2),
+            ("HardDaily007", day + 3),
+            ("HardDaily12", day - 1),
+            ("HardDaily13", now + 1),
+            ("HardDaily14", now + 101),
+            ("HardDaily+15", day),
+            ("HardDaily", day),
+            ("HardDaily17extra", day),
+        ];
+        assert_eq!(check(&tags, now - 1, now), Some((2, day + DAY)));
+        assert_eq!(check(&tags, now + 100, now), Some((2, day + DAY)));
+        assert_eq!(check(&tags, day - 1, now), None);
+        assert_eq!(check(&tags, now, day + DAY), None);
+
+        tags.extend([
+            ("HardDaily21", day),
+            ("HardDaily42", day),
+            ("HardDaily128", day),
+            ("HardDaily300", day),
+        ]);
+        assert_eq!(check(&tags, now, now), Some((5, day + DAY)));
     }
 
     #[test]
