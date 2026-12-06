@@ -4,11 +4,13 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, parseProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
+  import { collectionStatus, summarizeCollection } from './masteryCollection.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
+  const breakdownKey = 'wfhelper.mastery.breakdown';
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
@@ -35,6 +37,7 @@
   let linkError = $state('');
   let linkedId = $state(null);
   let completionOpen = $state(false);
+  let breakdown = $state('bars');
   let incarnonFilter = $state('all');
   let incarnonRotation = $state.raw(null);
   let incarnonDetail = $state(null);
@@ -74,12 +77,14 @@
 
   const match = (text) => fold(text ?? '').includes(fold(query.trim()));
   const categories = $derived([...new Set((data?.collection ?? []).map((row) => row.category))].sort(collator.compare));
+  const collectionSummary = $derived(summarizeCollection(data?.collection ?? [], data?.source != null));
   const collection = $derived((data?.collection ?? []).filter((row) =>
     (!linkedId || linkedId === row.id) &&
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     (match(row.name) || match(row.id)) && (filter === 'all' ||
       (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
-      (filter === 'history' && row.owned === false) || (filter === 'untracked' && row.owned === null) ||
+      (filter === 'history' && row.owned === false) || (filter === 'untracked' && collectionStatus(row) === 'untracked') ||
+      (filter === 'progress' && collectionStatus(row) === 'progress') ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
       (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length)))
     .sort((a, b) => sort === 'rank'
@@ -94,7 +99,8 @@
       (filter === 'all' || (filter === 'mastered' && equipment?.mastered) ||
         (filter === 'owned' && equipment?.owned && !equipment.mastered) ||
         (filter === 'history' && equipment?.owned === false) ||
-        (filter === 'untracked' && equipment?.owned == null));
+        (filter === 'progress' && equipment && collectionStatus(equipment) === 'progress') ||
+        (filter === 'untracked' && (!equipment || collectionStatus(equipment) === 'untracked')));
   }).sort((a, b) => sort === 'rank'
     ? (collectionById.get(b.id)?.credited ?? -1) - (collectionById.get(a.id)?.credited ?? -1) || collator.compare(a.name, b.name)
     : collator.compare(a.name, b.name)));
@@ -116,7 +122,6 @@
     (incarnonFilter === 'all' || (incarnonFilter === 'upcoming' ? row.weeks != null : incarnonStatus(row) === incarnonFilter))));
   const incarnonPages = $derived(paginateIncarnonGroups(incarnons, incarnonGroups, limit));
   const selectedIncarnon = $derived(incarnonRows.find(row => (row.id ?? row.name) === incarnonDetail));
-  const mastered = $derived((data?.collection ?? []).filter((row) => row.mastered).length);
   const objectives = $derived.by(() => {
     const equipment = new Map((data?.collection ?? []).map((row) => [row.id, row]));
     return pins.map((id) => equipment.get(id) ?? { id, name: id.split('/').at(-1), remaining_xp: null });
@@ -198,6 +203,11 @@
     if (value === setCategory && data?.incomplete_sets == null) refresh();
   }
 
+  function chooseBreakdown(value) {
+    breakdown = value;
+    try { localStorage.setItem(breakdownKey, value); } catch {}
+  }
+
   async function importCodex(event) {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -272,6 +282,7 @@
       const lastView = localStorage.getItem(viewKey);
       if (!initialItem && views.includes(lastView)) tab = lastView;
       incarnonFilter = validIncarnonFilter(localStorage.getItem(incarnonFilterKey));
+      if (localStorage.getItem(breakdownKey) === 'rings') breakdown = 'rings';
     } catch {}
     if (initialItem) {
       linkedId = initialItem.id;
@@ -306,7 +317,7 @@
     <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
       <option value="all">Tous</option>
       {#if tab === 'Collection'}
-        <option value="mastered">Maîtrisés</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
+        <option value="mastered">Maîtrisés</option><option value="progress">En cours</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
         {#if family !== setCategory}
           <option value="subsumed">Absorbés par le Helminth</option><option value="not-subsumed">À absorber par le Helminth</option>
           <option value="shards">Avec éclats d’Archonte</option>
@@ -339,6 +350,46 @@
 {/if}
 
 {#if tab === 'Collection'}
+  {#if collectionSummary}
+    {@const total = collectionSummary.overall}
+    <div class="inventory-detail" aria-label="Bilan de la collection">
+      <div>
+        <h2>{count.format(total.mastered)} / {count.format(total.total)} équipements maîtrisés</h2>
+        <p>{count.format(total.progress)} en cours · {count.format(total.untracked)} sans progression connue</p>
+      </div>
+      {#if total.total}
+        <progress aria-label="Équipements maîtrisés" value={total.mastered} max={total.total}></progress>
+      {/if}
+    </div>
+    <details class="acquisition-details">
+      <summary>Progression par catégorie</summary>
+      <div class="eras" role="group" aria-label="Présentation de la progression">
+        <button type="button" aria-pressed={breakdown === 'bars'} onclick={() => chooseBreakdown('bars')}>Barres</button>
+        <button type="button" aria-pressed={breakdown === 'rings'} onclick={() => chooseBreakdown('rings')}>Anneaux</button>
+      </div>
+      <div class="completion-groups">
+        {#each categories as group (group)}
+          {@const counts = collectionSummary.groups.get(group)}
+          {#if counts?.total}
+            {@const label = `${counts.mastered} sur ${counts.total} maîtrisés`}
+            <section class="category-progress">
+              <button type="button" class="equipment-link" aria-pressed={family === group} onclick={() => chooseFamily(family === group ? '' : group)}>{group}</button>
+              {#if breakdown === 'rings'}
+                <div class="category-ring" style:--filled={(100 * counts.mastered / counts.total) + '%'}>
+                  <progress class="visually-hidden" aria-label={group} aria-valuetext={label} value={counts.mastered} max={counts.total}></progress>
+                  <span aria-hidden="true">{count.format(counts.mastered)} / {count.format(counts.total)}</span>
+                </div>
+              {:else}
+                <progress aria-label={group} aria-valuetext={label} value={counts.mastered} max={counts.total}></progress>
+                <p>{count.format(counts.mastered)} / {count.format(counts.total)} maîtrisés</p>
+              {/if}
+              <p>{count.format(counts.progress)} en cours · {count.format(counts.untracked)} sans progression connue</p>
+            </section>
+          {/if}
+        {/each}
+      </div>
+    </details>
+  {/if}
   <details class="acquisition-details" bind:open={completionOpen}>
     <summary>Détail de la progression</summary>
     {#if !data?.completion?.nodes}
@@ -432,7 +483,7 @@
       {#if limit < incompleteSets.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
     {:else if !busy}<p>Connecte un inventaire pour calculer les ensembles incomplets.</p>{/if}
   {:else}
-  <p>{count.format(mastered)} maîtrisés · {count.format(collection.length)} équipements affichés</p>
+  <p>{count.format(collection.length)} équipements pour ces filtres</p>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
   <div class="inventory-table mastery-table" role="region" aria-label="Collection de maîtrise" tabindex="0">
     <table aria-label="Collection de maîtrise">
@@ -721,6 +772,17 @@
   .completion-table { inline-size: 100%; }
   .completion-table caption { color: var(--accent); font-weight: 600; text-align: start; padding: .5rem; }
   .completion-table th { text-align: start; }
+  .category-progress { padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; }
+  .category-progress p { margin: .25rem 0 0; color: var(--muted); }
+  .category-ring { display: grid; place-items: center; inline-size: 4.7rem; aspect-ratio: 1; position: relative; margin-block: .35rem; }
+  .category-ring::before {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(var(--accent) var(--filled), var(--border) var(--filled));
+    mask-image: radial-gradient(transparent 58%, black 61%);
+  }
+  @media (forced-colors: active) {
+    .category-ring::before { forced-color-adjust: none; background: conic-gradient(Highlight var(--filled), CanvasText var(--filled)); }
+  }
   .shard-kind { display: flex; align-items: center; gap: .35rem; }
   .mastery-upgrade { display: block; color: var(--muted); font-size: .85em; }
   .incarnon-link { display: flex; align-items: center; gap: .6rem; }

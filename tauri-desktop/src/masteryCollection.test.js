@@ -1,0 +1,23 @@
+import { deepEqual, equal } from 'node:assert/strict';
+import test from 'node:test';
+import { collectionStatus, summarizeCollection } from './masteryCollection.js';
+
+test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
+  const rows = [
+    { category: 'Warframes', mastered: true, owned: false, credited: 30 },
+    { category: 'Warframes', mastered: false, owned: true, credited: null, gilding: true },
+    { category: 'Warframes', mastered: false, owned: false, credited: 15 },
+    { category: 'Warframes', mastered: false, owned: false, credited: null },
+    { category: 'Warframes', mastered: false, owned: null, credited: null },
+    { category: 'Mêlée', mastered: false, owned: null, credited: null },
+  ];
+  deepEqual(rows.map(collectionStatus), ['mastered', 'progress', 'progress', 'untracked', 'untracked', 'untracked']);
+  const summary = summarizeCollection(rows, true);
+  deepEqual(summary.overall, { total: 6, mastered: 1, progress: 2, untracked: 3 });
+  deepEqual(summary.groups.get('Warframes'), { total: 5, mastered: 1, progress: 2, untracked: 2 });
+  deepEqual(summary.groups.get('Mêlée'), { total: 1, mastered: 0, progress: 0, untracked: 1 });
+});
+
+test('no accepted inventory yields no fabricated progress or completion denominator', () => {
+  equal(summarizeCollection([{ category: 'Warframes' }], false), null);
+});
