@@ -36,7 +36,7 @@ async function benchmark(app, n) {
   const offline = 'http://127.0.0.1:' + deny.address().port;
   const env = {...process.env, HTTPS_PROXY:offline, HTTP_PROXY:offline, ALL_PROXY:offline, NO_PROXY:'127.0.0.1,localhost'};
   delete env.ELECTRON_RUN_AS_NODE;
-  let child, browser, instance, page, pid, pref;
+  let child, browser, instance, page, pid, pref, client, electronWindow;
   try {
     let started;
     if (app === 'Tauri') {
@@ -59,7 +59,7 @@ async function benchmark(app, n) {
       assert(target);
       browser=await chromium.connectOverCDP(endpoint);
       page=browser.contexts()[0].pages()[0];
-      const client = await page.context().newCDPSession(page);
+      client = await page.context().newCDPSession(page);
       await client.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
       await page.locator('nav').getByRole('button',{name:'Inventaire',exact:true}).evaluate(button=>button.click());
       await page.getByLabel('Affichage').selectOption('cards');
@@ -73,20 +73,22 @@ async function benchmark(app, n) {
       pid=instance.process().pid;
       page=await instance.firstWindow({timeout:30000});
       await page.evaluate(() => { localStorage.setItem('setup-completed-v2','1'); localStorage.setItem('setup-completed','1'); });
-      await page.reload({waitUntil:'domcontentloaded'});
-      const window = await instance.browserWindow(page);
-      // WFHelper automatically applies a display-derived zoom factor in Electron.
-      // Set the test window to neutral zoom so device emulation yields the same CSS viewport.
-      await window.evaluate(window => window.webContents.setZoomFactor(1));
-      const client = await page.context().newCDPSession(page);
-      await client.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
+      await page.reload({waitUntil:'load'});
+      electronWindow = await instance.browserWindow(page);
+      client = await page.context().newCDPSession(page);
       await page.locator('#sidebar [data-view="inventory"]').evaluate(button=>button.click());
       await page.locator('[data-tour-tab="all_parts"]').evaluate(button=>button.click());
       await page.locator('.item-card').getByText(/Braton Prime/i).first().waitFor({state:'attached',timeout:30000});
     }
     const readyMs=Math.round(performance.now()-started);
-    await page.waitForFunction(() => innerWidth === 800 && innerHeight === 600);
+    if (electronWindow) {
+      // The app sets automatic zoom on did-finish-load and window moves.
+      // Normalize after both navigation and tab selection have settled.
+      await electronWindow.evaluate(window => window.webContents.setZoomFactor(1));
+      await client.send('Emulation.setDeviceMetricsOverride',{width:800,height:600,deviceScaleFactor:1,mobile:false});
+    }
     const dimensions=await page.evaluate(()=>[innerWidth,innerHeight]);
+    console.log(JSON.stringify({app,n,dimensions,zoom:electronWindow && await electronWindow.evaluate(window => window.webContents.getZoomFactor())}));
     assert.deepEqual(dimensions,[800,600]);
     const itemCards = app === 'Tauri' ? page.locator('.inventory-cards > button') : page.locator('.item-card');
     const cardCount = await itemCards.count();
@@ -94,6 +96,7 @@ async function benchmark(app, n) {
     console.log(JSON.stringify({app,n,readyMs,dimensions,pid}));
     const samples=[];
     await delay(30000);
+    assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]), dimensions, 'Viewport changed during warm-up.');
     for(let i=0;i<10;i++){
       const before=performance.now();
       samples.push(perf(pid));
