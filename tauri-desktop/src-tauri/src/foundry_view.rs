@@ -969,6 +969,7 @@ pub(crate) async fn item_recipe_tree(
     item_id: String,
     quantity: Option<String>,
     exclude_pending: Option<bool>,
+    expected_inventory_revision: Option<String>,
 ) -> Result<Option<ItemRecipeTree>, String> {
     if item_id.len() > 768 || !item_id.starts_with("/Lotus/") || item_id.chars().any(char::is_control) {
         return Err("Identifiant de recette invalide.".into());
@@ -990,7 +991,13 @@ pub(crate) async fn item_recipe_tree(
         if library.recipes.is_none() {
             if let Some(bytes) = downloaded { remember_recipes(library, &bytes)?; }
         }
-        let _ = refresh_inventory(library);
+        let refreshed = refresh_inventory(library);
+        if let Some(expected) = expected_inventory_revision {
+            refreshed?;
+            if library.inventory.revision().as_deref() != Some(expected.as_str()) {
+                return Err("L’inventaire a changé. Réessaie après l’actualisation des syndicats.".into());
+            }
+        }
         let book = library.recipes.as_ref().ok_or("Catalogue de recettes indisponible.")?;
         let (stock, pending) = match exclude_pending {
             Some(exclude) => (syndicate_recipe_stock(library.inventory.snapshot(), book, exclude), recipes::Counts::new()),

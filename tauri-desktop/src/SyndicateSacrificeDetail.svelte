@@ -9,7 +9,7 @@
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
-  let { item, relicStock, inventoryRevision, onSources, onMarket, onClose,
+  let { item, relicStock, inventoryRevision, stockFresh, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
   let dialog;
   const acquisition = $state({});
@@ -19,6 +19,7 @@
   const relicSources = $state({});
   let detailedSource = $state.raw(null);
   let recipeTree = $state.raw(null);
+  let recipeRequest = $state.raw(null);
   let recipeVisible = $state(false);
   let recipeBusy = $state(false);
   let recipeStatus = $state('');
@@ -42,14 +43,17 @@
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
+  const recipeStale = $derived(Boolean(recipeRequest &&
+    (!stockFresh || recipeRequest.revision !== inventoryRevision ||
+      (recipeRequest.contextual && recipeRequest.quantity !== String(item.count)))));
   const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = (target, page, ownedRelicSources) => invoke('wiki_search', {
     query: target.name, itemId: target.id, mode: 'item', exact: true, page, reload: false, ownedRelicSources,
   });
-  const searchRecipe = (id, quantity) => invoke('item_recipe_tree', {
-    itemId: id, quantity, excludePending: excludeFoundryClaims(),
+  const searchRecipe = (id, quantity, revision) => invoke('item_recipe_tree', {
+    itemId: id, quantity, excludePending: excludeFoundryClaims(), expectedInventoryRevision: revision,
   });
   const ownedRelic = row => row.kind === 'Relique' && row.place_query
     ? relicStock?.[row.place_query.trim().toLowerCase()] : null;
@@ -246,7 +250,10 @@
   }
 
   async function loadRecipe(id = item.id, { component = null, quantity = null, returnKey = null } = {}) {
-    if (recipeBusy) return;
+    if (recipeBusy || !stockFresh || recipeStale) return;
+    const revision = inventoryRevision;
+    const contextual = !recipeTree && id === item.id && quantity == null;
+    if (contextual) quantity = String(item.count);
     recipeBusy = true;
     const setStatus = (message) => {
       if (component) component.recipeStatus = message;
@@ -254,19 +261,21 @@
     };
     setStatus('');
     try {
-      const next = await searchRecipe(id, quantity);
-      if (component && selectedComponent !== component) return;
+      const next = await searchRecipe(id, quantity, revision);
+      if (modalClosed || !stockFresh || inventoryRevision !== revision ||
+          (contextual && quantity !== String(item.count)) || (component && selectedComponent !== component)) return;
       if (!next) {
         setStatus('Aucune recette exacte trouvée dans le catalogue.');
         return;
       }
       if (recipeTree) {
         recipeHistory = [...recipeHistory.slice(-11), {
-          tree: recipeTree, visible: recipeVisible, returnKey, component, branches: recipeBranches,
+          tree: recipeTree, request: recipeRequest, visible: recipeVisible, returnKey, component, branches: recipeBranches,
         }];
       }
       selectedComponent = null;
       recipeTree = next;
+      recipeRequest = { id, quantity, revision, contextual };
       recipeBranches = {};
       recipeVisible = true;
       await tick();
@@ -282,6 +291,7 @@
     if (!previous || recipeBusy) return;
     recipeHistory = recipeHistory.slice(0, -1);
     recipeTree = previous.tree;
+    recipeRequest = previous.request;
     recipeVisible = previous.visible;
     recipeBranches = previous.branches;
     selectedComponent = previous.component;
@@ -289,6 +299,35 @@
     await tick();
     if (recipeVisible && !selectedComponent) await fitRecipe();
     (previous.component ? componentRecipeButton : recipeButtons.get(previous.returnKey) ?? recipeHeading)?.focus();
+  }
+
+  async function recalculateRecipe() {
+    if (!stockFresh || !recipeStale || recipeBusy) return;
+    const id = item.id;
+    const quantity = String(item.count);
+    const revision = inventoryRevision;
+    recipeBusy = true;
+    recipeStatus = '';
+    try {
+      const next = await searchRecipe(id, quantity, revision);
+      if (modalClosed || !stockFresh || inventoryRevision !== revision || quantity !== String(item.count)) return;
+      if (!next) {
+        recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
+        return;
+      }
+      selectedComponent = null;
+      recipeHistory = [];
+      recipeTree = next;
+      recipeRequest = { id, quantity, revision, contextual: true };
+      recipeBranches = {};
+      await tick();
+      if (recipeVisible) {
+        await fitRecipe();
+        recipeHeading?.focus();
+      } else recipeToggle?.focus();
+    } catch (reason) {
+      recipeStatus = String(reason);
+    } finally { recipeBusy = false; }
   }
 
   async function toggleRecipeVisibility() {
@@ -356,11 +395,14 @@
       await fitRecipe(trigger);
       return;
     }
+    if (!stockFresh || recipeStale) return;
+    const revision = inventoryRevision;
     if (recipeBranches[key]?.busy || recipeBranches[key]?.unavailable) return;
     recipeBranches[key] = { open: false, busy: true, children: null, status: '', unavailable: false };
     const branch = recipeBranches[key];
     try {
-      const recipe = await searchRecipe(node.id, node.missing);
+      const recipe = await searchRecipe(node.id, node.missing, revision);
+      if (modalClosed || !stockFresh || inventoryRevision !== revision) return;
       if (!recipe?.root.children.length || ancestors.includes(recipe.root.id)) {
         branch.status = 'Aucune recette supplémentaire pour ce composant.';
         branch.unavailable = true;
@@ -506,11 +548,12 @@
         {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
     {/if}
     {#if canExpand && expansionDepth === inlineDepthLimit}
-      <button type="button" aria-disabled={recipeBusy} use:rememberRecipeButton={returnKey}
+      <button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
         aria-label={'Ouvrir la recette de ' + node.name + ' séparément'}
         onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey })}>Ouvrir la recette séparément</button>
     {:else if canExpand}
-      <button type="button" aria-expanded={branch?.open ?? false} aria-disabled={branch?.busy || branch?.unavailable || false}
+      <button type="button" aria-expanded={branch?.open ?? false}
+        aria-disabled={branch?.busy || branch?.unavailable || (recipeStale && !branch?.children)}
         aria-label={(branch?.open ? 'Replier la recette de ' : 'Déplier la recette de ') + node.name}
         onclick={(event) => toggleRecipeBranch(node, path, ancestors, event.currentTarget)}>
         {branch?.open ? 'Replier la recette' : 'Déplier la recette'}
@@ -547,10 +590,15 @@
     <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
     <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
   </dl>
+  {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
 
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
+  {#if recipeStale}
+    <p role="status">Les quantités de cet arbre proviennent d’un instantané précédent.</p>
+    <button type="button" aria-disabled={!stockFresh || recipeBusy} onclick={recalculateRecipe}>Recalculer depuis le sacrifice</button>
+  {/if}
   {#if selectedComponent}
     {@const node = selectedComponent.node}
     <section aria-labelledby="sacrifice-component-title">
@@ -559,7 +607,7 @@
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
       {@render acquisitionList(node, acquisition[node.id])}
       {#if node.recipe_product_id}
-        <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
+        <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy || recipeStale}
           onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
         {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
       {/if}
@@ -573,7 +621,7 @@
       {#if recipeHistory.length}
         <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
       {/if}
-      <button type="button" bind:this={recipeToggle} aria-disabled={recipeBusy && !recipeTree}
+      <button type="button" bind:this={recipeToggle} aria-disabled={!recipeTree && (recipeBusy || !stockFresh)}
         aria-expanded={recipeVisible} aria-controls={recipeTree ? 'sacrifice-recipe-content' : undefined}
         onclick={toggleRecipeVisibility}>{recipeVisible ? 'Revenir aux détails' : 'Afficher l’arbre de fabrication'}</button>
     </div>
@@ -620,7 +668,7 @@
         <ul class="recipe-consumers">
           {#each recipeTree.used_for as consumer (consumer.id)}
             {@const returnKey = 'consumer:' + consumer.id}
-            <li><button type="button" aria-disabled={recipeBusy} use:rememberRecipeButton={returnKey}
+            <li><button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
               onclick={() => loadRecipe(consumer.id, { returnKey })}>
               <RelicImage image={consumer.image} fallback={consumer.fallback_image} size={24} />
               {consumer.name}

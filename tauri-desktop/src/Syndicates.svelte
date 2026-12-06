@@ -5,6 +5,7 @@
   import SyndicateSacrificeDetail from './SyndicateSacrificeDetail.svelte';
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
   import { excludeFoundryClaims } from './syndicateSettings.js';
+  import { resolveSacrificeStock } from './syndicateSacrificeStock.js';
 
   let { onSources, onMarket, lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
 
@@ -68,6 +69,8 @@
   });
 
   const missing = (item) => Math.max(0, item.count - item.owned);
+  const sacrifice = $derived(selectedSacrifice
+    ? resolveSacrificeStock(selectedSacrifice, data, totals.items, Boolean(error || noInventory)) : null);
   const dayCount = (days) => `${count.format(days)} j après aujourd’hui`;
   function estimate(standing, remaining) {
     const range = estimateAdditionalDays(standing, remaining, data.cap);
@@ -127,10 +130,10 @@
   });
 </script>
 
-{#snippet sacrificeItem(item)}
+{#snippet sacrificeItem(item, tag = null, level = null)}
   <li>
     <button class="sacrifice-source" type="button" aria-label={item.name + ' · fiche de sacrifice'}
-      onclick={() => { selectedSacrifice = item; }}>
+      onclick={() => { selectedSacrifice = { item, tag, level }; }}>
       <RelicImage image={item.image} fallback={item.fallback_image} size={24} />
       {item.name}
     </button>
@@ -248,7 +251,7 @@
               {#if step.items.length}
                 <ul class="syndicate-items">
                   {#each step.items as item (item.id)}
-                    {@render sacrificeItem(item)}
+                    {@render sacrificeItem(item, row.tag, step.level)}
                   {/each}
                 </ul>
               {/if}
@@ -286,8 +289,9 @@
 </div>
 {/if}
 
-{#if selectedSacrifice}
-  <SyndicateSacrificeDetail item={selectedSacrifice} relicStock={data?.relicStock} inventoryRevision={data?.revision}
+{#if sacrifice}
+  <SyndicateSacrificeDetail item={sacrifice.item} stockFresh={sacrifice.fresh} relicStock={data?.relicStock}
+    inventoryRevision={data?.revision}
     {onSources} {onMarket} {lookupLoadedRelic} {quoteFor} {quoteBusy} {quoteIssue} {onLoadRelicQuotes}
     onClose={() => { selectedSacrifice = null; }} />
 {/if}
