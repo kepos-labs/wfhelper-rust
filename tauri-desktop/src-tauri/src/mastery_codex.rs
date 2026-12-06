@@ -95,6 +95,37 @@ pub(super) fn project(snapshot: Option<&Value>) -> Codex {
     build(&CATALOG, snapshot)
 }
 
+#[derive(Serialize)]
+pub(super) struct Detail<'a> {
+    id: String,
+    class: Option<&'a str>,
+    description: Option<&'a str>,
+    base_level: Option<u64>,
+    tiles: Vec<&'a str>,
+    missions: Vec<&'a str>,
+    wiki_page: Option<&'a str>,
+}
+
+pub(super) fn entry_detail(id: &str) -> Option<Detail<'static>> {
+    detail(&CATALOG, id)
+}
+
+fn detail<'a>(catalog: &'a Value, id: &str) -> Option<Detail<'a>> {
+    let entry = catalog["requirements"].get(id).or_else(|| catalog["extraInfo"].get(id))?;
+    let text = |key| entry[key].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let strings = |key| entry[key].as_array().into_iter().flatten().filter_map(Value::as_str)
+        .map(str::trim).filter(|text| !text.is_empty()).collect();
+    Some(Detail {
+        id: id.into(),
+        class: text("type"),
+        description: text("description"),
+        base_level: entry["baseLevel"].as_u64().filter(|level| *level > 0),
+        tiles: strings("tileSets"),
+        missions: strings("missions"),
+        wiki_page: text("link"),
+    })
+}
+
 fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
     let mut counts = BTreeMap::<&str, u64>::new();
     for row in snapshot
@@ -165,6 +196,26 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn detail_uses_exact_codex_id_for_same_name_variants() {
+        let data = json!({
+            "requirements":{
+                "/Lotus/Enemy/A":{"name":"Crewman","baseLevel":5,"type":"Ranged","description":"A description","tileSets":["Ship"],"missions":["Defense"]},
+                "/Lotus/Enemy/B":{"name":"Crewman","baseLevel":20,"link":"Crewman Eximus"}
+            }
+        });
+        let first = detail(&data, "/Lotus/Enemy/A").unwrap();
+        let second = detail(&data, "/Lotus/Enemy/B").unwrap();
+        assert_eq!(first.base_level, Some(5));
+        assert_eq!(first.class, Some("Ranged"));
+        assert_eq!(first.description, Some("A description"));
+        assert_eq!(first.tiles, ["Ship"]);
+        assert_eq!(first.missions, ["Defense"]);
+        assert_eq!(second.base_level, Some(20));
+        assert_eq!(second.wiki_page, Some("Crewman Eximus"));
+        assert!(detail(&data, "Crewman").is_none());
+    }
 
     #[test]
     fn followed_profile_preserves_last_good_scans_during_rewrites_without_leaking_other_fields() {

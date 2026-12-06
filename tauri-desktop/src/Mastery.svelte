@@ -77,6 +77,10 @@
   let incarnonDetailHeading = $state(null);
   let incarnonTrigger;
   let codexProfile = $state.raw(null);
+  let codexHeading = $state(null);
+  let codexDetailId = $state(null);
+  let codexDetailHeading = $state(null);
+  let codexDetailTrigger;
   let codexSort = $state('name');
   let codexImportError = $state('');
   let codexImportBusy = $state(false);
@@ -104,6 +108,7 @@
   };
   const factionLabel = (id) => codexFactions[id] ?? id ?? 'Inconnue';
   const codexAvailable = $derived(mergeProfileScans(data?.codex?.rows ?? [], codexProfile?.scans));
+  const selectedCodex = $derived(codexAvailable.find(row => row.id === codexDetailId));
   const codexGroups = $derived.by(() => {
     const present = new Set(codexAvailable.map(row => row.faction ?? 'unknown'));
     return Object.keys(codexFactions).filter(faction => present.has(faction));
@@ -234,12 +239,29 @@
     detailId = null;
     linkedId = null;
     incarnonDetail = null;
+    codexDetailId = null;
     try { localStorage.setItem(viewKey, name); } catch {}
     if (name === 'Codex' && !data?.codex) refresh();
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
     if (name === 'Objectifs' && pins.length && !materialPlan) refresh(false, true);
+  }
+
+  async function showCodexDetail(id, event) {
+    if (busy) return;
+    codexDetailTrigger = event.currentTarget;
+    linkError = '';
+    codexDetailId = id;
+    await tick();
+    codexDetailHeading?.focus();
+    await refresh();
+  }
+
+  function closeCodexDetail() {
+    codexDetailId = null;
+    if (codexDetailTrigger?.isConnected && !codexDetailTrigger.disabled) codexDetailTrigger.focus();
+    else codexHeading?.focus();
   }
 
   function choosePlannerSort(event) {
@@ -421,7 +443,7 @@
       const objectiveIds = [...pins];
       const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
       const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', loadCompletion,
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
       if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
       if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
@@ -1100,7 +1122,7 @@
   {/if}
 {:else if tab === 'Codex'}
   <section class="codex-section" aria-labelledby="codex-heading">
-    <div class="roadmap-heading"><h2 id="codex-heading">Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
+    <div class="roadmap-heading"><h2 id="codex-heading" tabindex="-1" bind:this={codexHeading}>Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
     {#if codexProfile}
       <p>Fichier suivi · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés</p>
     {:else}
@@ -1113,6 +1135,29 @@
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
     <p class:notice={Boolean(codexWarning)} role="status">{codexWarning ? `Dernier relevé conservé · ${codexWarning}` : ''}</p>
     {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+    {#if selectedCodex}
+      {@const detail = data?.codex_detail?.id === selectedCodex.id ? data.codex_detail : null}
+      <section class="equipment-detail" aria-labelledby="codex-entry-heading">
+        <div class="roadmap-heading">
+          <h3 id="codex-entry-heading" tabindex="-1" bind:this={codexDetailHeading}>{selectedCodex.name}</h3>
+          <button type="button" onclick={closeCodexDetail}>Fermer la fiche</button>
+        </div>
+        <p>{factionLabel(selectedCodex.faction)} · {selectedCodex.scans == null ? 'Scans inconnus' : count.format(selectedCodex.scans) + ' scans'}
+          {#if selectedCodex.required != null} / {count.format(selectedCodex.required)} requis{/if}</p>
+        {#if busy}<p role="status">Chargement de la fiche du Codex…</p>
+        {:else if detail}
+          {#if detail.class}<p>Classe · {detail.class}</p>{/if}
+          {#if detail.base_level != null}<p>Niveau de base · {count.format(detail.base_level)}</p>{/if}
+          {#if detail.description}<p>{detail.description}</p>{/if}
+          {#if detail.tiles.length}<p>Environnements · {detail.tiles.join(', ')}</p>{/if}
+          {#if detail.missions.length}<p>Missions · {detail.missions.join(', ')}</p>{/if}
+        {/if}
+        {#if selectedCodex.planets.length}<p>Planètes · {selectedCodex.planets.join(', ')}</p>{/if}
+        {#if detail?.wiki_page || selectedCodex.wiki_page}
+          <button type="button" onclick={() => openWiki(detail?.wiki_page ?? selectedCodex.wiki_page)}>Ouvrir sur le Wiki</button>
+        {/if}
+      </section>
+    {/if}
     {#if data?.codex}
       <div class="eras" role="group" aria-label="Factions du Codex">
         <button type="button" aria-pressed={!family} onclick={() => chooseFamily('')}>Toutes</button>
@@ -1129,8 +1174,8 @@
             <tbody>
               {#each codexRows.slice(0, limit) as row (row.id)}
                 <tr><th scope="row">
-                  {#if row.wiki_page}<button type="button" class="equipment-link" aria-label={'Wiki · ' + row.name} onclick={() => openWiki(row.wiki_page)}>{row.name}</button>
-                  {:else}{row.name}{/if}
+                  <button type="button" class="equipment-link" aria-pressed={codexDetailId === row.id}
+                    title={row.id} disabled={busy} onclick={event => showCodexDetail(row.id, event)}>{row.name}</button>
                 </th><td>{factionLabel(row.faction)}</td>
                   <td>{row.scans == null ? 'Inconnus' : count.format(row.scans)}{row.scans != null && row.required != null && row.scans >= row.required ? ' · Complet' : ''}</td>
                   <td>{row.required == null ? 'Inconnus' : count.format(row.required)}</td><td>{row.planets.join(', ') || '—'}</td></tr>

@@ -40,6 +40,7 @@ pub struct Snapshot {
     acquisitions: Option<Vec<Acquisition>>,
     equipment_detail: Option<EquipmentDetail>,
     codex: Option<codex::Codex>,
+    codex_detail: Option<codex::Detail<'static>>,
     archon_shards: Option<upgrades::ShardSummary>,
     relic_routes: Option<relic_routes::Report>,
     relic_error: Option<String>,
@@ -1192,6 +1193,7 @@ pub async fn mastery_snapshot(
     load_relic_routes: Option<bool>,
     load_platinum_routes: Option<bool>,
     hide_founder: Option<bool>,
+    codex_detail_id: Option<String>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -1206,6 +1208,9 @@ pub async fn mastery_snapshot(
         .is_some_and(|id| id.is_empty() || id.len() > 500)
     {
         return Err("Identifiant d’équipement invalide.".into());
+    }
+    if codex_detail_id.as_ref().is_some_and(|id| id.len() > 512 || !id.starts_with("/Lotus/")) {
+        return Err("Identifiant du Codex invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
@@ -1397,6 +1402,7 @@ pub async fn mastery_snapshot(
             let local = (warning.is_none() && source_time(inventory).is_some()).then_some(snapshot);
             codex::project(local)
         });
+        let codex_detail = codex_detail_id.as_deref().and_then(codex::entry_detail);
         let completion = completion::project(snapshot, regions);
         let incomplete_sets = (load_sets == Some(true)).then(|| {
             let mut rows = crate::inventory_sets::incomplete_sets(inventory);
@@ -1423,6 +1429,6 @@ pub async fn mastery_snapshot(
         let source_revision = inventory.modified()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|stamp| stamp.as_nanos().to_string());
-        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error, platinum_routes })
+        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes })
     }).await.map_err(|error| error.to_string())?
 }
