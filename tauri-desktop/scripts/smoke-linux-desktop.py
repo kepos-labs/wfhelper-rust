@@ -291,6 +291,35 @@ if mode in {"syndicate-offline-parent", "syndicate-baro-expiry"}:
     print("Verified the exact Keratinos parent with the external sources unavailable.")
     sys.exit(0)
 
+if mode in {"mastery-collection", "mastery-collection-restart"}:
+    button(window, "Maîtrise")
+    button(window, "Collection")
+
+    if mode == "mastery-collection":
+        status = find(window, "mastery status selector",
+                      lambda role, name: role == "combo box" and "État" in name, enabled=True)
+        if not status.queryComponent().grabFocus():
+            raise RuntimeError("Could not focus the Collection status selector.")
+        # Open the native popup and select « Manquants », the second option.
+        subprocess.run(["xdotool", "key", "space"], check=True, timeout=5)
+        subprocess.run(["xdotool", "key", "Home", "Down", "Return"], check=True, timeout=5)
+
+    def verify_missing(node):
+        labels = {(role, name) for _, role, name in descendants(node) if name}
+        return any(name == "Manquant" and role not in BUTTON_ROLES for role, name in labels)
+
+    table = find(window, "mastery collection table",
+                 lambda role, name: role == "table" and name == "Collection de maîtrise")
+    deadline = time.monotonic() + 10
+    while not verify_missing(table):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The installed Collection did not show confirmed missing equipment.")
+        time.sleep(0.25)
+    if any(name in {"Maîtrisé", "Historique", "Possédé"} for _, _, name in descendants(table)):
+        raise RuntimeError("The missing equipment filter kept tracked gear.")
+    print(f"Verified the confirmed missing equipment filter ({mode}).")
+    sys.exit(0)
+
 if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices"}:
     button(window, "Maîtrise")
     button(window, "Feuille de route")

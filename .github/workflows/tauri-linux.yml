@@ -327,7 +327,7 @@ jobs:
 
           failures=()
           for executable in /usr/bin/wfhelper-tauri "$image"; do
-            for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices syndicate-offline-parent syndicate-baro-expiry mission-archive; do
+            for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices mastery-collection syndicate-offline-parent syndicate-baro-expiry mission-archive; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
@@ -344,6 +344,19 @@ jobs:
                   if [[ $mode == aleca-inventory ]]; then set -- "$@" "$aleca_fixture"; fi
                   if [[ $mode == mastery-*-prices || $mode == syndicate-* ]]; then
                     set -- "$@" "$fixture"
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                  fi
+                  if [[ $mode == mastery-collection ]]; then
+                    cp "$fixture" "$XDG_DATA_HOME/mastery-inventory.json"
+                    /usr/bin/python3 - "$XDG_DATA_HOME/mastery-inventory.json" <<\PY
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          inventory = json.loads(path.read_text())
+          inventory["XPInfo"] = [{"ItemType": "/Lotus/Powersuits/Rhino/Rhino", "XP": 900000}]
+          path.write_text(json.dumps(inventory))
+          PY
+                    set -- "$@" "$XDG_DATA_HOME/mastery-inventory.json"
                     export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
                     export NO_PROXY=127.0.0.1,localhost
                   fi
@@ -408,6 +421,12 @@ jobs:
                   trap '\''if [[ -n $app ]]; then stop_package; fi'\'' EXIT
                   start_package "$@"
                   /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  if [[ $mode == mastery-collection ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-collection-restart
+                  fi
                   if [[ $mode == mission-archive ]]; then
                     stop_package
                     wait_for_package_window_to_close
