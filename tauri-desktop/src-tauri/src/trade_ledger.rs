@@ -239,6 +239,12 @@ pub(crate) fn edit(path: &Path, id: &str, patch: &Value) -> Result<Value, String
         let valid = match key.as_str() {
             "type" => matches!(value.as_str(), Some("sale" | "purchase" | "trade")),
             "platChange" => value.as_u64().is_some_and(|amount| amount <= 10_000_000),
+            "partner" => {
+                value.is_null()
+                    || value.as_str().is_some_and(|text| {
+                        text.chars().count() <= 120 && !text.chars().any(char::is_control)
+                    })
+            }
             "credits" | "tradeTax" => {
                 value.is_null()
                     || value
@@ -262,10 +268,19 @@ pub(crate) fn edit(path: &Path, id: &str, patch: &Value) -> Result<Value, String
         .and_then(Value::as_object_mut)
         .ok_or("Échange introuvable.")?;
     for (key, value) in patch {
-        if value.is_null() {
-            row.remove(key);
+        let edited = if key == "partner" {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(Value::from)
         } else {
-            row.insert(key.clone(), value.clone());
+            (!value.is_null()).then(|| value.clone())
+        };
+        if let Some(edited) = edited {
+            row.insert(key.clone(), edited);
+        } else {
+            row.remove(key);
         }
     }
     row.insert(
@@ -294,16 +309,46 @@ mod tests {
     }
 
     #[test]
+    fn partner_correction_survives_reopen_and_reimport_but_stays_out_of_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let archive = json!([event("original", "row-1")]).to_string();
+        import(&path, archive.as_bytes()).unwrap();
+        edit(&path, "original", &json!({"partner":"  Joueur fictif É  "})).unwrap();
+        assert_eq!(read(&path).unwrap().rows[0]["partner"], "Joueur fictif É");
+        let prior = fs::read(&path).unwrap();
+        assert!(edit(
+            &path,
+            "original",
+            &json!({"partner":"name\ninfo","platChange":0})
+        )
+        .is_err());
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        assert_eq!(import(&path, archive.as_bytes()).unwrap().duplicates, 1);
+        assert_eq!(read(&path).unwrap().rows[0]["partner"], "Joueur fictif É");
+        let exported = export(&path, vec!["original".into()]).unwrap();
+        let rows: Vec<Value> = serde_json::from_slice(&exported).unwrap();
+        assert!(rows[0].get("partner").is_none());
+        let cleared = edit(&path, "original", &json!({"partner":" "})).unwrap();
+        assert!(cleared.get("partner").is_none());
+        import(&path, archive.as_bytes()).unwrap();
+        assert!(read(&path).unwrap().rows[0].get("partner").is_none());
+    }
+
+    #[test]
     fn preview_writes_nothing_and_confirmation_recounts_against_current_ledger() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("ledger.json");
         let mut bad = event("bad", "bad-record");
         bad["date"] = json!("invalid");
-        let preview_file = json!([event("original", "row-1"), event("second", "row-2"), bad])
-            .to_string();
+        let preview_file =
+            json!([event("original", "row-1"), event("second", "row-2"), bad]).to_string();
         let candidate = preview_file.as_bytes();
         let reviewed = preview(&path, candidate).unwrap();
-        assert_eq!((reviewed.added, reviewed.duplicates, reviewed.rejected), (2, 0, 1));
+        assert_eq!(
+            (reviewed.added, reviewed.duplicates, reviewed.rejected),
+            (2, 0, 1)
+        );
         assert!(!path.exists());
         let other = json!([event("other", "row-1")]).to_string();
         import(&path, other.as_bytes()).unwrap();
@@ -312,7 +357,10 @@ mod tests {
         assert!(preview(&path, br#"{"tradeHistory":[{"price":10}]}"#).is_err());
         assert_eq!(fs::read(&path).unwrap(), prior);
         let committed = import(&path, candidate).unwrap();
-        assert_eq!((committed.added, committed.duplicates, committed.rejected), (1, 1, 1));
+        assert_eq!(
+            (committed.added, committed.duplicates, committed.rejected),
+            (1, 1, 1)
+        );
         let replay = import(&path, candidate).unwrap();
         assert_eq!((replay.added, replay.duplicates), (0, 2));
         let ledger = read(&path).unwrap();

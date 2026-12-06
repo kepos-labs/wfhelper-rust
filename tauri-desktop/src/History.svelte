@@ -31,6 +31,7 @@
   let end = $state('');
   let preset = $state('all');
   const reversed = $derived(Boolean(start && end && start > end));
+  let partnerQuery = $state('');
   let query = $state('');
   let type = $state('');
   let resource = $state('');
@@ -72,10 +73,13 @@
   const filtered = $derived.by(() => {
     if (reversed) return [];
     const term = query.trim().toLocaleLowerCase();
+    const partnerTerm = usingLedger ? partnerQuery.trim().toLocaleLowerCase() : '';
     return (activeData?.rows ?? []).filter(row => {
       const day = trading ? dayKey(new Date(row.date)) : row.date;
       return dayInRange(day, start, end) && (trading
-        ? (!type || row.kind === type) && (!term || row.items.some(item => [item.name, item.internalName, item.marketSlug]
+        ? (!type || row.kind === type)
+          && (!partnerTerm || row.partner?.toLocaleLowerCase().includes(partnerTerm))
+          && (!term || row.items.some(item => [item.name, item.internalName, item.marketSlug]
             .some(value => value?.toLocaleLowerCase().includes(term))))
         : !resource || row.resources.some(entry => entry.id === resource));
     });
@@ -262,7 +266,7 @@
     pendingImport = null;
     editRow = null;
     applyPreset('all');
-    query = type = error = exportError = exportStatus = '';
+    query = partnerQuery = type = error = exportError = exportStatus = '';
     if (source === 'ledger' && !localTrades) void loadLedger();
   }
 
@@ -360,6 +364,8 @@
       const next = field === 'type' ? value : value === '' ? null : Number(value);
       if (next !== (field === 'type' || previous == null ? previous : Number(previous))) patch[field] = next;
     }
+    const partner = String(input.get('partner') ?? '').trim();
+    if (partner !== (editRow.partner ?? '')) patch.partner = partner || null;
     if (!Object.keys(patch).length) {
       await finishTradeEdit();
       return;
@@ -451,8 +457,14 @@
       <h2 id="ledger-edit-title">Corriger l’échange du {time.format(new Date(editRow.date))}</h2>
       <p id="ledger-optional">Laisse les crédits ou la taxe vides si le montant est inconnu.</p>
       <fieldset disabled={ledgerBusy}>
-        <legend>Montants et type</legend>
+        <legend>Détails de l’échange</legend>
         <div class="history-boundaries">
+          <div>
+            <label for="ledger-partner">Partenaire</label>
+            <input id="ledger-partner" name="partner" value={editRow.partner ?? ''} maxlength="120"
+              spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="ledger-partner-help" />
+            <small id="ledger-partner-help">Vide pour effacer le partenaire enregistré.</small>
+          </div>
           <div>
             <label for="ledger-type">Type</label>
             <select id="ledger-type" name="type" value={tradeKinds[editRow.kind]}>
@@ -572,6 +584,7 @@
         {#each ['Vente', 'Achat', 'Échange'] as value (value)}<option {value}>{value}</option>{/each}
       </select></label>
       <label>Objet<input type="search" bind:value={query} oninput={resetFlow} /></label>
+      {#if usingLedger}<label>Partenaire<input type="search" bind:value={partnerQuery} oninput={resetFlow} spellcheck="false" /></label>{/if}
     {:else}
       <label>Ressource<select bind:value={resource}><option value="">Toutes</option>
         {#each resources as [id, label] (id)}<option value={id}>{label}</option>{/each}
