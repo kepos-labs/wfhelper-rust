@@ -14,11 +14,13 @@
   let wikiError = $state('');
   const prices = $state({});
   let recipeTree = $state.raw(null);
+  let recipeVisible = $state(false);
   let recipeBusy = $state(false);
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
   let recipeBranches = $state({});
   let recipeHeading = $state(null);
+  let recipeToggle = $state(null);
   let recipeViewport = $state(null);
   let selectedComponent = $state(null);
   let componentHeading = $state(null);
@@ -157,11 +159,14 @@
         return;
       }
       if (recipeTree) {
-        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, returnKey, component, branches: recipeBranches }];
+        recipeHistory = [...recipeHistory.slice(-11), {
+          tree: recipeTree, visible: recipeVisible, returnKey, component, branches: recipeBranches,
+        }];
       }
       selectedComponent = null;
       recipeTree = next;
       recipeBranches = {};
+      recipeVisible = true;
       await tick();
       recipeHeading?.focus();
     } catch (reason) {
@@ -174,11 +179,32 @@
     if (!previous || recipeBusy) return;
     recipeHistory = recipeHistory.slice(0, -1);
     recipeTree = previous.tree;
+    recipeVisible = previous.visible;
     recipeBranches = previous.branches;
     selectedComponent = previous.component;
     recipeStatus = '';
     await tick();
     (previous.component ? componentRecipeButton : recipeButtons.get(previous.returnKey) ?? recipeHeading)?.focus();
+  }
+
+  async function toggleRecipeVisibility() {
+    if (!recipeTree) {
+      await loadRecipe();
+      return;
+    }
+    recipeVisible = !recipeVisible;
+    await tick();
+    (recipeVisible ? recipeHeading : recipeToggle)?.focus();
+  }
+
+  function dismissNestedDetails(event) {
+    if (selectedComponent) {
+      event.preventDefault();
+      void backToRecipe();
+    } else if (recipeVisible) {
+      event.preventDefault();
+      void toggleRecipeVisibility();
+    }
   }
 
   function rememberRecipeButton(button, key) {
@@ -320,7 +346,7 @@
   </li>
 {/snippet}
 
-<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose}>
+<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose} oncancel={dismissNestedDetails}>
   <header>
     <div class="detail-title">
       <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
@@ -356,11 +382,19 @@
       {@render marketPrice(node, prices[node.id])}
     </section>
   {/if}
-  {#if recipeTree}
-    <section aria-labelledby="sacrifice-recipe-title" hidden={selectedComponent !== null}>
+  {#if !selectedComponent}
+    <div class="detail-title">
       {#if recipeHistory.length}
         <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
       {/if}
+      <button type="button" bind:this={recipeToggle} aria-disabled={recipeBusy && !recipeTree}
+        aria-expanded={recipeVisible} aria-controls={recipeTree ? 'sacrifice-recipe-content' : undefined}
+        onclick={toggleRecipeVisibility}>{recipeVisible ? 'Revenir aux détails' : 'Afficher l’arbre de fabrication'}</button>
+    </div>
+  {/if}
+  {#if recipeTree}
+    <section id="sacrifice-recipe-content" aria-labelledby="sacrifice-recipe-title"
+      hidden={!recipeVisible || selectedComponent !== null}>
       <h4 tabindex="-1" bind:this={recipeHeading}>{recipeTree.root.name}</h4>
       {#if recipeTree.requested_is_blueprint}
         <p>Ce schéma permet de fabriquer {recipeTree.root.name}.{recipeHistory.length
@@ -409,8 +443,6 @@
         </ul>
       {/if}
     </section>
-  {:else}
-    <button type="button" aria-disabled={recipeBusy} onclick={() => loadRecipe()}>Afficher l’arbre de fabrication</button>
   {/if}
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
   <p role="status">{recipeStatus}</p>
