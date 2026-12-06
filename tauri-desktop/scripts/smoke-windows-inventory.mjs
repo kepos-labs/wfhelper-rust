@@ -37,6 +37,7 @@ let socket;
 let port;
 let launch = 0;
 let workspaceFixtureCreated = false;
+let offlineProxy;
 
 async function waitFor(description, check) {
   const deadline = Date.now() + 25_000;
@@ -52,7 +53,7 @@ async function waitFor(description, check) {
 
 async function evaluate(expression, connection = socket) {
   const received = once(connection, 'message', { signal: AbortSignal.timeout(5000) });
-  connection.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+  connection.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
   const [{ data }] = await received;
   const reply = JSON.parse(data);
   assert.equal(reply.id, 1, 'Expected a DevTools evaluation response.');
@@ -87,6 +88,10 @@ async function openInstalledApp() {
   child = spawn(executable, [], {
     env: {
       ...process.env,
+      ...(offlineProxy ? {
+        HTTPS_PROXY: offlineProxy, HTTP_PROXY: offlineProxy, ALL_PROXY: offlineProxy,
+        NO_PROXY: '127.0.0.1,localhost',
+      } : {}),
       APPDATA: appdata,
       LOCALAPPDATA: join(synthetic, 'local'),
       WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${++launch}`),
@@ -626,8 +631,93 @@ async function exerciseOnlineCodex() {
   console.log('Installed Codex profile: base and Eximus scans loaded independently, then cleared.');
 }
 
+
+async function exerciseOfflineMasteryPrices() {
+  const local = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
+    "[Environment]::GetFolderPath('LocalApplicationData')"], { encoding: 'utf8', windowsHide: true }).trim();
+  assert(local, 'The runner LocalAppData directory could not be resolved.');
+  const cacheDirectory = join(local, applicationId);
+  const marketCache = join(cacheDirectory, 'market-public-prices-v1.json');
+  const rhino = '/Lotus/Powersuits/Rhino/RhinoPrime';
+  const helmet = '/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint';
+  const analogousHelmet = '/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint';
+  const now = Date.now();
+  const price = (median, timestamp = now) => ({
+    median, timestamp, status: 'ok', priceBasis: 'closed-volume-average-48h-v1',
+  });
+  const fixtures = [
+    { id: helmet, value: price(17.5) },
+    { id: analogousHelmet, value: price(1) },
+    { id: rhino, value: price(1, now - 49 * 60 * 60 * 1000) },
+  ];
+  // Use only the hosted runner profile. 'wx' refuses an existing cache.
+  await mkdir(cacheDirectory, { recursive: true });
+  await writeFile(marketCache, JSON.stringify({
+    version: 1, generated_at: now, checked_at: now, etag: null,
+    prices: Object.fromEntries(fixtures.map(({id, value}) => [id, value])),
+  }), { flag: 'wx' });
+  const attemptedAuthorities = [];
+  const denyExternal = createServer(connection => {
+    connection.once('data', chunk => {
+      attemptedAuthorities.push(chunk.toString('ascii').split('\r\n', 1)[0]);
+      connection.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n');
+    });
+  });
+  try {
+    denyExternal.listen(0, '127.0.0.1');
+    await once(denyExternal, 'listening');
+    offlineProxy = `http://127.0.0.1:${denyExternal.address().port}`;
+    await mkdir(dirname(snapshot), { recursive: true });
+    await writeSnapshot(JSON.stringify({
+      PlayerLevel: 15,
+      XPInfo: [],
+      Suits: [],
+      MiscItems: [{ ItemType: syntheticItem, ItemCount: 2 }],
+      Recipes: ['', 'Chassis', 'Systems'].map(part => ({
+        ItemType: '/Lotus/Types/Recipes/WarframeRecipes/RhinoPrime' + part + 'Blueprint',
+        ItemCount: 1,
+      })),
+    }));
+    await writeFile(preference, JSON.stringify(snapshot));
+    for (let launchNumber = 1; launchNumber <= 2; launchNumber++) {
+      await openInstalledApp();
+      await clickView('Maîtrise');
+      await click('main button', 'Feuille de route');
+      await click('main button', 'Platine');
+      await waitFor('offline Rhino Prime exact Neuroptiques price', () => evaluate(`
+        (() => {
+          const card = [...document.querySelectorAll('main article')]
+            .find(article => article.querySelector('h3')?.textContent.trim() === 'Rhino Prime');
+          if (!card) return false;
+          const text = card.textContent.replace(/\\s+/g, ' ');
+          return text.includes('17,5 platines · Pièces manquantes')
+            && text.includes('17,5 platines par pièce') && !text.includes('Ensemble complet ·');
+        })()
+      `));
+      console.log(`Installed offline Mastery: exact Rhino Prime cost is 17.5 platinum (launch ${launchNumber}).`);
+      await closeInstalledApp();
+    }
+    assert(!attemptedAuthorities.some(authority => authority.includes('api.wfhelper.com:443')),
+      'A fresh market cache should not request the bulk feed.');
+  } finally {
+    try {
+      await closeInstalledApp();
+    } finally {
+      if (denyExternal.listening) {
+        const closed = once(denyExternal, 'close');
+        denyExternal.close();
+        await closed;
+      }
+      offlineProxy = undefined;
+      await rm(marketCache);
+    }
+  }
+}
+
 try {
-  if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
+  if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
+    await exerciseOfflineMasteryPrices();
+  } else if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
     await exerciseWorldNotifications();
     await exerciseOnlineCodex();
   } else {
