@@ -10,6 +10,7 @@
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
   import PrimeResurgence from './PrimeResurgence.svelte';
+  import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
   import { cycleDisplay } from './worldCycles.js';
   import {
@@ -438,6 +439,13 @@
           <ul>{#each reset.missions as mission}
             <li>{mission.node ?? mission.type}{mission.node && mission.type ? ' · ' + mission.type : ''}{mission.modifier ? ' · ' + mission.modifier : ''}</li>
           {/each}</ul>
+        </article>
+      {/each}
+      {#each (activities?.weeklyRotations ?? []).filter(rotation => rotation.start <= now && now < rotation.end) as rotation (rotation.id)}
+        <article>
+          <h2>{rotation.name}</h2>
+          <p>{[rotation.season, remaining(rotation.end, now)].filter(Boolean).join(' · ')}</p>
+          <WorldWeeklyDetails {rotation} />
         </article>
       {/each}
       {#if activities?.steel}

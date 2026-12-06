@@ -24,6 +24,9 @@ mod circuit_calendar;
 #[path = "world_tracking.rs"]
 pub(crate) mod tracking;
 
+#[path = "world_weekly.rs"]
+mod weekly;
+
 #[tauri::command]
 pub async fn nightwave_offerings() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -376,6 +379,7 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
             "end": time(&payload["nightwave"]["expiry"]),
         },
         "resets": resets, "steel": steel, "circuitNormal": circuit,
+        "weeklyRotations": weekly::project(payload, now),
     })
 }
 

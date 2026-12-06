@@ -4,6 +4,7 @@
     setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
+  import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
 
   let { activities, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning, rotations, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
@@ -27,6 +28,9 @@
       task('kahl', 'Garnison de Kahl', 'weekly'),
       task('clem', 'Mission de Clem', 'weekly'),
       task('ayatan', 'Chasse au trésor Ayatan', 'weekly'),
+      task('descendiaNormal', 'Descendia · Normal', 'live'),
+      task('descendiaSteel', 'Descendia · Route de l’Acier', 'live'),
+      task('calendar1999', 'Calendrier 1999', 'live'),
       task('steel', 'Offre hebdomadaire de Teshin', 'live'),
     ] },
     { name: 'Vendeurs', tasks: [
@@ -81,6 +85,9 @@
 
   function liveData(id) {
     if (id === 'steel') return activities?.steel;
+    if (id.startsWith('descendia') || id === 'calendar1999') {
+      return activities?.weeklyRotations?.find(row => row.id === (id === 'calendar1999' ? id : 'descendia'));
+    }
     if (id === 'coda' || id === 'tenet') return rotations?.[id] ?? activities?.vendors?.adversary?.[id];
     return activities?.resets?.find(row => row.id === id);
   }
@@ -358,7 +365,8 @@
               <p>Rotation indisponible · actualise le relevé.</p>
             {:else}
               <p>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward,
-                remaining(end, now)].filter(Boolean).join(' · ')}</p>
+                live?.season, remaining(end, now)].filter(Boolean).join(' · ')}</p>
+              {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} />{/if}
               {#if live?.missions?.length}
                 <details>
                   <summary>Missions de {row.name}</summary>
