@@ -12,6 +12,16 @@
   let pinned = $state(false);
   let pinBusy = $state(false);
   let pinError = $state('');
+  let linkError = $state('');
+
+  async function openLink(destination, item) {
+    linkError = '';
+    try {
+      await invoke('world_open_link', { destination, item: { id: item.id, name: item.name, bounty: item.bounty } });
+    } catch (reason) {
+      if (mounted) linkError = String(reason);
+    }
+  }
 
   async function readPin() {
     if (pinBusy) return;
@@ -76,11 +86,14 @@
       }}>
   </div>
   {#if pinError}<p class="notice" role="status">{pinError}</p>{/if}
+  {#if linkError}<p class="notice" role="status">{linkError}</p>{/if}
   {#if panel.id === 'fissure-alerts'}
     <header><h1>{panel.name}</h1></header>
     <WorldAlerts controls standalone />
   {:else}
-    <World {data} {busy} {error} {refresh} tab={panel.tab} detached={panel} />
+    <World {data} {busy} {error} {refresh} tab={panel.tab} detached={panel}
+      onSources={panel.full || panel.id === 'baro' ? (item) => openLink('sources', item) : undefined}
+      onEquipment={panel.full || panel.id === 'tracker' ? (item) => openLink('equipment', item) : undefined} />
   {/if}
 </main>
 

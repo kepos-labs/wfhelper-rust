@@ -17,7 +17,7 @@ const GEOMETRY_DELAY: Duration = Duration::from_millis(450);
 static OPENING: Mutex<()> = Mutex::new(());
 static RESTORE_SESSION: OnceLock<std::fs::File> = OnceLock::new();
 static INTERACTION_STARTED: AtomicBool = AtomicBool::new(false);
-use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{ipc::Invoke, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 type Panel = (&'static str, &'static str, &'static [&'static str]);
 const PANELS: &[Panel] = &[
@@ -26,6 +26,7 @@ const PANELS: &[Panel] = &[
         "Monde",
         &[
             "world_snapshot",
+            "world_open_link",
             "adversary_vendor_snapshot",
             "nightwave_tracker",
             "nightwave_offerings",
@@ -41,7 +42,11 @@ const PANELS: &[Panel] = &[
     ("fissure-alerts", "Réglages des alertes de rotation", &[]),
     ("activities", "Activités", &["world_snapshot"]),
     ("invasions", "Invasions", &["world_snapshot"]),
-    ("baro", "Baro Ki’Teer", &["world_snapshot", "baro_catalog"]),
+    (
+        "baro",
+        "Baro Ki’Teer",
+        &["world_snapshot", "baro_catalog", "world_open_link"],
+    ),
     (
         "tracker",
         "Quotidien / Hebdo",
@@ -51,6 +56,7 @@ const PANELS: &[Panel] = &[
             "nightwave_tracker",
             "adversary_vendor_snapshot",
             "wiki_open_page",
+            "world_open_link",
         ],
     ),
     (
@@ -62,7 +68,7 @@ const PANELS: &[Panel] = &[
 
 fn allowed(label: &str, command: &str) -> bool {
     if label == "main" {
-        return command != "world_window_pin";
+        return !matches!(command, "world_window_pin" | "world_open_link");
     }
     panel_for_label(label).is_some_and(|(_, _, commands)| {
         command == "world_window_pin" || commands.contains(&command)
@@ -515,6 +521,61 @@ pub(crate) async fn world_window_pin(
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum WorldLink {
+    Sources,
+    Equipment,
+}
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(crate) struct WorldLinkItem {
+    id: String,
+    name: String,
+    bounty: Option<BountyLinkContext>,
+}
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+struct BountyLinkContext {
+    syndicate: String,
+    job: String,
+    levels: Option<Vec<u32>>,
+    stage: Option<String>,
+    rotation: Option<String>,
+    chance: Option<f64>,
+    rarity: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn world_open_link(
+    window: WebviewWindow,
+    destination: WorldLink,
+    item: WorldLinkItem,
+) -> Result<(), String> {
+    let panel = window.label();
+    let permitted = matches!(
+        (panel, &destination),
+        ("world-overview", _) | ("world-baro", WorldLink::Sources) | ("world-tracker", WorldLink::Equipment)
+    );
+    if !permitted
+        || !item.id.starts_with("/Lotus/")
+        || item.id.len() > 512
+        || item.name.trim().is_empty()
+        || item.name.len() > 480
+    {
+        return Err("Lien Monde indisponible.".into());
+    }
+    let main = window
+        .app_handle()
+        .get_webview_window("main")
+        .ok_or("La fenêtre principale a été fermée.")?;
+    main.unminimize().map_err(|error| error.to_string())?;
+    main.show().map_err(|error| error.to_string())?;
+    main.set_focus().map_err(|error| error.to_string())?;
+    main.emit_to("main", "world-open-link", (destination, item))
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) fn close_world_windows(app: &tauri::AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with("world-") {
@@ -556,5 +617,10 @@ mod tests {
         assert!(!allowed("world-overview", "open_world_window"));
         assert!(!allowed("world-overview", "export_inventory"));
         assert!(!allowed("world-overview", "configure_world_alerts"));
+        assert!(allowed("world-overview", "world_open_link"));
+        assert!(allowed("world-baro", "world_open_link"));
+        assert!(allowed("world-tracker", "world_open_link"));
+        assert!(!allowed("world-arbitrations", "world_open_link"));
+        assert!(!allowed("main", "world_open_link"));
     }
 }

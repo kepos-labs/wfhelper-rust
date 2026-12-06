@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { availableBaroWishes, BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import Inventory from './Inventory.svelte';
   import Foundry from './Foundry.svelte';
   import Mastery from './Mastery.svelte';
@@ -418,6 +419,15 @@
   }
 
   onMount(() => {
+    let unlistenWorldLink;
+    let disposed = false;
+    listen('world-open-link', ({ payload: [destination, item] }) => {
+      if (destination === 'sources') showItemSources(item);
+      if (destination === 'equipment') showWikiItem('Maîtrise', item);
+    }).then(unlisten => {
+      if (disposed) unlisten();
+      else unlistenWorldLink = unlisten;
+    }).catch(() => {});
     checkBaroWishes();
     const updateWishes = () => {
       checkBaroWishes();
@@ -443,6 +453,8 @@
       }
     }, 3500);
     return () => {
+      disposed = true;
+      unlistenWorldLink?.();
       clearInterval(timer);
       clearInterval(baroTimer);
       clearInterval(worldTimer);
@@ -488,7 +500,9 @@
     {:else if view === 'Fonderie'}
       <Foundry onSources={showItemSources} initialTab={foundryTab} />
     {:else if view === 'Maîtrise'}
-      <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
+      {#key wikiItem?.destination === 'Maîtrise' ? wikiItem : null}
+        <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
+      {/key}
     {:else if view === 'Monde'}
       <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
         onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
