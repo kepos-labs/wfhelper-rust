@@ -20,6 +20,7 @@ pub(crate) struct Source {
     configured: bool,
     disabled: bool,
     last_import: Option<u64>,
+    revision: Option<String>,
     state: SourceState,
     warning: Option<String>,
 }
@@ -123,6 +124,7 @@ fn source(library: &Library, warning: Option<String>) -> Source {
         configured: library.inventory_configured,
         disabled: library.inventory_disabled,
         last_import,
+        revision: library.inventory.revision(),
         state,
         warning,
     }

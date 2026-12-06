@@ -1649,9 +1649,7 @@ pub async fn mastery_snapshot(
             Some(Err(error)) => (None, Some(error)),
             None => (None, None),
         };
-        let source_revision = inventory.modified()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|stamp| stamp.as_nanos().to_string());
+        let source_revision = inventory.revision();
         Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes })
     }).await.map_err(|error| error.to_string())?
 }

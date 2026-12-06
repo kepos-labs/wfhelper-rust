@@ -197,6 +197,7 @@ struct InventorySnapshot {
     rows: Vec<InventoryRow>,
     sets: Vec<inventory_sets::PrimeSet>,
     source: Option<u64>,
+    revision: Option<String>,
     warning: Option<String>,
 }
 
@@ -574,18 +575,22 @@ mod tests {
 async fn inventory_snapshot(
     app: tauri::AppHandle,
     force: bool,
+    seen: Option<String>,
 ) -> Result<Option<InventorySnapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = match refresh_inventory(&mut library) {
-            Ok(false) if !force => return Ok(None),
             Ok(_) => None,
             Err(error) if !force => return Err(format!("Inventaire local indisponible · {error}")),
             Err(error) => Some(format!("Inventaire local indisponible · {error}")),
         };
         let inventory = &library.inventory;
+        let revision = inventory.revision();
+        if !force && seen == revision {
+            return Ok(None);
+        }
         let rows = inventory
             .rows
             .iter()
@@ -605,6 +610,7 @@ async fn inventory_snapshot(
             rows,
             sets: inventory_sets::prime_sets(inventory),
             source: source_time(inventory),
+            revision,
             warning,
         }))
     })

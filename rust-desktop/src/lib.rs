@@ -23,10 +23,12 @@ pub mod syndicates;
 pub mod trade_history;
 pub mod world;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{hash_map::RandomState, BTreeMap, HashSet},
     fs::{self, File},
+    hash::BuildHasher,
     io::Read,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::SystemTime,
 };
 
@@ -84,7 +86,7 @@ const EXTRA_CATEGORIES: &[(&str, bool)] = &[
     ("FusionTreasures", true),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stamp {
     size: u64,
     modified: SystemTime,
@@ -126,6 +128,14 @@ impl Inventory {
 
     pub fn modified(&self) -> Option<SystemTime> {
         self.accepted.as_ref().map(|(_, stamp)| stamp.modified)
+    }
+
+    /// Opaque token for the accepted source and stamp, scoped to this process.
+    pub fn revision(&self) -> Option<String> {
+        static REVISION_HASH: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        self.accepted
+            .as_ref()
+            .map(|accepted| format!("{:016x}", REVISION_HASH.hash_one(accepted)))
     }
 
     pub fn load(path: &Path, previous: Option<Stamp>) -> Result<Option<Self>, String> {
@@ -363,5 +373,18 @@ mod tests {
         assert_eq!(inventory.refresh(&path), Ok(true));
         assert_eq!(inventory.rows[0].2, 90);
         fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn inventory_revision_distinguishes_source_and_size_with_the_same_timestamp() {
+        let accepted = |path, size| Inventory {
+            accepted: Some((PathBuf::from(path), Stamp { modified: UNIX_EPOCH, size })),
+            ..Inventory::default()
+        };
+        let first = accepted("first.json", 10).revision().unwrap();
+        assert_eq!(accepted("first.json", 10).revision().as_deref(), Some(first.as_str()));
+        assert_ne!(accepted("second.json", 10).revision().as_deref(), Some(first.as_str()));
+        assert_ne!(accepted("first.json", 11).revision().as_deref(), Some(first.as_str()));
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(Inventory::default().revision(), None);
     }
 }

@@ -10,6 +10,7 @@
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
   import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
+  import { watchMasteryInventory } from './masteryInventoryWatch.js';
   let { initialItem, onSources } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -474,10 +475,14 @@
     busy = true;
     try {
       const objectiveIds = [...pins];
+      const previousCompletionError = data?.completion_error;
       const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
       const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
+      const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
+      if (disposed) return false;
+      data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
+        ? { ...snapshot, completion_error: previousCompletionError } : snapshot;
       if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
       if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
       if (loadRelicRoutes) roadmapRelicSnapshot = data.relic_routes ? { revision: data.source_revision, rows: data.relic_routes.rows } : null;
@@ -537,10 +542,21 @@
       });
     } else refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'));
     if (tab === 'Codex') pollCodexProfile();
+    const inventoryWatch = watchMasteryInventory({
+      snapshot: () => data,
+      busy: () => busy || document.hidden,
+      probe: () => invoke('inventory_source'),
+      refresh: () => refresh(),
+    });
+    const inventoryTimer = setInterval(inventoryWatch.poll, 5000);
+    document.addEventListener('visibilitychange', inventoryWatch.poll);
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
     const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
     return () => {
       disposed = true;
+      inventoryWatch.stop();
+      clearInterval(inventoryTimer);
+      document.removeEventListener('visibilitychange', inventoryWatch.poll);
       clearInterval(timer);
       clearInterval(codexTimer);
     };

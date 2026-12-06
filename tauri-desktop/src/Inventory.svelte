@@ -28,6 +28,7 @@
   let rows = $state.raw([]);
   let sets = $state.raw([]);
   let source = $state(null);
+  let revision = null;
   let busy = $state(false);
   let warning = $state('');
   let selected = $state(null);
@@ -183,7 +184,7 @@
     if (busy) return;
     busy = true;
     try {
-      const snapshot = await invoke('inventory_snapshot', { force });
+      const snapshot = await invoke('inventory_snapshot', { force, seen: revision });
       if (snapshot) {
         const duplicates = new Map();
         rows = snapshot.rows.map((row) => {
@@ -208,6 +209,7 @@
           search: normal([row.name, row.id, categoryName(row.category), ...row.parts.map((part) => part.name)].join(' ')),
         }));
         source = snapshot.source;
+        revision = snapshot.revision;
         warning = snapshot.warning ?? '';
         if (category && !grouped.some((row) => row.category === category)) category = '';
       } else {
