@@ -107,6 +107,14 @@ const masterable = new Set(readFileSync(new URL('../wfcd-masterable-1.1276.6.txt
 const masteryEquipment = new Map();
 const masteryParts = new Map();
 const recipeProducts = new Set(Object.values(recipes).map(recipe => recipe.resultType));
+const equipmentLevelCaps = new Map();
+for (const name of ['Weapons', 'Warframes', 'Sentinels', 'RailjackWeapons']) {
+  for (const [id, row] of Object.entries(pepJson(`Export${name}.json`))) {
+    equipmentLevelCaps.set(id, Number.isSafeInteger(row.maxLevelCap) && row.maxLevelCap > 30 ? row.maxLevelCap : 30);
+  }
+}
+const suitCategories = new Set(['Warframes', 'Archwing', 'Sentinels', 'Pets']);
+const weaponCategories = new Set(['Primary', 'Secondary', 'Melee', 'Arch-Gun', 'Arch-Melee', 'SentinelWeapons']);
 for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
   for (const item of json(`data/json/${category}.json`)) {
     const id = item.uniqueName;
@@ -128,10 +136,13 @@ for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
     if (typeof item.isPrime !== 'boolean') continue;
     const vault = typeof item.vaulted === 'boolean' ? Number(item.vaulted) : '-';
     const rank = Number.isSafeInteger(item.masteryReq) && item.masteryReq >= 0 ? item.masteryReq : '-';
+    const cap = equipmentLevelCaps.get(id) ?? '-';
+    const xpPerRank = suitCategories.has(category) ? 200 : weaponCategories.has(category) ? 100 : '-';
     const previous = masteryEquipment.get(id);
     masteryEquipment.set(id, [Number(item.isPrime),
       previous && vault === '-' ? previous[1] : vault,
-      previous && rank === '-' ? previous[2] : rank]);
+      previous && rank === '-' ? previous[2] : rank,
+      cap, previous && xpPerRank === '-' ? previous[4] : xpPerRank]);
   }
 }
 const masteryStatus = [...masteryEquipment.keys()].sort().map(id => [id, ...masteryEquipment.get(id)].join('\t')).join('\n') + '\n';

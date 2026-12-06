@@ -37,6 +37,8 @@ pub(crate) struct EquipmentStatus {
     pub(crate) prime: Option<bool>,
     pub(crate) vaulted: Option<bool>,
     pub(crate) mastery_required: Option<u16>,
+    pub(crate) mastery_cap: Option<u8>,
+    pub(crate) mastery_xp_per_rank: Option<u64>,
 }
 
 pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
@@ -49,6 +51,8 @@ pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
                 prime: flag(fields.next()?),
                 vaulted: flag(fields.next()?),
                 mastery_required: fields.next()?.parse().ok(),
+                mastery_cap: fields.next()?.parse().ok(),
+                mastery_xp_per_rank: fields.next()?.parse().ok(),
             }))
         }).collect()
     });

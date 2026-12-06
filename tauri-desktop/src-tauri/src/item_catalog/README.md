@@ -16,7 +16,7 @@ The app loads no image data with the index. It uses image references for visible
 
 `mastery-market-blueprints.tsv` uses the pinned Public Export Plus sale metadata and exact blueprint-product IDs. Mastery suggests the in-game credit purchase when the remaining recipe ingredients are available. The listed credits cover the blueprint.
 
-`mastery-equipment-status.tsv` records Prime status, vault status and mastery rank requirements by exact item ID from pinned WFCD Items. Missing vault or rank fields remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
+`mastery-equipment-status.tsv` records Prime status, vault status and mastery rank requirements by exact item ID from pinned WFCD Items. It also records rank caps from Public Export Plus and affinity rates for recognized equipment categories. Missing fields remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
 
 `mastery-component-counts.json` supplies built-component identifiers and quantities for mastery equipment outside the set catalogues. The generator uses WFCD component rows and resolves any recipe aliases to exact Public Export Plus products. Raw resources and parent blueprints are excluded from the built count.
 
