@@ -310,7 +310,7 @@ jobs:
                   }
                   wait_for_package_window_to_close() {
                     for ((attempt=0; attempt<40; attempt++)); do
-                      if ! xdotool search --name "^WFHelper Rust$" >/dev/null 2>&1; then
+                      if ! xdotool search --name "^WFHelper Rust($| · )" >/dev/null 2>&1; then
                         return
                       fi
                       sleep 0.25
@@ -327,6 +327,13 @@ jobs:
                     # The next process reuses the same isolated XDG profile.
                     start_package "$@"
                     /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py syndicate-restart
+                    stop_package
+                    wait_for_package_window_to_close
+                    config="$XDG_CONFIG_HOME/lab.kepos.wfhelper"
+                    mkdir -p "$config"
+                    (set -o noclobber; printf "%s\n" "{\"entries\":[{\"name\":\"CI Cycles\",\"panels\":{\"cycles\":{\"bounds\":null,\"pinned\":false}}}],\"restore_on_launch\":\"CI Cycles\"}" > "$config/world-workspaces.json")
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-workspace-restart
                   fi
                 ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"
             done

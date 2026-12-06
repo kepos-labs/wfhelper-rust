@@ -18,6 +18,7 @@ const roaming = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command
   "[Environment]::GetFolderPath('ApplicationData')"], { encoding: 'utf8', windowsHide: true }).trim();
 assert(roaming, 'The runner roaming AppData directory could not be resolved.');
 const preference = join(roaming, applicationId, 'inventory-source.json');
+const workspaces = join(roaming, applicationId, 'world-workspaces.json');
 const originalPreference = await readFile(preference);
 // Tauri resolves the known Roaming AppData folder independently of the child environment.
 assert(originalPreference.toString('utf8').replace(/^\uFEFF/, '').trim() === '{"disabled":true}',
@@ -29,7 +30,9 @@ const snapshot = join(appdata, 'WFHelper', 'api-helper', 'inventory.json');
 const syntheticItem = '/Lotus/Types/Items/MiscItems/Rubedo';
 let child;
 let socket;
+let port;
 let launch = 0;
+let workspaceFixtureCreated = false;
 
 async function waitFor(description, check) {
   const deadline = Date.now() + 25_000;
@@ -43,9 +46,9 @@ async function waitFor(description, check) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 
-async function evaluate(expression) {
-  const received = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
-  socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+async function evaluate(expression, connection = socket) {
+  const received = once(connection, 'message', { signal: AbortSignal.timeout(5000) });
+  connection.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
   const [{ data }] = await received;
   const reply = JSON.parse(data);
   assert.equal(reply.id, 1, 'Expected a DevTools evaluation response.');
@@ -53,11 +56,28 @@ async function evaluate(expression) {
   return reply.result.result.value;
 }
 
+async function connectToPage(description, matches) {
+  let page;
+  await waitFor(description, async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+      page = (await response.json()).find(target => target.type === 'page' && target.webSocketDebuggerUrl
+        && matches(new URL(target.url)));
+      return Boolean(page);
+    } catch { return false; }
+  });
+  const debuggerUrl = new URL(page.webSocketDebuggerUrl);
+  assert.equal(debuggerUrl.origin, `ws://127.0.0.1:${port}`);
+  const connection = new WebSocket(debuggerUrl);
+  await once(connection, 'open', { signal: AbortSignal.timeout(5000) });
+  return connection;
+}
+
 async function openInstalledApp() {
   const listener = createServer();
   listener.listen(0, '127.0.0.1');
   await once(listener, 'listening');
-  const { port } = listener.address();
+  port = listener.address().port;
   listener.close();
   await once(listener, 'close');
   child = spawn(executable, [], {
@@ -71,18 +91,7 @@ async function openInstalledApp() {
     stdio: 'ignore',
   });
   await once(child, 'spawn');
-  let page;
-  await waitFor('the installed WebView2 page', async () => {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
-      page = (await response.json()).find(target => target.type === 'page' && target.webSocketDebuggerUrl);
-      return Boolean(page);
-    } catch { return false; }
-  });
-  const debuggerUrl = new URL(page.webSocketDebuggerUrl);
-  assert.equal(debuggerUrl.origin, `ws://127.0.0.1:${port}`);
-  socket = new WebSocket(debuggerUrl);
-  await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
+  socket = await connectToPage('the main installed WebView2 page', url => !url.searchParams.has('world-panel'));
 }
 
 async function closeInstalledApp() {
@@ -192,10 +201,30 @@ try {
     hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
   assert(await readFile(snapshot, 'utf8') === stock(27), 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
+
+  await closeInstalledApp();
+  await writeFile(workspaces, JSON.stringify({
+    entries: [{ name: 'CI Cycles', panels: { cycles: { bounds: null, pinned: true } } }],
+    restore_on_launch: 'CI Cycles',
+  }), { flag: 'wx' });
+  workspaceFixtureCreated = true;
+  await openInstalledApp();
+  const cycles = await connectToPage('the automatically restored Cycles window',
+    url => url.searchParams.get('world-panel') === 'cycles');
+  try {
+    await waitFor('the restored Cycles page and its saved pin', () => evaluate(`
+      document.querySelector('#detached-pin')?.checked === true &&
+      [...document.querySelectorAll('h1,h2')].some(heading => heading.textContent.trim() === 'Cycles planétaires')
+    `, cycles));
+    console.log('Installed Windows app restored the selected Cycles workspace and its pin at startup.');
+  } finally {
+    cycles.close();
+  }
 } finally {
   try {
     await closeInstalledApp();
   } finally {
+    if (workspaceFixtureCreated) await rm(workspaces, { force: true });
     await writeFile(preference, originalPreference);
     await rm(synthetic, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
   }

@@ -123,6 +123,14 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode == "world-workspace-restart":
+    cycles = find(desktop, "automatically restored planet cycles window",
+                  lambda role, name: role in {"frame", "window"}
+                  and name == "WFHelper Rust · Cycles planétaires")
+    visible_content(cycles, "Cycles planétaires")
+    print("Verified the selected World workspace after restarting with the same profile.")
+    sys.exit(0)
+
 if mode == "syndicate-restart":
     button(window, "Syndicats")
     shared_syndicate_costs(window)
