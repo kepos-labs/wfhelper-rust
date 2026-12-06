@@ -31,6 +31,7 @@ pub struct Snapshot {
     completion_error: Option<String>,
     incomplete_sets: Option<Vec<crate::inventory_sets::PrimeSet>>,
     roadmap: Vec<Suggestion>,
+    foundry_states_available: bool,
     incarnons: Vec<Incarnon>,
     circuit: Vec<String>,
     catalog_warning: Option<String>,
@@ -97,6 +98,7 @@ struct Suggestion {
     action: &'static str,
     ready: bool,
     blueprint_credits: Option<u64>,
+    foundry_state: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -619,6 +621,14 @@ fn foundry_suggestions(
             action: action_label(access),
             ready: access == roadmap::Access::Claimable,
             blueprint_credits: market_blueprints.get(id).copied().flatten(),
+            foundry_state: match access {
+                roadmap::Access::Claimable => Some("claimable"),
+                roadmap::Access::Building => Some("building"),
+                roadmap::Access::Buildable => Some("buildable"),
+                roadmap::Access::FoundryParts => Some("waiting"),
+                roadmap::Access::CraftParts => Some("craft-parts"),
+                _ => None,
+            },
         })
         .collect()
 }
@@ -803,6 +813,7 @@ mod tests {
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].id, "/Lotus/Complete");
         assert_eq!(suggestions[0].action, "Attendre les composants");
+        assert_eq!(suggestions[0].foundry_state, Some("waiting"));
         assert!(!suggestions[0].ready);
     }
 
@@ -1239,8 +1250,10 @@ pub async fn mastery_snapshot(
             action: item.access.map(action_label).unwrap_or("Faire progresser"),
             ready: false,
             blueprint_credits: None,
+            foundry_state: None,
         }).collect();
-        if let Some(book) = library.recipes.as_ref() {
+        let foundry_states_available = source_time(inventory).is_some() && warning.is_none() && library.recipes.is_some();
+        if let Some(book) = library.recipes.as_ref().filter(|_| foundry_states_available) {
             roadmap.extend(foundry_suggestions(inventory, book, &tracked, &masterable));
         }
         if let Some(account) = account.as_mut().filter(|_| source_time(inventory).is_some() && warning.is_none()) {
@@ -1350,6 +1363,6 @@ pub async fn mastery_snapshot(
             Some(Err(error)) => (None, Some(error)),
             None => (None, None),
         };
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error, platinum_routes })
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error, platinum_routes })
     }).await.map_err(|error| error.to_string())?
 }

@@ -3,6 +3,21 @@ export function collectionStatus(row) {
   return row.owned === true || (row.credited ?? 0) > 0 ? 'progress' : 'untracked';
 }
 
+export const foundryCollectionLabels = {
+  claimable: 'À récupérer',
+  buildable: 'Fabricable',
+  building: 'En fabrication',
+  waiting: 'En attente de composants',
+  'craft-parts': 'Composants à fabriquer',
+};
+
+export function matchesFoundryState(state, filter, available) {
+  if (filter === 'all') return true;
+  if (!available) return false;
+  if (filter === 'not-ready') return state !== 'claimable' && state !== 'buildable';
+  return state === filter;
+}
+
 export function summarizeCollection(rows, observed) {
   if (!observed) return null;
   const empty = () => ({ total: 0, mastered: 0, progress: 0, untracked: 0 });

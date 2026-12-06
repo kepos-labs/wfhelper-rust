@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { collectionStatus, summarizeCollection } from './masteryCollection.js';
+import { collectionStatus, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
 
 test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
   const rows = [
@@ -20,4 +20,13 @@ test('historical progress, unranked ownership and unknown evidence remain distin
 
 test('no accepted inventory yields no fabricated progress or completion denominator', () => {
   equal(summarizeCollection([{ category: 'Warframes' }], false), null);
+});
+
+test('foundry filters distinguish ready jobs, immediately buildable equipment and unknown data', () => {
+  equal(matchesFoundryState('buildable', 'claimable', true), false);
+  equal(matchesFoundryState('claimable', 'claimable', true), true);
+  equal(matchesFoundryState('waiting', 'buildable', true), false);
+  equal(matchesFoundryState('building', 'not-ready', true), true);
+  equal(matchesFoundryState(undefined, 'not-ready', false), false);
+  equal(matchesFoundryState(undefined, 'all', false), true);
 });

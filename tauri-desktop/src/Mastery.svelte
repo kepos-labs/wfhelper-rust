@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
-  import { collectionStatus, summarizeCollection } from './masteryCollection.js';
+  import { collectionStatus, foundryCollectionLabels, matchesFoundryState, summarizeCollection } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
@@ -41,6 +41,7 @@
   const pins = $derived(savedPins.ids);
   let completedPins = $state.raw([]);
   let pinnedOnly = $state(false);
+  let foundryFilter = $state('all');
   let pinError = $state('');
   let materialsFor = $state('');
   let plannerSort = $state('xp');
@@ -108,9 +109,13 @@
   const match = (text) => fold(text ?? '').includes(fold(query.trim()));
   const categories = $derived([...new Set((data?.collection ?? []).map((row) => row.category))].sort(collator.compare));
   const collectionSummary = $derived(summarizeCollection(data?.collection ?? [], data?.source != null));
+  const effectiveFoundryFilter = $derived(data?.foundry_states_available ? foundryFilter : 'all');
+  const foundryStateById = $derived(new Map((data?.roadmap ?? [])
+    .filter(row => row.foundry_state).map(row => [row.id, row.foundry_state])));
   const collection = $derived((data?.collection ?? []).filter((row) =>
     (!linkedId || linkedId === row.id) &&
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
+    matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
     (match(row.name) || match(row.id)) && (filter === 'all' ||
       (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
       (filter === 'history' && row.owned === false) || (filter === 'untracked' && collectionStatus(row) === 'untracked') ||
@@ -126,6 +131,7 @@
     const equipment = collectionById.get(set.id);
     return (match(set.name) || set.parts.some(part => match(part.name))) &&
       (!pinnedOnly || pins.includes(set.id)) &&
+      matchesFoundryState(foundryStateById.get(set.id), effectiveFoundryFilter, data?.foundry_states_available) &&
       (filter === 'all' || (filter === 'mastered' && equipment?.mastered) ||
         (filter === 'owned' && equipment?.owned && !equipment.mastered) ||
         (filter === 'history' && equipment?.owned === false) ||
@@ -501,6 +507,17 @@
       {#each categories as group (group)}<option value={group}>{group}</option>{/each}
     </select></div>
     <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
+    <label>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
+      foundryFilter = event.currentTarget.value;
+      limit = 40;
+    }}>
+      <option value="all">Tous les états</option>
+      {#each Object.entries(foundryCollectionLabels) as [key, label] (key)}<option value={key}>{label}</option>{/each}
+      <option value="not-ready">Ni à récupérer ni fabricables</option>
+    </select></label>
+    {#if !data?.foundry_states_available && data?.source != null && !data?.warning}
+      <button type="button" disabled={busy} onclick={() => refresh(false, true)}>Charger les états de fabrication</button>
+    {/if}
     <label class="pin-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
   {:else if tab === 'Incarnon'}
     <label>Emplacement<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Tous</option>
@@ -515,6 +532,9 @@
 {/if}
 
 {#if tab === 'Collection'}
+  {#if data?.catalog_warning && !data?.foundry_states_available}
+    <p class="notice" role="status">{data.catalog_warning}</p>
+  {/if}
   {#if collectionSummary}
     {@const total = collectionSummary.overall}
     <div class="inventory-detail" aria-label="Bilan de la collection">
@@ -659,6 +679,7 @@
             <button type="button" class="equipment-link" aria-pressed={detailId === row.id} disabled={busy}
               onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
             <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}
+              {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
               {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
               {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
             </td>
