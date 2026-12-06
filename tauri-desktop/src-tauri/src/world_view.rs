@@ -137,6 +137,7 @@ pub async fn arbitration_schedule(app: tauri::AppHandle) -> Result<Value, String
 pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+        bounty_stages::refresh_oracle(now);
         let source::Snapshot { payload, state, partial, warning } = source::fetch(now)?;
         if window.label() == "main" && !partial {
             fissure_notifications::observe_world_alerts(&state, &payload, now);
@@ -167,6 +168,12 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
             },
         );
         let mut current_activities = activities(&payload, now, &stock);
+        if let (Some(oracle), Some(bounties)) =
+            (bounty_stages::cached_oracle(now), current_activities["bounties"].as_array_mut())
+        {
+            let extra = bounty_stages::oracle_groups(&oracle, bounties, now);
+            bounties.extend(extra);
+        }
         current_activities["circuitCalendar"] = circuit_calendar;
         let snapshot = json!({
             "source": state.source_timestamp_ms, "partial": partial, "warning": warning,

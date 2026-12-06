@@ -81,7 +81,7 @@
           {#if job.end != null && job.end !== group.end}<p>Fin dans {secondsRemaining(job.end, now)}</p>{/if}
           {#if job.stages}
             <details>
-              <summary>Récompenses par étape · Rotation {job.stages.rotation}</summary>
+              <summary>Récompenses par étape{#if job.stages.rotation} · Rotation {job.stages.rotation}{/if}</summary>
               {#each job.stages.groups as stageGroup}
                 {@const stage = stageGroup.stage === 'Final Stage' ? 'Étape finale' : stageGroup.stage}
                 <table class="bounty-stage">
