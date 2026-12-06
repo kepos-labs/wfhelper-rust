@@ -53,6 +53,7 @@
   }
 
   function evaluate(world, current, time) {
+    if (world?.partial) return;
     const due = [...dueWorldAlerts(world, current.settings, current.seen, time),
       ...newFissureAlerts(previous, world, current.settings, current.seen, time)];
     if (Number.isSafeInteger(world?.source) && (previous?.source ?? 0) < world.source) previous = world;

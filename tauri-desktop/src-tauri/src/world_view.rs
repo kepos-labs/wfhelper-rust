@@ -1,4 +1,4 @@
-use crate::{fetch_bytes, fetch_json, item_catalog, refresh_inventory, source_time, Library};
+use crate::{fetch_bytes, item_catalog, refresh_inventory, source_time, Library};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Mutex, time::UNIX_EPOCH};
 use tauri::Manager;
@@ -26,6 +26,9 @@ pub(crate) mod tracking;
 
 #[path = "world_weekly.rs"]
 mod weekly;
+
+#[path = "world_source.rs"]
+mod source;
 
 #[path = "fissure_notifications.rs"]
 pub(crate) mod fissure_notifications;
@@ -128,10 +131,9 @@ pub async fn arbitration_schedule(app: tauri::AppHandle) -> Result<Value, String
 #[tauri::command]
 pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let payload = fetch_json(world::PC_ENDPOINT)?;
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
-        let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
-        if window.label() == "main" {
+        let source::Snapshot { payload, state, partial, warning } = source::fetch(now)?;
+        if window.label() == "main" && !partial {
             fissure_notifications::observe_world_alerts(&state, now);
         }
         let cycles: Vec<_> = state.cycles.iter().map(|cycle| cycle_row(cycle, &payload)).collect();
@@ -162,7 +164,8 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
         let mut current_activities = activities(&payload, now, &stock);
         current_activities["circuitCalendar"] = circuit_calendar;
         let snapshot = json!({
-            "source": state.source_timestamp_ms, "cycles": cycles, "fissures": fissures,
+            "source": state.source_timestamp_ms, "partial": partial, "warning": warning,
+            "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
             "activities": current_activities,
         });
@@ -227,7 +230,7 @@ fn rewards(value: &Value) -> Vec<String> {
 }
 
 fn time(value: &Value) -> Option<i64> {
-    world::parse_time(value.as_str()?)
+    world::time_value(value)
 }
 
 fn currently_available(entry: &Value, now: i64) -> bool {

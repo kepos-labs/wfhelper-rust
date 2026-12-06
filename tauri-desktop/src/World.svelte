@@ -251,12 +251,13 @@
 
 <svelte:window onstorage={syncFissureMode} />
 <header>
-  <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? 'WFCD · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
+  <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
   <div class="world-actions">
     {#if detached?.id !== 'arbitrations'}<button type="button" onclick={refresh} disabled={busy}>Actualiser</button>{/if}
     {#if !detached && currentPanel}<button type="button" disabled={windowBusy} onclick={() => openWindow(currentPanel)}>Ouvrir en fenêtre</button>{/if}
   </div>
 </header>
+{#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
 {#if !detached}
 <WorldWorkspaces />

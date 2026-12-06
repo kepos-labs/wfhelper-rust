@@ -111,7 +111,15 @@ fn digits(bytes: &[u8]) -> Option<i64> {
 }
 
 fn timestamp(value: &Value) -> Option<i64> {
-    parse_time(value.as_str()?)
+    time_value(value)
+}
+
+/// Read a WFCD UTC string or milliseconds from the normalized official fallback.
+pub fn time_value(value: &Value) -> Option<i64> {
+    match value.as_str() {
+        Some(text) => parse_time(text),
+        None => value.as_i64().filter(|time| (1..=253_402_300_799_999).contains(time)),
+    }
 }
 
 pub fn parse_time(value: &str) -> Option<i64> {

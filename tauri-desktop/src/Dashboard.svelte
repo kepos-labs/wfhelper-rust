@@ -149,10 +149,11 @@
 </script>
 
 <header>
-  <div><h1>Tableau de bord</h1><p>{data?.source ? 'WFCD · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}</p></div>
+  <div><h1>Tableau de bord</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}</p></div>
   <button type="button" onclick={refreshDashboard} disabled={busy || foundryBusy}>Actualiser</button>
 </header>
 
+{#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
 {#if error}<p class="notice" role="status">{data ? 'Dernier relevé conservé · ' : ''}{error}</p>{/if}
 {#if busy && !data}<p role="status">Chargement du monde…</p>{/if}
 {#if showFoundry}
