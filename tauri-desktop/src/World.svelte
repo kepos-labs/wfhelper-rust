@@ -16,7 +16,7 @@
   import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
   import { cycleDisplay } from './worldCycles.js';
   import {
-    DEFAULT_WORLD_LAYOUT, MAX_WORLD_PRESET_NAME, normalizeWorldLayout, normalizeWorldPresets,
+    MAX_WORLD_PRESET_NAME, normalizeWorldLayouts, normalizeWorldPresets,
     saveWorldPreset, updateWorldLayout, WORLD_LAYOUT_PRESETS, WORLD_MODULES,
   } from './worldLayout.js';
   import { WORLD_DETACHED_PANELS } from './worldDetached.js';
@@ -24,7 +24,10 @@
   let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
-  let layout = $state.raw(readLayout());
+  let layouts = $state.raw(readLayout());
+  let breakpoint = $state('narrow');
+  let overviewGrid = $state(null);
+  const layout = $derived(layouts[breakpoint]);
   let customPresets = $state.raw(readPresets());
   let selectedPreset = $state('');
   let presetName = $state('');
@@ -153,9 +156,11 @@
   });
   let trackerTab = $state(null);
   let editor = $state(null);
-  function readLayout() {
-    try { return normalizeWorldLayout(JSON.parse(localStorage.getItem(layoutKey) ?? 'null')); }
-    catch { return DEFAULT_WORLD_LAYOUT; }
+  function readLayout(fallback = normalizeWorldLayouts(null)) {
+    try {
+      const saved = localStorage.getItem(layoutKey);
+      return saved == null ? fallback : normalizeWorldLayouts(JSON.parse(saved));
+    } catch { return fallback; }
   }
 
   function readPresets() {
@@ -174,7 +179,7 @@
   function saveCustomPreset() {
     const name = presetName.trim();
     if (!name) return;
-    const next = saveWorldPreset(customPresets, name, layout, overwritePreset);
+    const next = saveWorldPreset(customPresets, name, layouts, overwritePreset);
     if (!next) {
       if (customPresets.some(preset => preset.name.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase())) {
         overwritePreset = true;
@@ -192,7 +197,7 @@
 
   function applyCustomPreset() {
     const preset = customPresets.find(item => item.name === selectedPreset);
-    if (preset) setLayout(normalizeWorldLayout(preset.layout), 'Préréglage « ' + preset.name + ' » appliqué.');
+    if (preset) setLayouts(preset.layout, 'Préréglage « ' + preset.name + ' » appliqué.');
   }
 
   function deleteCustomPreset() {
@@ -201,10 +206,10 @@
     selectedPreset = '';
   }
 
-  function setLayout(next, message, remember = true) {
-    if (next === layout) return;
-    if (remember) previousLayout = layout;
-    layout = next;
+  function setLayouts(next, message, remember = true) {
+    if (next === layouts) return;
+    if (remember) previousLayout = layouts;
+    layouts = next;
     try {
       localStorage.setItem(layoutKey, JSON.stringify(next));
       layoutStatus = message;
@@ -212,9 +217,14 @@
   }
 
   async function editLayout(id, action) {
-    const next = updateWorldLayout(layout, id, action);
+    const stored = readLayout(layouts);
+    const current = stored[breakpoint];
+    const next = updateWorldLayout(current, id, action);
+    if (next === current) return;
     const moved = action === 'up' || action === 'down';
-    setLayout(next, moved
+    // Merge the other width from persisted storage in case another open
+    // World window has just edited it and its storage event is in flight.
+    setLayouts({ ...stored, [breakpoint]: next }, moved
       ? WORLD_MODULES[id] + ' · position ' + (next.order.indexOf(id) + 1)
       : 'Disposition enregistrée.');
     if (moved) {
@@ -227,7 +237,7 @@
   function undoLayout() {
     const prior = previousLayout;
     if (!prior) return;
-    setLayout(prior, 'Dernière modification annulée.', false);
+    setLayouts(prior, 'Dernière modification annulée.', false);
     previousLayout = null;
   }
   async function openTracker(taskId = null) {
@@ -248,12 +258,24 @@
     const timer = setInterval(() => { now = Date.now(); }, 1000);
     return () => clearInterval(timer);
   });
+
+  $effect(() => {
+    const grid = overviewGrid;
+    if (!grid) return;
+    const sync = () => {
+      breakpoint = getComputedStyle(grid).getPropertyValue('--world-layout-mode').trim() === 'wide' ? 'wide' : 'narrow';
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  });
 </script>
 
 <svelte:window onstorage={(event) => {
   syncFissureMode(event);
   if (event.storageArea === localStorage && (event.key === layoutKey || event.key === null)) {
-    layout = readLayout();
+    layouts = readLayout();
     previousLayout = null;
   }
   if (event.storageArea === localStorage && (event.key === presetsKey || event.key === null)) customPresets = readPresets();
@@ -292,13 +314,13 @@
     <summary>Disposition</summary>
     <div class="layout-controls">
       <button type="button" disabled={!previousLayout} onclick={undoLayout}>Annuler le dernier changement</button>
-      <button type="button" onclick={() => setLayout(DEFAULT_WORLD_LAYOUT, 'Disposition réinitialisée.')}>Rétablir la disposition</button>
+      <button type="button" onclick={() => setLayouts(normalizeWorldLayouts(null), 'Disposition réinitialisée.')}>Rétablir la disposition</button>
     </div>
     <details class="layout-presets">
       <summary>Préréglages</summary>
       <div class="layout-controls" role="group" aria-label="Préréglages fournis">
         {#each WORLD_LAYOUT_PRESETS as preset (preset.id)}
-          <button type="button" onclick={() => setLayout(preset.layout, 'Préréglage « ' + preset.name + ' » appliqué.')}>{preset.name}</button>
+          <button type="button" onclick={() => setLayouts(normalizeWorldLayouts(preset.layout), 'Préréglage « ' + preset.name + ' » appliqué.')}>{preset.name}</button>
         {/each}
       </div>
       <form class="layout-controls" onsubmit={(event) => { event.preventDefault(); saveCustomPreset(); }}>
@@ -319,7 +341,7 @@
       {/if}
     </details>
     <fieldset>
-      <legend>Blocs de la vue d’ensemble</legend>
+      <legend>Blocs de la vue d’ensemble · {breakpoint === 'wide' ? 'Large' : 'Compacte'}</legend>
       {#each layout.order as id, index (id)}
         <div class="layout-row" data-module={id}>
           <label><input type="checkbox" checked={!layout.hidden.includes(id)}
@@ -327,7 +349,7 @@
             onchange={() => editLayout(id, 'hide')}>{WORLD_MODULES[id]}</label>
           <button type="button" data-move="up" aria-label={'Monter ' + WORLD_MODULES[id]} disabled={index === 0} onclick={() => editLayout(id, 'up')}>↑</button>
           <button type="button" data-move="down" aria-label={'Descendre ' + WORLD_MODULES[id]} disabled={index === layout.order.length - 1} onclick={() => editLayout(id, 'down')}>↓</button>
-          <label for={'world-placement-' + id}>Position
+          {#if breakpoint === 'wide'}<label for={'world-placement-' + id}>Position
             <select id={'world-placement-' + id} aria-label={'Position · ' + WORLD_MODULES[id]}
               value={layout.wide.includes(id) ? 'width' : layout.columns[id] === 1 ? 'left' : layout.columns[id] === 2 ? 'right' : 'auto'}
               onchange={(event) => editLayout(id, event.currentTarget.value)}>
@@ -336,13 +358,13 @@
               <option value="right">Colonne droite</option>
               <option value="width">Pleine largeur</option>
             </select>
-          </label>
+          </label>{/if}
         </div>
       {/each}
     </fieldset>
     <p role="status">{layoutStatus}</p>
   </details>
-  <div class="world-grid-width"><div class="world-overview">
+  <div class="world-grid-width"><div class="world-overview" bind:this={overviewGrid}>
     {#each modules as id (id)}
       <section class="world-panel" class:wide={layout.wide.includes(id)} data-column={layout.columns[id]} aria-label={WORLD_MODULES[id]}>
         {#if id === 'week'}
@@ -541,9 +563,9 @@
   .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
   .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
   .world-grid-width { container: world-overview / inline-size; }
-  .world-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
+  .world-overview { --world-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
   @container world-overview (inline-size >= 49rem) {
-    .world-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .world-overview { --world-layout-mode: wide; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .world-panel[data-column='1'] { grid-column: 1; }
     .world-panel[data-column='2'] { grid-column: 2; }
   }

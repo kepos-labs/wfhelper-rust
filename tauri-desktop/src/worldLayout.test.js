@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_WORLD_LAYOUT, WORLD_LAYOUT_PRESETS, normalizeWorldLayout, normalizeWorldPresets,
-  saveWorldPreset, updateWorldLayout,
+  normalizeWorldLayouts, saveWorldPreset, updateWorldLayout,
 } from './worldLayout.js';
 
 test('stored overview normalizes obsolete modules and keeps new panels available', () => {
@@ -17,15 +17,33 @@ test('stored overview normalizes obsolete modules and keeps new panels available
   assert.deepEqual(normalizeWorldLayout(JSON.parse(JSON.stringify(saved))), saved);
 });
 
+test('both widths migrate the legacy arrangement and a named preset preserves their independent changes', () => {
+  const legacy = { order: ['baro', 'cycles'], hidden: ['fissures'] };
+  const migrated = normalizeWorldLayouts(legacy);
+  assert.deepEqual(migrated.narrow, normalizeWorldLayout(legacy));
+  assert.deepEqual(migrated.wide, normalizeWorldLayout(legacy));
+  const both = {
+    narrow: updateWorldLayout(migrated.narrow, 'baro', 'hide'),
+    wide: updateWorldLayout(migrated.wide, 'cycles', 'right'),
+  };
+  const saved = saveWorldPreset([], 'Deux largeurs', both);
+  const reopened = normalizeWorldPresets(JSON.parse(JSON.stringify(saved)))[0].layout;
+  assert.deepEqual(reopened.narrow.hidden, ['fissures', 'baro']);
+  assert.deepEqual(reopened.wide.hidden, ['fissures']);
+  assert.equal(reopened.wide.columns.cycles, 2);
+  assert.equal(reopened.narrow.columns.cycles, undefined);
+  assert.deepEqual(normalizeWorldLayouts({ narrow: legacy, wide: false }).wide, DEFAULT_WORLD_LAYOUT);
+});
+
 test('named presets preserve layout snapshots and refuse implicit overwrite', () => {
   const customized = updateWorldLayout(DEFAULT_WORLD_LAYOUT, 'fissures', 'hide');
   const presets = saveWorldPreset([], '  Mon farming  ', customized);
   assert.equal(presets[0].name, 'Mon farming');
-  assert.deepEqual(presets[0].layout.hidden, ['fissures']);
+  assert.deepEqual(presets[0].layout.wide.hidden, ['fissures']);
   assert.equal(saveWorldPreset(presets, 'mon farming', DEFAULT_WORLD_LAYOUT), null);
   const replaced = saveWorldPreset(presets, 'mon farming', DEFAULT_WORLD_LAYOUT, true);
   assert.equal(replaced.length, 1);
-  assert.deepEqual(replaced[0].layout.hidden, []);
+  assert.deepEqual(replaced[0].layout.narrow.hidden, []);
   assert.deepEqual(normalizeWorldPresets(JSON.parse(JSON.stringify(presets))), presets);
   assert.deepEqual(normalizeWorldPresets([{ name: 'bizarre', layout: false }]), []);
 });
@@ -65,7 +83,7 @@ test('a panel retains its chosen column across presets and reload without moving
   assert.deepEqual(right.columns, { cycles: 1, baro: 2 });
   assert(!right.wide.includes('baro'));
   assert.deepEqual(right.order, DEFAULT_WORLD_LAYOUT.order);
-  const saved = saveWorldPreset([], 'Deux colonnes', right)[0].layout;
+  const saved = saveWorldPreset([], 'Deux colonnes', right)[0].layout.wide;
   assert.deepEqual(normalizeWorldLayout(JSON.parse(JSON.stringify(saved))), right);
   assert.deepEqual(updateWorldLayout(right, 'baro', 'auto').columns, { cycles: 1 });
   assert.deepEqual(normalizeWorldLayout({ columns: { cycles: 99, invalid: 2 } }).columns, {});

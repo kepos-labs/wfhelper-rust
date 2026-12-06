@@ -45,6 +45,14 @@ export function normalizeWorldLayout(value) {
   };
 }
 
+export function normalizeWorldLayouts(value) {
+  const legacy = Array.isArray(value?.order) ? value : null;
+  return {
+    narrow: normalizeWorldLayout(legacy ?? value?.narrow),
+    wide: normalizeWorldLayout(legacy ?? value?.wide),
+  };
+}
+
 // Project the World part of WFHelper's presets onto the Rust panels.
 export const WORLD_LAYOUT_PRESETS = [
   ['compactTrader', 'Échanges', ['fissures', 'cycles', 'vendors', 'activities', 'baro'], ['resets', 'circuit', 'bounties']],
@@ -62,9 +70,10 @@ export function normalizeWorldPresets(value) {
   const presets = new Map();
   for (const preset of Array.isArray(value) ? value.slice(0, MAX_WORLD_PRESETS) : []) {
     const name = typeof preset?.name === 'string' ? preset.name.trim() : '';
-    if (!name || name.length > MAX_WORLD_PRESET_NAME || !Array.isArray(preset.layout?.order)) continue;
+    if (!name || name.length > MAX_WORLD_PRESET_NAME
+      || ![preset.layout, preset.layout?.narrow, preset.layout?.wide].some(layout => Array.isArray(layout?.order))) continue;
     const key = presetNameKey(name);
-    if (!presets.has(key)) presets.set(key, { name, layout: normalizeWorldLayout(preset.layout) });
+    if (!presets.has(key)) presets.set(key, { name, layout: normalizeWorldLayouts(preset.layout) });
   }
   return [...presets.values()];
 }
@@ -76,7 +85,7 @@ export function saveWorldPreset(presets, name, layout, overwrite = false) {
   const index = presets.findIndex(preset => presetNameKey(preset.name) === key);
   if (index >= 0 ? !overwrite : presets.length >= MAX_WORLD_PRESETS) return null;
   const next = presets.slice();
-  const entry = { name, layout: normalizeWorldLayout(layout) };
+  const entry = { name, layout: normalizeWorldLayouts(layout) };
   if (index < 0) next.push(entry);
   else next[index] = entry;
   return next;
