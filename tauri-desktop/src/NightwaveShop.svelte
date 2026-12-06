@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import { worldDate } from './worldDisplay.js';
+  import { filterOfferingGroups, verifiedOfferingSeason } from './nightwaveShop.js';
 
   let { season, now, onSources } = $props();
   let data = $state.raw(null);
@@ -11,14 +12,8 @@
   let query = $state('');
 
   const number = new Intl.NumberFormat('fr-FR');
-  const normalize = value => String(value ?? '').replace(/\s+/gu, '').toLowerCase();
-  const verified = $derived(!data?.fallback || (season?.start <= now && now < season.end &&
-    normalize(season.affiliation) === normalize(data.seasonAffiliation)));
-  const groups = $derived((data?.groups ?? [])
-    .filter(group => !category || group.name === category)
-    .map(group => ({ ...group, items: group.items.filter(item =>
-      (item.name + ' ' + (item.label ?? '')).toLowerCase().includes(query.trim().toLowerCase())) }))
-    .filter(group => group.items.length));
+  const verified = $derived(verifiedOfferingSeason(data, season, now));
+  const groups = $derived(filterOfferingGroups(data?.groups ?? [], category, query));
 
   async function load() {
     if (busy) return;
@@ -60,7 +55,7 @@
   {#if error}<p role="status" class="notice">{data?.fallback ? 'Catalogue public indisponible · référence embarquée.' :
     (data ? 'Relevé précédent conservé · ' : '') + error}</p>{/if}
   {#if data && !verified}
-    <p>La référence embarquée ne peut pas être confirmée pour la saison actuelle.</p>
+    <p role="status">Le catalogue ne peut pas être confirmé pour la saison actuelle.</p>
   {:else if data}
     <p>{data.fallback ? data.seasonName + ' · Référence des offres permanentes' : 'Source WFHelper et wiki'}
       · {worldDate.format(data.generatedAt)}
@@ -76,9 +71,12 @@
     </div>
     {#each groups as group (group.name)}
       <details>
-        <summary>{group.name} · {number.format(group.items.length)}</summary>
-        <ul class="nightwave-items">
-            {#each group.items as item}
+        <summary>{group.name}</summary>
+        {#each group.sections as section}
+          <h3>{section.name}</h3>
+          {#if section.creds != null}<p class="section-price">Tarif de la section · {number.format(section.creds)} crédits par objet</p>{/if}
+          <ul class="nightwave-items">
+            {#each section.items as item}
               <li>
                 {#if item.image || item.fallbackImage}
                   <img src={item.image ?? item.fallbackImage} width="52" height="52" alt="" loading="lazy"
@@ -86,7 +84,7 @@
                 {/if}
                 <strong>{item.label ?? item.name}{item.quantity > 1 ? ' ×' + number.format(item.quantity) : ''}</strong>
                 <span>{item.creds == null ? 'Prix inconnu' : number.format(item.creds) + ' crédits'}</span>
-                <small>{item.category} · {item.always == null ? 'Disponibilité inconnue' : item.always ? 'Permanente' : 'Rotation possible'}</small>
+                <small>{item.always == null ? 'Disponibilité inconnue' : item.always ? 'Permanente' : 'Rotation possible'}</small>
                 {#if item.owned != null}<small>{item.owned ? 'Possédé' : 'Non possédé'}</small>{/if}
                 {#if item.id && onSources}
                   <button type="button" aria-label={'Voir les sources de ' + (item.label ?? item.name)}
@@ -94,7 +92,8 @@
                 {/if}
               </li>
             {/each}
-        </ul>
+          </ul>
+        {/each}
       </details>
     {:else}<p role="status">Aucune offre pour ces filtres.</p>{/each}
   {/if}
@@ -104,6 +103,8 @@
   .nightwave-shop { margin-block: 1.5rem; }
   .nightwave-shop .filters { margin-block: 1rem; }
   .nightwave-shop details { padding-block: .65rem; border-block-end: 1px solid var(--border); }
+  .nightwave-shop h3 { margin-block: .7rem .35rem; font-size: 1rem; }
+  .section-price { color: var(--muted); margin-block: 0 .45rem; }
   summary { cursor: pointer; }
   .nightwave-tabs { display: flex; flex-wrap: wrap; gap: .35rem; }
   .nightwave-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .45rem; list-style: none; padding: 0; }

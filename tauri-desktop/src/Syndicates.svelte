@@ -28,6 +28,7 @@
   let targets = $state({});
   let wikiError = $state('');
   let selectedSacrifice = $state.raw(null);
+  let protectedItemId = $state(null);
   const rows = $derived((data?.rows ?? []).filter((row) =>
     (category === 'Tous' || row.kind === category) && row.name.toLowerCase().includes(query.trim().toLowerCase())));
   const visibleGroups = $derived(groups
@@ -99,7 +100,9 @@
     refreshing = true;
     busy = !silent;
     try {
-      data = await invoke('syndicate_snapshot', { excludePending: excludeFoundryClaims() });
+      const sacrificeId = selectedSacrifice?.item.id;
+      data = await invoke('syndicate_snapshot', { excludePending: excludeFoundryClaims(), sacrificeId });
+      protectedItemId = sacrificeId;
       noInventory = false;
       error = data.warning ?? '';
     } catch (problem) {
@@ -133,7 +136,7 @@
 {#snippet sacrificeItem(item, tag = null, level = null)}
   <li>
     <button class="sacrifice-source" type="button" aria-label={item.name + ' · fiche de sacrifice'}
-      onclick={() => { selectedSacrifice = { item, tag, level }; }}>
+      onclick={() => { selectedSacrifice = { item, tag, level }; refresh(true); }}>
       <RelicImage image={item.image} fallback={item.fallback_image} size={24} />
       {item.name}
     </button>
@@ -292,6 +295,7 @@
 {#if sacrifice}
   <SyndicateSacrificeDetail item={sacrifice.item} stockFresh={sacrifice.fresh} relicStock={data?.relicStock}
     inventoryRevision={data?.revision}
+    recipeProtection={protectedItemId === sacrifice.item.id ? data?.sacrificeProtection : null}
     {onSources} {onMarket} {lookupLoadedRelic} {quoteFor} {quoteBusy} {quoteIssue} {onLoadRelicQuotes}
     onClose={() => { selectedSacrifice = null; }} />
 {/if}

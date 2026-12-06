@@ -22,6 +22,8 @@ const WEAPON_COLLECTIONS: &[&str] = &[
 ];
 
 const MOA_CHASSIS: &str = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetPowerSuit";
+pub const PLEXUS_ID: &str = "/Lotus/Types/Game/CrewShip/RailjackHarness";
+pub const VINQUIBUS_ID: &str = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetRifleWeapon";
 const MOA_HEADS: [&str; 4] = [
     "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo",
     "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadMelee",
@@ -62,6 +64,19 @@ const KITGUN_CHAMBERS: [&str; 6] = [
     "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelCPart",
     "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelDPart",
 ];
+const ZAW_STRIKES: [&str; 11] = [
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipTwo",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipThree",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipFour",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipFive",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipSix",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipNine",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipTen",
+    "/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipEleven",
+    "/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/InfestedTipOne",
+    "/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/InfestedTipTwo",
+];
 
 pub fn modular_weapon_ids() -> impl Iterator<Item = &'static str> {
     AMP_PRISMS.into_iter().chain(KITGUN_CHAMBERS)
@@ -87,6 +102,14 @@ fn hound_head(chassis: &str) -> Option<&'static str> {
     HOUND_MODELS.iter().find_map(|&(id, head)| (id == chassis).then_some(head))
 }
 
+pub(crate) fn canonical_mastery_id(id: &str) -> &str {
+    match id {
+        "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness" => PLEXUS_ID,
+        "/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon" => VINQUIBUS_ID,
+        _ => id,
+    }
+}
+
 fn companion_head<'a>(chassis: &str, entry: &'a Value) -> Option<&'a str> {
     let hound = hound_head(chassis);
     entry["ModularParts"]
@@ -106,6 +129,7 @@ pub(crate) fn modular_mastery_id<'a>(collection: &str, id: &str, entry: &'a Valu
         "MoaPets" | "KubrowPets" => return companion_head(id, entry),
         "OperatorAmps" => AMP_PRISMS.as_slice(),
         "LongGuns" | "Pistols" => KITGUN_CHAMBERS.as_slice(),
+        "Melee" => ZAW_STRIKES.as_slice(),
         _ => return None,
     };
     entry["ModularParts"]
@@ -176,7 +200,7 @@ fn entries<'a>(
 }
 
 fn history_affinity(id: &str) -> Option<Affinity> {
-    if modular_weapon_kind(id).is_some() {
+    if id == VINQUIBUS_ID || modular_weapon_kind(id).is_some() {
         return Some(Affinity::Weapon);
     }
     if [
@@ -204,8 +228,7 @@ fn history_affinity(id: &str) -> Option<Affinity> {
     .iter()
     .any(|part| id.contains(part))
         || (id.contains("/Sentinels/") && id.ends_with("PowerSuit"))
-        || id.ends_with("/RailjackHarness")
-        || id.ends_with("/RailJack/DefaultHarness")
+        || id == PLEXUS_ID
     {
         return Some(Affinity::Suit);
     }
@@ -294,7 +317,7 @@ pub fn tracked_with_catalog(
                 if matches!(id, MOA_CHASSIS | MOTE_AMP) && part.is_none() {
                     continue;
                 }
-                let id = part.unwrap_or(id);
+                let id = part.unwrap_or_else(|| canonical_mastery_id(id));
                 let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
                 item.owned = true;
@@ -342,7 +365,7 @@ pub fn tracked_with_catalog(
         if matches!(id, MOA_CHASSIS | MOTE_AMP) {
             continue;
         }
-        let id = hound_head(id).unwrap_or(id);
+        let id = hound_head(id).unwrap_or_else(|| canonical_mastery_id(id));
         let item = items.entry(id).or_default();
         if item.has_unresolved_modular_copy && !item.has_eligible_copy {
             continue;
@@ -386,6 +409,66 @@ pub fn tracked_with_catalog(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn plexus_history_and_bayonet_modes_merge_without_ghost_roadmap_actions() {
+        let harness = "/Lotus/Types/Game/CrewShip/RailjackHarness";
+        let default_harness = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+        let rifle = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetRifleWeapon";
+        let melee = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon";
+        let snapshot = json!({
+            "Melee":[{"ItemType":melee,"XP":0}],
+            "XPInfo":[
+                {"ItemType":default_harness,"XP":900000},
+                {"ItemType":harness,"XP":625000},
+                {"ItemType":rifle,"XP":450000},
+                {"ItemType":melee,"XP":405000}
+            ]
+        });
+        let rows = tracked(&snapshot);
+        assert_eq!(rows.len(), 2);
+        let plexus = rows.iter().find(|item| item.item_type == harness).unwrap();
+        let vinquibus = rows.iter().find(|item| item.item_type == rifle).unwrap();
+        assert_eq!((plexus.owned, plexus.mastery_xp), (false, Some(6000)));
+        assert_eq!((vinquibus.owned, vinquibus.current_rank, vinquibus.mastery_xp),
+            (true, Some(0), Some(3000)));
+        let routes = crate::mastery_roadmap::owned_candidates(&snapshot, &rows);
+        assert!(crate::mastery_roadmap::recommend(&routes).easy.is_empty());
+        let gain = json!({"Melee":[{"ItemType":melee,"XP":50000}]});
+        let partial = tracked(&gain);
+        let routes = crate::mastery_roadmap::owned_candidates(&gain, &partial);
+        assert_eq!((routes[0].item_type, routes[0].remaining_xp), (rifle, Some(2000)));
+    }
+
+    #[test]
+    fn zaws_credit_exact_blades_once_and_keep_ungilded_blades_available_to_gild() {
+        let chassis = "/Lotus/Fixture/ZawChassis";
+        let second = "/Lotus/Fixture/AnotherZawChassis";
+        let blade = "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne";
+        let other_blade = "/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/InfestedTipTwo";
+        let handle = "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageI";
+        let inventory = json!({
+            "Melee": [
+                {"ItemType":chassis, "ModularParts":[handle, blade], "XP":450000, "Features":8},
+                {"ItemType":second, "ModularParts":[other_blade], "XP":450000, "Features":0, "Mastered":true}
+            ],
+            "XPInfo":[{"ItemType":blade,"XP":405000}]
+        });
+        let rows = tracked(&inventory);
+        assert_eq!(rows.len(), 2);
+        let mastered = rows.iter().find(|row| row.item_type == blade).unwrap();
+        assert_eq!((mastered.owned, mastered.current_rank, mastered.mastery_xp),
+            (true, Some(30), Some(3000)));
+        let ungilded = rows.iter().find(|row| row.item_type == other_blade).unwrap();
+        assert_eq!((ungilded.owned, ungilded.current_rank, ungilded.mastery_xp, ungilded.needs_gilding),
+            (true, Some(0), Some(0), true));
+        let candidates = crate::mastery_roadmap::owned_candidates(&inventory, &rows);
+        let roadmap = crate::mastery_roadmap::recommend(&candidates);
+        assert_eq!(roadmap.easy.len(), 1);
+        assert_eq!(roadmap.easy[0].item_type, other_blade);
+        assert_eq!(roadmap.easy[0].remaining_xp, Some(3000));
+        assert_eq!(roadmap.easy[0].access, Some(crate::mastery_roadmap::Access::Gild));
+    }
 
     #[test]
     fn gilded_mote_prism_uses_its_own_credit_and_ignores_the_generic_amp_history() {

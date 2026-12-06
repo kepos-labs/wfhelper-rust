@@ -21,6 +21,7 @@ mod reward_ocr;
 mod reward_signals;
 mod riven_view;
 mod settings_about;
+mod syndicate_recipe_protection;
 mod wiki_view;
 mod world_view;
 mod world_windows;

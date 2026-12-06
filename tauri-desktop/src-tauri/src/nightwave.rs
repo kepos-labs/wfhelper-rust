@@ -232,13 +232,15 @@ pub(super) fn offerings(value: &Value, stock: &Stock) -> Result<Value, String> {
             .as_array()
             .filter(|rows| rows.len() <= 40)
             .ok_or(invalid)?;
-        let mut rows = Vec::new();
+        let mut grouped_sections = Vec::new();
         for section in sections {
             let category = name(&section["name"]).ok_or(invalid)?;
+            let section_price = credits(&section["creds"]);
             let items = section["items"]
                 .as_array()
                 .filter(|items| items.len() <= 120)
                 .ok_or(invalid)?;
+            let mut rows = Vec::with_capacity(items.len());
             for item in items {
                 let quantity = item["quantity"]
                     .as_u64()
@@ -251,23 +253,35 @@ pub(super) fn offerings(value: &Value, stock: &Stock) -> Result<Value, String> {
                     .or_else(|| reference.and_then(|row| row["uniqueName"].as_str()));
                 let mut offer = json!({
                     "name": label,
-                    "category": category,
-                    "creds": credits(&item["creds"]).or_else(|| credits(&section["creds"])),
+                    "creds": credits(&item["creds"]).or(section_price),
                     "always": item["always"].as_bool(),
                     "quantity": quantity,
                 });
                 add_item_detail(&mut offer, id, stock);
                 rows.push(offer);
             }
+            if !rows.is_empty() {
+                grouped_sections
+                    .push(json!({"name": category, "creds": section_price, "items": rows}));
+            }
         }
-        if !rows.is_empty() {
-            groups.push(json!({"name": name(&tab["name"]).ok_or(invalid)?, "items": rows}));
+        if !grouped_sections.is_empty() {
+            groups.push(
+                json!({"name": name(&tab["name"]).ok_or(invalid)?, "sections": grouped_sections}),
+            );
         }
     }
     if groups.is_empty() {
         return Err(invalid.into());
     }
-    Ok(json!({"generatedAt": generated, "groups": groups}))
+    // The wiki pool has no season key. Upstream only presents it during the
+    // active season named by the reviewed reference, just like the offline list.
+    Ok(json!({
+        "generatedAt": generated,
+        "seasonName": PERMANENT_REFERENCE["seasonName"],
+        "seasonAffiliation": PERMANENT_REFERENCE["seasonAffiliationTag"],
+        "groups": groups,
+    }))
 }
 
 fn add_item_detail(offer: &mut Value, id: Option<&str>, stock: &Stock) {
@@ -286,7 +300,7 @@ pub(super) fn permanent_offerings(stock: &Stock) -> Value {
     let items = super::rows(&PERMANENT_REFERENCE["items"])
         .map(|row| {
             let mut offer = json!({
-                "name": row["name"], "category": "Offres permanentes", "creds": row["creds"],
+                "name": row["name"], "creds": row["creds"],
                 "always": true, "quantity": row["quantity"],
             });
             add_item_detail(&mut offer, name(&row["uniqueName"]), stock);
@@ -305,7 +319,8 @@ pub(super) fn permanent_offerings(stock: &Stock) -> Value {
         "seasonName": PERMANENT_REFERENCE["seasonName"],
         "seasonAffiliation": PERMANENT_REFERENCE["seasonAffiliationTag"],
         "fallback": true,
-        "groups": [{"name": "Offres permanentes", "items": items}],
+        "groups": [{"name": "Offres permanentes",
+            "sections": [{"name": "Offres permanentes", "creds": null, "items": items}]}],
     })
 }
 
@@ -414,7 +429,15 @@ mod tests {
             ]}]}
         ]});
         let stock = super::super::baro::stock(None);
-        let rows = &offerings(&document, &stock).unwrap()["groups"][0]["items"];
+        let online = offerings(&document, &stock).unwrap();
+        assert_eq!(
+            online["seasonAffiliation"],
+            PERMANENT_REFERENCE["seasonAffiliationTag"]
+        );
+        let section = &online["groups"][0]["sections"][0];
+        assert_eq!(section["creds"], 20);
+        assert_eq!(section["name"], "Sample");
+        let rows = &section["items"];
         assert_eq!(rows[0]["creds"], 15);
         assert_eq!(rows[1]["creds"], 20);
         assert_eq!(rows[1]["quantity"], 3);
@@ -423,7 +446,9 @@ mod tests {
         assert!(offerings(&json!({"ok":true,"generatedAt":100,"tabs":[]}), &stock).is_err());
         let fallback = permanent_offerings(&stock);
         assert_eq!(fallback["fallback"], true);
-        let reference = fallback["groups"][0]["items"].as_array().unwrap();
+        let reference = fallback["groups"][0]["sections"][0]["items"]
+            .as_array()
+            .unwrap();
         assert!(reference
             .iter()
             .all(|row| row["always"] == true && row["owned"].is_null()));

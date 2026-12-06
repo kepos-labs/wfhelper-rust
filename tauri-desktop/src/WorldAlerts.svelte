@@ -133,7 +133,7 @@
         onchange={(event) => setPreferences({ baro: event.currentTarget.checked })}> Départ de Baro</label>
     </fieldset>
     <fieldset>
-      <legend>Fin de cycle</legend>
+      <legend>Cycles · rappel avant la fin et nouvelle phase</legend>
       {#each CYCLES as cycle}<label><input type="checkbox" checked={state.settings.cycles.includes(cycle)}
         onchange={(event) => toggle('cycles', cycle, event.currentTarget.checked)}> {cycle}</label>{/each}
     </fieldset>

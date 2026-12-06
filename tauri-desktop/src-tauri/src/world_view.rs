@@ -587,13 +587,13 @@ pub(crate) fn sacrifice_stock<'a>(
 }
 
 #[tauri::command]
-pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<bool>) -> Result<Value, String> {
+pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<bool>, sacrifice_id: Option<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err();
         let exclude_pending = exclude_pending.unwrap_or(true);
-        if exclude_pending {
+        if exclude_pending || sacrifice_id.is_some() {
             let _ = crate::foundry_view::catalog(&mut library);
         }
         let inventory = &library.inventory;
@@ -601,6 +601,12 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
         let report = syndicates::report(inventory.snapshot())?;
         let stock = sacrifice_stock(inventory.snapshot(), exclude_pending, |id| {
             library.recipes.as_ref().and_then(|book| book.get(id)).is_some_and(|recipe| recipe.reusable)
+        });
+        let protection = sacrifice_id.as_deref().filter(|id| {
+            warning.is_none() && report.rows.iter().flat_map(|row| &row.steps)
+                .flat_map(|step| &step.items).any(|item| item.item_type == *id)
+        }).and_then(|id| {
+            crate::syndicate_recipe_protection::for_sacrifice(id, inventory, library.recipes.as_ref()?)
         });
         let rows: Vec<_> = report.rows.into_iter().map(|row| {
             let kind = match row.kind {
@@ -631,7 +637,7 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
             })
         }).collect();
         Ok(json!({"source": source, "revision": inventory.revision(), "warning": warning, "cap": report.daily_cap, "credits": report.credits,
-            "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows)}))
+            "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows), "sacrificeProtection": protection}))
     })
     .await
     .map_err(|error| error.to_string())?

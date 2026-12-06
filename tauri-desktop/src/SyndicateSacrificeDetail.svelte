@@ -10,7 +10,7 @@
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
   import SyndicateReservations from './SyndicateReservations.svelte';
 
-  let { item, relicStock, inventoryRevision, stockFresh, onSources, onMarket, onClose,
+  let { item, relicStock, inventoryRevision, stockFresh, recipeProtection, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
   let dialog;
   const acquisition = $state({});
@@ -592,7 +592,7 @@
     <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
   </dl>
   {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
-  <SyndicateReservations {item} {inventoryRevision} {stockFresh} />
+  <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
 
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}

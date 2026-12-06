@@ -260,17 +260,27 @@ struct Acquisition {
 
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
-fn masterable_ids() -> impl Iterator<Item = &'static str> {
-    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS).chain(mastery::modular_weapon_ids())
+pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
+    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
+        .chain(mastery::modular_weapon_ids()).chain([mastery::PLEXUS_ID])
 }
 
-fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
+pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
     let mut status = crate::inventory_sets::equipment_status(id);
+    if id == mastery::PLEXUS_ID {
+        status.prime = Some(false);
+        status.mastery_cap = Some(30);
+        status.mastery_xp_per_rank = Some(200);
+    }
     if mastery::modular_weapon_kind(id).is_some() {
         status.mastery_cap = Some(30);
         status.mastery_xp_per_rank = Some(100);
     }
     status
+}
+
+fn mastery_item_name(id: &str) -> &str {
+    if id == mastery::PLEXUS_ID { "Plexus" } else { item_name(id) }
 }
 
 fn include_mastery_equipment(id: &str, hide_founder: bool) -> bool {
@@ -520,8 +530,11 @@ struct IncarnonVariant {
 }
 
 fn category(id: &str, observed: Option<&str>) -> &'static str {
-    if crate::inventory_sets::VENARI_MASTERY_IDS.contains(&id) {
+    if id == mastery::PLEXUS_ID || crate::inventory_sets::VENARI_MASTERY_IDS.contains(&id) {
         return "Compagnons";
+    }
+    if id == mastery::VINQUIBUS_ID {
+        return "Principales";
     }
     match mastery::modular_weapon_kind(id) {
         Some(mastery::ModularWeaponPart::AmpPrism) => return "Amplificateurs",
@@ -1211,6 +1224,51 @@ mod tests {
     }
 
     #[test]
+    fn account_credit_and_collection_identity_for_plexus_and_vinquibus() {
+        let melee = "/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon";
+        let snapshot = json!({
+            "Melee":[{"ItemType":melee,"XP":0}],
+            "XPInfo":[
+                {"ItemType":"/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness","XP":900000},
+                {"ItemType":mastery::VINQUIBUS_ID,"XP":450000}
+            ]
+        });
+        let tracked = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        assert_eq!(tracked.len(), 2);
+        assert!(masterable_ids().any(|id| id == mastery::PLEXUS_ID));
+        assert_eq!(mastery_item_name(tracked[0].item_type), "Plexus");
+        assert_eq!(category(tracked[0].item_type, None), "Compagnons");
+        assert_eq!(mastery_item_name(tracked[1].item_type), "Vinquibus");
+        assert_eq!(category(tracked[1].item_type, Some("Melee")), "Principales");
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(9000));
+        assert!(roadmap::recommend(&roadmap::owned_candidates(&snapshot, &tracked)).easy.is_empty());
+    }
+
+    #[test]
+    fn observed_account_xp_uses_the_bundled_zaw_blade_and_ignores_its_chassis() {
+        let chassis = "/Lotus/Fixture/ZawChassis";
+        let blade = "/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipEleven";
+        let other_blade = "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipSix";
+        let inventory = json!({"Melee":[
+            {"ItemType":chassis, "ModularParts":[blade], "XP":450000, "Features":8},
+            {"ItemType":"/Lotus/Fixture/AnotherZawChassis", "ModularParts":[other_blade], "XP":450000}
+        ]});
+        let rows = mastery::tracked_with_catalog(&inventory, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        assert_eq!(rows.len(), 2);
+        assert!(masterable_ids().any(|id| id == blade));
+        assert_eq!(category(blade, None), "Mêlée");
+        assert!(rows.iter().any(|row| row.item_type == blade && row.owned && row.mastery_rank == Some(30)));
+        assert!(rows.iter().all(|row| row.item_type != chassis));
+        assert_eq!(observed_account_xp(&rows, &completion::project(&inventory, None)), Some(3000));
+    }
+
+    #[test]
     fn modular_weapons_credit_only_their_prisms_or_chambers_and_stay_on_the_roadmap() {
         let amp = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
         let mote = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel";
@@ -1548,7 +1606,7 @@ pub async fn mastery_snapshot(
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, mastery_xp_per_rank, .. } =
                 mastery_equipment_status(item.item_type);
             Equipment {
-            name: item_name(item.item_type).into(),
+            name: mastery_item_name(item.item_type).into(),
             id: item.item_type.into(),
             category: category(item.item_type, observed.get(item.item_type).copied()),
             owned: Some(item.owned),
@@ -1580,7 +1638,7 @@ pub async fn mastery_snapshot(
                 let status = mastery_equipment_status(id);
                 let (maximum, remaining_xp) = untracked_mastery_xp(status, history_available);
                 Equipment {
-                name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
+                    name: mastery_item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,
@@ -1593,7 +1651,7 @@ pub async fn mastery_snapshot(
         let mut account = account_progress(snapshot, observed_xp);
         let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().filter(|item| included(item.item_type)).map(|item| Suggestion {
             id: item.item_type.into(),
-            name: item_name(item.item_type).into(),
+            name: mastery_item_name(item.item_type).into(),
             xp: item.remaining_xp,
             action: item.access.map(action_label).unwrap_or("Faire progresser"),
             access: item.access.unwrap_or(roadmap::Access::Owned),

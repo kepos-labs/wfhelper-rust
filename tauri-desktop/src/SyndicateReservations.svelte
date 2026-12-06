@@ -3,7 +3,7 @@
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { sacrificeProtection, sacrificeReservation } from './syndicateReservations.js';
 
-  let { item, inventoryRevision, stockFresh } = $props();
+  let { item, inventoryRevision, stockFresh, recipeProtection } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   let busy = $state(false);
   let reservationError = $state('');
@@ -17,6 +17,7 @@
   });
   const foundry = $derived(stockFresh ? sacrificeReservation(reports?.foundry, item.id, inventoryRevision) : null);
   const mastery = $derived(stockFresh ? sacrificeReservation(reports?.mastery, item.id, inventoryRevision) : null);
+  const automatic = $derived(stockFresh ? recipeProtection : null);
 
   async function loadReservations() {
     if (busy || !stockFresh) return;
@@ -61,7 +62,7 @@
 {/snippet}
 
 <details>
-  <summary>Stock protégé ou réservé{manual?.reserved > 0n ? ' · ' + number.format(manual.reserved) + ' protégés' : ''}</summary>
+  <summary>Stock protégé ou réservé{manual?.reserved > 0n ? ' · ' + number.format(manual.reserved) + ' protégés' : ''}{automatic?.required > 0 ? ' · équipement non maîtrisé' : ''}</summary>
   {#if manual}
     <p>Protection d’inventaire · {number.format(manual.reserved)} protégés · {number.format(manual.free)} hors protection.</p>
     {#if manual.free < BigInt(item.count) && manual.reserved > 0n}
@@ -69,6 +70,16 @@
     {/if}
   {:else}
     <p>Protection d’inventaire à confirmer.</p>
+  {/if}
+  {#if automatic?.required > 0}
+    <p>Équipement non maîtrisé · {number.format(automatic.protected)} exemplaire(s) conservé(s) sur {number.format(automatic.required)} requis.</p>
+    <ul>
+      {#each automatic.claims as claim}
+        <li>{claim.names.join(' → ')} · {number.format(claim.copies)}</li>
+      {/each}
+    </ul>
+  {:else if automatic == null}
+    <p>Les besoins des recettes d’équipement non maîtrisé restent à confirmer.</p>
   {/if}
   <button type="button" aria-disabled={busy || !stockFresh} onclick={loadReservations}>
     {reports ? 'Recalculer les réservations' : 'Calculer les réservations'}

@@ -13,6 +13,7 @@ struct Occurrence {
 }
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,7 +111,9 @@ impl AlertSettings {
     fn matches(&self, rotation: &Rotation) -> bool {
         match &rotation.selection {
             Selection::Baro => self.baro,
-            Selection::Cycle(name) => self.cycles.contains(*name),
+            Selection::Cycle(name, _) | Selection::CycleStart(name, _) => {
+                self.cycles.contains(*name)
+            }
             Selection::Fissure(tier) => self.tiers.contains(tier),
             Selection::Appearance(fissure) => self.rules.iter().any(|rule| rule.matches(fissure)),
         }
@@ -119,9 +122,16 @@ impl AlertSettings {
 
 enum Selection {
     Baro,
-    Cycle(&'static str),
+    Cycle(&'static str, Option<&'static str>),
+    CycleStart(&'static str, &'static str),
     Fissure(String),
     Appearance(FissureAppearance),
+}
+
+impl Selection {
+    fn immediate(&self) -> bool {
+        matches!(self, Self::Appearance(_) | Self::CycleStart(..))
+    }
 }
 
 struct Rotation {
@@ -135,7 +145,7 @@ struct Due {
     occurrence: Occurrence,
     title: &'static str,
     body: String,
-    appearance: bool,
+    immediate: bool,
 }
 
 #[derive(Default)]
@@ -150,15 +160,62 @@ struct WorldAlerts {
 }
 
 impl WorldAlerts {
-    fn observe(&mut self, source: i64, data: BTreeMap<Occurrence, Rotation>, now: i64) {
+    fn cycle_boundary(&self, now: i64) -> Option<i64> {
+        self.active
+            .iter()
+            .filter_map(|(entry, rotation)| {
+                (matches!(rotation.selection, Selection::Cycle(_, Some(_)))
+                    && self.settings.matches(rotation)
+                    && entry.end.saturating_add(5 * 60_000) > now)
+                    .then_some(entry.end)
+            })
+            .min()
+    }
+
+    fn observe(&mut self, source: i64, mut data: BTreeMap<Occurrence, Rotation>, now: i64) {
         if self.source.is_some_and(|earlier| source <= earlier) {
             return;
         }
+        let cycle_starts: Vec<_> = data
+            .iter()
+            .filter_map(|(entry, rotation)| {
+                let Selection::Cycle(name, Some(phase)) = rotation.selection else {
+                    return None;
+                };
+                if entry.end <= now || rotation.start.is_some_and(|start| start > now) {
+                    return None;
+                }
+                let changed = self.active.iter().any(|(old_entry, old)| {
+                    matches!(old.selection, Selection::Cycle(old_name, Some(old_phase))
+                        if name == old_name && phase != old_phase && old_entry.end < entry.end)
+                });
+                let key = Occurrence {
+                    id: format!("cycle-start:{name}"),
+                    end: entry.end,
+                };
+                let pending = self.active.get(&key).is_some_and(|previous| {
+                    matches!(previous.selection, Selection::CycleStart(_, previous_phase)
+                        if previous_phase == phase)
+                });
+                (changed || pending).then(|| {
+                    (
+                        key,
+                        Rotation {
+                            selection: Selection::CycleStart(name, phase),
+                            start: None,
+                            title: name,
+                            body: format!("Nouvelle phase · {phase}"),
+                        },
+                    )
+                })
+            })
+            .collect();
+        data.extend(cycle_starts);
         self.appeared.retain(|entry| data.contains_key(entry));
         if self.source.is_some() {
             self.appeared
                 .extend(data.iter().filter_map(|(entry, rotation)| {
-                    (matches!(rotation.selection, Selection::Appearance(_))
+                    (rotation.selection.immediate()
                         && !self.active.contains_key(entry)
                         && !self.claimed.contains(entry)
                         && entry.end > now
@@ -180,11 +237,10 @@ impl WorldAlerts {
                 entry.end > now
                     && !self.claimed.contains(*entry)
                     && self.settings.matches(rotation)
-                    && (!matches!(rotation.selection, Selection::Appearance(_))
-                        || self.appeared.contains(*entry))
+                    && (!rotation.selection.immediate() || self.appeared.contains(*entry))
             })
             .map(|(entry, rotation)| {
-                if matches!(rotation.selection, Selection::Appearance(_)) {
+                if rotation.selection.immediate() {
                     return 0;
                 }
                 let lead_start = entry.end.saturating_sub(lead);
@@ -195,7 +251,11 @@ impl WorldAlerts {
             .min()
             .unwrap_or(30_000);
         // Recheck the wall clock periodically for suspend, reconnect and clock jumps.
-        Duration::from_millis(next.clamp(1, 30_000) as u64)
+        let boundary = self
+            .cycle_boundary(now)
+            .filter(|&end| end > now)
+            .map_or(30_000, |end| end.saturating_sub(now));
+        Duration::from_millis(next.min(boundary).clamp(1, 30_000) as u64)
     }
 
     fn still_due(&self, occurrence: &Occurrence, now: i64) -> bool {
@@ -203,7 +263,7 @@ impl WorldAlerts {
         remaining > 0
             && self.active.get(occurrence).is_some_and(|rotation| {
                 self.settings.matches(rotation)
-                    && if matches!(rotation.selection, Selection::Appearance(_)) {
+                    && if rotation.selection.immediate() {
                         self.appeared.contains(occurrence)
                     } else {
                         remaining <= self.settings.minutes * 60_000
@@ -221,7 +281,7 @@ impl WorldAlerts {
                 occurrence: entry.clone(),
                 title: rotation.title,
                 body: rotation.body.clone(),
-                appearance: matches!(rotation.selection, Selection::Appearance(_)),
+                immediate: rotation.selection.immediate(),
             })
             .collect();
         self.claimed
@@ -261,7 +321,7 @@ pub(super) fn observe_world_alerts(state: &world::WorldState, now: i64) {
                 end: cycle.end_ms,
             },
             Rotation {
-                selection: Selection::Cycle(name),
+                selection: Selection::Cycle(name, cycle_phase(cycle)),
                 start: cycle.start_ms,
                 title: "Fin de cycle",
                 body: name.to_owned(),
@@ -317,6 +377,24 @@ pub(super) fn observe_world_alerts(state: &world::WorldState, now: i64) {
         state.observe(source, active, now);
         state.observed_at = Some(Instant::now());
         WAKE.notify_one();
+    }
+}
+
+fn cycle_phase(cycle: &world::Cycle) -> Option<&'static str> {
+    use world::CycleKind::*;
+    match (cycle.kind, cycle.state.to_ascii_lowercase().as_str()) {
+        (Earth | Cetus, "day") => Some("Jour"),
+        (Earth | Cetus, "night") => Some("Nuit"),
+        (OrbVallis, "warm") => Some("Chaud"),
+        (OrbVallis, "cold") => Some("Froid"),
+        (Cambion, "fass") => Some("Fass"),
+        (Cambion, "vome") => Some("Vome"),
+        (Duviri, "joy") => Some("Joie"),
+        (Duviri, "anger") => Some("Colère"),
+        (Duviri, "envy") => Some("Envie"),
+        (Duviri, "sorrow") => Some("Chagrin"),
+        (Duviri, "fear") => Some("Peur"),
+        _ => None,
     }
 }
 
@@ -402,15 +480,18 @@ fn run_world_alerts(app: tauri::AppHandle, directory: std::path::PathBuf) {
             state = next;
             continue;
         }
-        let refresh_due = state
+        let now = now_ms();
+        let boundary_reached = state.cycle_boundary(now).is_some_and(|end| end <= now);
+        let refresh_due = (state
             .observed_at
             .is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL)
-            && last_attempt.is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL);
+            && last_attempt.is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL))
+            || (boundary_reached
+                && last_attempt.is_none_or(|time| time.elapsed() >= MIN_REFRESH_INTERVAL));
         if refresh_due {
             last_attempt = Some(Instant::now());
             tauri::async_runtime::spawn_blocking(refresh_world_alerts);
         }
-        let now = now_ms();
         let due = state.due(now);
         drop(state);
         for alert in due {
@@ -424,7 +505,7 @@ fn run_world_alerts(app: tauri::AppHandle, directory: std::path::PathBuf) {
                 continue;
             }
             drop(latest);
-            let body = if alert.appearance {
+            let body = if alert.immediate {
                 alert.body
             } else {
                 let left = (alert.occurrence.end - delivery_time + 59_999) / 60_000;
@@ -481,13 +562,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cycle_start_and_expiration_are_independent_and_stale_phases_do_not_notify() {
+        let mut state = WorldAlerts::default();
+        state.settings.minutes = 3;
+        state.settings.cycles.insert("Cetus".into());
+        let cycle = |phase, start, end| {
+            BTreeMap::from([(
+                Occurrence {
+                    id: "cycle:Cetus".into(),
+                    end,
+                },
+                Rotation {
+                    selection: Selection::Cycle("Cetus", phase),
+                    start: Some(start),
+                    title: "Fin de cycle",
+                    body: "Cetus".into(),
+                },
+            )])
+        };
+        state.observe(10, cycle(Some("Jour"), 0, 300_000), 10);
+        assert!(state.due(10).is_empty());
+        assert_eq!(state.cycle_boundary(298_000), Some(300_000));
+        assert_eq!(state.cycle_boundary(300_001), Some(300_000));
+        assert_eq!(state.cycle_boundary(600_000), None);
+        let ending = state.due(120_000);
+        assert_eq!(ending.len(), 1);
+        assert!(!ending[0].immediate);
+        assert_eq!(state.wait_until_due(298_000), Duration::from_secs(2));
+        state.observe(300_000, cycle(Some("Nuit"), 300_000, 900_000), 300_000);
+        state.observe(300_001, cycle(Some("Nuit"), 300_000, 900_000), 300_001);
+        state.observe(20, cycle(Some("Jour"), 0, 300_000), 300_001);
+        let start = state.due(300_001);
+        assert_eq!(start.len(), 1);
+        assert!(start[0].immediate);
+        assert_eq!(start[0].body, "Nouvelle phase · Nuit");
+        assert!(state.due(300_002).is_empty());
+        assert_eq!(state.due(720_000).len(), 1);
+        state.observe(900_000, cycle(None, 900_000, 1_500_000), 900_000);
+        state.observe(900_001, cycle(Some("Jour"), 900_000, 1_500_000), 900_001);
+        assert!(state.due(900_001).is_empty());
+    }
+
+    #[test]
     fn world_expirations_respect_lead_selection_and_newer_public_windows() {
         let first = Occurrence {
             id: "cycle:Cetus".into(),
             end: 240_000,
         };
         let row = || Rotation {
-            selection: Selection::Cycle("Cetus"),
+            selection: Selection::Cycle("Cetus", Some("Jour")),
             start: None,
             title: "Cycle",
             body: "Cetus".into(),
