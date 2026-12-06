@@ -47,6 +47,17 @@ fn mission(row: &Value, names: &[Value]) -> Option<Value> {
     }))
 }
 
+fn run_tags(row: &Value) -> Vec<String> {
+    let mut seen = HashSet::new();
+    row["tags"].as_array().into_iter().flatten().filter_map(|entry| {
+        let raw = entry.as_str()?;
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tag = normalized.chars().take(32).collect::<String>().trim_end().to_owned();
+        (!tag.is_empty() && !tag.chars().any(char::is_control) && seen.insert(tag.to_lowercase()))
+            .then_some(tag)
+    }).take(12).collect()
+}
+
 fn run(row: &Value, kind: &str) -> Option<Value> {
     let id = row["id"]
         .as_str()
@@ -94,7 +105,8 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         "aborted": row["aborted"].as_bool(), "bugged": row["bugged"].as_bool(),
         "phase_count": row["phases"].as_array().map(Vec::len),
         "timings": detail, "enemies": row["totalEnemies"].as_u64(), "squad_size": squad_size,
-        "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate
+        "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate,
+        "tags": if arb { Vec::new() } else { run_tags(row) }
     }))
 }
 
@@ -282,7 +294,7 @@ mod tests {
     #[test]
     fn run_projection_keeps_profit_taker_duplicate_status_without_private_fields() {
         let payload = json!({"schemaVersion":1,"runs":[
-            {"id":"a","startedAt":1767390000000u64,"durationSec":90.25,"phases":[{}],"complete":true,"players":["Player 1"," player 1 ","Player 2",""],"notes":"private"},
+            {"id":"a","startedAt":1767390000000u64,"durationSec":90.25,"phases":[{}],"complete":true,"players":["Player 1"," player 1 ","Player 2",""],"notes":"private","tags":[" Court  terme ","court terme",9,"","Régulier"]},
             {"id":"b","startedAt":1767390000001u64,"durationSec":90.25,"phases":[{}],"duplicateOf":"a"}
         ]});
         let parsed = parse(&payload.to_string(), "profit-taker").unwrap();
@@ -295,6 +307,7 @@ mod tests {
         assert_eq!(rows[1]["duration"], 90.25);
         assert_eq!(rows[1]["phase_count"], 1);
         assert_eq!(rows[1]["squad_size"], 2);
+        assert_eq!(rows[1]["tags"], json!(["Court terme", "Régulier"]));
         assert!(rows.iter().all(|row| row.get("players").is_none()
             && row.get("notes").is_none() && row.get("duplicateOf").is_none()));
     }
