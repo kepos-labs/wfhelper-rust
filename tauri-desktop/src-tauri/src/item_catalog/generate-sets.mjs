@@ -105,10 +105,26 @@ console.log(`mastery-market-blueprints.tsv: ${purchasable.length} exact blueprin
 const masterable = new Set(readFileSync(new URL('../wfcd-masterable-1.1276.6.txt', import.meta.url), 'utf8')
   .split(/\r?\n/u));
 const masteryEquipment = new Map();
+const masteryParts = new Map();
+const recipeProducts = new Set(Object.values(recipes).map(recipe => recipe.resultType));
 for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
   for (const item of json(`data/json/${category}.json`)) {
     const id = item.uniqueName;
     if (!masterable.has(id) && !sets.has(id) && !masterySets.has(id)) continue;
+    if (masterable.has(id) && !sets.has(id) && !masterySets.has(id) && Array.isArray(item.components)) {
+      const parts = new Map();
+      for (const part of item.components) {
+        const key = part.uniqueName;
+        if (!key?.startsWith('/Lotus/') || key === id || /\/(MiscItems|Research)\//i.test(key)) continue;
+        const product = recipes[key]?.resultType ?? key;
+        // A parent blueprint is not a finished piece of its own product.
+        if (product === id || !(masterable.has(product) || recipeProducts.has(product) || components.has(product))) continue;
+        if (/Blueprint$/i.test(product)) continue;
+        if (!Number.isSafeInteger(part.itemCount) || part.itemCount < 1) continue;
+        parts.set(product, Math.max(parts.get(product) ?? 0, part.itemCount));
+      }
+      if (parts.size) masteryParts.set(id, [...parts]);
+    }
     if (typeof item.isPrime !== 'boolean') continue;
     const vault = typeof item.vaulted === 'boolean' ? Number(item.vaulted) : '-';
     const rank = Number.isSafeInteger(item.masteryReq) && item.masteryReq >= 0 ? item.masteryReq : '-';
@@ -121,3 +137,7 @@ for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
 const masteryStatus = [...masteryEquipment.keys()].sort().map(id => [id, ...masteryEquipment.get(id)].join('\t')).join('\n') + '\n';
 writeFileSync(new URL('./mastery-equipment-status.tsv', import.meta.url), masteryStatus);
 console.log(`mastery-equipment-status.tsv: ${masteryEquipment.size} exact equipment records`);
+
+const masteryPartRows = [...masteryParts.keys()].sort().map(id => JSON.stringify([id, masteryParts.get(id)]));
+writeFileSync(new URL('./mastery-component-counts.json', import.meta.url), '[\n' + masteryPartRows.join(',\n') + '\n]\n');
+console.log(`mastery-component-counts.json: ${masteryPartRows.length} additional equipment records`);

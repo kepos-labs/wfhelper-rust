@@ -18,4 +18,6 @@ The app loads no image data with the index. It uses image references for visible
 
 `mastery-equipment-status.tsv` records Prime status, vault status and mastery rank requirements by exact item ID from pinned WFCD Items. Missing vault or rank fields remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
 
+`mastery-component-counts.json` supplies built-component identifiers and quantities for mastery equipment outside the set catalogues. The generator uses WFCD component rows and resolves any recipe aliases to exact Public Export Plus products. Raw resources and parent blueprints are excluded from the built count.
+
 `foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

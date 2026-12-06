@@ -92,19 +92,32 @@ pub(crate) fn mastery_parts(
     inventory: &Inventory,
     recipes: Option<&RecipeBook>,
 ) -> BTreeMap<&'static str, usize> {
+    type ComponentList = (&'static str, Vec<(&'static str, u64)>);
+    static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
+            .expect("catalogue des composants de maîtrise")
+    });
     let stock = stock_by_item(&inventory.rows);
-    let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(ALL_DEFINITIONS.values().copied()));
-    ALL_DEFINITIONS.values().map(|Definition(root, _, components, _)| {
+    let rows = ALL_DEFINITIONS
+        .values()
+        .map(|Definition(root, _, parts, _)| (*root, parts.as_slice()))
+        .chain(COMPONENTS.iter().map(|(root, parts)| (*root, parts.as_slice())));
+    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let equipment_ids = rows.clone().flat_map(|(_, parts)| parts.iter())
+        .map(|&(id, _)| id)
+        .filter(|id| is_equipment_part(id, &masterable));
+    let equipment = sellable_equipment(inventory.snapshot(), equipment_ids);
+    rows.map(|(root, components)| {
         let owned = components.iter().filter(|&&(part, required)| {
             let crafted = recipes
                 .and_then(|book| book.get(part))
-                .filter(|recipe| recipe.product != part && recipe.product != *root)
+                .filter(|recipe| recipe.product != part && recipe.product != root)
                 .and_then(|recipe| stock.get(recipe.product.as_str()).copied());
             equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
                 if part.ends_with("Blueprint") { 0 } else { stock.get(part).copied().unwrap_or_default() }
             }) >= required
         }).count();
-        (*root, owned)
+        (root, owned)
     }).collect()
 }
 
@@ -170,11 +183,11 @@ fn equipment_part_ids<'a>(
     definitions
         .flat_map(|definition| &definition.2)
         .map(|&(id, _)| id)
-        .filter(move |id| {
-            masterable.contains(id)
-                || id.contains("/SentinelPowersuits/")
-                || id.contains("/SentinelWeapons/")
-        })
+        .filter(move |id| is_equipment_part(id, &masterable))
+}
+
+fn is_equipment_part(id: &str, masterable: &BTreeSet<&str>) -> bool {
+    masterable.contains(id) || id.contains("/SentinelPowersuits/") || id.contains("/SentinelWeapons/")
 }
 
 fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
@@ -351,6 +364,34 @@ fn set_view(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mastery_parts_cover_standard_equipment_without_counting_raw_resources_or_blueprints() {
+        let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+        let boltor = "/Lotus/Weapons/Tenno/Rifle/BoltoRifle";
+        let snap = json!({
+            "Recipes":[
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoBlueprint","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint","ItemCount":2},
+                {"ItemType":"/Lotus/Types/Recipes/Weapons/BoltorBlueprint","ItemCount":1}
+            ],
+            "MiscItems":[
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoChassisComponent","ItemCount":1},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsComponent","ItemCount":9},
+                {"ItemType":"/Lotus/Types/Items/MiscItems/Neurode","ItemCount":9}
+            ]
+        });
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-standard-parts-{}-{}.json", std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snap.to_string()).unwrap();
+        let inventory = Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let counts = mastery_parts(&inventory, None);
+        assert_eq!(counts.get(rhino), Some(&1));
+        assert!(!counts.contains_key(boltor));
+    }
 
     #[test]
     fn normal_amesha_parts_appear_only_in_mastery_from_a_real_snapshot() {
