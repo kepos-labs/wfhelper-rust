@@ -202,7 +202,7 @@ jobs:
             -keyout "$test_root/ca.key" -out "$test_root/ca.crt" 2>/dev/null
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=api.warframestat.us' \
             -keyout "$test_root/server.key" -out "$test_root/server.csr" 2>/dev/null
-          printf 'subjectAltName=DNS:api.warframestat.us\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
+          printf 'subjectAltName=DNS:api.warframestat.us,DNS:drops.warframestat.us\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
           openssl x509 -req -in "$test_root/server.csr" -CA "$test_root/ca.crt" -CAkey "$test_root/ca.key" \
             -CAcreateserial -days 1 -extfile "$test_root/server.ext" -out "$test_root/server.crt"
 
@@ -236,7 +236,7 @@ jobs:
             sleep 0.1
           done
           grep -Fq 'NameAcquired' "$log"
-          # The test CA and loopback proxy are scoped to this process. The proxy serves only WFCD's /pc.
+          # The test CA and loopback proxy serve the synthetic World state and drop tables.
           HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
             /usr/bin/wfhelper-tauri &
           app=$!

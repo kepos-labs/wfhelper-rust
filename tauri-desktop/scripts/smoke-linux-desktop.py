@@ -343,8 +343,9 @@ if mode == "world-baro-wiki":
     button(detached, "Baro")
     button(detached, "Voir les sources de Rubedo")
     visible_content(window, "Wiki")
-    field = search_field(window, "Nom")
-    assert field.queryText().getText(0, -1) == "Rubedo"
+    visible_content(window, "Rubedo")
+    includes_content(window, "Baro CI Rubedo")
+    assert not any(name and "Baro CI Rubico" in name for _, _, name in descendants(window))
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
 
