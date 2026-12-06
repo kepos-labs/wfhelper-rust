@@ -6,9 +6,16 @@ use std::collections::BTreeSet;
 #[path = "adversary_vendors.rs"]
 pub(crate) mod adversary;
 
+fn vendor_id(entry: &Value) -> Option<String> {
+    let raw = text(&entry["uniqueName"])?;
+    Some(raw
+        .strip_prefix("/Lotus/StoreItems/")
+        .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}")))
+}
+
 fn named(entry: &Value) -> Option<String> {
     let source = text(&entry["item"]);
-    let id = text(&entry["uniqueName"]).map(|raw| raw.replace("/Lotus/StoreItems/", "/Lotus/"));
+    let id = vendor_id(entry);
     let known = id
         .as_deref()
         .map(item_catalog::name)
@@ -23,10 +30,7 @@ fn featured_primes(inventory: &Value, stock: &Stock) -> Vec<Value> {
     rows(inventory)
         .take(500)
         .filter_map(|row| {
-            let raw = text(&row["uniqueName"])?;
-            let id = raw
-                .strip_prefix("/Lotus/StoreItems/")
-                .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}"));
+            let id = vendor_id(row)?;
             if !["/Lotus/Powersuits/", "/Lotus/Weapons/", "/Lotus/Types/Sentinels/"]
                 .iter()
                 .any(|prefix| id.starts_with(prefix))
@@ -55,9 +59,16 @@ pub(super) fn snapshot(payload: &Value, now: i64, stock: &Stock) -> Value {
         .filter_map(|entry| {
             let end = time(&entry["expiry"]).filter(|_| currently_available(entry, now))?;
             let total = entry["total"].as_u64();
-            let sold = entry["sold"].as_u64();
+            let sold = entry["sold"].as_u64().filter(|sold| total.is_none_or(|total| *sold <= total));
+            let catalog_id = vendor_id(entry).filter(|id| item_catalog::contains(id));
+            let item = catalog_id.as_deref().map(item_catalog::presentation);
+            let masterable = catalog_id.as_ref().is_some_and(|id|
+                crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id));
             Some(json!({
                 "name": named(entry)?, "end": end,
+                "id": catalog_id, "image": item.as_ref().and_then(|item| item.image.as_deref()),
+                "fallbackImage": item.as_ref().and_then(|item| item.fallback_image.as_deref()),
+                "masterable": masterable, "sold": sold, "total": total,
                 "originalPrice": entry["originalPrice"].as_u64(),
                 "salePrice": entry["salePrice"].as_u64(),
                 "discount": entry["discount"].as_u64().filter(|value| *value <= 100),
@@ -134,6 +145,36 @@ fn upcoming(steel: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darvo_offer_resolves_exact_catalog_items_and_preserves_partial_stock() {
+        let expiry = "2026-12-06T19:00:00Z";
+        let now = wfhelper_rust::world::parse_time(expiry).unwrap() - 1;
+        let payload = json!({"dailyDeals": [
+            {"uniqueName":"/Lotus/StoreItems/Powersuits/Trapper/Trapper",
+             "item":"Vauban","expiry":expiry,"total":150,"sold":71,"salePrice":180,"discount":40},
+            {"uniqueName":"/Lotus/Unknown/Vauban","item":"Vauban","expiry":expiry,"total":10,"sold":11},
+            {"item":"Hidden","activation":"2026-12-06T19:00:00Z","expiry":"2026-12-06T21:00:00Z"}
+        ]});
+        let stock = super::super::baro::stock(None);
+        let result = snapshot(&payload, now, &stock);
+        let deals = result["darvo"].as_array().unwrap();
+        assert_eq!(deals.len(), 2);
+        assert_eq!(deals[0]["id"], "/Lotus/Powersuits/Trapper/Trapper");
+        assert!(deals[0]["image"].is_string());
+        assert_eq!(deals[0]["masterable"], true);
+        assert_eq!(deals[0]["total"], 150);
+        assert_eq!(deals[0]["sold"], 71);
+        assert_eq!(deals[0]["remainingStock"], 79);
+        assert!(deals[1]["id"].is_null());
+        assert!(deals[1]["remainingStock"].is_null());
+        assert!(deals[1]["sold"].is_null());
+        assert!(snapshot(&payload, now + 1, &stock)["darvo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|deal| deal["name"] != "Vauban"));
+    }
 
     #[test]
     fn featured_resurgence_requires_exact_prime_equipment_and_active_window() {

@@ -2,7 +2,7 @@
   import { remaining, worldDate } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
 
-  let { vendors, rotations, now } = $props();
+  let { vendors, rotations, now, onEquipment, onSources } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   let lookup = $state('');
   const deals = $derived((vendors?.darvo ?? []).filter(deal => deal.end > now));
@@ -12,17 +12,41 @@
     row.name.toLowerCase().includes(lookup.trim().toLowerCase())));
   const steel = $derived(vendors?.teshin);
   const steelActive = $derived(steel?.current && steel.end > now);
+
+  function recoverImage(event, deal) {
+    const image = event.currentTarget;
+    if (deal.fallbackImage && image.getAttribute('src') !== deal.fallbackImage) image.src = deal.fallbackImage;
+    else image.hidden = true;
+  }
 </script>
 
 <section class="vendor" aria-labelledby="darvo-rotations">
   <h2 id="darvo-rotations">Offre de Darvo</h2>
   {#each deals as deal}
-    <article>
-      <h3>{deal.name}</h3>
-      <p>{deal.salePrice == null ? 'Prix inconnu' : number.format(deal.salePrice) + ' platinum'}
-        {#if deal.originalPrice != null} · {number.format(deal.originalPrice)} au tarif normal{/if}
-        {#if deal.discount != null} · −{number.format(deal.discount)} %{/if}</p>
-      <p>{deal.remainingStock == null ? 'Stock inconnu' : deal.remainingStock === 0 ? 'Épuisé' : number.format(deal.remainingStock) + ' en stock'} · {remaining(deal.end, now)}</p>
+    <article class="darvo-deal">
+      {#if deal.image || deal.fallbackImage}
+        <img src={deal.image ?? deal.fallbackImage} width="64" height="64" alt="" loading="lazy"
+          onerror={(event) => recoverImage(event, deal)}>
+      {/if}
+      <div>
+        <h3>{deal.name}</h3>
+        <p><strong>{deal.salePrice == null ? 'Prix inconnu' : number.format(deal.salePrice) + ' platinum'}</strong>
+          {#if deal.originalPrice != null} · <s>{number.format(deal.originalPrice)} platinum</s>{/if}
+          {#if deal.discount != null} · −{number.format(deal.discount)} %{/if}</p>
+        <p>{deal.remainingStock == null ? 'Stock inconnu' : deal.remainingStock === 0 ? 'Épuisé' : number.format(deal.remainingStock) + ' en stock'}
+          {#if deal.sold != null && deal.total != null} · {number.format(deal.sold)} vendus sur {number.format(deal.total)}{/if}
+          · Fin dans {remaining(deal.end, now)}</p>
+        {#if deal.id && (onSources || (deal.masterable && onEquipment))}
+          <div class="darvo-actions">
+            {#if deal.masterable && onEquipment}
+              <button type="button" aria-label={'Voir la fiche de ' + deal.name} onclick={() => onEquipment(deal)}>Fiche de maîtrise</button>
+            {/if}
+            {#if onSources}
+              <button type="button" aria-label={'Voir les sources de ' + deal.name} onclick={() => onSources(deal)}>Sources dans le Wiki</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </article>
   {:else}
     <p>Aucune offre active dans ce relevé.</p>
@@ -91,6 +115,9 @@
   .vendor { margin-block: 1.25rem; }
   .vendor article { margin-block: .6rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .vendor article h3 { margin: 0; font-size: 1.1rem; }
+  .darvo-deal, .darvo-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+  .darvo-deal img { object-fit: contain; }
+  .darvo-deal p { margin-block: .35rem; }
   .vendor table { display: table; inline-size: 100%; margin-block: .7rem; }
   .vendor tbody th { font-weight: normal; }
   .vendor details { margin-block-start: .55rem; }

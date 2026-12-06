@@ -43,6 +43,10 @@ fn row(id: &str) -> Option<&'static Row> {
     INDEX.get(index)
 }
 
+pub(crate) fn contains(id: &str) -> bool {
+    row(id).is_some()
+}
+
 pub(crate) fn name(id: &str) -> &str {
     let basename = id.rsplit('/').next().unwrap_or(id);
     if let Some(bundled) = FRENCH_NAMES.get(id).filter(|name| name.as_str() != basename) {
