@@ -126,15 +126,19 @@ pub(super) fn profit_taker(row: &Value, duration: f64, started: u64) -> Value {
                 close(value, phases.iter().map(|phase| phase.parts[index]).sum())
             })
         });
-    let exclusion = explicit.or_else(|| {
-        if row["complete"].as_bool() != Some(true) {
-            Some("Incomplète")
-        } else if duration <= 0.0 || !consistent {
-            Some("Chronométrage incomplet ou incohérent")
-        } else {
-            None
-        }
-    });
+    let exclusion = row["duplicateOf"]
+        .is_string()
+        .then_some("Doublon")
+        .or(explicit)
+        .or_else(|| {
+            if row["complete"].as_bool() != Some(true) {
+                Some("Incomplète")
+            } else if duration <= 0.0 || !consistent {
+                Some("Chronométrage incomplet ou incohérent")
+            } else {
+                None
+            }
+        });
     let [shield, leg, body, pylon] = totals;
     json!({
         "exclusion":exclusion, "flight":flight, "shield":shield, "leg":leg, "body":body, "pylon":pylon,
