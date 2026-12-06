@@ -87,28 +87,12 @@ def includes_content(window, text):
     return find(window, f"content containing {text!r}", contains)
 
 
-def search_field(window, label):
-    # WebKitGTK may expose a search control's current value as its name.
-    # The label relation still identifies the native field.
-    deadline = time.monotonic() + 30
-    fields = []
-    while time.monotonic() < deadline:
-        fields = []
-        for node, role, name in descendants(window):
-            try:
-                if "EditableText" not in node.get_interfaces():
-                    continue
-                relations = [relation.getTarget(index).name
-                             for relation in node.getRelationSet()
-                             if relation.getRelationType() == pyatspi.RELATION_LABELLED_BY
-                             for index in range(relation.getNTargets())]
-                fields.append((role, name, relations))
-                if name == label or label in relations:
-                    return node
-            except (AttributeError, RuntimeError, NotImplementedError):
-                continue
-        time.sleep(0.25)
-    raise RuntimeError(f"No editable field labelled {label!r}; editable fields: {fields}")
+def activate_button(node, name):
+    action = node.queryAction()
+    activate = next((index for index in range(action.nActions)
+                     if action.getName(index).lower() in {"click", "press", "activate"}), None)
+    if activate is None or not action.doAction(activate):
+        raise RuntimeError(f"Could not activate {name!r} through AT-SPI")
 
 
 def incarnon_detail(window, weapon):
@@ -116,11 +100,7 @@ def incarnon_detail(window, weapon):
                 lambda role, name: role in BUTTON_ROLES and name == weapon, enabled=True)
     # WebKitGTK exposes the HTML button's activation. Mouse coordinates can drift
     # when the asynchronous Circuit update changes content above this card.
-    action = card.queryAction()
-    activate = next((index for index in range(action.nActions)
-                     if action.getName(index).lower() in {"click", "press", "activate"}), None)
-    if activate is None or not action.doAction(activate):
-        raise RuntimeError(f"Could not activate the {weapon} Incarnon control through AT-SPI")
+    activate_button(card, weapon)
 
     # GTK can leave the labelled section unnamed, or expose the heading as a
     # generic text node. Work upwards from the close button and require the
@@ -205,12 +185,14 @@ def verify_wiki_destination(modal, action, item):
     destination.unlink(missing_ok=True)
     expected = f"https://wiki.warframe.com/w/Special:Search?search={item}\n"
     button(modal, action)
+    actual = None
     for _ in range(40):
         if destination.exists() and destination.stat().st_size:
+            actual = destination.read_text(encoding="utf-8")
             break
         time.sleep(0.25)
-    if not destination.exists() or destination.read_text(encoding="utf-8") != expected:
-        raise RuntimeError(f"The installed sacrifice did not open the exact Wiki destination for {item}.")
+    if actual != expected:
+        raise RuntimeError(f"The installed sacrifice opened {actual!r}; expected {expected!r}.")
 
 
 def verify_sacrifice_wiki(window):
@@ -268,11 +250,16 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Platine")
     expected = ("17,5 platines · Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
-    search = search_field(window, "Recherche")
-    assert search.queryComponent().grabFocus(), "Could not focus the Mastery roadmap search field."
-    subprocess.run(["xdotool", "type", "Rhino Prime"], check=True, timeout=5)
-    target = find(window, "Rhino Prime card", lambda role, name:
-                  name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
+    for _ in range(20):
+        target = find(window, "Rhino Prime card or more roadmap entries",
+                      lambda role, name: (name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
+                      or (name == "Afficher 40 de plus" and role in BUTTON_ROLES))
+        if target.name == "Rhino Prime":
+            break
+        activate_button(target, "Afficher 40 de plus")
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("The Rhino Prime card could not be found in the roadmap.")
     card = target.parent
     while card is not None and card != window:
         if any(role in BUTTON_ROLES and name == "Coter Rhino Prime"
