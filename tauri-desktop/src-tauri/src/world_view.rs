@@ -133,6 +133,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
         if window.label() == "main" {
             fissure_notifications::observe(state.source_timestamp_ms, &state.fissures, now);
+            fissure_notifications::observe_expirations(&state, now);
         }
         let cycles: Vec<_> = state.cycles.iter().map(|cycle| cycle_row(cycle, &payload)).collect();
         let fissures: Vec<_> = state.fissures.into_iter().map(|fissure| {
@@ -166,21 +167,22 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
             "circuit": state.circuit_hard_choices, "baro": baro,
             "activities": current_activities,
         });
-        if window.label() == "main" {
-            fissure_notifications::observe_expirations(state.source_timestamp_ms, &snapshot, now);
-        }
         Ok(snapshot)
     }).await.map_err(|error| error.to_string())?
 }
 
-fn cycle_row(cycle: &world::Cycle, payload: &Value) -> Value {
-    let (kind, name) = match cycle.kind {
+fn cycle_labels(kind: world::CycleKind) -> (&'static str, &'static str) {
+    match kind {
         world::CycleKind::Earth => ("earth", "Terre"),
         world::CycleKind::Cetus => ("cetus", "Cetus"),
         world::CycleKind::OrbVallis => ("vallis", "Vallée Orbis"),
         world::CycleKind::Cambion => ("cambion", "Puy de Cambion"),
         world::CycleKind::Duviri => ("duviri", "Duviri"),
-    };
+    }
+}
+
+fn cycle_row(cycle: &world::Cycle, payload: &Value) -> Value {
+    let (kind, name) = cycle_labels(cycle.kind);
     let next_phase = if cycle.kind == world::CycleKind::Duviri {
         text(&payload["duviriCycle"]["nextState"])
     } else {

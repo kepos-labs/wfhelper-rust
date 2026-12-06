@@ -1,11 +1,12 @@
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
-use wfhelper_rust::world::Fissure;
+use wfhelper_rust::world::{self, Fissure};
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 struct Occurrence {
     id: String,
     end: i64,
@@ -56,20 +57,73 @@ static FEED: Mutex<Feed> = Mutex::new(Feed {
     claimed: BTreeSet::new(),
 });
 
+const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExpirationSettings {
+    minutes: i64,
+    baro: bool,
+    cycles: BTreeSet<String>,
+    tiers: BTreeSet<String>,
+}
+
+impl ExpirationSettings {
+    fn valid(&self) -> bool {
+        [3, 5, 15, 30, 60].contains(&self.minutes)
+            && self.cycles.iter().all(|name| {
+                ["Terre", "Cetus", "Vallée Orbis", "Puy de Cambion", "Duviri"]
+                    .contains(&name.as_str())
+            })
+            && self.tiers.iter().all(|tier| {
+                ["Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia"].contains(&tier.as_str())
+            })
+    }
+
+    fn enabled(&self) -> bool {
+        self.baro || !self.cycles.is_empty() || !self.tiers.is_empty()
+    }
+
+    fn matches(&self, rotation: &Rotation) -> bool {
+        match &rotation.selection {
+            Selection::Baro => self.baro,
+            Selection::Cycle(name) => self.cycles.contains(*name),
+            Selection::Fissure(tier) => self.tiers.contains(tier),
+        }
+    }
+}
+
+enum Selection {
+    Baro,
+    Cycle(&'static str),
+    Fissure(String),
+}
+
+struct Rotation {
+    selection: Selection,
+    start: Option<i64>,
+    title: &'static str,
+    body: String,
+}
+
+struct Due {
+    occurrence: Occurrence,
+    title: &'static str,
+    body: String,
+}
+
 #[derive(Default)]
 struct Expirations {
     source: Option<i64>,
-    active: BTreeMap<Occurrence, (&'static str, String)>,
+    active: BTreeMap<Occurrence, Rotation>,
     claimed: BTreeSet<Occurrence>,
+    settings: ExpirationSettings,
+    started: bool,
+    observed_at: Option<Instant>,
 }
 
 impl Expirations {
-    fn observe(
-        &mut self,
-        source: i64,
-        data: BTreeMap<Occurrence, (&'static str, String)>,
-        now: i64,
-    ) {
+    fn observe(&mut self, source: i64, data: BTreeMap<Occurrence, Rotation>, now: i64) {
         if self.source.is_some_and(|earlier| source <= earlier) {
             return;
         }
@@ -78,126 +132,262 @@ impl Expirations {
         self.claimed.retain(|entry| entry.end > now);
     }
 
-    fn take(
-        &mut self,
-        occurrence: Occurrence,
-        now: i64,
-        lead: i64,
-    ) -> Option<(&'static str, String)> {
-        let remaining = occurrence.end.checked_sub(now)?;
-        if remaining <= 0 || remaining > lead || self.claimed.contains(&occurrence) {
-            return None;
-        }
-        let item = self.active.get(&occurrence)?.clone();
-        self.claimed.insert(occurrence);
-        Some(item)
+    fn wait_until_due(&self, now: i64) -> Duration {
+        let lead = self.settings.minutes * 60_000;
+        let next = self
+            .active
+            .iter()
+            .filter(|(entry, rotation)| {
+                entry.end > now && !self.claimed.contains(*entry) && self.settings.matches(rotation)
+            })
+            .map(|(entry, rotation)| {
+                let lead_start = entry.end.saturating_sub(lead);
+                lead_start
+                    .max(rotation.start.unwrap_or(lead_start))
+                    .saturating_sub(now)
+            })
+            .min()
+            .unwrap_or(30_000);
+        // Recheck the wall clock periodically for suspend, reconnect and clock jumps.
+        Duration::from_millis(next.clamp(1, 30_000) as u64)
+    }
+
+    fn still_due(&self, occurrence: &Occurrence, now: i64) -> bool {
+        let remaining = occurrence.end.saturating_sub(now);
+        remaining > 0
+            && remaining <= self.settings.minutes * 60_000
+            && self.active.get(occurrence).is_some_and(|rotation| {
+                rotation.start.is_none_or(|start| start <= now) && self.settings.matches(rotation)
+            })
+    }
+
+    fn due(&mut self, now: i64) -> Vec<Due> {
+        let lead = self.settings.minutes * 60_000;
+        self.active
+            .iter()
+            .filter(|(entry, rotation)| {
+                let remaining = entry.end.saturating_sub(now);
+                remaining > 0
+                    && remaining <= lead
+                    && rotation.start.is_none_or(|start| start <= now)
+                    && self.settings.matches(rotation)
+                    && self.claimed.insert((*entry).clone())
+            })
+            .map(|(entry, rotation)| Due {
+                occurrence: entry.clone(),
+                title: rotation.title,
+                body: rotation.body.clone(),
+            })
+            .collect()
     }
 }
 
-static EXPIRATIONS: Mutex<Expirations> = Mutex::new(Expirations {
-    source: None,
-    active: BTreeMap::new(),
-    claimed: BTreeSet::new(),
-});
+static EXPIRATIONS: std::sync::LazyLock<Mutex<Expirations>> =
+    std::sync::LazyLock::new(|| Mutex::new(Expirations::default()));
+static WAKE: Condvar = Condvar::new();
 
-pub(super) fn observe_expirations(source: Option<i64>, snapshot: &Value, now: i64) {
-    let Some(source) = source else { return };
-    let mut active = BTreeMap::new();
-    let mut add = |row: &Value,
-                   kind: &str,
-                   identity: Option<&str>,
-                   title: &'static str,
-                   body: Option<String>| {
-        if let (Some(identity), Some(end), Some(body)) = (identity, row["end"].as_i64(), body) {
-            if identity.len() <= 256 && end > now {
-                active.insert(
-                    Occurrence {
-                        id: format!("{kind}:{identity}"),
-                        end,
-                    },
-                    (title, body),
-                );
-            }
-        }
+pub(super) fn observe_expirations(state: &world::WorldState, now: i64) {
+    let Some(source) = state.source_timestamp_ms else {
+        return;
     };
-    let baro = &snapshot["baro"];
-    if baro["start"].as_i64().is_some_and(|start| start <= now) {
-        add(
-            baro,
-            "baro",
-            Some("departure"),
-            "Départ de Baro Ki’Teer",
-            Some(baro["location"].as_str().unwrap_or("Relais").to_owned()),
+    let mut active = BTreeMap::new();
+    if let Some(baro) = &state.baro {
+        active.insert(
+            Occurrence {
+                id: "baro:departure".into(),
+                end: baro.end_ms,
+            },
+            Rotation {
+                selection: Selection::Baro,
+                start: Some(baro.start_ms),
+                title: "Départ de Baro Ki’Teer",
+                body: baro.location.clone(),
+            },
         );
     }
-    for row in super::rows(&snapshot["cycles"]) {
-        add(
-            row,
-            "cycle",
-            row["name"].as_str(),
-            "Fin de cycle",
-            row["name"].as_str().map(str::to_owned),
+    for cycle in &state.cycles {
+        let (_, name) = super::cycle_labels(cycle.kind);
+        active.insert(
+            Occurrence {
+                id: format!("cycle:{name}"),
+                end: cycle.end_ms,
+            },
+            Rotation {
+                selection: Selection::Cycle(name),
+                start: cycle.start_ms,
+                title: "Fin de cycle",
+                body: name.to_owned(),
+            },
         );
     }
-    for row in super::rows(&snapshot["fissures"]) {
-        add(
-            row,
-            "fissure",
-            row["id"].as_str(),
-            "Fin de fissure",
-            Some(format!(
-                "{} · {} · {}",
-                row["tier"].as_str().unwrap_or_default(),
-                row["mission"].as_str().unwrap_or_default(),
-                row["node"].as_str().unwrap_or_default(),
-            )),
+    for fissure in &state.fissures {
+        if fissure.id.len() > 256 {
+            continue;
+        }
+        active.insert(
+            Occurrence {
+                id: format!("fissure:{}", fissure.id),
+                end: fissure.end_ms,
+            },
+            Rotation {
+                selection: Selection::Fissure(fissure.tier.clone()),
+                start: fissure.start_ms,
+                title: "Fin de fissure",
+                body: format!("{} · {} · {}", fissure.tier, fissure.mission, fissure.node),
+            },
         );
     }
     if let Ok(mut state) = EXPIRATIONS.lock() {
         state.observe(source, active, now);
+        state.observed_at = Some(Instant::now());
+        WAKE.notify_one();
+    }
+}
+
+fn now_ms() -> i64 {
+    UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64
+}
+
+fn refresh_expirations() {
+    if let Ok(payload) = crate::fetch_json(world::PC_ENDPOINT) {
+        let now = now_ms();
+        if let Ok(state) = world::parse(&payload, now) {
+            observe_expirations(&state, now);
+        }
+    }
+}
+
+fn claim_delivery(
+    directory: &std::path::Path,
+    occurrence: &Occurrence,
+    now: i64,
+) -> Result<bool, String> {
+    use std::{
+        fs,
+        io::{self, Read, Write},
+    };
+
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("world-expirations.lock"))
+        .map_err(|error| error.to_string())?;
+    lock.lock().map_err(|error| error.to_string())?;
+
+    let path = directory.join("world-expirations.json");
+    let mut claims: BTreeSet<Occurrence> = match fs::File::open(&path) {
+        Ok(file) => {
+            const MAX_BYTES: u64 = 512 * 1024;
+            let mut bytes = Vec::new();
+            file.take(MAX_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
+            if bytes.len() as u64 > MAX_BYTES {
+                return Err("Historique des rappels trop volumineux.".into());
+            }
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(error) => return Err(error.to_string()),
+    };
+    claims.retain(|entry| entry.end > now);
+    if occurrence.end <= now || !claims.insert(occurrence.clone()) {
+        return Ok(false);
+    }
+    let temp = directory.join(format!(".world-expirations-{}.tmp", std::process::id()));
+    let mut file = fs::File::create(&temp).map_err(|error| error.to_string())?;
+    let result = serde_json::to_writer(&mut file, &claims)
+        .map_err(|error| error.to_string())
+        .and_then(|_| {
+            file.flush()
+                .and_then(|_| file.sync_all())
+                .map_err(|error| error.to_string())
+        });
+    drop(file);
+    let result = result.and_then(|_| fs::rename(&temp, path).map_err(|error| error.to_string()));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result.map(|_| true)
+}
+
+fn run_expirations(app: tauri::AppHandle, directory: std::path::PathBuf) {
+    let mut last_attempt = None::<Instant>;
+    let Ok(mut state) = EXPIRATIONS.lock() else {
+        return;
+    };
+    loop {
+        if !state.settings.enabled() {
+            last_attempt = None;
+            let Ok(next) = WAKE.wait(state) else { return };
+            state = next;
+            continue;
+        }
+        let refresh_due = state
+            .observed_at
+            .is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL)
+            && last_attempt.is_none_or(|time| time.elapsed() >= REFRESH_INTERVAL);
+        if refresh_due {
+            last_attempt = Some(Instant::now());
+            tauri::async_runtime::spawn_blocking(refresh_expirations);
+        }
+        let now = now_ms();
+        let due = state.due(now);
+        drop(state);
+        for alert in due {
+            let delivery_time = now_ms();
+            let Ok(latest) = EXPIRATIONS.lock() else {
+                return;
+            };
+            if !latest.still_due(&alert.occurrence, delivery_time)
+                || !claim_delivery(&directory, &alert.occurrence, delivery_time).unwrap_or(false)
+            {
+                continue;
+            }
+            drop(latest);
+            let left = (alert.occurrence.end - delivery_time + 59_999) / 60_000;
+            let _ = app
+                .notification()
+                .builder()
+                .title(alert.title)
+                .body(format!("{} · dans {left} min", alert.body))
+                .show();
+        }
+        let Ok(next) = EXPIRATIONS.lock() else { return };
+        let Ok((next, _)) = WAKE.wait_timeout(next, Duration::from_secs(1)) else {
+            return;
+        };
+        state = next;
     }
 }
 
 #[tauri::command]
-pub(crate) async fn notify_world_expiration(
+pub(crate) fn configure_world_expirations(
     app: tauri::AppHandle,
-    kind: String,
-    id: String,
-    end: i64,
-    minutes: i64,
-) -> Result<bool, String> {
-    if !matches!(kind.as_str(), "cycle" | "baro" | "fissure")
-        || id.is_empty()
-        || id.len() > 256
-        || ![3, 5, 15, 30, 60].contains(&minutes)
-    {
-        return Ok(false);
+    settings: ExpirationSettings,
+) -> Result<(), String> {
+    if !settings.valid() {
+        return Err("Préférences de rotation invalides.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
-        let entry = Occurrence {
-            id: format!("{kind}:{id}"),
-            end,
-        };
-        let result = EXPIRATIONS.lock().map_err(|error| error.to_string())?.take(
-            entry,
-            now,
-            minutes * 60_000,
-        );
-        let Some((title, body)) = result else {
-            return Ok(false);
-        };
-        let left = (end - now + 59_999) / 60_000;
-        app.notification()
-            .builder()
-            .title(title)
-            .body(format!("{body} · dans {left} min"))
-            .show()
-            .map(|_| true)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let mut state = EXPIRATIONS.lock().map_err(|error| error.to_string())?;
+    if settings.enabled() && !state.started {
+        let directory = app
+            .path()
+            .app_config_dir()
+            .map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        std::thread::Builder::new()
+            .name("world-expirations".into())
+            .spawn(move || run_expirations(app, directory))
+            .map_err(|error| error.to_string())?;
+        state.started = true;
+    }
+    state.settings = settings;
+    WAKE.notify_one();
+    Ok(())
 }
 
 pub(super) fn observe(source: Option<i64>, fissures: &[Fissure], now: i64) {
@@ -253,45 +443,96 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expiration_claims_obey_exact_lead_and_discard_superseded_windows() {
+    fn world_expirations_respect_lead_selection_and_newer_public_windows() {
         let first = Occurrence {
             id: "cycle:Cetus".into(),
-            end: 1000,
+            end: 240_000,
         };
-        let mut state = Expirations::default();
+        let row = || Rotation {
+            selection: Selection::Cycle("Cetus"),
+            start: None,
+            title: "Cycle",
+            body: "Cetus".into(),
+        };
+        let rival = Occurrence {
+            id: "fissure:other-tier".into(),
+            end: first.end,
+        };
+        let mut state = Expirations {
+            settings: ExpirationSettings {
+                minutes: 3,
+                cycles: BTreeSet::from(["Cetus".into()]),
+                ..ExpirationSettings::default()
+            },
+            ..Expirations::default()
+        };
         state.observe(
             1,
-            BTreeMap::from([(first.clone(), ("Cycle", "Cetus".into()))]),
+            BTreeMap::from([
+                (first.clone(), row()),
+                (
+                    rival,
+                    Rotation {
+                        selection: Selection::Fissure("Axi".into()),
+                        ..row()
+                    },
+                ),
+            ]),
             10,
         );
-        assert!(state.take(first.clone(), 899, 100).is_none());
-        assert!(state
-            .take(
-                Occurrence {
-                    end: 1001,
-                    ..first.clone()
-                },
-                900,
-                100
-            )
-            .is_none());
-        assert!(state.take(first.clone(), 900, 100).is_some());
-        assert!(state.take(first.clone(), 901, 100).is_none());
-        let next = Occurrence { end: 1200, ..first };
-        state.observe(2, BTreeMap::new(), 1000);
-        state.observe(
-            1,
-            BTreeMap::from([(next.clone(), ("Cycle", "Cetus".into()))]),
-            1000,
+        assert_eq!(state.wait_until_due(59_000), Duration::from_secs(1));
+        assert!(state.due(59_999).is_empty());
+        assert_eq!(
+            state
+                .due(60_000)
+                .into_iter()
+                .map(|due| due.occurrence)
+                .collect::<Vec<_>>(),
+            [first.clone()]
         );
-        assert!(state.take(next.clone(), 1150, 100).is_none());
-        state.observe(
-            3,
-            BTreeMap::from([(next.clone(), ("Cycle", "Cetus".into()))]),
-            1150,
-        );
-        assert!(state.take(next.clone(), 1200, 100).is_none());
-        assert!(state.take(next, 1199, 100).is_some());
+        assert!(state.due(60_001).is_empty());
+        assert_eq!(state.wait_until_due(60_001), Duration::from_secs(30));
+        let next = Occurrence {
+            end: 250_000,
+            ..first
+        };
+        state.observe(2, BTreeMap::new(), 60_001);
+        state.observe(1, BTreeMap::from([(next.clone(), row())]), 60_001);
+        assert!(state.due(70_000).is_empty());
+        assert!(!state.still_due(&next, 70_000));
+        state.observe(3, BTreeMap::from([(next.clone(), row())]), 60_001);
+        assert!(state.due(250_000).is_empty());
+        assert!(state.still_due(&next, 70_000));
+        state.settings.cycles.clear();
+        assert!(!state.still_due(&next, 70_000));
+        assert!(state.due(70_000).is_empty());
+    }
+
+    #[test]
+    fn world_expiration_ledger_deduplicates_independent_claimants_and_renewed_windows() {
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-expiration-{}-{}",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let first = Occurrence {
+            id: "baro:departure".into(),
+            end: 1000,
+        };
+        let (one, two) = std::thread::scope(|scope| {
+            let one = scope.spawn(|| claim_delivery(&path, &first, 900).unwrap());
+            let two = scope.spawn(|| claim_delivery(&path, &first, 900).unwrap());
+            (one.join().unwrap(), two.join().unwrap())
+        });
+        assert_ne!(one, two);
+        assert!(!claim_delivery(&path, &first, 999).unwrap());
+        let renewed = Occurrence { end: 1100, ..first };
+        assert!(claim_delivery(&path, &renewed, 1050).unwrap());
+        assert!(!claim_delivery(&path, &renewed, 1100).unwrap());
+        for name in ["world-expirations.json", "world-expirations.lock"] {
+            std::fs::remove_file(path.join(name)).unwrap();
+        }
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]

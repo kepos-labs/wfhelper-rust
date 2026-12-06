@@ -62,11 +62,8 @@
     save({ ...current, seen });
     pending = [...pending, ...due].slice(-30);
     for (const entry of due) {
-      if (!entry.nativeId) continue;
-      const request = entry.kind === 'appearance'
-        ? invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end })
-        : invoke('notify_world_expiration', { kind: entry.kind, id: entry.nativeId, end: entry.end, minutes: current.settings.minutes });
-      request.catch(() => {
+      if (entry.kind !== 'appearance' || !entry.nativeId) continue;
+      invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end }).catch(() => {
         notificationWarning = 'Notification système indisponible. L’alerte reste visible ici.';
       });
     }
@@ -79,6 +76,18 @@
     const current = state;
     const time = now;
     untrack(() => evaluate(world, current, time));
+  });
+
+  const expirationSettings = $derived.by(() => {
+    const { minutes, baro, cycles, tiers } = state.settings;
+    return JSON.stringify({ minutes, baro, cycles, tiers });
+  });
+  let configuration = Promise.resolve();
+  $effect(() => {
+    const settings = JSON.parse(expirationSettings);
+    // Keep rapid preference changes in order even if earlier invocations take longer.
+    configuration = configuration.then(() => invoke('configure_world_expirations', { settings }))
+      .catch(() => { notificationWarning = 'Rappels système indisponibles. Les alertes restent visibles ici.'; });
   });
 
   const monitoring = $derived(alertsEnabled(state.settings));
