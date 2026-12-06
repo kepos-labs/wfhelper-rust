@@ -156,7 +156,7 @@ jobs:
           Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
           node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
-          # Confine the synthetic World feed to a loopback proxy on this disposable runner.
+          # Confine the synthetic World and Codex responses to the disposable runner.
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
             throw 'The Windows World fixture requires a disposable GitHub-hosted runner.'
           }
@@ -168,7 +168,7 @@ jobs:
           $key = Join-Path $fixture 'server.key'
           $csr = Join-Path $fixture 'server.csr'
           $extensions = Join-Path $fixture 'server.ext'
-          @('subjectAltName=DNS:api.warframestat.us', 'extendedKeyUsage=serverAuth') |
+          @('subjectAltName=DNS:api.warframestat.us,DNS:api.warframe.com', 'extendedKeyUsage=serverAuth') |
             Set-Content -LiteralPath $extensions -Encoding ascii
           & $openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=WFHelper CI Only' -keyout $rootKey -out $root
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture CA.' }
@@ -203,9 +203,9 @@ jobs:
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
             $env:NO_PROXY = 'localhost,127.0.0.1'
-            Write-Host 'Checking installed Windows Baro, Cetus and Varzia notifications with the loopback World feed.'
+            Write-Host 'Checking installed Windows Codex and Baro, Cetus and Varzia notifications with loopback fixtures.'
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
-            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows World notification validation failed.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows World or Codex validation failed.' }
           } finally {
             $env:HTTPS_PROXY = $oldHttpsProxy
             $env:NO_PROXY = $oldNoProxy

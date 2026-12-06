@@ -412,9 +412,49 @@ async function exerciseWorldNotifications() {
   checkNotification('-Vendor', 'Varzia');
 }
 
+async function exerciseOnlineCodex() {
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await click('.codex-section summary', 'Actualisation manuelle depuis Warframe · Expérimental');
+  await waitFor('the synthetic Codex profile form', () => evaluate(`
+    (() => {
+      const input = document.querySelector('.codex-section input[name="profile-id"]');
+      if (!input) return false;
+      input.value = '0123456789abcdef01234567';
+      return input.checkValidity();
+    })()
+  `));
+  await click('.codex-section form button', 'Consulter mon profil');
+  await waitFor('the installed Codex showing two fetched scan records', () =>
+    evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés'))`));
+  await waitFor('the Codex search input', () => evaluate(`
+    (() => {
+      const search = document.querySelector('main input[type="search"]');
+      if (!search) return false;
+      search.value = 'Narmer Prod Crewman';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `));
+  const scansFor = (name, value) => evaluate(`[...document.querySelectorAll('.codex-table tbody tr')].some(row =>
+    row.querySelector('th button')?.textContent.trim() === ${text(name)} &&
+    row.cells[2]?.textContent.trim().split(' · ')[0] === ${text(value)})`);
+  await waitFor('the base Narmer scan count', () => scansFor('Narmer Prod Crewman', '11'));
+  await waitFor('the independent Eximus scan count', () => scansFor('Narmer Prod Crewman Eximus', '2'));
+  await click('.codex-section button', 'Revenir à l’inventaire');
+  await waitFor('unknown scans after leaving the synthetic online profile', () =>
+    scansFor('Narmer Prod Crewman', 'Inconnus'));
+  console.log('Installed Codex profile: base and Eximus scans loaded independently, then cleared.');
+}
+
 try {
-  if (process.env.WFHELPER_SMOKE_BARO_MARKER) await exerciseWorldNotifications();
-  else await exerciseInventoryAndWorkspace();
+  if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
+    await exerciseWorldNotifications();
+    await exerciseOnlineCodex();
+  } else {
+    await exerciseInventoryAndWorkspace();
+  }
 } finally {
   try {
     await closeInstalledApp();

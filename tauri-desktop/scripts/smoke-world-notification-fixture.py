@@ -1,4 +1,4 @@
-"""Loopback HTTPS fixture for installed World notification tests."""
+"""Loopback HTTPS fixture for installed World and Codex tests."""
 
 import datetime
 import http.server
@@ -10,9 +10,10 @@ import sys
 
 class WorldFixture(http.server.BaseHTTPRequestHandler):
     def do_CONNECT(self):
-        if self.path != "api.warframestat.us:443":
+        if self.path not in ("api.warframestat.us:443", "api.warframe.com:443"):
             self.send_error(403)
             return
+        self.authority = self.path
         self.send_response_only(200, "Connection established")
         self.end_headers()
         plain_reader, plain_writer = self.rfile, self.wfile
@@ -26,7 +27,18 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
                     self.rfile, self.wfile = plain_reader, plain_writer
 
     def do_GET(self):
-        if self.path != "/pc":
+        authority = getattr(self, "authority", None)
+        if authority == "api.warframe.com:443":
+            # Only the synthetic profile used by the installed-app test is available.
+            if self.path != "/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567":
+                self.send_error(404)
+                return
+            self.send_json({"Stats": {"Scans": [
+                {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatar", "scans": 11},
+                {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatarLeader", "scans": 2},
+            ]}})
+            return
+        if authority != "api.warframestat.us:443" or self.path != "/pc":
             self.send_error(404)
             return
         payload = self.server.payload.copy()
@@ -42,6 +54,13 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             boundary_ms = int(self.server.vendor_boundary.read_text(encoding="ascii"))
             boundary = datetime.datetime.fromtimestamp(boundary_ms / 1000, datetime.timezone.utc)
             payload.update(vendor_snapshot(self.server.location, boundary, now, self.server.vendor_switch.exists()))
+        self.send_json(payload)
+
+    def log_request(self, code="-", size="-"):
+        if getattr(self, "authority", None) == "api.warframestat.us:443" and self.path == "/pc":
+            super().log_request(code, size)
+
+    def send_json(self, payload):
         body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
