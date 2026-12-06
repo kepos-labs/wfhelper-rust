@@ -54,14 +54,19 @@ mod tests {
             "rewards":[{"chance":13,"item":{"name":"Rhino Prime Neuroptics Blueprint","uniqueName":part}}]
         }])).unwrap();
         let snapshot = json!({
-            "MiscItems":[{"ItemType":relic,"ItemCount":2}],
+            "MiscItems":[{"ItemType":relic,"ItemCount":2},
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisComponent","ItemCount":1}],
             "LevelKeys":[{"ItemType":relic,"ItemCount":2}],
             "Recipes":[
-                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint","ItemCount":1},
-                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint","ItemCount":1},
-                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsBlueprint","ItemCount":1}
-            ]
+                {"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint","ItemCount":1}
+            ],
+            "PendingRecipes":[{"ItemType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsBlueprint"}]
         });
+        let book = wfhelper_rust::recipes::parse_recipe_export(&json!({
+            "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisBlueprint":{
+                "resultType":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeChassisComponent","ingredients":[]
+            }
+        })).unwrap();
         let file = std::env::temp_dir().join(format!(
             "wfhelper-rhino-relic-{}-{}.json",
             std::process::id(),
@@ -70,13 +75,16 @@ mod tests {
         std::fs::write(&file, snapshot.to_string()).unwrap();
         let inventory = Inventory::load(&file, None).unwrap().unwrap();
         std::fs::remove_file(file).unwrap();
-        let report = project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]));
+        let report = project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]), Some(&book));
         assert_eq!(report.rows.len(), 1);
         assert_eq!(report.rows[0].copies, 2);
         assert_eq!(report.rows[0].xp, Some(6000));
-        assert_eq!(report.rows[0].parts[0].id, part);
+        assert_eq!(report.rows[0].parts.iter().map(|row| row.id).collect::<Vec<_>>(), [part]);
         assert!((report.rows[0].chance - 0.2431).abs() < 1e-12);
-        assert!(project(&inventory, &catalog, &BTreeMap::new())
+        assert!(project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]), None)
+            .rows
+            .is_empty());
+        assert!(project(&inventory, &catalog, &BTreeMap::new(), Some(&book))
             .rows
             .is_empty());
     }
@@ -205,6 +213,7 @@ pub(super) fn project(
     inventory: &Inventory,
     catalog: &relics::Catalog,
     eligible: &BTreeMap<&str, Option<u64>>,
+    recipes: Option<&wfhelper_rust::recipes::RecipeBook>,
 ) -> Report {
     let stock = owned_pool_index(inventory, catalog);
     let insufficient_catalog = relics::owned(&inventory.rows)
@@ -222,7 +231,10 @@ pub(super) fn project(
         excessive_stock: 0,
     };
     let ids: BTreeSet<_> = eligible.keys().copied().collect();
-    for (id, parts) in inventory_sets::missing_prime_set_parts(inventory, &ids) {
+    for (id, _, parts) in inventory_sets::missing_mastery_set_parts(inventory, &ids, recipes) {
+        if parts.iter().any(|(part, _)| !stock.contains_key(part)) {
+            continue;
+        }
         let mut pools = BTreeMap::<_, Pool>::new();
         for (index, &(part, _)) in parts.iter().enumerate() {
             if let Some(rows) = stock.get(part) {

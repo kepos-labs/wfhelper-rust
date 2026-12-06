@@ -1464,7 +1464,7 @@ pub async fn mastery_snapshot(
             .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
         let (relic_routes, relic_error) = match relic_catalog {
             Some(Ok(catalog)) if trusted_inventory => {
-                (Some(relic_routes::project(inventory, catalog, &route_targets())), None)
+                (Some(relic_routes::project(inventory, catalog, &route_targets(), library.recipes.as_ref())), None)
             }
             Some(Ok(_)) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
             Some(Err(error)) => (None, Some(error)),

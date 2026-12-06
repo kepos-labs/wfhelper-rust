@@ -125,29 +125,6 @@ pub(crate) fn mastery_parts(
     }).collect()
 }
 
-pub(crate) fn missing_prime_set_parts<'a>(
-    inventory: &'a Inventory,
-    eligible: &'a BTreeSet<&'a str>,
-) -> impl Iterator<Item = (&'static str, MissingParts)> + 'a {
-    let stock = stock_by_item(&inventory.rows);
-    let pending = pending_blueprints(inventory);
-    DEFINITIONS.iter().filter_map(move |definition| {
-        if !eligible.contains(definition.0) {
-            return None;
-        }
-        let exact = ALL_DEFINITIONS[definition.0];
-        let missing: Vec<_> = exact
-            .2
-            .iter()
-            .filter_map(|&(id, required)| {
-                let missing = required.saturating_sub(part_owned(id, &stock, &pending));
-                (missing > 0).then_some((id, missing))
-            })
-            .collect();
-        (!missing.is_empty()).then_some((definition.0, missing))
-    })
-}
-
 pub(crate) fn missing_mastery_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
