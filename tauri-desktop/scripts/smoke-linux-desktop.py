@@ -24,11 +24,11 @@ def descendants(root):
             continue
 
 
-def find(root, description, predicate, timeout=30):
+def find(root, description, predicate, timeout=30, enabled=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for node, role, name in descendants(root):
-            if predicate(role, name):
+            if predicate(role, name) and (not enabled or node.getState().contains(pyatspi.STATE_SENSITIVE)):
                 return node
         time.sleep(0.25)
     visible = [(role, name) for _, role, name in descendants(root) if name]
@@ -51,7 +51,7 @@ def click(node, name):
 
 
 def button(window, name):
-    node = find(window, f"button {name!r}", lambda role, label: role in BUTTON_ROLES and label == name)
+    node = find(window, f"button {name!r}", lambda role, label: role in BUTTON_ROLES and label == name, enabled=True)
     click(node, name)
 
 
@@ -174,11 +174,32 @@ else:
     raise RuntimeError(f"Unknown smoke mode: {mode}")
 
 button(window, "Maîtrise")
+button(window, "Codex")
+visible_content(window, "Catalogue du Codex")
+button(window, "Fragments")
+button(window, "Archaic Weapons")
+visible_content(window, "Archaic Weapons")
+fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
+includes_content(window, fragment_progress)
+button(window, "Fermer la fiche")
+button(window, "Archwing")
+visible_content(window, "Archwing")
+includes_content(window, "Scans inconnus / 4 requis")
+button(window, "Fermer la fiche")
+
 button(window, "Incarnon")
 visible_content(window, "Armes Incarnon")
+if mode == "with-inventory":
+    button(window, "Déverrouillés")
 visible_content(window, "Armes Incarnon natives")
-find(window, "Laetum in the native catalogue",
-     lambda role, name: role in {"push button", "toggle button"} and name == "Laetum")
+button(window, "Laetum")
+visible_content(window, "Laetum")
+if mode == "with-inventory":
+    includes_content(window, "Évolution 4 / 5")
+    includes_content(window, "Arme possédée")
+else:
+    includes_content(window, "Possession inconnue")
+button(window, "Fermer la fiche")
 
 button(window, "Monde")
 visible_content(window, "Monde")

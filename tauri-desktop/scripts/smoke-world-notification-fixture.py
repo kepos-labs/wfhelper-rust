@@ -38,6 +38,10 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
                 "expiry": self.server.night_end.isoformat(),
                 "isDay": False,
             }
+        if self.server.vendor_boundary.exists():
+            boundary_ms = int(self.server.vendor_boundary.read_text(encoding="ascii"))
+            boundary = datetime.datetime.fromtimestamp(boundary_ms / 1000, datetime.timezone.utc)
+            payload.update(vendor_snapshot(self.server.location, boundary, now, self.server.vendor_switch.exists()))
         body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -45,6 +49,26 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
+
+
+def vendor_snapshot(location, boundary, now, switched):
+    def window(start, end):
+        return {"activation": start.isoformat(), "expiry": end.isoformat()}
+
+    return {
+        "timestamp": now.isoformat(),
+        "voidTrader": {
+            **window(boundary, boundary + datetime.timedelta(hours=1)),
+            "character": "Baro Ki'Teer", "location": location + "-arrival", "inventory": [],
+        },
+        "vaultTrader": {
+            **window(boundary, boundary + datetime.timedelta(days=7)),
+            "location": location + "-varzia",
+        } if switched else {
+            **window(boundary - datetime.timedelta(days=2), boundary),
+            "location": "Varzia avant test",
+        },
+    }
 
 
 if __name__ == "__main__":
@@ -55,6 +79,9 @@ if __name__ == "__main__":
         server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server.tls.load_cert_chain(directory / "server.crt", directory / "server.key")
         server.cycle_switch = directory / "cetus-night"
+        server.vendor_switch = directory / "vendors-next"
+        server.vendor_boundary = directory / "vendors-boundary"
+        server.location = location
         server.night_end = now + datetime.timedelta(hours=1)
         server.payload = {
             "timestamp": now.isoformat(),

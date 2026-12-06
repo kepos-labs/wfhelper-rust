@@ -289,6 +289,15 @@ jobs:
                       {"ItemType": "/Lotus/Types/Items/MiscItems/Ferrite", "ItemCount": 500},
                       {"ItemType": "/Lotus/Types/Items/MiscItems/Forma", "ItemCount": 1},
                   ],
+                  "LoreFragmentScans": [
+                      {"ItemType": "/Lotus/Types/Lore/Fragments/ArchaicWeaponsFragmentA", "Progress": 2},
+                  ],
+                  "Pistols": [
+                      {"ItemType": "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol"},
+                  ],
+                  "EvolutionProgress": [
+                      {"ItemType": "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol", "Rank": 3},
+                  ],
               }, file)
           PY
 

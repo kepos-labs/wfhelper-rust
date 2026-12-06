@@ -347,10 +347,10 @@ async function exerciseWorldNotifications() {
   await waitFor('startup without inventory configuration', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Monde');
   await click('summary', 'Alertes de rotation');
-  await waitFor('the Baro and Cetus notification checkboxes', () => evaluate(`
+  await waitFor('the Baro, Cetus and Varzia notification checkboxes', () => evaluate(`
     (() => {
       const labels = [...document.querySelectorAll('.world-alerts label')];
-      return ['Départ de Baro', 'Cetus'].every(text => {
+      return ['Départ de Baro', 'Cetus', 'Arrivée de Baro', 'Nouvelle rotation de Varzia'].every(text => {
         const label = labels.find(node => node.textContent.trim() === text);
         const control = label?.querySelector('input[type="checkbox"]');
         if (!control) return false;
@@ -384,6 +384,32 @@ async function exerciseWorldNotifications() {
   await waitFor('the refreshed Cetus night phase', () => cetusPhase('Nuit'));
   await clickView('Syndicats');
   checkNotification('-Cycle');
+
+  await clickView('Monde');
+  await click('main .eras button', 'Baro');
+  const vendorBoundary = Date.now() + 20_000;
+  const vendorBoundaryPath = join(directory, 'vendors-boundary');
+  await writeFile(vendorBoundaryPath + '.tmp', String(vendorBoundary), { flag: 'wx' });
+  await rename(vendorBoundaryPath + '.tmp', vendorBoundaryPath);
+  const vendorLocation = process.env.WFHELPER_SMOKE_BARO_MARKER + '-arrival';
+  const baroAt = state => evaluate(`[...document.querySelectorAll('main section p')].some(row =>
+    row.textContent.includes(${text(vendorLocation)}) && row.textContent.includes(${text(state)}))`);
+  await click('main header button', 'Actualiser');
+  await waitFor('the upcoming Baro baseline in the actual World view', () => baroAt('Arrivée dans'));
+  checkNotification('-Vendor', 'Arrival', '-Absent');
+  checkNotification('-Vendor', 'Varzia', '-Absent');
+  await delay(Math.max(0, vendorBoundary - Date.now() + 25));
+  await writeFile(join(directory, 'vendors-next'), 'active', { flag: 'wx' });
+  await click('main header button', 'Actualiser');
+  await waitFor('the active Baro visit in the actual World view', () => baroAt('Départ dans'));
+  await click('main .eras button', 'Résurgence Prime');
+  const expectedVarzia = process.env.WFHELPER_SMOKE_BARO_MARKER + '-varzia';
+  await waitFor('the new Varzia rotation in the actual World view', () =>
+    evaluate(`document.querySelector('main')?.textContent.includes(${text(expectedVarzia)})`));
+  await click('main header button', 'Actualiser');
+  await clickView('Syndicats');
+  checkNotification('-Vendor', 'Arrival');
+  checkNotification('-Vendor', 'Varzia');
 }
 
 try {
