@@ -111,8 +111,8 @@ pub async fn arbitration_schedule(app: tauri::AppHandle) -> Result<Value, String
 }
 
 #[tauri::command]
-pub async fn world_snapshot() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn world_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         let payload = fetch_json(world::PC_ENDPOINT)?;
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
@@ -130,10 +130,19 @@ pub async fn world_snapshot() -> Result<Value, String> {
             let inventory = baro::live(&payload["voidTrader"]["inventory"]);
             json!({"name": baro.character, "location": baro.location, "start": baro.start_ms, "end": baro.end_ms, "inventory": inventory})
         });
+        let stock = if currently_available(&payload["vaultTrader"], now) {
+            let library = app.state::<Mutex<Library>>();
+            library.lock().ok().map_or_else(|| baro::stock(None), |library| {
+                let inventory = &library.inventory;
+                baro::stock(source_time(inventory).map(|_| inventory.snapshot()))
+            })
+        } else {
+            baro::stock(None)
+        };
         Ok(json!({
             "source": state.source_timestamp_ms, "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
-            "activities": activities(&payload, now),
+            "activities": activities(&payload, now, &stock),
         }))
     }).await.map_err(|error| error.to_string())?
 }
@@ -206,7 +215,7 @@ fn currently_available(entry: &Value, now: i64) -> bool {
     active && unexpired
 }
 
-fn activities(payload: &Value, now: i64) -> Value {
+fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
     let alerts: Vec<_> = rows(&payload["alerts"])
         .filter(|row| currently_available(row, now))
         .filter_map(|row| {
@@ -340,7 +349,7 @@ fn activities(payload: &Value, now: i64) -> Value {
     json!({
         "alerts": alerts, "events": events, "invasions": invasions, "bounties": bounties,
         "nightwave": nightwave,
-        "vendors": vendors::snapshot(payload, now),
+        "vendors": vendors::snapshot(payload, now, stock),
         "circuitCalendar": circuit_calendar::plan(payload),
         "nightwaveSeason": {
             "number": payload["nightwave"]["season"].as_u64(),
@@ -412,7 +421,7 @@ mod tests {
                 {"typeKey": "CT_HEX", "activation": "2026-12-07T00:00:00Z",
                     "expiry": "2026-12-14T00:00:00Z"}]
         });
-        let result = activities(&payload, now);
+        let result = activities(&payload, now, &baro::stock(None));
         let rows = result["resets"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["id"], "sortie");
@@ -440,7 +449,7 @@ mod tests {
             "steelPath":{"expiry":"2026-12-06T11:00:00Z","currentReward":{"name":"Forma","cost":75}}
         });
         let now = world::parse_time("2026-12-06T10:00:00Z").unwrap();
-        let view = activities(&payload, now);
+        let view = activities(&payload, now, &baro::stock(None));
         assert_eq!(view["alerts"].as_array().unwrap().len(), 1);
         assert_eq!(view["alerts"][0]["rewards"], json!(["3 × Ferrite"]));
         assert_eq!(view["invasions"].as_array().unwrap().len(), 1);

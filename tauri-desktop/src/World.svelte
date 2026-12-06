@@ -9,6 +9,7 @@
   import WorldBounties from './WorldBounties.svelte';
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
+  import PrimeResurgence from './PrimeResurgence.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
   import { cycleDisplay } from './worldCycles.js';
   import {
@@ -235,7 +236,7 @@
 {#if !detached}
 <WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
-  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
+  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}
       <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
     {:else}
@@ -303,7 +304,7 @@
           {@render weekBlock()}
         {:else}
           <div class="world-actions panel-heading">
-            {#if !['baro', 'nightwave'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
+            {#if !['baro', 'nightwave', 'resurgence'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
             {#if Object.hasOwn(WORLD_DETACHED_PANELS, id)}
               <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
                 onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
@@ -312,6 +313,7 @@
           {#if id === 'cycles'}{@render cycleBlock()}
           {:else if id === 'resets'}{@render resetBlock()}
           {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} />
+          {:else if id === 'resurgence'}<PrimeResurgence rotation={activities?.vendors?.varzia} {now} />
           {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
           {:else if id === 'fissures'}{@render fissureBlock()}
           {:else if id === 'activities'}{@render activityBlock()}
@@ -334,6 +336,8 @@
   <NightwaveShop />
 {:else if tab === 'Vendeurs'}
   <WorldVendors vendors={activities?.vendors} {rotations} {now} />
+{:else if tab === 'Résurgence Prime'}
+  <PrimeResurgence rotation={activities?.vendors?.varzia} {now} />
 {:else if tab === 'Circuit'}
   <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
 {:else if tab === 'Fissures'}

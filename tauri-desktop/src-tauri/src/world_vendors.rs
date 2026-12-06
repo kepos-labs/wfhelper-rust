@@ -1,6 +1,7 @@
-use super::{currently_available, rows, text, time};
+use super::{baro::Stock, currently_available, rows, text, time};
 use crate::item_catalog;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 #[path = "adversary_vendors.rs"]
 pub(crate) mod adversary;
@@ -16,7 +17,39 @@ fn named(entry: &Value) -> Option<String> {
     known.map(|(name, _)| name).or(source).map(str::to_owned)
 }
 
-pub(super) fn snapshot(payload: &Value, now: i64) -> Value {
+fn featured_primes(inventory: &Value, stock: &Stock) -> Vec<Value> {
+    let mut featured = BTreeSet::new();
+    rows(inventory)
+        .take(500)
+        .filter_map(|row| {
+            let raw = text(&row["uniqueName"])?;
+            let id = raw
+                .strip_prefix("/Lotus/StoreItems/")
+                .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}"));
+            if !["/Lotus/Powersuits/", "/Lotus/Weapons/", "/Lotus/Types/Sentinels/"]
+                .iter()
+                .any(|prefix| id.starts_with(prefix))
+            {
+                return None;
+            }
+            let item = item_catalog::presentation(&id);
+            if !item.name.ends_with(" Prime")
+                || (item.image.is_none() && item.fallback_image.is_none())
+                || !featured.insert(id.clone())
+            {
+                return None;
+            }
+            Some(json!({
+                "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
+                "aya": row["credits"].as_u64(), "regalAya": row["ducats"].as_u64(),
+                "owned": stock.owns(&id),
+            }))
+        })
+        .take(9)
+        .collect()
+}
+
+pub(super) fn snapshot(payload: &Value, now: i64, stock: &Stock) -> Value {
     let darvo: Vec<_> = rows(&payload["dailyDeals"])
         .filter_map(|entry| {
             let end = time(&entry["expiry"]).filter(|_| currently_available(entry, now))?;
@@ -54,7 +87,8 @@ pub(super) fn snapshot(payload: &Value, now: i64) -> Value {
                 })
                 .collect();
             json!({"start": start, "end": end, "location": text(&vault["location"]),
-                "offerings": offerings, "announced": next})
+                "offerings": offerings, "announced": next,
+                "featured": if now >= start { featured_primes(&vault["inventory"], stock) } else { Vec::new() }})
         });
     let steel = &payload["steelPath"];
     let current = &steel["currentReward"];
@@ -99,6 +133,40 @@ fn upcoming(steel: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn featured_resurgence_requires_exact_prime_equipment_and_active_window() {
+        let start = wfhelper_rust::world::parse_time("2026-11-26T19:00:00Z").unwrap();
+        let end = wfhelper_rust::world::parse_time("2027-01-07T19:20:00Z").unwrap();
+        let frame = "/Lotus/StoreItems/Powersuits/Wraith/SevagothPrime";
+        let weapon = "/Lotus/StoreItems/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon";
+        let payload = json!({"vaultTrader": {
+            "activation":"2026-11-26T19:00:00Z", "expiry":"2027-01-07T19:20:00Z",
+            "inventory":[
+                {"uniqueName":frame,"ducats":3},
+                {"uniqueName":weapon,"ducats":2},
+                {"uniqueName":frame,"ducats":3},
+                {"uniqueName":"/Lotus/StoreItems/Types/Items/ShipDecos/SevagothPrimeBobbleHead","ducats":1},
+                {"uniqueName":"/Lotus/Unknown/SevagothPrime","item":"Sevagoth Prime","ducats":3}
+            ]
+        }});
+        let stock = super::super::baro::stock(None);
+        assert_eq!(snapshot(&payload, start - 1, &stock)["varzia"]["featured"], json!([]));
+        let result = snapshot(&payload, start, &stock);
+        let featured = result["varzia"]["featured"].as_array().unwrap();
+        assert_eq!(featured.len(), 2);
+        assert_eq!(featured[0]["id"], "/Lotus/Powersuits/Wraith/SevagothPrime");
+        assert_eq!(featured[0]["regalAya"], 3);
+        assert!(featured[0]["image"].is_string());
+        assert!(featured[0]["owned"].is_null());
+        assert!(snapshot(&payload, end, &stock)["varzia"].is_null());
+
+        let inventory = json!({"Suits":[{"ItemType":"/Lotus/Powersuits/Wraith/SevagothPrime"}]});
+        let stock = super::super::baro::stock(Some(&inventory));
+        let result = snapshot(&payload, start, &stock);
+        assert_eq!(result["varzia"]["featured"][0]["owned"], true);
+        assert!(result["varzia"]["featured"][1]["owned"].is_null());
+    }
     #[test]
     fn current_window_is_required_for_future_cycle_and_bad_stock_stays_unknown() {
         let now = wfhelper_rust::world::parse_time("2026-12-06T10:00:00Z").unwrap();
@@ -111,7 +179,8 @@ mod tests {
             "steelPath":{"expiry":"2026-12-07T00:00:00Z","currentReward":{"name":"B","cost":75},
                 "rotation":[{"name":"A","cost":50},{"name":"B","cost":75},{"name":"C","cost":90}]}
         });
-        let result = snapshot(&payload, now);
+        let stock = super::super::baro::stock(None);
+        let result = snapshot(&payload, now, &stock);
         assert!(result["darvo"][0]["remainingStock"].is_null());
         assert_eq!(result["varzia"]["offerings"][0]["aya"], 1);
         assert_eq!(result["varzia"]["offerings"][1]["regalAya"], 6);
@@ -119,7 +188,7 @@ mod tests {
         assert_eq!(result["teshin"]["next"][0]["name"], "C");
         assert_eq!(result["teshin"]["next"][1]["name"], "A");
         payload["steelPath"]["expiry"] = json!("2026-12-06T09:00:00Z");
-        assert!(snapshot(&payload, now)["teshin"]["next"]
+        assert!(snapshot(&payload, now, &stock)["teshin"]["next"]
             .as_array()
             .unwrap()
             .is_empty());

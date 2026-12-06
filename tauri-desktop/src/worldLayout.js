@@ -3,6 +3,7 @@ export const WORLD_MODULES = {
   cycles: 'Cycles planétaires',
   resets: 'Réinitialisations',
   vendors: 'Vendeurs',
+  resurgence: 'Résurgence Prime',
   circuit: 'Circuit',
   fissures: 'Fissures',
   activities: 'Activités et invasions',
