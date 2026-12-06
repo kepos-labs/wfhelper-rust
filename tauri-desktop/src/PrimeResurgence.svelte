@@ -6,6 +6,11 @@
   const announced = $derived((rotation?.announced ?? []).filter(entry => entry.end > now));
   const number = new Intl.NumberFormat('fr-FR');
 
+  function cost(offer) {
+    return [offer.aya == null ? '' : number.format(offer.aya) + ' Aya',
+      offer.regalAya == null ? '' : number.format(offer.regalAya) + ' Aya raffiné'].filter(Boolean).join(' · ');
+  }
+
   function recoverImage(event, item) {
     const image = event.currentTarget;
     if (item.fallbackImage && image.getAttribute('src') !== item.fallbackImage) image.src = item.fallbackImage;
@@ -28,9 +33,10 @@
             <strong>{item.name}</strong>
             {#if item.owned != null}<span>{item.owned ? 'Possédé' : 'Non possédé'}</span>{/if}
           </summary>
-          {#if item.aya != null || item.regalAya != null}
-            <p>{[item.aya == null ? '' : number.format(item.aya) + ' Aya',
-              item.regalAya == null ? '' : number.format(item.regalAya) + ' Aya raffiné'].filter(Boolean).join(' · ')}</p>
+          {#if item.bundleOnly}
+            <p>Inclus dans {item.bundleName}.</p>
+          {:else if cost(item)}
+            <p>{cost(item)}</p>
           {:else}
             <p>Coût indisponible.</p>
           {/if}
@@ -49,6 +55,44 @@
         <p>Aucun équipement Prime identifié dans cette rotation.</p>
       {/each}
     </div>
+    {#if rotation.packs?.length}
+      <h3>Packs de la rotation</h3>
+      <ul class="pack-list">
+        {#each rotation.packs as pack (pack.id)}
+          <li>
+            <details>
+              <summary>{pack.name}{cost(pack) ? ' · ' + cost(pack) : ''}</summary>
+              {#if pack.image}
+                <img src={pack.image} alt="" width="90" height="90" loading="lazy"
+                  onerror={(event) => recoverImage(event, pack)}>
+              {/if}
+              {#if pack.equipment?.length}
+                <ul>
+                  {#each pack.equipment as item}
+                    <li>
+                      <strong>{item.name}</strong>{item.quantity > 1 ? ' × ' + number.format(item.quantity) : ''}
+                      {#if item.owned != null} · {item.owned ? 'Possédé' : 'Non possédé'}{/if}
+                      {#if item.masterable && onEquipment}
+                        <button type="button" aria-label={'Voir la fiche de ' + item.name}
+                          onclick={() => onEquipment(item)}>Fiche de maîtrise</button>
+                      {/if}
+                      {#if onSources}
+                        <button type="button" aria-label={'Voir les sources de ' + item.name}
+                          onclick={() => onSources(item)}>Sources dans le Wiki</button>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              {:else if pack.equipment}
+                <p>Aucun équipement Prime recensé pour ce pack.</p>
+              {:else}
+                <p>Contenu indisponible dans le catalogue public.</p>
+              {/if}
+            </details>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {:else if rotation?.start > now}
     <p>Début dans {remaining(rotation.start, now)}.</p>
   {:else if rotation}
@@ -77,4 +121,9 @@
   .resurgence-grid span { font-size: .82rem; }
   .announced { margin-block-start: .65rem; }
   .announced summary { cursor: pointer; }
+  .pack-list { display: grid; gap: .45rem; padding-inline-start: 0; list-style: none; }
+  .pack-list > li { padding: .55rem .65rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
+  .pack-list summary { cursor: pointer; }
+  .pack-list img { object-fit: contain; }
+  .pack-list ul { display: grid; gap: .35rem; padding-inline-start: 1.15rem; }
 </style>

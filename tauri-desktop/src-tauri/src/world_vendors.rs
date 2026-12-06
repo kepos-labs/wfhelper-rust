@@ -1,16 +1,19 @@
 use super::{baro::Stock, currently_available, rows, text, time};
 use crate::item_catalog;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
+use wfhelper_rust::icons::browse_icon_url;
 
 #[path = "adversary_vendors.rs"]
 pub(crate) mod adversary;
 
 fn vendor_id(entry: &Value) -> Option<String> {
-    let raw = text(&entry["uniqueName"])?;
-    Some(raw
-        .strip_prefix("/Lotus/StoreItems/")
-        .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}")))
+    text(&entry["uniqueName"]).map(canonical_id)
+}
+
+fn canonical_id(raw: &str) -> String {
+    raw.strip_prefix("/Lotus/StoreItems/")
+        .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}"))
 }
 
 fn named(entry: &Value) -> Option<String> {
@@ -24,32 +27,71 @@ fn named(entry: &Value) -> Option<String> {
     known.map(|(name, _)| name).or(source).map(str::to_owned)
 }
 
-fn featured_primes(inventory: &Value, stock: &Stock) -> Vec<Value> {
-    let mut featured = BTreeSet::new();
-    let masterable = crate::mastery_view::MASTERABLE_IDS;
+fn prime_item(id: &str, stock: &Stock) -> Option<Value> {
+    let item = item_catalog::presentation(id);
+    if !item.name.ends_with(" Prime") || (item.image.is_none() && item.fallback_image.is_none()) {
+        return None;
+    }
+    Some(json!({
+        "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
+        "owned": stock.owns(id),
+        "masterable": crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id),
+    }))
+}
+
+fn resurgence_packs(inventory: &Value, stock: &Stock) -> Vec<Value> {
+    const PACK_PREFIX: &str = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/";
+    static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("item_catalog/varzia-bundles.json")).expect("catalogue Varzia")
+    });
+    let mut seen = BTreeSet::new();
     rows(inventory)
         .take(500)
         .filter_map(|row| {
-            let id = vendor_id(row)?;
-            if !["/Lotus/Powersuits/", "/Lotus/Weapons/", "/Lotus/Types/Sentinels/"]
-                .iter()
-                .any(|prefix| id.starts_with(prefix))
-            {
+            let id = text(&row["uniqueName"])?;
+            if !id.starts_with(PACK_PREFIX) || !seen.insert(id) {
                 return None;
             }
-            let item = item_catalog::presentation(&id);
-            if !item.name.ends_with(" Prime")
-                || (item.image.is_none() && item.fallback_image.is_none())
-                || !featured.insert(id.clone())
-            {
-                return None;
-            }
+            let pack = &CATALOG[id];
+            let equipment: Option<Vec<_>> = pack["components"].as_array().map(|components| {
+                components.iter().filter_map(|component| {
+                    let id = canonical_id(text(&component["typeName"])?);
+                    let mut item = prime_item(&id, stock)?;
+                    item["quantity"] = component["purchaseQuantity"].clone();
+                    Some(item)
+                }).collect()
+            });
             Some(json!({
-                "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
+                "id": id, "name": named(row)?, "image": text(&pack["icon"]).and_then(browse_icon_url),
                 "aya": row["credits"].as_u64(), "regalAya": row["ducats"].as_u64(),
-                "owned": stock.owns(&id), "masterable": masterable.lines().any(|entry| entry == id),
+                "equipment": equipment,
             }))
         })
+        .collect()
+}
+
+fn featured_primes(inventory: &Value, stock: &Stock, packs: &[Value]) -> Vec<Value> {
+    let mut featured = BTreeSet::new();
+    let individual = rows(inventory).take(500).filter_map(|row| {
+        let id = vendor_id(row)?;
+        if !["/Lotus/Powersuits/", "/Lotus/Weapons/", "/Lotus/Types/Sentinels/"]
+            .iter().any(|prefix| id.starts_with(prefix))
+        {
+            return None;
+        }
+        let mut item = prime_item(&id, stock)?;
+        item["aya"] = json!(row["credits"].as_u64());
+        item["regalAya"] = json!(row["ducats"].as_u64());
+        Some(item)
+    });
+    let included = packs.iter().flat_map(|pack| rows(&pack["equipment"]).map(move |item| {
+        let mut item = item.clone();
+        item["bundleOnly"] = json!(true);
+        item["bundleName"] = pack["name"].clone();
+        item
+    }));
+    individual.chain(included)
+        .filter(|item| item["id"].as_str().is_some_and(|id| featured.insert(id.to_owned())))
         .take(9)
         .collect()
 }
@@ -98,9 +140,11 @@ pub(super) fn snapshot(payload: &Value, now: i64, stock: &Stock) -> Value {
                     Some(json!({"name": named(entry)?, "end": expiry}))
                 })
                 .collect();
+            let packs = if now >= start { resurgence_packs(&vault["inventory"], stock) } else { Vec::new() };
             json!({"start": start, "end": end, "location": text(&vault["location"]),
                 "offerings": offerings, "announced": next,
-                "featured": if now >= start { featured_primes(&vault["inventory"], stock) } else { Vec::new() }})
+                "featured": if now >= start { featured_primes(&vault["inventory"], stock, &packs) } else { Vec::new() },
+                "packs": packs})
         });
     let steel = &payload["steelPath"];
     let current = &steel["currentReward"];
@@ -145,6 +189,30 @@ fn upcoming(steel: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn varzia_bundle_joins_exact_items_without_claiming_an_individual_price() {
+        let bundle = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVHydroidPrimeSinglePack";
+        let unknown = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVUnpublishedPack";
+        let rows = json!([
+            {"uniqueName":bundle,"item":"Hydroid Prime Pack","ducats":6},
+            {"uniqueName":unknown,"item":"Unpublished Pack","ducats":10},
+            {"uniqueName":"/Lotus/StoreItems/Powersuits/Pirate/HydroidPrime","item":"Hydroid Prime","ducats":3}
+        ]);
+        let stock = super::super::baro::stock(None);
+        let packs = resurgence_packs(&rows, &stock);
+        assert_eq!(packs[0]["id"], bundle);
+        assert_eq!(packs[0]["regalAya"], 6);
+        assert_eq!(packs[0]["equipment"].as_array().unwrap().len(), 3);
+        assert_eq!(packs[0]["equipment"][0]["id"], "/Lotus/Powersuits/Pirate/HydroidPrime");
+        assert_eq!(packs[0]["equipment"][0]["quantity"], 1);
+        assert!(packs[1]["equipment"].is_null());
+        let featured = featured_primes(&rows, &stock, &packs);
+        assert_eq!(featured.len(), 3);
+        assert_eq!(featured[0]["regalAya"], 3);
+        assert!(featured[1]["regalAya"].is_null());
+        assert!(featured[1]["bundleOnly"].as_bool().unwrap());
+    }
 
     #[test]
     fn darvo_offer_resolves_exact_catalog_items_and_preserves_partial_stock() {
