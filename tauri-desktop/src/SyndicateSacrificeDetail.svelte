@@ -9,6 +9,7 @@
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
   import SyndicateReservations from './SyndicateReservations.svelte';
+  import { recipeNodeAt, replaySacrificeRecipe } from './syndicateRecipeRefresh.js';
 
   let { item, relicStock, inventoryRevision, stockFresh, recipeProtection, onSources, onMarket, onClose,
     lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
@@ -23,6 +24,7 @@
   let recipeRequest = $state.raw(null);
   let recipeVisible = $state(false);
   let recipeBusy = $state(false);
+  let lastRecipeRefresh = $state.raw(null);
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
   let recipeBranches = $state({});
@@ -44,9 +46,17 @@
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
+  const rootRequest = $derived(recipeHistory[0]?.request ?? recipeRequest);
   const recipeStale = $derived(Boolean(recipeRequest &&
     (!stockFresh || recipeRequest.revision !== inventoryRevision ||
-      (recipeRequest.contextual && recipeRequest.quantity !== String(item.count)))));
+      (rootRequest.contextual && rootRequest.quantity !== String(item.count)))));
+  $effect(() => {
+    if (!stockFresh || !recipeStale || recipeBusy || (!recipeVisible && !selectedComponent)) return;
+    const key = JSON.stringify([inventoryRevision, item.count]);
+    if (key === lastRecipeRefresh) return;
+    lastRecipeRefresh = key;
+    untrack(() => void recalculateRecipe());
+  });
   const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
@@ -235,8 +245,8 @@
     action({ id, name, mode, refinement });
   }
 
-  async function inspectComponent(node, trigger) {
-    selectedComponent = { node, trigger, recipeStatus: '' };
+  async function inspectComponent(node, path, trigger) {
+    selectedComponent = { node, path, trigger, recipeStatus: '' };
     if (node.id !== item.id) delete acquisition[node.id];
     if (!acquisition[node.id]?.rows) void loadSources(node);
     await tick();
@@ -250,7 +260,7 @@
     (trigger?.isConnected ? trigger : recipeHeading)?.focus();
   }
 
-  async function loadRecipe(id = item.id, { component = null, quantity = null, returnKey = null } = {}) {
+  async function loadRecipe(id = item.id, { component = null, quantity = null, returnKey = null, nodePath = null } = {}) {
     if (recipeBusy || !stockFresh || recipeStale) return;
     const revision = inventoryRevision;
     const contextual = !recipeTree && id === item.id && quantity == null;
@@ -272,6 +282,7 @@
       if (recipeTree) {
         recipeHistory = [...recipeHistory.slice(-11), {
           tree: recipeTree, request: recipeRequest, visible: recipeVisible, returnKey, component, branches: recipeBranches,
+          transition: { nodePath: component?.path ?? nodePath, quantityField: component ? 'needed' : 'missing' },
         }];
       }
       selectedComponent = null;
@@ -296,6 +307,7 @@
     recipeVisible = previous.visible;
     recipeBranches = previous.branches;
     selectedComponent = previous.component;
+    lastRecipeRefresh = null;
     recipeStatus = '';
     await tick();
     if (recipeVisible && !selectedComponent) await fitRecipe();
@@ -304,31 +316,52 @@
 
   async function recalculateRecipe() {
     if (!stockFresh || !recipeStale || recipeBusy) return;
-    const id = item.id;
     const quantity = String(item.count);
     const revision = inventoryRevision;
     recipeBusy = true;
     recipeStatus = '';
     try {
-      const next = await searchRecipe(id, quantity, revision);
+      const open = { tree: recipeTree, request: recipeRequest, branches: recipeBranches };
+      const history = rootRequest.contextual ? [...recipeHistory, open] : [{
+        request: { id: item.id, contextual: true }, branches: {},
+      }];
+      const frames = await replaySacrificeRecipe(history, quantity, (id, amount) => {
+        if (modalClosed || !stockFresh || inventoryRevision !== revision || quantity !== String(item.count)) {
+          throw new Error('L’inventaire a changé pendant le recalcul.');
+        }
+        return searchRecipe(id, amount, revision);
+      });
       if (modalClosed || !stockFresh || inventoryRevision !== revision || quantity !== String(item.count)) return;
-      if (!next) {
+      if (!frames.length) {
         recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
         return;
       }
-      selectedComponent = null;
-      recipeHistory = [];
-      recipeTree = next;
-      recipeRequest = { id, quantity, revision, contextual: true };
-      recipeBranches = {};
+      const refreshed = frames.map(frame => ({
+        ...frame,
+        request: { ...frame.request, revision, quantity: frame.quantity },
+        component: refreshComponent(frame.component, frame),
+      }));
+      const next = refreshed.pop();
+      const focused = document.activeElement;
+      selectedComponent = frames.length === recipeHistory.length + 1
+        ? refreshComponent(selectedComponent, next) : next.component;
+      recipeHistory = refreshed;
+      recipeTree = next.tree;
+      recipeRequest = next.request;
+      recipeBranches = next.branches;
       await tick();
-      if (recipeVisible) {
-        await fitRecipe();
-        recipeHeading?.focus();
-      } else recipeToggle?.focus();
+      if (focused && (!focused.isConnected || focused.closest('[hidden]')) && dialog.open) {
+        (selectedComponent ? componentHeading : recipeVisible ? recipeHeading : recipeToggle)?.focus();
+      }
     } catch (reason) {
-      recipeStatus = String(reason);
+      if (!modalClosed && inventoryRevision === revision) recipeStatus = String(reason);
     } finally { recipeBusy = false; }
+  }
+
+  function refreshComponent(component, frame) {
+    if (!component) return null;
+    const node = recipeNodeAt(frame.tree.root, frame.branches, component.path);
+    return node ? { ...component, node } : null;
   }
 
   async function toggleRecipeVisibility() {
@@ -535,7 +568,7 @@
       {#if ancestors.length}
         {#if !node.children.length}
           <button type="button" aria-label={node.name + ' · sources d’acquisition'}
-            onclick={(event) => inspectComponent(node, event.currentTarget)}>{node.name}</button>
+            onclick={(event) => inspectComponent(node, path, event.currentTarget)}>{node.name}</button>
         {:else}
           <strong>{node.name}</strong>
         {/if}
@@ -551,7 +584,7 @@
     {#if canExpand && expansionDepth === inlineDepthLimit}
       <button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
         aria-label={'Ouvrir la recette de ' + node.name + ' séparément'}
-        onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey })}>Ouvrir la recette séparément</button>
+        onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey, nodePath: path })}>Ouvrir la recette séparément</button>
     {:else if canExpand}
       <button type="button" aria-expanded={branch?.open ?? false}
         aria-disabled={branch?.busy || branch?.unavailable || (recipeStale && !branch?.children)}
@@ -599,7 +632,7 @@
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
   {#if recipeStale}
     <p role="status">Les quantités de cet arbre proviennent d’un instantané précédent.</p>
-    <button type="button" aria-disabled={!stockFresh || recipeBusy} onclick={recalculateRecipe}>Recalculer depuis le sacrifice</button>
+    <button type="button" aria-disabled={!stockFresh || recipeBusy} onclick={recalculateRecipe}>Recalculer l’arbre de fabrication</button>
   {/if}
   {#if selectedComponent}
     {@const node = selectedComponent.node}
