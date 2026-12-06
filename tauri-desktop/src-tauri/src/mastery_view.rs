@@ -65,6 +65,7 @@ struct Equipment {
     vaulted: Option<bool>,
     mastery_required: Option<u16>,
     parts_owned: Option<usize>,
+    parts_progress: Option<crate::inventory_sets::MasteryParts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dojo_research: Option<Option<u64>>,
 }
@@ -1260,7 +1261,7 @@ mod tests {
         assert!(!rhinos.direct);
         assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
         let parts = crate::inventory_sets::mastery_parts(&inventory, Some(&book));
-        assert_eq!(parts[rhino], 1, "the crafted chassis counts, the held blueprints do not");
+        assert_eq!(parts[rhino].built, 1, "the crafted chassis counts, the held blueprints do not");
         assert!(!parts.contains_key(regular_hek));
     }
 
@@ -1941,7 +1942,8 @@ pub async fn mastery_snapshot(
                 }),
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
-            prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).copied(),
+            prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).map(|row| row.collection_owned),
+            parts_progress: parts.get(item.item_type).copied(),
             dojo_research: crate::inventory_sets::dojo_research(item.item_type),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
@@ -1955,7 +1957,8 @@ pub async fn mastery_snapshot(
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,
-                parts_owned: parts.get(id).copied(), dojo_research: crate::inventory_sets::dojo_research(id),
+                    parts_owned: parts.get(id).map(|row| row.collection_owned), parts_progress: parts.get(id).copied(),
+                    dojo_research: crate::inventory_sets::dojo_research(id),
             }}));
         }
         let completion = completion::project(snapshot, regions);

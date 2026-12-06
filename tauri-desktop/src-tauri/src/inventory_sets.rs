@@ -116,10 +116,19 @@ pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, true)
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct MasteryParts {
+    #[serde(skip)]
+    pub(crate) collection_owned: usize,
+    pub(crate) built: usize,
+    pub(crate) craftable: Option<usize>,
+    pub(crate) total: usize,
+}
+
 pub(crate) fn mastery_parts(
     inventory: &Inventory,
     recipes: Option<&RecipeBook>,
-) -> BTreeMap<&'static str, usize> {
+) -> BTreeMap<&'static str, MasteryParts> {
     type ComponentList = (&'static str, Vec<(&'static str, u64)>);
     static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
@@ -135,17 +144,56 @@ pub(crate) fn mastery_parts(
         .map(|&(id, _)| id)
         .filter(|id| is_equipment_part(id, &masterable));
     let equipment = sellable_equipment(inventory.snapshot(), equipment_ids);
+    let craftable_output = recipes.map(|book| {
+        let (stock, pending) = crate::foundry_view::craft_inventory(inventory);
+        let mut output = BTreeMap::<&str, u64>::new();
+        for (blueprint, recipe) in book {
+            let held = stock.get(blueprint).copied().unwrap_or_default();
+            let copies = if recipe.reusable && held > 0 {
+                u64::MAX
+            } else {
+                held.saturating_sub(pending.get(blueprint).copied().unwrap_or_default())
+            };
+            if copies == 0 {
+                continue;
+            }
+            let builds = recipe.ingredients.iter().fold(copies, |limit, (id, needed)| {
+                let available = stock.get(id).copied().unwrap_or_default();
+                limit.min(available.checked_div(*needed).unwrap_or(u64::MAX))
+            });
+            let units = builds.saturating_mul(recipe.output);
+            output.entry(recipe.product.as_str()).and_modify(|previous| *previous = (*previous).max(units)).or_insert(units);
+        }
+        output
+    });
     rows.map(|(root, components)| {
-        let owned = components.iter().filter(|&&(part, required)| {
-            let crafted = recipes
-                .and_then(|book| book.get(part))
-                .filter(|recipe| recipe.product != part && recipe.product != root)
-                .and_then(|recipe| stock.get(recipe.product.as_str()).copied());
-            equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
+        let mut summary = MasteryParts {
+            collection_owned: 0, built: 0, craftable: craftable_output.as_ref().map(|_| 0), total: 0,
+        };
+        for &(part, required) in components {
+            let product = recipes.and_then(|book| book.get(part)).map(|recipe| recipe.product.as_str());
+            let crafted = product.filter(|&id| id != part && id != root).and_then(|id| stock.get(id).copied());
+            let held = equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
                 if part.ends_with("Blueprint") { 0 } else { stock.get(part).copied().unwrap_or_default() }
-            }) >= required
-        }).count();
-        (root, owned)
+            });
+            summary.collection_owned += usize::from(held >= required);
+            if product == Some(root) {
+                continue;
+            }
+            summary.total += 1;
+            if held >= required {
+                summary.built += 1;
+            } else if let Some((count, outputs)) = summary.craftable.as_mut().zip(craftable_output.as_ref()) {
+                let id = product.unwrap_or(part);
+                let ready = if ["/MiscItems/", "/Research/", "/Gems/"].iter().any(|segment| id.contains(segment)) {
+                    0
+                } else {
+                    outputs.get(id).copied().unwrap_or_default()
+                };
+                *count += usize::from(ready >= required - held);
+            }
+        }
+        (root, summary)
     }).collect()
 }
 
@@ -394,8 +442,55 @@ mod tests {
         let inventory = Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
         let counts = mastery_parts(&inventory, None);
-        assert_eq!(counts.get(rhino), Some(&1));
+        assert_eq!(counts[rhino].built, 1);
         assert!(!counts.contains_key(boltor));
+    }
+
+    #[test]
+    fn roadmap_counts_only_built_or_immediately_craftable_components() {
+        let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+        let prefix = "/Lotus/Types/Recipes/WarframeRecipes/Rhino";
+        let material = "/Lotus/Types/Items/MiscItems/Ferrite";
+        let chassis = format!("{prefix}ChassisComponent");
+        let helmet = format!("{prefix}HelmetBlueprint");
+        let systems = format!("{prefix}SystemsBlueprint");
+        let lambeo = "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo";
+        let gem = "/Lotus/Types/Items/Gems/Solaris/SolarisCommonGemBCutItem";
+        let gem_blueprint = "/Lotus/TestGemBlueprint";
+        let mut snapshot = json!({
+            "MiscItems": [{"ItemType": chassis, "ItemCount": 1}, {"ItemType": material, "ItemCount": 5}],
+            "Recipes": [
+                {"ItemType": helmet, "ItemCount": 1}, {"ItemType": systems, "ItemCount": 1},
+                {"ItemType": gem_blueprint, "ItemCount": 1}
+            ],
+        });
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-roadmap-parts-{}-{}.json", std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos(),
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = Inventory::load(&path, None).unwrap().unwrap();
+        let book = wfhelper_rust::recipes::parse_recipe_export(&json!({
+            (helmet.as_str()): {"resultType": format!("{prefix}HelmetComponent"), "ingredients": [{"ItemType": material, "ItemCount": 5}]},
+            (systems): {"resultType": format!("{prefix}SystemsComponent"), "ingredients": [{"ItemType": material, "ItemCount": 6}]},
+            (gem_blueprint): {"resultType": gem, "num": 10, "ingredients": [{"ItemType": material, "ItemCount": 1}]},
+        })).unwrap();
+        let counts = mastery_parts(&inventory, Some(&book));
+        assert_eq!(counts[&rhino].built, 1);
+        assert_eq!(counts[&rhino].collection_owned, 1);
+        assert_eq!(counts[&rhino].craftable, Some(1));
+        assert_eq!(counts[&rhino].total, 3);
+        assert_eq!(mastery_parts(&inventory, None)[&rhino].craftable, None);
+        assert!(!counts.contains_key("/Lotus/Weapons/Tenno/Rifle/BoltoRifle"));
+        assert_eq!((counts[lambeo].total, counts[lambeo].craftable), (2, Some(0)));
+
+        snapshot["PendingRecipes"] = json!([{"ItemType": helmet}]);
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let counts = mastery_parts(&inventory, Some(&book));
+        assert_eq!(counts[&rhino].craftable, Some(0));
+        assert_eq!(counts[&rhino].built, 1);
     }
 
     #[test]

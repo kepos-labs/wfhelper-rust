@@ -927,6 +927,16 @@
       <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
     {:else}{item.name}{/if}
   {/snippet}
+  {#snippet roadmapProgress(id)}
+    {@const equipment = collectionById.get(id)}
+    {@const parts = equipment?.parts_progress}
+    {#if equipment?.owned && equipment.current != null && equipment.maximum != null}
+      <p>Niveau {count.format(equipment.current)} / {count.format(equipment.maximum)}</p>
+    {:else if parts?.total > 0}
+      <p>{count.format(parts.built)} / {count.format(parts.total)} pièces construites
+        {#if parts.craftable != null} · {count.format(parts.craftable)} {parts.craftable === 1 ? 'fabricable' : 'fabricables'} séparément{/if}</p>
+    {/if}
+  {/snippet}
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
       <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true)}>Recalculer</button>
@@ -947,6 +957,7 @@
             {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
             <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
               {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
+            {@render roadmapProgress(item.id)}
             <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
             <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
           </article>
@@ -986,6 +997,7 @@
             {:else if item.direct}<p>Équipement complet · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
             {:else}<p>Estimation indisponible · Une cotation par pièce est nécessaire.</p>{/if}
             {#if item.xp != null}<p>{count.format(item.xp)} XP restants</p>{/if}
+            {@render roadmapProgress(item.id)}
             {#if item.parts.length}
               <ul>{#each item.parts as part (part.id)}
                 <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
@@ -1015,6 +1027,7 @@
         {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
         {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
         <p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+        {@render roadmapProgress(item.id)}
         {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
         <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
       </article>
