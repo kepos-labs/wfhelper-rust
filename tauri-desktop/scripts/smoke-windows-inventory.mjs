@@ -299,8 +299,16 @@ async function exerciseWorldNotifications() {
   const alertLedger = join(roaming, applicationId, 'world-expirations.json');
   const baseline = JSON.parse(await readFile(alertLedger, 'utf8'));
   assert(!baseline.some(entry => entry.id === 'cycle-start:Cetus'), 'The initial Cetus phase scheduled a transition.');
+  await click('main .eras button', 'Cycles');
+  const cetusPhase = phase => evaluate(`
+    [...document.querySelectorAll('main article')].some(article =>
+      article.querySelector('h2')?.textContent.trim() === 'Cetus' &&
+      article.querySelector('strong')?.textContent.trim() === ${text(phase)})
+  `);
+  await waitFor('the baseline Cetus day phase', () => cetusPhase('Jour'));
   await writeFile(join(directory, 'cetus-night'), 'night', { flag: 'wx' });
   await click('main header button', 'Actualiser');
+  await waitFor('the refreshed Cetus night phase', () => cetusPhase('Nuit'));
   await clickView('Syndicats');
   checkNotification('-Cycle');
 }
