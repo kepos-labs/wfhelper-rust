@@ -41,8 +41,8 @@
   const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
-  const searchSources = (target, page) => invoke('wiki_search', {
-    query: target.name, itemId: target.id, mode: 'item', exact: true, page, reload: false,
+  const searchSources = (target, page, ownedRelicSources) => invoke('wiki_search', {
+    query: target.name, itemId: target.id, mode: 'item', exact: true, page, reload: false, ownedRelicSources,
   });
   const searchRecipe = (id, quantity) => invoke('item_recipe_tree', {
     itemId: id, quantity, excludePending: excludeFoundryClaims(),
@@ -50,15 +50,11 @@
   const ownedRelic = row => row.kind === 'Relique' && row.place_query
     ? relicStock?.[row.place_query.trim().toLowerCase()] : null;
 
-  function ownedSourcesFirst(rows) {
-    const held = [];
-    const rest = [];
-    for (const row of rows) (ownedRelic(row)?.some(Boolean) ? held : rest).push(row);
-    return [...held, ...rest];
-  }
-
   function acquisitionFor(item) {
-    acquisition[item.id] ??= { rows: null, error: '', busy: false, expanded: false, next: 0 };
+    acquisition[item.id] ??= {
+      rows: null, error: '', busy: false, expanded: false, next: 0,
+      owned: Object.entries(relicStock ?? {}).filter(([, counts]) => counts.some(Boolean)).map(([key]) => key),
+    };
     return acquisition[item.id];
   }
 
@@ -70,7 +66,7 @@
     try {
       do {
         const page = sources.next;
-        const response = await searchSources(item, page);
+        const response = await searchSources(item, page, sources.owned);
         if (modalClosed || acquisition[item.id] !== sources) return;
         if (response.page != null && response.page !== page) throw new Error('Page inattendue');
         sources.rows = [...(sources.rows ?? []), ...response.rows];
@@ -376,9 +372,8 @@
 
 {#snippet acquisitionList(item, sources)}
   {#if sources?.rows?.length}
-    {@const ordered = ownedSourcesFirst(sources.rows)}
     <ul class="sources">
-      {#each sources.expanded ? ordered : ordered.slice(0, 5) as row (row)}
+      {#each sources.expanded ? sources.rows : sources.rows.slice(0, 5) as row (row)}
         <li>
           {#if row.kind === 'Relique' && row.place_query}
             {@const source = relicSources[row.place_query]}

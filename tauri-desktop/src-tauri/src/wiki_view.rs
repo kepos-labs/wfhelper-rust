@@ -1,7 +1,7 @@
 use crate::fetch_bytes;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{LazyLock, Mutex},
 };
 use tauri::Manager;
@@ -226,6 +226,17 @@ fn row_detail<'a>(row: &'a DropRow, relics: &RelicTables) -> Row<'a> {
     }
 }
 
+fn prioritize_owned_relic_sources(rows: &mut [&DropRow], owned: &[String]) {
+    if owned.is_empty() {
+        return;
+    }
+    let names = owned.iter().map(String::as_str).collect::<HashSet<_>>();
+    // Keep both the owned group and the rest in the original drop-table order.
+    rows.sort_by_cached_key(|row| {
+        row.kind != DropKind::Relic || !names.contains(drops::base_location(row).to_ascii_lowercase().as_str())
+    });
+}
+
 fn source_query<'a>(table: &DropTable, display_name: &'a str, id: &str) -> &'a str {
     let has_sources = |name| table.detail(name, SearchMode::Item).total != 0;
     if exact_alias(display_name, &ITEM_NAMES).is_some_and(|(known, _)| known == id)
@@ -252,6 +263,7 @@ pub(crate) async fn wiki_search(
     reload: bool,
     exact: Option<bool>,
     item_id: Option<String>,
+    owned_relic_sources: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     if query.trim().is_empty() || query.len() > 480 {
         return Err("Indique un objet, un lieu ou un ennemi à rechercher.".into());
@@ -279,11 +291,16 @@ pub(crate) async fn wiki_search(
         } else {
             query.as_str()
         };
-        let result = if exact.unwrap_or(false) {
+        let mut result = if exact.unwrap_or(false) {
             table.detail(query, mode)
         } else {
             table.search(query, mode, usize::MAX)
         };
+        if mode == SearchMode::Item && exact == Some(true) {
+            if let Some(owned) = owned_relic_sources.as_deref() {
+                prioritize_owned_relic_sources(&mut result.rows, owned);
+            }
+        }
         let enemy = (mode == SearchMode::Enemy)
             .then(|| codex::enemy(query))
             .flatten();
@@ -408,6 +425,28 @@ fn encoded_url(base: &str, title: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn syndicate_preview_prioritizes_relations_from_later_pages_without_reordering_peers() {
+        let names = ["A1", "C1", "Z9"];
+        let relics = names.map(|name| json!({
+            "tier": "Lith", "relicName": name, "state": "Intact",
+            "rewards": [{"itemName": "Forma Blueprint", "chance": 2}]
+        }));
+        let missions: BTreeMap<_, _> = (0..PAGE_SIZE).map(|i| (
+            format!("Node {i:02}"),
+            json!({"gameMode": "Survival", "rewards":[{"itemName":"Forma Blueprint", "chance":50}]}),
+        )).collect();
+        let table = drops::parse(&json!({"relics": relics, "missionRewards": {"Earth": missions}})).unwrap();
+        let original = table.detail("Forma Blueprint", SearchMode::Item).rows;
+        assert!(original.len() > PAGE_SIZE);
+        assert!(!original[..PAGE_SIZE].iter().any(|row| row.place == "Lith Z9 Relic"));
+        let mut ordered = original.clone();
+        prioritize_owned_relic_sources(&mut ordered, &["lith z9 relic".into(), "lith c1 relic".into()]);
+        assert_eq!((ordered[0].place.as_str(), ordered[1].place.as_str()), ("Lith C1 Relic", "Lith Z9 Relic"));
+        assert_eq!(ordered[2].place, original[0].place);
+        assert_eq!(ordered.last().unwrap().place, "Lith A1 Relic");
+    }
 
     #[test]
     fn foundry_weapon_part_resolves_to_its_syndicate_offering() {
