@@ -411,6 +411,7 @@ async function exerciseNativeRivenPreview() {
   assert.equal(panels().length, 0, 'Expected a clean native preview before the Riven test.');
   await toggle(fixture);
   try {
+    console.log('Initial installed Riven panel:', JSON.stringify(panels()));
     let singleWidth;
     await waitFor('the installed native Riven overlay', () => {
       const windows = panels();

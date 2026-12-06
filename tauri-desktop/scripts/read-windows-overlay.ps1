@@ -51,4 +51,4 @@ public static class WfHelperOverlayProbe {
 }
 '@
 
-ConvertTo-Json -Compress -InputObject @([WfHelperOverlayProbe]::Read($OwnerProcessId))
+ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii -InputObject @([WfHelperOverlayProbe]::Read($OwnerProcessId))

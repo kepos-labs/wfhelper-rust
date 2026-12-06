@@ -200,6 +200,15 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode in {"upgrade-before", "upgrade-after"}:
+    if mode == "upgrade-before":
+        button(window, "Continuer sans inventaire")
+    button(window, "Syndicats")
+    find(window, "persisted no-inventory guidance",
+         lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
+    print(f"Verified the no-inventory preference ({mode}).")
+    sys.exit(0)
+
 if mode == "world-workspace-restart":
     cycles = find(desktop, "automatically restored planet cycles window",
                   lambda role, name: role in {"frame", "window"}
