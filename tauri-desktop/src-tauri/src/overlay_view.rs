@@ -384,6 +384,112 @@ pub(crate) async fn overlay_relic_preview(payload: Option<RelicPreview>) -> Resu
     Err("L’aperçu natif est disponible sous Windows.".into())
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RivenPreview {
+    name: String,
+    rank: Option<u64>,
+    rerolls: Option<u64>,
+    grade: Option<String>,
+    attributes: Vec<RivenPreviewAttribute>,
+}
+
+#[derive(Deserialize)]
+struct RivenPreviewAttribute {
+    label: String,
+    positive: bool,
+    value: Option<String>,
+    grade: Option<String>,
+}
+
+fn riven_preview_text(roll: RivenPreview) -> Result<(String, String), String> {
+    let valid_line = |value: &str, max| {
+        !value.trim().is_empty()
+            && value.encode_utf16().count() <= max
+            && !value.chars().any(|ch| ch.is_control())
+    };
+    let valid_grade = |grade: &str| {
+        matches!(
+            grade,
+            "S" | "A+" | "A" | "A-" | "B+" | "B" | "B-" | "C+" | "C" | "C-" | "F"
+        )
+    };
+    if !valid_line(&roll.name, 88)
+        || roll.attributes.is_empty()
+        || roll.attributes.len() > 4
+        || roll
+            .grade
+            .as_deref()
+            .is_some_and(|grade| !valid_grade(grade))
+        || roll.attributes.iter().any(|stat| {
+            !valid_line(&stat.label, 150)
+                || stat
+                    .value
+                    .as_deref()
+                    .is_some_and(|value| !valid_line(value, 40))
+                || stat
+                    .grade
+                    .as_deref()
+                    .is_some_and(|grade| !valid_grade(grade))
+        })
+    {
+        return Err("Le jet sélectionné ne peut pas être affiché en aperçu.".into());
+    }
+
+    let mut lines = vec![
+        match roll.grade {
+            Some(grade) => format!("Jet actuel · Note {grade}"),
+            None => "Jet actuel · Sans note".into(),
+        },
+        format!(
+            "{} · {}",
+            roll.rank
+                .map_or_else(|| "Rang inconnu".into(), |rank| format!("Rang {rank}")),
+            match roll.rerolls {
+                Some(1) => "1 relance".into(),
+                Some(count) => format!("{count} relances"),
+                None => "Relances inconnues".into(),
+            }
+        ),
+    ];
+    for stat in roll.attributes {
+        lines.push(format!(
+            "{} · {}",
+            if stat.positive { "Bonus" } else { "Malus" },
+            stat.label
+        ));
+        let value = stat.value.as_deref().unwrap_or("Valeur indisponible");
+        lines.push(match stat.grade {
+            Some(grade) => format!("{value} · {grade}"),
+            None => value.into(),
+        });
+    }
+    Ok((format!("Riven · {}", roll.name), lines.join("\n")))
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) async fn overlay_riven_preview(
+    window: tauri::Window,
+    payload: Option<RivenPreview>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("L’aperçu Riven est réservé à la fenêtre principale.".into());
+    }
+    let content = payload
+        .map(|roll| riven_preview_text(roll).map(|(title, body)| PanelContent::Text(title, body)))
+        .transpose()?;
+    show_scoped_preview(window, content, &RIVEN_PREVIEW).await
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn overlay_riven_preview(payload: Option<RivenPreview>) -> Result<(), String> {
+    if let Some(roll) = payload {
+        riven_preview_text(roll)?;
+    }
+    Err("L’aperçu natif est disponible sous Windows.".into())
+}
+
 #[cfg(windows)]
 pub(crate) enum PanelContent {
     Text(String, String),
@@ -391,15 +497,29 @@ pub(crate) enum PanelContent {
 }
 
 #[cfg(windows)]
+type PreviewSlot = std::cell::RefCell<Option<wfhelper_rust::overlay::Overlay>>;
+
+#[cfg(windows)]
+thread_local! {
+    static PREVIEW: PreviewSlot = const { std::cell::RefCell::new(None) };
+    static RIVEN_PREVIEW: PreviewSlot = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(windows)]
 pub(crate) async fn show_native_preview(
     window: tauri::Window,
     content: Option<PanelContent>,
 ) -> Result<(), String> {
-    use std::cell::RefCell;
+    show_scoped_preview(window, content, &PREVIEW).await
+}
+
+#[cfg(windows)]
+async fn show_scoped_preview(
+    window: tauri::Window,
+    content: Option<PanelContent>,
+    slot: &'static std::thread::LocalKey<PreviewSlot>,
+) -> Result<(), String> {
     use wfhelper_rust::overlay::Overlay;
-    thread_local! {
-        static PREVIEW: RefCell<Option<Overlay>> = const { RefCell::new(None) };
-    }
     let layout = if content.is_some() {
         overlay_layout(window.app_handle().clone()).await?.native()
     } else {
@@ -409,7 +529,7 @@ pub(crate) async fn show_native_preview(
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
-            let result = PREVIEW.with(|preview| {
+            let result = slot.with(|preview| {
                 let mut preview = preview.borrow_mut();
                 let Some(content) = content else {
                     preview.take();
@@ -446,6 +566,43 @@ pub(crate) async fn overlay_preview(show: bool, rows: Vec<Fissure>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn riven_preview_keeps_grade_sign_units_and_unknown_values() {
+        let payload = serde_json::from_value(serde_json::json!({
+            "name": "Kuva Bramma", "rank": 0, "rerolls": 12, "grade": "A+",
+            "attributes": [
+                {"label": "Chance critique", "positive": true, "value": "+82,5 %", "grade": "S"},
+                {"label": "Dégâts aux Grineer", "positive": false, "value": "×0,7", "grade": "B-"},
+                {"label": "Recul", "positive": true, "value": "-18 %", "grade": null},
+                {"label": "Recharge", "positive": false, "value": null, "grade": null}
+            ]
+        }))
+        .unwrap();
+        let (title, body) = riven_preview_text(payload).unwrap();
+        assert_eq!(title, "Riven · Kuva Bramma");
+        assert_eq!(
+            body.lines().collect::<Vec<_>>(),
+            [
+                "Jet actuel · Note A+",
+                "Rang 0 · 12 relances",
+                "Bonus · Chance critique",
+                "+82,5 % · S",
+                "Malus · Dégâts aux Grineer",
+                "×0,7 · B-",
+                "Bonus · Recul",
+                "-18 %",
+                "Malus · Recharge",
+                "Valeur indisponible"
+            ]
+        );
+        let invalid = serde_json::from_value(serde_json::json!({
+            "name": "Nom\nUsurpé",
+            "attributes": [{"label": "Recul", "positive": true}]
+        }))
+        .unwrap();
+        assert!(riven_preview_text(invalid).is_err());
+    }
 
     #[test]
     fn shortcut_selection_preserves_ranked_order_and_rejects_unowned_relics() {
