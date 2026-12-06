@@ -163,7 +163,13 @@ async function writeSnapshot(raw) {
   await rename(pending, snapshot);
 }
 
-const stock = count => JSON.stringify({ MiscItems: [{ ItemType: syntheticItem, ItemCount: count }] });
+const stock = (count, rank) => JSON.stringify({
+  PlayerLevel: rank,
+  MiscItems: [{ ItemType: syntheticItem, ItemCount: count }],
+});
+
+const hasMasteryRank = rank => hasText('main section[aria-label="Progression du compte"] h2', `Rang de maîtrise ${rank}`);
+
 async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
   await rm(preference);
@@ -173,7 +179,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Réglages');
   await waitForAutomaticSource('the missing automatic snapshot', 'Aucun inventaire disponible');
   await clickView('Inventaire');
-  await writeSnapshot(stock(12));
+  await writeSnapshot(stock(12, 8));
   await waitFor('the first synthetic stock on the open Inventory view', () => hasSyntheticStock(12));
   await writeSnapshot('{"MiscItems":[');
   await waitFor('a rejection warning with the last valid stock still visible', async () => {
@@ -183,7 +189,7 @@ async function exerciseInventoryAndWorkspace() {
     `);
     return warning && await hasSyntheticStock(12);
   });
-  await writeSnapshot(stock(27));
+  await writeSnapshot(stock(27, 8));
   await waitFor('the new stock after the provider replaces its file', () => hasSyntheticStock(27));
   await closeInstalledApp();
 
@@ -192,6 +198,12 @@ async function exerciseInventoryAndWorkspace() {
   await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
   await clickView('Inventaire');
   await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
+  await clickView('Maîtrise');
+  await click('main button', 'Feuille de route');
+  await waitFor('the initial earned rank on the open Mastery roadmap', () => hasMasteryRank(8));
+  await writeSnapshot(stock(27, 9));
+  await waitFor('the new earned rank without navigating away from the Mastery roadmap', () => hasMasteryRank(9));
+  console.log('Installed Windows Mastery refreshed its open roadmap from the updated inventory.');
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
@@ -199,7 +211,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Inventaire');
   await waitFor('the disconnected inventory', () =>
     hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
-  assert(await readFile(snapshot, 'utf8') === stock(27), 'Disconnecting modified the synthetic source.');
+  assert(await readFile(snapshot, 'utf8') === stock(27, 9), 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
 
   await closeInstalledApp();
