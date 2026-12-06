@@ -14,6 +14,8 @@
   let archivePage = $state(0);
   const localTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const matches = $derived(matchMissionRewards(replay?.rows ?? [], rewardReports));
+  const archivedSegments = $derived((archived ?? []).map(item => ({ ...item, outcome: 'committed' })));
+  const archivedMatches = $derived(matchMissionRewards(archivedSegments, rewardReports));
   let busy = $state(false);
   let error = $state('');
   let page = $state(0);
@@ -113,6 +115,21 @@
   }
 </script>
 
+{#snippet rewardDetails(report)}
+  {#if report}
+    <details><summary>{format.format(BigInt(report.credits))} crédits · {format.format(BigInt(report.endo))} endo</summary>
+      {#if report.items.length}<ul>{#each report.items as item (item.key)}
+        {@const destination = onRewardSources && missionRewardSource(item)}
+        <li>{format.format(BigInt(item.quantity))} × {item.name}
+          {#if destination}<button type="button" aria-label={`Voir les sources de ${item.name}`}
+            onclick={() => onRewardSources(destination)}>Voir les sources</button>{/if}
+        </li>
+      {/each}</ul>{/if}
+      <p>Relevé associé par type et heure de fin.</p>
+    </details>
+  {:else}—{/if}
+{/snippet}
+
 <section class="inventory-detail replay" aria-labelledby="mission-replay-title">
   <div class="replay-heading">
     <div><h2 id="mission-replay-title">Rejeu du journal Warframe</h2>
@@ -139,18 +156,7 @@
               {@const report = matches.get(row)}
               <tr><th scope="row">{row.kind}</th><td>{format.format(row.started)} s</td>
                 <td>{row.ended === null ? '—' : `${format.format(row.ended)} s`}</td><td>{outcome[row.outcome]}</td>
-                <td>{#if report}
-                  <details><summary>{format.format(BigInt(report.credits))} crédits · {format.format(BigInt(report.endo))} endo</summary>
-                    {#if report.items.length}<ul>{#each report.items as item (item.key)}
-                      {@const destination = onRewardSources && missionRewardSource(item)}
-                      <li>{format.format(BigInt(item.quantity))} × {item.name}
-                        {#if destination}<button type="button" aria-label={`Voir les sources de ${item.name}`}
-                          onclick={() => onRewardSources(destination)}>Voir les sources</button>{/if}
-                      </li>
-                    {/each}</ul>{/if}
-                    <p>Relevé associé par type et heure de fin.</p>
-                  </details>
-                {:else}—{/if}</td>
+                <td>{@render rewardDetails(report)}</td>
               </tr>
             {/each}
           </tbody>
@@ -168,7 +174,7 @@
 <details class="inventory-detail replay">
   <summary id="mission-archive-title">Historique local des fins de mission</summary>
   <div class="replay-heading">
-    <p>Enregistre les fins datées d’un journal choisi. L’historique conserve le type et les heures, sans donnée de récompense.</p>
+    <p>Enregistre les fins datées d’un journal choisi. Les récompenses s’affichent lorsqu’un relevé importé correspond à une seule mission.</p>
     <div class="replay-actions">
       <button type="button" disabled={busy || archiveBusy} onclick={() => refreshArchive(false)}>Afficher l’historique local</button>
       <button type="button" disabled={busy || archiveBusy} onclick={() => refreshArchive(true)}>Importer les fins datées…</button>
@@ -181,13 +187,14 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (the overflow region must be keyboard-scrollable) -->
     <div class="replay-table" tabindex="0" role="region" aria-labelledby="mission-archive-title">
       <table>
-        <thead><tr><th scope="col">Type</th><th scope="col">Fin (heure locale)</th><th scope="col">Durée</th></tr></thead>
+        <thead><tr><th scope="col">Type</th><th scope="col">Fin (heure locale)</th><th scope="col">Durée</th><th scope="col">Récompenses rapprochées</th></tr></thead>
         <tbody>
-          {#each archived.slice(archivePage * pageSize, (archivePage + 1) * pageSize) as item}
+          {#each archivedSegments.slice(archivePage * pageSize, (archivePage + 1) * pageSize) as item}
             <tr>
               <th scope="row">{item.kind}</th>
               <td><time datetime={new Date(item.ended_at).toISOString()}>{localTime.format(item.ended_at)}</time></td>
               <td>{format.format((item.ended_at - item.started_at) / 1000)} s</td>
+              <td>{@render rewardDetails(archivedMatches.get(item))}</td>
             </tr>
           {/each}
         </tbody>
