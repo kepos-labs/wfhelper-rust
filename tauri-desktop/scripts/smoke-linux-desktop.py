@@ -221,21 +221,39 @@ if mode == "syndicate-offline-parent":
     print("Verified the exact Keratinos parent with the external sources unavailable.")
     sys.exit(0)
 
-if mode == "mastery-offline-prices":
+if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices"}:
     button(window, "Maîtrise")
     button(window, "Feuille de route")
     button(window, "Platine")
-    quote = includes_content(window, "17,5 platines · Pièces manquantes")
-    card = quote
+    expected = ("17,5 platines · Pièces manquantes" if mode == "mastery-offline-prices"
+                else "Estimation indisponible · Une cotation par pièce est nécessaire.")
+    for _ in range(20):
+        target = find(window, "Rhino Prime card or more roadmap entries",
+                      lambda role, name: (name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
+                      or (name == "Afficher 40 de plus" and role in BUTTON_ROLES))
+        if target.name == "Rhino Prime":
+            break
+        click(target, "Afficher 40 de plus")
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("The Rhino Prime card could not be found in the roadmap.")
+    card = target.parent
     while card is not None and card != window:
-        labels = [label for _, _, label in descendants(card) if label]
-        if any(label == "Rhino Prime" for label in labels):
-            assert any("17,5 platines par pièce" in label for label in labels), labels
-            assert not any("Ensemble complet ·" in label for label in labels), labels
-            print("Verified the exact 17.5 platinum quote for Rhino Prime on the installed package.")
-            sys.exit(0)
+        if any(role in BUTTON_ROLES and name == "Coter Rhino Prime"
+               for _, role, name in descendants(card)):
+            break
         card = card.parent
-    raise RuntimeError("The exact missing-part quote is not in the Rhino Prime card.")
+    else:
+        raise RuntimeError("The quote action could not be scoped to the Rhino Prime card.")
+    includes_content(card, expected)
+    labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
+    part = "17,5 platines par pièce" if mode == "mastery-offline-prices" else "À coter"
+    assert any("Neuroptiques" in label and part in label for label in labels), labels
+    assert not any("Ensemble complet ·" in label for label in labels), labels
+    if mode != "mastery-offline-prices":
+        assert not any("platines par pièce" in label for label in labels), labels
+    print(f"Verified the Rhino Prime missing-part estimate ({mode}).")
+    sys.exit(0)
 
 if mode in {"upgrade-before", "upgrade-after"}:
     if mode == "upgrade-before":
