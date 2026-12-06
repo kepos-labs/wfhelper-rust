@@ -723,6 +723,7 @@ fn main() {
             world_view::fissure_notifications::configure_world_alerts,
             world_windows::open_world_window,
             world_windows::world_window_pin,
+            world_windows::world_workspaces,
             world_view::tracking::world_tracker_evidence,
             world_view::nightwave_offerings,
             world_view::vendors::adversary::adversary_vendor_snapshot,

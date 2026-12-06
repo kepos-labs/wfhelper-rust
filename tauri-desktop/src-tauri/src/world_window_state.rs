@@ -95,6 +95,17 @@ pub(super) fn read(path: &Path) -> WindowState {
 }
 
 pub(super) fn patch(path: &Path, update: impl FnOnce(&mut WindowState)) -> io::Result<()> {
+    let _guard = lock(path)?;
+    let previous = read(path);
+    let mut next = previous;
+    update(&mut next);
+    if next != previous {
+        write(path, next)?;
+    }
+    Ok(())
+}
+
+pub(super) fn lock(path: &Path) -> io::Result<fs::File> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing World window state directory"))?;
@@ -106,16 +117,10 @@ pub(super) fn patch(path: &Path, update: impl FnOnce(&mut WindowState)) -> io::R
         .truncate(false)
         .open(path.with_extension("lock"))?;
     guard.lock()?;
-    let previous = read(path);
-    let mut next = previous;
-    update(&mut next);
-    if next != previous {
-        write(path, next)?;
-    }
-    Ok(())
+    Ok(guard)
 }
 
-fn write(path: &Path, state: WindowState) -> io::Result<()> {
+pub(super) fn write(path: &Path, state: impl Serialize) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing World window state directory"))?;

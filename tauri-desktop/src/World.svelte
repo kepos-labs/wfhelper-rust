@@ -10,6 +10,7 @@
   import WorldCircuit from './WorldCircuit.svelte';
   import PrimeResurgence from './PrimeResurgence.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
+  import WorldWorkspaces from './WorldWorkspaces.svelte';
   import WorldInvasions from './WorldInvasions.svelte';
   import { worldDate as date, remaining, secondsRemaining } from './worldDisplay.js';
   import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
@@ -258,6 +259,7 @@
 </header>
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
 {#if !detached}
+<WorldWorkspaces />
 <div class="eras" aria-label="Vues du monde">
   {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}

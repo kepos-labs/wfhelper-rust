@@ -9,8 +9,22 @@
   let error = $state('');
   let mounted = false;
   let pinned = $state(false);
-  let pinBusy = $state(true);
+  let pinBusy = $state(false);
   let pinError = $state('');
+
+  async function readPin() {
+    if (pinBusy) return;
+    pinBusy = true;
+    try {
+      const current = await invoke('world_window_pin', { pinned: null });
+      if (mounted) {
+        pinned = current;
+        pinError = '';
+      }
+    } catch {
+      if (mounted) pinError = 'Épinglage du panneau indisponible.';
+    } finally { if (mounted) pinBusy = false; }
+  }
 
   async function setPin(next) {
     if (pinBusy) return;
@@ -40,16 +54,14 @@
 
   onMount(() => {
     mounted = true;
-    invoke('world_window_pin', { pinned: null }).then(value => {
-      if (mounted) pinned = value;
-    }).catch(() => {
-      if (mounted) pinError = 'Épinglage du panneau indisponible.';
-    }).finally(() => { if (mounted) pinBusy = false; });
+    void readPin();
     refresh();
     const timer = panel.id === 'arbitrations' ? null : setInterval(refresh, 60_000);
     return () => { mounted = false; clearInterval(timer); };
   });
 </script>
+
+<svelte:window onfocus={readPin} />
 
 <main class="detached">
   <div class="detached-pin">

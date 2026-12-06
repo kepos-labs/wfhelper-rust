@@ -5,14 +5,19 @@ use tauri::{PhysicalPosition, PhysicalSize, WindowEvent};
 
 #[path = "world_window_state.rs"]
 mod state;
-use state::{Bounds, WorkArea};
+#[path = "world_workspaces.rs"]
+mod workspaces;
+use state::{Bounds, WindowState, WorkArea};
+use workspaces::{Stored, Workspaces};
 
 const MIN_WIDTH: f64 = 520.0;
 const MIN_HEIGHT: f64 = 360.0;
 const GEOMETRY_DELAY: Duration = Duration::from_millis(450);
+static OPENING: Mutex<()> = Mutex::new(());
 use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const PANELS: &[(&str, &str, &[&str])] = &[
+type Panel = (&'static str, &'static str, &'static [&'static str]);
+const PANELS: &[Panel] = &[
     ("cycles", "Cycles planétaires", &["world_snapshot"]),
     ("fissures", "Fissures", &["world_snapshot"]),
     ("activities", "Activités", &["world_snapshot"]),
@@ -45,9 +50,7 @@ fn allowed(label: &str, command: &str) -> bool {
     })
 }
 
-fn panel_for_label(
-    label: &str,
-) -> Option<&'static (&'static str, &'static str, &'static [&'static str])> {
+fn panel_for_label(label: &str) -> Option<&'static Panel> {
     let id = label.strip_prefix("world-")?;
     PANELS.iter().find(|(panel, _, _)| *panel == id)
 }
@@ -205,50 +208,200 @@ pub(crate) fn scope<F: Fn(Invoke) -> bool>(handler: F) -> impl Fn(Invoke) -> boo
     }
 }
 
+fn open_panel(
+    app: &tauri::AppHandle,
+    panel: &Panel,
+    override_state: Option<WindowState>,
+) -> Result<(), String> {
+    if app.get_webview_window("main").is_none() {
+        return Err("La fenêtre principale a été fermée.".into());
+    }
+    let (id, title, _) = *panel;
+    let label = format!("world-{id}");
+    let path = state_path(app, id)?;
+    let saved = override_state.unwrap_or_else(|| state::read(&path));
+    let existing = app.get_webview_window(&label);
+    if let Some(window) = existing {
+        window.unminimize().map_err(|error| error.to_string())?;
+        if override_state.is_some() {
+            if let Some(rect) = saved.bounds {
+                window
+                    .set_fullscreen(false)
+                    .map_err(|error| error.to_string())?;
+                window.unmaximize().map_err(|error| error.to_string())?;
+                restore_bounds(&window, rect)?;
+            }
+            window
+                .set_always_on_top(saved.pinned)
+                .map_err(|error| error.to_string())?;
+            let actual = bounds(&window);
+            state::patch(&path, |state| {
+                state.pinned = saved.pinned;
+                if let Some(actual) = actual {
+                    state.bounds = Some(actual);
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        }
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+    let window = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(format!("index.html?world-panel={id}").into()),
+    )
+    .title(format!("WFHelper Rust · {title}"))
+    .inner_size(900., 650.)
+    .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+    .always_on_top(saved.pinned)
+    .visible(false)
+    .center()
+    .build()
+    .map_err(|error| error.to_string())?;
+    if let Some(rect) = saved.bounds {
+        if let Err(error) = restore_bounds(&window, rect) {
+            if override_state.is_some() {
+                let _ = window.destroy();
+                return Err(error);
+            }
+        }
+    }
+    if override_state.is_some() {
+        let actual = bounds(&window);
+        if let Err(error) = state::patch(&path, |state| {
+            state.pinned = saved.pinned;
+            if let Some(actual) = actual {
+                state.bounds = Some(actual);
+            }
+        }) {
+            let _ = window.destroy();
+            return Err(error.to_string());
+        }
+    }
+    follow_geometry(&window, path);
+    if app.get_webview_window("main").is_none() {
+        close_world_windows(app);
+        return Err("La fenêtre principale a été fermée.".into());
+    }
+    window.show().map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn open_world_window(parent: WebviewWindow, panel: String) -> Result<(), String> {
-    static OPENING: Mutex<()> = Mutex::new(());
     if parent.label() != "main" {
         return Err("Ouvre ce panneau depuis la fenêtre principale.".into());
     }
-    let (id, title, _) = PANELS
+    let panel = PANELS
         .iter()
         .find(|(id, _, _)| *id == panel)
         .ok_or("Ce panneau Monde ne peut pas être détaché.")?;
     let app = parent.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _opening = OPENING.lock().map_err(|error| error.to_string())?;
-        let label = format!("world-{id}");
-        if let Some(window) = app.get_webview_window(&label) {
-            window.unminimize().map_err(|error| error.to_string())?;
-            return window.set_focus().map_err(|error| error.to_string());
+        open_panel(&app, panel, None)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum WorkspaceRequest {
+    List,
+    Capture { name: String },
+    Apply { name: String },
+    Remove { name: String },
+    CloseAll,
+}
+
+fn open_panels(app: &tauri::AppHandle) -> Vec<(&'static str, WebviewWindow)> {
+    PANELS
+        .iter()
+        .filter_map(|(id, _, _)| Some((*id, app.get_webview_window(&format!("world-{id}"))?)))
+        .collect()
+}
+
+fn capture(app: &tauri::AppHandle, name: String) -> Result<Stored, String> {
+    let mut panels = std::collections::BTreeMap::new();
+    for (id, window) in open_panels(app) {
+        let saved = state::read(&state_path(app, id)?);
+        panels.insert(
+            id.to_owned(),
+            WindowState {
+                bounds: bounds(&window).or(saved.bounds),
+                pinned: window
+                    .is_always_on_top()
+                    .map_err(|error| error.to_string())?,
+            },
+        );
+    }
+    Ok(Stored { name, panels })
+}
+
+fn apply(app: &tauri::AppHandle, workspace: &Stored) -> Result<(), String> {
+    let live = open_panels(app);
+    let extra = workspaces::extra_panels(live.iter().map(|(id, _)| *id), workspace);
+    // Open or update the wanted windows first. A failed native create should not
+    // cause unrelated windows in the current layout to be closed.
+    for panel in PANELS {
+        if let Some(&state) = workspace.panels.get(panel.0) {
+            open_panel(app, panel, Some(state))?;
         }
-        let path = state_path(&app, id)?;
-        let saved = state::read(&path);
-        let window = WebviewWindowBuilder::new(
-            &app,
-            label,
-            WebviewUrl::App(format!("index.html?world-panel={id}").into()),
-        )
-        .title(format!("WFHelper Rust · {title}"))
-        .inner_size(900., 650.)
-        .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
-        .always_on_top(saved.pinned)
-        .visible(false)
-        .center()
-        .build()
-        .map_err(|error| error.to_string())?;
-        if let Some(rect) = saved.bounds {
-            let _ = restore_bounds(&window, rect);
+    }
+    for (id, window) in live {
+        if extra.contains(id) {
+            window.destroy().map_err(|error| error.to_string())?;
         }
-        follow_geometry(&window, path);
-        // A close racing an asynchronous creation must not orphan a window.
-        if app.get_webview_window("main").is_none() {
-            close_world_windows(&app);
-        } else {
-            window.show().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn world_workspaces(
+    parent: WebviewWindow,
+    request: WorkspaceRequest,
+) -> Result<Workspaces, String> {
+    if parent.label() != "main" {
+        return Err("Gère les espaces de Monde depuis la fenêtre principale.".into());
+    }
+    let app = parent.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _opening = OPENING.lock().map_err(|error| error.to_string())?;
+        let path = app
+            .path()
+            .app_config_dir()
+            .map_err(|error| error.to_string())?
+            .join("world-workspaces.json");
+        match request {
+            WorkspaceRequest::List => Workspaces::read(&path),
+            WorkspaceRequest::Capture { name } => {
+                let name =
+                    workspaces::valid_name(&name).ok_or("Saisis un nom de 1 à 60 caractères.")?;
+                let entry = capture(&app, name.to_owned())?;
+                let _guard = state::lock(&path).map_err(|error| error.to_string())?;
+                let mut saved = Workspaces::read(&path)?;
+                saved.save(entry)?;
+                state::write(&path, &saved).map_err(|error| error.to_string())?;
+                Ok(saved)
+            }
+            WorkspaceRequest::Apply { name } => {
+                let saved = Workspaces::read(&path)?;
+                apply(&app, saved.get(&name)?)?;
+                Ok(saved)
+            }
+            WorkspaceRequest::Remove { name } => {
+                let _guard = state::lock(&path).map_err(|error| error.to_string())?;
+                let mut saved = Workspaces::read(&path)?;
+                saved.remove(&name)?;
+                state::write(&path, &saved).map_err(|error| error.to_string())?;
+                Ok(saved)
+            }
+            WorkspaceRequest::CloseAll => {
+                apply(&app, &Stored::default())?;
+                Workspaces::read(&path)
+            }
         }
-        Ok(())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -262,6 +415,7 @@ pub(crate) async fn world_window_pin(
     let (id, _, _) = panel_for_label(window.label())
         .ok_or("Ce réglage est réservé aux panneaux Monde détachés.")?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _opening = OPENING.lock().map_err(|error| error.to_string())?;
         let Some(pinned) = pinned else {
             return window.is_always_on_top().map_err(|error| error.to_string());
         };
@@ -297,6 +451,8 @@ mod tests {
     #[test]
     fn detached_permissions_only_cover_the_matching_panel() {
         assert!(allowed("main", "export_inventory"));
+        assert!(allowed("main", "world_workspaces"));
+        assert!(!allowed("world-baro", "world_workspaces"));
         assert!(!allowed("main", "world_window_pin"));
         assert!(allowed("world-tracker", "world_window_pin"));
         assert!(allowed("world-arbitrations", "world_window_pin"));
