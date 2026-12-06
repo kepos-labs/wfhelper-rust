@@ -194,8 +194,14 @@ jobs:
           BASH
 
       - name: Verify the World reminder, Wiki routing and manual Codex
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
+          shopt -s nullglob globstar
+          images=(packages/**/*.AppImage)
+          test "${#images[@]}" -eq 1
+          image=$(realpath "${images[0]}")
+          chmod +x "$image"
           test_root=$(mktemp -d)
           trap 'rm -rf -- "$test_root"' EXIT
           mkdir -p "$test_root/config" "$test_root/data" "$test_root/cache"
@@ -208,11 +214,19 @@ jobs:
             -CAcreateserial -days 1 -extfile "$test_root/server.ext" -out "$test_root/server.crt"
 
           XDG_CONFIG_HOME="$test_root/config" XDG_DATA_HOME="$test_root/data" XDG_CACHE_HOME="$test_root/cache" \
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$test_root" <<'BASH'
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$test_root" "$image" <<'BASH'
           root=$1
+          image=$2
           proxy='' monitor='' app=''
+          stop_app() {
+            if [[ -z "$app" ]]; then return; fi
+            kill -TERM -- "-$app" 2>/dev/null || true
+            wait "$app" || [[ $? == 143 ]]
+            app=''
+          }
           stop_processes() {
-            for pid in "$app" "$monitor" "$proxy"; do
+            stop_app
+            for pid in "$monitor" "$proxy"; do
               if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
             done
           }
@@ -239,7 +253,7 @@ jobs:
           grep -Fq 'NameAcquired' "$log"
           # The test CA and proxy serve only synthetic World, drop and Codex data.
           HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
-            /usr/bin/wfhelper-tauri &
+            setsid /usr/bin/wfhelper-tauri &
           app=$!
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification
           for ((attempt=0; attempt<80; attempt++)); do
@@ -261,6 +275,27 @@ jobs:
           echo 'The installed app delivered one World reminder to the Linux notification service.'
           result=0
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki || result=1
+          echo 'Checking the online Codex fixture in the Debian package.'
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          stop_app
+          for ((attempt=0; attempt<40; attempt++)); do
+            if ! xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then break; fi
+            sleep 0.25
+          done
+          if xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then
+            echo 'The Debian window is still present before the AppImage scenario.' >&2
+            exit 1
+          fi
+
+          export XDG_CONFIG_HOME="$root/appimage/config"
+          export XDG_DATA_HOME="$root/appimage/data"
+          export XDG_CACHE_HOME="$root/appimage/cache"
+          mkdir -p "$XDG_CONFIG_HOME/lab.kepos.wfhelper" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+          printf '%s\n' '{"disabled":true}' > "$XDG_CONFIG_HOME/lab.kepos.wfhelper/inventory-source.json"
+          HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+            APPIMAGE_EXTRACT_AND_RUN=1 setsid "$image" &
+          app=$!
+          echo 'Checking the online Codex fixture in the AppImage.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
           exit "$result"
           BASH
