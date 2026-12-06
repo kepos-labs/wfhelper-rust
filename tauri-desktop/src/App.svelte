@@ -228,6 +228,7 @@
     navigate('Fonderie');
   }
   let marketItem = $state(null);
+  let marketObservations = $state.raw(new Map());
   let wikiItem = $state(null);
   let wikiQuery = $state(null);
   let detailedRelic = $state(null);
@@ -496,7 +497,9 @@
       </section>
     {/if}
     {#if view === 'Tableau de bord'}
-      <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry} tradeHistory={tradeHistory ?? localTradeHistory} bind:activityHistory openHistory={navigate} />
+      <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry}
+        tradeHistory={tradeHistory ?? localTradeHistory} bind:activityHistory openHistory={navigate}
+        {marketObservations} openMarket={showMarket} />
     {:else if view === 'Inventaire'}
       <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
     {:else if view === 'Fonderie'}
@@ -513,7 +516,7 @@
         quoteBusy={quoteJob !== null} {quoteIssue}
         onLoadRelicQuotes={(relic, drops, force) => loadQuotes([relic], force, () => drops)} />
     {:else if view === 'Marché'}
-      <Market initialItem={marketItem} />
+      <Market initialItem={marketItem} bind:observed={marketObservations} />
     {:else if view === 'Rivens'}
       <Rivens />
     {:else if view === 'Wiki'}

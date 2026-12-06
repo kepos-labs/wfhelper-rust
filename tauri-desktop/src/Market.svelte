@@ -3,9 +3,9 @@
   import { invoke } from '@tauri-apps/api/core';
   import { ayatanListingValue, ayatanSculpture } from './ayatanMarket.js';
   import MarketHistory from './MarketHistory.svelte';
-  import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites, MAX_ALERT_PRICE } from './marketFavorites.js';
+  import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites, marketAlertObservation, marketFavoriteLabel, marketSubtypeName as subtypeName, MARKET_FAVORITES_KEY, MAX_ALERT_PRICE } from './marketFavorites.js';
 
-  let { initialItem } = $props();
+  let { initialItem, observed = $bindable(new Map()) } = $props();
   let query = $state('');
   let matches = $state.raw(null);
   let result = $state.raw(null);
@@ -21,26 +21,20 @@
   let copyFeedback = $state('');
   let copyTimer;
   let copyAttempt = 0;
-  const favoritesKey = 'wfhelper.market.favorites';
   let favorites = $state.raw([]);
   let favoriteError = $state('');
   let offersHeading = $state(null);
   let tradeSheet = $state.raw(null);
-  let observed = $state.raw(new Map());
   const checkDate = new Intl.DateTimeFormat('fr-FR', { timeStyle: 'short' });
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const presence = (value) => ({ ingame: 'En jeu', online: 'En ligne', offline: 'Hors ligne' })[value] ?? 'Statut inconnu';
-  const subtypeName = (value) => ({
-    intact: 'Intacte', exceptional: 'Exceptionnelle', flawless: 'Impeccable',
-    radiant: 'Éclatante', blueprint: 'Schéma', regular: 'Standard', atragraph: 'Atragraph'
-  })[value] ?? value;
   const activeFavorite = $derived(result ? { slug: result.item.slug, name: result.item.name, rank, subtype } : null);
   const currentFavorite = $derived(activeFavorite && favorites.find((item) => favoriteKey(item) === favoriteKey(activeFavorite)));
   const sculpture = $derived(ayatanSculpture(result?.item.slug));
 
   function saveFavorites(next) {
     try {
-      localStorage.setItem(favoritesKey, JSON.stringify(next));
+      localStorage.setItem(MARKET_FAVORITES_KEY, JSON.stringify(next));
       favorites = next;
       favoriteError = '';
     } catch { favoriteError = 'Impossible d’enregistrer la modification des favoris.'; }
@@ -170,7 +164,7 @@
       const observedKey = favoriteKey({ slug: result.item.slug, rank, subtype });
       const next = new Map(observed);
       next.delete(observedKey);
-      next.set(observedKey, { book: result, date: Date.now() });
+      next.set(observedKey, marketAlertObservation(result, Date.now()));
       if (next.size > 30) next.delete(next.keys().next().value);
       observed = next;
       return true;
@@ -188,9 +182,11 @@
   }
 
   onMount(async () => {
-    try { favorites = marketFavorites(JSON.parse(localStorage.getItem(favoritesKey) ?? '[]')); }
+    try { favorites = marketFavorites(JSON.parse(localStorage.getItem(MARKET_FAVORITES_KEY) ?? '[]')); }
     catch { favoriteError = 'Impossible de charger les favoris enregistrés.'; }
-    if (initialItem) {
+    if (initialItem?.slug) {
+      await openCatalogItem(initialItem);
+    } else if (initialItem) {
       query = initialItem.name;
       if (await offers({ by: 'gameRef', value: initialItem.id })) {
         await tick();
@@ -217,7 +213,7 @@
     <h2 id="market-favorites-title">Favoris</h2>
     <ul>
       {#each favorites as item (favoriteKey(item))}
-        {@const label = [item.name, item.rank === null ? null : 'Rang ' + item.rank, subtypeName(item.subtype)].filter(Boolean).join(' · ')}
+        {@const label = marketFavoriteLabel(item)}
         <li><button type="button" disabled={busy} onclick={() => openCatalogItem(item)}>{label}</button>
           <button type="button" aria-label={'Retirer le favori ' + label} onclick={() => toggleFavorite(item)}>×</button>
           {#if item.alert}<small>{alertStatus(item)}</small>{/if}</li>

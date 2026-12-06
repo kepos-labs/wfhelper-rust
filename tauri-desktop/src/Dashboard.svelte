@@ -1,12 +1,13 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import DashboardMarketAlerts from './DashboardMarketAlerts.svelte';
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
 
   let { data, busy, error, refresh, openWorld, openFoundry, tradeHistory = null,
-    activityHistory = $bindable({}), openHistory } = $props();
+    activityHistory = $bindable({}), openHistory, marketObservations, openMarket } = $props();
 
   const preference = 'wfhelper-dashboard-layout-v1';
   const labels = {
@@ -16,6 +17,7 @@
     foundry: 'Fabrications prêtes',
     goals: 'Objectifs de fabrication',
     inventoryValue: 'Valeur du stock',
+    marketAlerts: 'Alertes du Marché',
     trades: 'Derniers échanges',
     mission: 'Dernière mission',
     arbitration: 'Arbitrages récents',
@@ -27,9 +29,9 @@
     arbitration: ['Analyse de partie', 'Voir les arbitrages'],
   };
   const presets = [
-    { label: 'Quotidien', order: ['cycles', 'fissures', 'baro', 'foundry', 'goals', 'inventoryValue', ...historyModules], hidden: [] },
-    { label: 'Reliques', order: ['fissures', 'cycles', 'baro', 'foundry', 'goals', 'inventoryValue', ...historyModules], hidden: ['foundry', 'goals', 'inventoryValue', ...historyModules] },
-    { label: 'Fabrication', order: ['foundry', 'goals', 'cycles', 'baro', 'fissures', 'inventoryValue', ...historyModules], hidden: ['fissures', ...historyModules] },
+    { label: 'Quotidien', order: ['cycles', 'fissures', 'baro', 'foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: [] },
+    { label: 'Reliques', order: ['fissures', 'cycles', 'baro', 'foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules] },
+    { label: 'Fabrication', order: ['foundry', 'goals', 'cycles', 'baro', 'fissures', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['fissures', 'marketAlerts', ...historyModules] },
   ];
   const number = new Intl.NumberFormat('fr-FR');
 
@@ -205,6 +207,8 @@
         <button type="button" onclick={() => openFoundry('Objectifs')}>Voir les objectifs</button>
       {:else if section === 'inventoryValue' && openHistory}
         <button type="button" onclick={() => openHistory('Inventaire')}>Voir l’inventaire</button>
+      {:else if section === 'marketAlerts' && openMarket}
+        <button type="button" onclick={() => openMarket(null)}>Voir le Marché</button>
       {:else if openHistory && destinations[section]}
         <button type="button" onclick={() => openHistory(destinations[section][0])}>{destinations[section][1]}</button>
       {/if}
@@ -257,6 +261,8 @@
         {/if}
       {:else if section === 'inventoryValue'}
         <DashboardInventoryValue bind:this={valueWidget} />
+      {:else if section === 'marketAlerts'}
+        <DashboardMarketAlerts observed={marketObservations} {now} {openMarket} />
       {:else if section === 'trades'}
         {#each latestTrades as row}
           <article>
