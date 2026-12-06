@@ -45,8 +45,14 @@ def button(window, name):
     ], check=True, timeout=5)
 
 
-def heading(window, text):
-    return find(window, f"heading {text!r}", lambda role, name: role == "heading" and name == text)
+def visible_content(window, text):
+    # WebKitGTK can expose the same HTML text as a heading, a document frame
+    # or a generic container. Exclude controls so sidebar labels cannot pass.
+    return find(
+        window, f"page content {text!r}",
+        lambda role, name: name == text
+        and role not in {"push button", "toggle button", "link", "menu item"},
+    )
 
 
 desktop = pyatspi.Registry.getDesktop(0)
@@ -59,10 +65,10 @@ if mode == "without-inventory":
     button(window, "Continuer sans inventaire")
 
 button(window, "Syndicats")
-heading(window, "Syndicats")
+visible_content(window, "Syndicats")
 if mode == "with-inventory":
-    heading(window, "Ostron")
-    heading(window, "Entrati")
+    visible_content(window, "Ostron")
+    visible_content(window, "Entrati")
 elif mode == "without-inventory":
     find(window, "no-inventory guidance",
          lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
@@ -70,14 +76,14 @@ else:
     raise RuntimeError(f"Unknown smoke mode: {mode}")
 
 button(window, "Monde")
-heading(window, "Monde")
+visible_content(window, "Monde")
 button(window, "Cycles")
 find(window, "cycle window action",
      lambda role, name: role == "push button" and name == "Ouvrir en fenêtre")
 
 button(window, "Maîtrise")
 button(window, "Incarnon")
-heading(window, "Armes Incarnon")
+visible_content(window, "Armes Incarnon")
 button(window, "Armes Incarnon natives")
 find(window, "Laetum in the native catalogue",
      lambda role, name: role in {"push button", "toggle button"} and name == "Laetum")
