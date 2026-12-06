@@ -823,6 +823,7 @@ fn main() {
             overlay_view::overlay_layout,
             overlay_view::save_overlay_layout,
             overlay_view::overlay_relic_preview,
+            overlay_view::overlay_riven_preview,
             overlay_view::overlay_relic_shortcut,
             reward_capture::scan_reward_capture,
             reward_capture::quote_reward_capture,

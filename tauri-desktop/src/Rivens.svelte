@@ -1,6 +1,16 @@
-<script>
-  import { onMount } from 'svelte';
+<script module>
   import { invoke } from '@tauri-apps/api/core';
+
+  let previewRequest = Promise.resolve();
+  function setNativePreview(payload) {
+    const request = previewRequest.then(() => invoke('overlay_riven_preview', { payload }));
+    previewRequest = request.catch(() => {});
+    return request;
+  }
+</script>
+
+<script>
+  import { onDestroy, onMount } from 'svelte';
   import { filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
   import { describeRivenChallenge } from './rivenChallenge.js';
 
@@ -21,6 +31,11 @@
   let attributeGrade = $state('');
   let selected = $state.raw(null);
   let previewRank = $state(null);
+  const nativePreview = navigator.userAgent.includes('Windows');
+  let overlayRow = $state.raw(null);
+  let overlayBusy = $state(false);
+  let overlayError = $state('');
+  let overlayGeneration = 0;
   const challenge = $derived(selected?.challenge ? describeRivenChallenge(selected.challenge) : null);
   const canPreviewRanks = $derived(selected?.attributes.some(attribute => attribute.rank_values));
   let offers = $state.raw(null);
@@ -93,6 +108,39 @@
     return signed.format(value) + (attribute.unit === 'percent' ? ' %' : '');
   }
 
+  async function toggleOverlay() {
+    const previous = overlayRow;
+    const row = previous ? null : selected;
+    const generation = ++overlayGeneration;
+    overlayRow = row;
+    overlayBusy = true;
+    overlayError = '';
+    try {
+      await setNativePreview(row && {
+        name: row.name, rank: row.rank, rerolls: row.rerolls, grade: row.grade,
+        attributes: row.attributes.map((attribute) => ({
+          label: attribute.label, positive: attribute.positive, grade: attribute.grade,
+          value: attribute.value == null ? null : displayValue(attribute),
+        })),
+      });
+    } catch (reason) {
+      if (generation === overlayGeneration) {
+        overlayRow = previous;
+        overlayError = String(reason);
+      }
+    } finally {
+      if (generation === overlayGeneration) overlayBusy = false;
+    }
+  }
+
+  function dismissStaleOverlay() {
+    if (!overlayRow) return;
+    ++overlayGeneration;
+    overlayRow = null;
+    overlayBusy = false;
+    void setNativePreview(null).catch(() => {});
+  }
+
   async function refresh(loadValues = false) {
     if (busy) return;
     busy = true;
@@ -110,6 +158,12 @@
   }
 
   onMount(() => { refresh(); });
+  onDestroy(dismissStaleOverlay);
+  $effect(() => {
+    if (overlayRow && (overlayRow !== selected || !shown.includes(selected))) {
+      dismissStaleOverlay();
+    }
+  });
 </script>
 
 <header>
@@ -193,6 +247,11 @@
     </dl>
     {#if selected.attributes.length}
       <h3>Attributs</h3>
+      {#if nativePreview && selected.filter === 'unveiled'}
+        <button type="button" aria-pressed={overlayRow === selected}
+          onclick={toggleOverlay} disabled={overlayBusy}>Aperçu du jet en overlay</button>
+      {/if}
+      {#if overlayError}<p class="notice" role="status">{overlayError}</p>{/if}
       {#if !snapshot?.values_ready}
         <button onclick={() => refresh(true)} disabled={busy}>Charger les valeurs des jets</button>
       {/if}
