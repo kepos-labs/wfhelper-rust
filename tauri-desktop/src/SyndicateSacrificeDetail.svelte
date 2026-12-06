@@ -123,7 +123,7 @@
 
   async function openWiki(target, relic = false) {
     wikiError = '';
-    try { await invoke('wiki_open_page', { page: target.name, ...(relic ? { relic: true } : {}) }); }
+    try { await invoke('wiki_open_page', { page: target.name, ...(relic ? { relic: true } : { itemId: target.id }) }); }
     catch (reason) { wikiError = String(reason); }
   }
 

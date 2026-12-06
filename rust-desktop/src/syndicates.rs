@@ -344,6 +344,25 @@ fn integer(value: &Value) -> Option<i64> {
         })
 }
 
+/// The public export's English search title for an exact rank or initiation sacrifice.
+pub fn sacrifice_name(id: &str) -> Option<&'static str> {
+    let catalogue = CATALOG.as_ref().ok()?;
+    let mut names = catalogue
+        .iter()
+        .flat_map(|meta| {
+            meta.initiation
+                .iter()
+                .chain(meta.titles.values().map(|title| &title.sacrifice))
+        })
+        .flat_map(|sacrifice| &sacrifice.items)
+        .filter(|item| item.item_type == id)
+        .map(|item| item.name.as_str());
+    let first = names.next()?;
+    names
+        .all(|name| first.eq_ignore_ascii_case(name))
+        .then_some(first)
+}
+
 /// Join the catalog with a previously acquired local inventory snapshot.
 pub fn report(inventory: &Value) -> Result<SyndicateReport, String> {
     let catalog = CATALOG.as_ref().map_err(Clone::clone)?;

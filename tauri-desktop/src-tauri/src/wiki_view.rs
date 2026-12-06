@@ -343,20 +343,9 @@ pub(crate) async fn wiki_open_page(
     page: String,
     acquisition: Option<String>,
     relic: Option<bool>,
+    item_id: Option<String>,
 ) -> Result<(), String> {
-    let title = page.trim();
-    if title.is_empty() || title.len() > 480 || title.chars().any(char::is_control) {
-        return Err("Indique un titre de page valide.".into());
-    }
-    let url = match acquisition {
-        Some(place) => acquisition_source(title, &place, DropKind::Quest)
-            .ok_or("Aucune source officielle associée à cette récompense.")?
-            .to_owned(),
-        None => (relic == Some(true))
-            .then(|| relic_url(title))
-            .flatten()
-            .unwrap_or_else(|| wiki_url(title)),
-    };
+    let url = wiki_destination(&page, acquisition.as_deref(), relic == Some(true), item_id.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]
         let mut command = {
@@ -388,6 +377,37 @@ fn acquisition_source(item: &str, place: &str, kind: DropKind) -> Option<&'stati
 
 fn wiki_url(title: &str) -> String {
     encoded_url("https://wiki.warframe.com/w/Special:Search?search=", title)
+}
+
+fn wiki_destination(
+    page: &str,
+    acquisition: Option<&str>,
+    relic: bool,
+    item_id: Option<&str>,
+) -> Result<String, String> {
+    let title = page.trim();
+    if title.is_empty() || title.len() > 480 || title.chars().any(char::is_control) {
+        return Err("Indique un titre de page valide.".into());
+    }
+    if let Some(place) = acquisition {
+        return acquisition_source(title, place, DropKind::Quest)
+            .map(str::to_owned)
+            .ok_or_else(|| "Aucune source officielle associée à cette récompense.".into());
+    }
+    if relic {
+        return Ok(relic_url(title).unwrap_or_else(|| wiki_url(title)));
+    }
+    let Some(id) = item_id else { return Ok(wiki_url(title)); };
+    if !id.starts_with("/Lotus/") || id.len() > 768 || id.chars().any(char::is_control) {
+        return Err("Identifiant d’objet invalide.".into());
+    }
+    let canonical = wfhelper_rust::syndicates::sacrifice_name(id).or_else(|| {
+        let [name] = NAMES_BY_ID.get(id)?.as_slice() else { return None };
+        Some(*name)
+    });
+    // MediaWiki's automatic title match redirects to the article when available
+    // and falls back to search for catalog labels without a dedicated page.
+    Ok(wiki_url(canonical.unwrap_or(title)))
 }
 
 fn relic_url(title: &str) -> Option<String> {
@@ -425,6 +445,52 @@ fn encoded_url(base: &str, title: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sacrifice_wiki_resolves_the_exact_id_and_keeps_legacy_routes() {
+        let catalyst = "/Lotus/Types/Items/MiscItems/OrokinCatalyst";
+        let blades = "/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBladeBlueprint";
+        let gallium = "/Lotus/Types/Items/MiscItems/Gallium";
+        assert_eq!(exact_item_id("Forma"), None);
+        assert_eq!(
+            wiki_destination("Ancien libellé", None, false, Some("/Lotus/Types/Items/MiscItems/Forma")),
+            Ok(wiki_url("Forma")),
+        );
+        assert_eq!(
+            wiki_destination("Catalyseur Orokin", None, false, Some(catalyst)),
+            Ok(wiki_url("Orokin Catalyst")),
+        );
+        assert_eq!(
+            wiki_destination("Schéma · Keratinos - Lames", None, false, Some(blades)),
+            Ok(wiki_url("Keratinos Blades Blueprint")),
+        );
+        assert_eq!(
+            wiki_destination("Catalyseur Orokin", None, false, Some(gallium)),
+            Ok(wiki_url("Gallium")),
+        );
+        let decoration = "/Lotus/Types/Items/ShipDecos/ResourceDecoItemGallium";
+        assert_eq!(
+            wiki_destination("Décoration Gallium", None, false, Some(decoration)),
+            Ok(wiki_url("gallium decoration")),
+        );
+        assert_eq!(
+            wiki_destination("Catalyseur Orokin", None, false, Some("/Lotus/Unknown")),
+            Ok(wiki_url("Catalyseur Orokin")),
+        );
+        assert!(wiki_destination("Catalyseur Orokin", None, false, Some("https://example.org")).is_err());
+        assert_eq!(
+            wiki_destination("Catalyseur Orokin", None, false, None),
+            Ok(wiki_url("Catalyseur Orokin")),
+        );
+        assert_eq!(
+            wiki_destination("Lith A1 Relic", None, true, Some(catalyst)),
+            Ok(relic_url("Lith A1 Relic").unwrap()),
+        );
+        assert_eq!(
+            wiki_destination("Helminth Archon Shard Segment Blueprint", Some("Veilbreaker"), false, Some(catalyst)),
+            Ok(VEILBREAKER_SOURCE.into()),
+        );
+    }
 
     #[test]
     fn syndicate_preview_prioritizes_relations_from_later_pages_without_reordering_peers() {
