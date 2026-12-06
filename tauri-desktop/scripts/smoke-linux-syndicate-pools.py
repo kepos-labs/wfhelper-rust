@@ -93,6 +93,8 @@ def run(executable, directory):
 
     snapshot = profile / "inventory.json"
     payload = {
+        # Keep a recognized inventory collection while leaving the mastery rank unknown.
+        "MiscItems": [],
         "Affiliations": [
             {"Tag": "ArbitersSyndicate", "Standing": -20000, "Title": -1},
             {"Tag": "CephalonSudaSyndicate", "Standing": -20000, "Title": -1},
