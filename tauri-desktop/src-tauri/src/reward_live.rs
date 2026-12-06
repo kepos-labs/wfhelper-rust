@@ -175,7 +175,7 @@ pub(crate) mod native {
     };
     use tauri::Manager;
     use wfhelper_rust::{
-        overlay::{foreground_game, Layout, Overlay, RewardCards},
+        overlay::{foreground_game, Overlay, RewardCards},
         reward_frame::{capture_foreground_game, CaptureShortcut},
     };
 
@@ -289,11 +289,11 @@ pub(crate) mod native {
         window: &Window,
         flag: &Arc<AtomicBool>,
         anchor: usize,
-        layout: Layout,
         content: PanelContent,
         expires: Instant,
         attempt: (&'static str, Instant),
     ) {
+        let layout = overlay_view::relic_panel_layout(window.app_handle());
         let owner = window.clone();
         let flag = Arc::clone(flag);
         let _ = window.run_on_main_thread(move || {
@@ -346,7 +346,6 @@ pub(crate) mod native {
             stop(&window);
             return Ok(());
         }
-        let layout = overlay_view::overlay_layout(app.clone(), Some(overlay_view::OverlayPanel::Relics)).await?.native();
         let path = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .ok_or("Dossier local de Warframe indisponible.")?
@@ -391,7 +390,7 @@ pub(crate) mod native {
                     // A shortcut already registered by another application does not prevent log watching.
                     let shortcut = CaptureShortcut::register().ok();
                     let _ = registered.try_send(());
-                    watch(window, worker, tail, layout, shortcut);
+                    watch(window, worker, tail, shortcut);
                 })
                 .map_err(|error| {
                     flag.store(false, Ordering::Release);
@@ -433,7 +432,6 @@ pub(crate) mod native {
         window: Window,
         flag: Arc<AtomicBool>,
         mut log: RewardTail,
-        layout: Layout,
         shortcut: Option<CaptureShortcut>,
     ) {
         let mut candidate: Option<Scan> = None;
@@ -522,7 +520,6 @@ pub(crate) mod native {
                                     &window,
                                     &flag,
                                     anchor,
-                                    layout,
                                     PanelContent::Rewards(cards),
                                     expires,
                                     attempt,
@@ -566,7 +563,6 @@ pub(crate) mod native {
                                 &window,
                                 &flag,
                                 anchor,
-                                layout,
                                 PanelContent::Rewards(cards),
                                 expires,
                                 ("relic-picker", Instant::now()),
@@ -606,7 +602,6 @@ pub(crate) mod native {
                                 &window,
                                 &flag,
                                 anchor,
-                                layout,
                                 PanelContent::Rewards(cards),
                                 expires,
                                 attempt,

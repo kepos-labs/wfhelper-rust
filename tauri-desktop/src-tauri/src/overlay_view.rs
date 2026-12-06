@@ -100,6 +100,14 @@ fn read_panel_layout(directory: &Path, panel: Option<OverlayPanel>) -> OverlayLa
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
+pub(crate) fn relic_panel_layout(app: &tauri::AppHandle) -> wfhelper_rust::overlay::Layout {
+    app.path()
+        .app_config_dir()
+        .map(|directory| read_panel_layout(&directory, Some(OverlayPanel::Relics)).native())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 fn read_layout(file: &Path) -> OverlayLayout {
     read_valid_layout(file).unwrap_or_default()
@@ -179,7 +187,9 @@ pub(crate) async fn save_overlay_layout(
     .map_err(|error| error.to_string())??;
     #[cfg(windows)]
     if matches!(panel, Some(OverlayPanel::Relics) | None) {
-        let native = layout.native();
+        let native = overlay_layout(app.clone(), Some(OverlayPanel::Relics))
+            .await?
+            .native();
         app.run_on_main_thread(move || {
             GAME.with(|game| {
                 if let Some(game) = game.borrow().as_ref() {
