@@ -60,15 +60,15 @@
   <header>
     <div>
       <h1 id="inventory-setup-title">Configurer l’inventaire</h1>
-      <p>Choisis la source du stock utilisé par WFHelper Rust.</p>
+      <p>Warframe ne fournit pas d’API locale d’inventaire. Choisis comment charger ton stock dans WFHelper Rust.</p>
     </div>
   </header>
 
   <div class="setup-sources">
     {#if windows}
       <section class="setup-source" aria-labelledby="setup-helper-title">
-        <h2 id="setup-helper-title">Instantané de warframe-api-helper</h2>
-        <p>Suit le fichier local du dossier WFHelper. La lecture commence dès qu’un instantané valide est disponible.</p>
+        <h2 id="setup-helper-title">warframe-api-helper</h2>
+        <p>WFHelper Rust suit le fichier <code>inventory.json</code> généré par le helper de Sainan pendant que tu joues. Le helper est un programme séparé qui lit la mémoire du jeu. Le lien ci-dessous ouvre sa page de téléchargement.</p>
         <div class="setup-actions">
           <button type="button" class="setup-primary" disabled={Boolean(busy)} onclick={() => choose('automatic')}>Suivre l’instantané</button>
           <button type="button" disabled={Boolean(busy)} onclick={() => choose('helper')}>Versions officielles du helper</button>
@@ -76,13 +76,16 @@
       </section>
     {/if}
     <section class="setup-source" aria-labelledby="setup-json-title">
-      <h2 id="setup-json-title">Instantané JSON</h2>
-      <p>Charge un fichier d’inventaire JSON compatible déjà disponible sur cet appareil.</p>
+      <h2 id="setup-json-title">Importer un JSON</h2>
+      <p>Charge un fichier d’inventaire déjà disponible sur cet appareil. Cet import lit uniquement le fichier choisi.</p>
       <button type="button" class:setup-primary={!windows} disabled={Boolean(busy)} onclick={() => choose('json')}>Choisir un fichier JSON…</button>
     </section>
   </div>
 
-  <p>L’import du cache chiffré d’AlecaFrame reste indisponible. {#if !windows}Sous Linux, la collecte en direct reste indisponible.{/if}</p>
+  {#if !windows}<p>La collecte directe depuis Warframe sous Linux reste indisponible.</p>{/if}
+  <p>L’import direct du cache chiffré d’AlecaFrame reste indisponible. Si tu as déjà un instantané JSON compatible, tu peux l’importer ici.</p>
+  <p>Sans inventaire, tu peux consulter le Monde et les offres publiques du Marché. Les quantités possédées et les calculs basés sur ton stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire. Tu peux le connecter plus tard dans Réglages.</p>
+  {#if windows}<p>Les overlays Windows de cette version utilisent les données publiques ou une capture d’écran, sans lire la mémoire du jeu.</p>{/if}
   <p role="status">{progress[busy] ?? ''}</p>
   {#if error}<p class="notice" role="alert">{error}</p>{/if}
 

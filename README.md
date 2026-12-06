@@ -6,9 +6,17 @@ Compagnon Warframe non officiel pour Windows. Ce fork de [WFHelper 2.1.1](https:
 
 Téléchargez `WFHelper-Rust-0.1.0-windows-x64-setup.exe` dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Cette préversion est destinée à **Windows x64**, utilise WebView2 et propose un installateur non signé. Les paquets Linux sont prévus avec une validation séparée.
 
-Au premier lancement du build de développement, l’assistant propose le suivi de l’instantané local du helper sous Windows, l’import d’un inventaire JSON compatible et le mode **Continuer sans inventaire**. Sous Windows, le bouton d’aide ouvre la page officielle du helper. L’assistant est aussi accessible depuis **Réglages → Source d’inventaire**, qui indique la date du dernier instantané accepté et son état.
+### Données d’inventaire
 
-Sans inventaire, les vues Monde et Marché public restent accessibles. Les quantités possédées et les calculs basés sur le stock nécessitent un instantané. Le téléchargement automatique du helper, l’import du cache chiffré AlecaFrame et la collecte directe sous Linux ne sont pas inclus dans ce build.
+Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement d’un build de la branche Rust actuelle, l’assistant propose ces choix.
+
+- **warframe-api-helper**, sous Windows. WFHelper Rust suit le fichier local `inventory.json` généré par le helper de Sainan pendant le jeu. Le helper est un programme séparé qui lit la mémoire du jeu. Le bouton ouvre sa page officielle pour une installation manuelle.
+- **Importer un JSON**. Sélectionnez un instantané d’inventaire compatible déjà disponible sur votre appareil.
+- **Continuer sans inventaire**. Le Monde et les offres publiques du Marché restent accessibles. Les quantités possédées et les calculs de stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire.
+
+L’assistant reste accessible depuis **Réglages → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. L’import JSON lit le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
+
+Le téléchargement automatique du helper, l’import direct du cache chiffré d’AlecaFrame et la collecte en direct sous Linux restent indisponibles dans cette version.
 
 ## Fonctionnalités et parité
 
