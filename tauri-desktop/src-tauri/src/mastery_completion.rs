@@ -4,8 +4,22 @@ use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 const MAX_INTRINSIC_RANK: u64 = 10;
+const INTRINSIC_MASTERY_XP: u64 = 1_500;
+const JUNCTION_MASTERY_XP: u64 = 1_000;
 
-pub(super) type Regions = BTreeMap<String, bool>;
+pub(super) struct Region {
+    junction: bool,
+    xp: u64,
+}
+
+pub(super) type Regions = BTreeMap<String, Region>;
+
+#[derive(Default)]
+struct CompletedRegion {
+    normal_cleared: bool,
+    steel_cleared: bool,
+    steel_mastery_evidence: bool,
+}
 
 #[derive(Serialize)]
 struct Progress {
@@ -21,6 +35,8 @@ pub(super) struct AccountCompletion {
     steel_junctions: Option<Progress>,
     railjack: Option<Progress>,
     drifter: Option<Progress>,
+    #[serde(skip)]
+    pub(super) observed_xp: u64,
 }
 
 fn number(value: &Value) -> Option<u64> {
@@ -34,8 +50,12 @@ pub(super) fn parse_regions(payload: &Value) -> Result<Regions, String> {
         .flatten()
         .filter_map(|(tag, node)| {
             let junction = node["missionType"] == "MT_JUNCTION";
-            let grants_mastery = number(&node["masteryExp"]).is_some_and(|xp| xp > 0);
-            (junction || grants_mastery).then(|| (tag.clone(), junction))
+            let xp = if junction {
+                JUNCTION_MASTERY_XP
+            } else {
+                number(&node["masteryExp"]).unwrap_or(0)
+            };
+            (xp > 0).then(|| (tag.clone(), Region { junction, xp }))
         })
         .collect();
     if regions.is_empty() {
@@ -58,27 +78,38 @@ pub(super) fn project(snapshot: &Value, regions: Option<&Regions>) -> AccountCom
     let mut result = AccountCompletion::default();
     if let Some(regions) = regions {
         let missions = snapshot["Missions"].as_array();
-        let mut completed = BTreeMap::new();
+        let mut completed = BTreeMap::<_, CompletedRegion>::new();
         for mission in missions.into_iter().flatten() {
             let Some(tag) = mission["Tag"].as_str() else {
                 continue;
             };
-            let steel = number(&mission["Tier"]).is_some_and(|tier| tier >= 1);
-            if steel || number(&mission["Completes"]).is_some_and(|count| count > 0) {
-                let entry = completed.entry(tag).or_insert(false);
-                *entry |= steel;
+            let tier = number(&mission["Tier"]).unwrap_or(0);
+            let normal = number(&mission["Completes"]).is_some_and(|count| count > 0);
+            if normal || tier > 0 {
+                let entry = completed.entry(tag).or_default();
+                entry.normal_cleared |= normal;
+                entry.steel_cleared |= tier >= 1;
+                entry.steel_mastery_evidence |= tier == 1;
+            }
+        }
+        for (tag, completion) in &completed {
+            if let Some(region) = regions.get(*tag) {
+                let normal = completion.normal_cleared;
+                let steel = completion.steel_mastery_evidence;
+                let xp = region.xp.saturating_mul(u64::from(normal || steel) + u64::from(steel));
+                result.observed_xp = result.observed_xp.saturating_add(xp);
             }
         }
 
         let progress = |junction: bool, steel: bool| {
             let mut total = 0;
             let mut done = 0;
-            for (tag, &is_junction) in regions {
-                if is_junction == junction {
+            for (tag, region) in regions {
+                if region.junction == junction {
                     total += 1;
                     if completed
                         .get(tag.as_str())
-                        .is_some_and(|found| !steel || *found)
+                        .is_some_and(|completion| !steel || completion.steel_cleared)
                     {
                         done += 1;
                     }
@@ -102,9 +133,13 @@ pub(super) fn project(snapshot: &Value, regions: Option<&Regions>) -> AccountCom
             if let Some(skill) = key.strip_prefix("LPS_") {
                 let group = usize::from(skill.starts_with("DRIFT_"));
                 totals[group] += MAX_INTRINSIC_RANK;
+                let rank = number(value).map(|rank| rank.min(MAX_INTRINSIC_RANK));
+                if let Some(rank) = rank {
+                    result.observed_xp = result.observed_xp.saturating_add(rank * INTRINSIC_MASTERY_XP);
+                }
                 observed[group] = observed[group]
-                    .zip(number(value))
-                    .map(|(sum, rank)| sum + rank.min(MAX_INTRINSIC_RANK));
+                    .zip(rank)
+                    .map(|(sum, rank)| sum + rank);
             }
         }
         let progress = |group: usize| {

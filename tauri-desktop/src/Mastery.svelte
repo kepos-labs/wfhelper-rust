@@ -898,8 +898,14 @@
     <div><h2>{data?.account?.rank != null ? 'Rang de maîtrise ' + data.account.rank : 'Rang de maîtrise inconnu'}</h2>
       {#if data?.account?.xp_into_rank != null && data.account.xp_required != null}
         <p>{count.format(data.account.xp_into_rank)} / {count.format(data.account.xp_required)} XP vers le prochain rang</p>
+      {:else if data?.account?.observed_xp != null}
+        <p>Au moins {count.format(data.account.observed_xp)} XP de maîtrise selon les données disponibles.</p>
       {:else}<p>Progression vers le prochain rang absente de l’instantané.</p>{/if}
       {#if data?.account?.test_ready}<p>Test de rang disponible.</p>{/if}
+      {#if trustedAccount && data?.account?.total_xp == null && !data?.completion?.nodes}
+        <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Inclure la carte céleste</button>
+        {#if data?.completion_error}<p class="notice" role="status">{data.completion_error}</p>{/if}
+      {/if}
     </div>
     {#if data?.account?.progress != null}
       <progress aria-label="Progression vers le prochain rang" max="1000" value={data.account.progress}></progress>
@@ -912,7 +918,7 @@
     <p>{count.format(readyItems.length)} {readyItems.length === 1 ? 'équipement prêt' : 'équipements prêts'} en Fonderie
       {#if readyXp.known > 0} · {count.format(readyXp.known)} XP connus après maîtrise{/if}
       {#if readyXp.unknown} · {count.format(readyXp.unknown)} sans estimation{/if}
-      {#if readyProjection?.projected != null} · Rang {readyProjection.projected} {readyXp.unknown ? 'au moins' : 'atteignable'}{/if}
+      {#if readyProjection?.projected != null} · Rang {readyProjection.projected} {readyXp.unknown || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'}{/if}
     </p>
   {/if}
   {#snippet routeXp(title, details, unavailable)}
@@ -1039,7 +1045,7 @@
   {:else}
   <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>
   {#if easyProjection?.projected != null && easyXp}
-    <p>Rang {easyProjection.projected} {easyXp.unknown ? 'au moins' : 'atteignable'} avec les actions accessibles.</p>
+    <p>Rang {easyProjection.projected} {easyXp.unknown || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'} avec les actions accessibles.</p>
   {/if}
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
   {@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
@@ -1089,7 +1095,7 @@
         <h3>{unknownXp === pins.length ? 'Gain de maîtrise inconnu' : count.format(knownXp) + (unknownXp ? ' XP de maîtrise estimés' : ' XP de maîtrise à gagner')}</h3>
         <p>{count.format(pins.length)} objectifs{unknownXp ? ' · ' + count.format(unknownXp) + ' sans estimation' : ''}</p>
         {#if objectiveProjection?.projected != null}
-          <p>Rang {objectiveProjection.projected} {unknownXp ? 'au moins' : 'atteignable'} avec ces objectifs.</p>
+          <p>Rang {objectiveProjection.projected} {unknownXp || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'} avec ces objectifs.</p>
         {:else if objectiveProjection?.pending}
           <p>Ton XP acquise couvre déjà le rang {objectiveProjection.banked}.</p>
         {/if}

@@ -73,6 +73,7 @@ struct Equipment {
 struct Account {
     rank: Option<u32>,
     total_xp: Option<u64>,
+    observed_xp: Option<u64>,
     xp_into_rank: Option<u64>,
     xp_required: Option<u64>,
     progress: Option<u16>,
@@ -81,6 +82,42 @@ struct Account {
     easy_rank: Option<u32>,
     ready_rank: Option<u32>,
     objective_rank: Option<u32>,
+}
+
+fn observed_account_xp(tracked: &[mastery::MasteryItem<'_>], completion: &completion::AccountCompletion) -> Option<u64> {
+    let gear = tracked.iter().filter_map(|item| {
+        let status = crate::inventory_sets::equipment_status(item.item_type);
+        status.mastery_cap.zip(status.mastery_xp_per_rank)?;
+        item.mastery_xp.map(u64::from)
+    }).sum::<u64>();
+    let xp = gear.saturating_add(completion.observed_xp);
+    (xp > 0 && xp <= 9_007_199_254_740_991).then_some(xp)
+}
+
+fn account_progress(snapshot: &Value, observed_xp: Option<u64>) -> Option<Account> {
+    let explicit = roadmap::account_progress(snapshot);
+    if explicit.is_none() && observed_xp.is_none() {
+        return None;
+    }
+    let rank = explicit.as_ref().and_then(|progress| progress.rank);
+    let total_xp = explicit.as_ref().and_then(|progress| progress.total_xp);
+    let observed_xp = observed_xp.filter(|_| total_xp.is_none());
+    let known_ready = rank.zip(observed_xp).and_then(|(rank, xp)| {
+        (xp >= roadmap::threshold_xp(rank.checked_add(1)?)).then_some(true)
+    });
+    Some(Account {
+        rank,
+        total_xp,
+        observed_xp,
+        xp_into_rank: explicit.as_ref().and_then(|progress| progress.xp_into_rank),
+        xp_required: explicit.as_ref().and_then(|progress| progress.xp_required),
+        progress: explicit.as_ref().and_then(|progress| progress.percent_to_next),
+        test_ready: explicit.and_then(|progress| progress.rank_test_ready).or(known_ready),
+        banked_rank: None,
+        easy_rank: None,
+        ready_rank: None,
+        objective_rank: None,
+    })
 }
 
 fn covered_mastery_rank(xp: u64) -> u32 {
@@ -1121,6 +1158,51 @@ mod tests {
     }
 
     #[test]
+    fn account_mastery_uses_observed_xp_without_overriding_the_earned_rank_or_exported_total() {
+        let frame = "/Lotus/Powersuits/Excalibur/Excalibur";
+        let inventory = json!({
+            "PlayerLevel": 2,
+            "XPInfo": [{ "ItemType": frame, "XP": 1000000 }],
+            "Missions": [
+                { "Tag": "SolNode27", "Completes": 1 },
+                { "Tag": "EarthToVenusJunction", "Completes": 2, "Tier": 1 },
+                { "Tag": "EarthToVenusJunction", "Tier": 1 },
+                { "Tag": "SolNodeUnknownTier", "Tier": 2 }
+            ],
+            "PlayerSkills": { "LPS_GUNNERY": 3, "LPP_SPACE": 99999 }
+        });
+        let tracked = mastery::tracked_with_catalog(&inventory, |_| (Some(30), Some(200)));
+        let regions = completion::parse_regions(&json!({
+            "SolNode27": { "masteryExp": 24 },
+            "EarthToVenusJunction": { "missionType": "MT_JUNCTION", "masteryExp": 0 },
+            "SolNodeUnknownTier": { "masteryExp": 100 }
+        })).unwrap();
+        let complete = completion::project(&inventory, Some(&regions));
+        let observed = observed_account_xp(&tracked, &complete);
+        assert_eq!(observed, Some(12_524));
+
+        let account = account_progress(&inventory, observed).unwrap();
+        assert_eq!(account.rank, Some(2));
+        assert_eq!(account.observed_xp, Some(12_524));
+        assert_eq!(account.total_xp, None);
+        assert_eq!(account.progress, None);
+        assert_eq!(account.test_ready, None);
+
+        let ready = account_progress(&json!({"PlayerLevel": 1}), observed).unwrap();
+        assert_eq!(ready.test_ready, Some(true));
+        let undercount = account_progress(&json!({"PlayerLevel": 36}), observed).unwrap();
+        assert_eq!(undercount.rank, Some(36));
+        assert_eq!(undercount.xp_into_rank, None);
+        assert_eq!(undercount.test_ready, None);
+
+        let exact = account_progress(&json!({"PlayerLevel": 2, "TotalMasteryXP": 12000}), observed).unwrap();
+        assert_eq!(exact.total_xp, Some(12_000));
+        assert_eq!(exact.observed_xp, None);
+        assert_eq!(exact.xp_into_rank, Some(2_000));
+        assert_eq!(exact.test_ready, Some(false));
+    }
+
+    #[test]
     fn account_completion_counts_unique_mastery_nodes_and_preserves_missing_fields() {
         let regions = json!({
             "SolNode1": { "masteryExp": 42 },
@@ -1394,18 +1476,10 @@ pub async fn mastery_snapshot(
                 parts_owned: parts.get(id).copied(), dojo_research: crate::inventory_sets::dojo_research(id),
             }}));
         }
-        let mut account = roadmap::account_progress(snapshot).map(|progress| Account {
-            rank: progress.rank,
-            total_xp: progress.total_xp,
-            xp_into_rank: progress.xp_into_rank,
-            xp_required: progress.xp_required,
-            progress: progress.percent_to_next,
-            test_ready: progress.rank_test_ready,
-            banked_rank: None,
-            easy_rank: None,
-            ready_rank: None,
-            objective_rank: None,
-        });
+        let completion = completion::project(snapshot, regions);
+        let trusted_inventory = source_time(inventory).is_some() && warning.is_none();
+        let observed_xp = trusted_inventory.then(|| observed_account_xp(&tracked, &completion)).flatten();
+        let mut account = account_progress(snapshot, observed_xp);
         let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().filter(|item| included(item.item_type)).map(|item| Suggestion {
             id: item.item_type.into(),
             name: item_name(item.item_type).into(),
@@ -1422,14 +1496,16 @@ pub async fn mastery_snapshot(
         }
         let remaining: BTreeMap<_, _> = collection.iter().map(|item| (item.id.as_str(), item.remaining_xp)).collect();
         order_suggestions(&mut roadmap, &remaining);
-        if let Some(account) = account.as_mut().filter(|_| source_time(inventory).is_some() && warning.is_none()) {
+        if let Some(account) = account.as_mut().filter(|_| trusted_inventory) {
             let xp = |item: &Suggestion| item.xp.or(remaining.get(item.id.as_str()).copied().flatten()).unwrap_or_default();
-            account.banked_rank = projected_mastery_rank(account.rank, account.total_xp, 0);
-            account.easy_rank = projected_mastery_rank(account.rank, account.total_xp, roadmap.iter().map(xp).sum());
-            account.ready_rank = projected_mastery_rank(account.rank, account.total_xp, roadmap.iter().filter(|item| item.ready).map(xp).sum());
+            let starting_xp = account.total_xp.or(account.observed_xp).zip(account.rank)
+                .and_then(|(xp, rank)| (xp >= roadmap::threshold_xp(rank)).then_some(xp));
+            account.banked_rank = projected_mastery_rank(account.rank, starting_xp, 0);
+            account.easy_rank = projected_mastery_rank(account.rank, starting_xp, roadmap.iter().map(xp).sum());
+            account.ready_rank = projected_mastery_rank(account.rank, starting_xp, roadmap.iter().filter(|item| item.ready).map(xp).sum());
             let objective_xp = objective_ids.iter().collect::<BTreeSet<_>>()
                 .into_iter().filter_map(|id| remaining.get(id.as_str()).copied().flatten()).sum();
-            account.objective_rank = projected_mastery_rank(account.rank, account.total_xp, objective_xp);
+            account.objective_rank = projected_mastery_rank(account.rank, starting_xp, objective_xp);
         }
         let equipment_detail = detail_id.and_then(|id| {
             let equipment = collection.iter().find(|row| row.id == id)?;
@@ -1513,7 +1589,6 @@ pub async fn mastery_snapshot(
             codex::project(local)
         });
         let codex_detail = codex_detail_id.as_deref().and_then(codex::entry_detail);
-        let completion = completion::project(snapshot, regions);
         let incomplete_sets = (load_sets == Some(true)).then(|| {
             let mut rows = crate::inventory_sets::incomplete_sets(inventory);
             rows.retain(|row| included(row.id));
@@ -1525,7 +1600,6 @@ pub async fn mastery_snapshot(
             collection.iter().filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
                 .map(|item| (item.id.as_str(), item.remaining_xp)).collect::<BTreeMap<_, _>>()
         };
-        let trusted_inventory = source_time(inventory).is_some() && warning.is_none();
         let platinum_routes = (trusted_inventory && load_platinum_routes == Some(true))
             .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
         let (relic_routes, relic_error) = match relic_catalog {
