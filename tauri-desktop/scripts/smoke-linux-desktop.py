@@ -231,8 +231,14 @@ if mode in {"mission-archive", "mission-archive-restart"}:
                        lambda role, name: role in {"dialog", "file chooser", "frame"}
                        and name == "Choisir le journal Warframe à suivre")
         chooser.queryComponent().grabFocus()
-        subprocess.run(["xdotool", "key", "ctrl+l", "type", "--clearmodifiers", str(journal)],
-                       check=True, timeout=5)
+        # The key subcommand consumes subsequent arguments as keys. Send the
+        # location shortcut and literal path as separate commands.
+        subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+l"], check=True, timeout=5)
+        location = find(chooser, "the native file location entry",
+                        lambda role, _: role in {"text", "entry"}, timeout=5)
+        if not location.queryComponent().grabFocus():
+            raise RuntimeError("Could not focus the mission file location entry.")
+        subprocess.run(["xdotool", "type", "--clearmodifiers", str(journal)], check=True, timeout=5)
         subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
         includes_content(window, "Fin absente du journal")
         checkbox = find(window, "mission archive opt-in",
