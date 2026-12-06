@@ -213,6 +213,8 @@ window = find(
 )
 mode = sys.argv[1]
 if mode in {"mission-archive", "mission-archive-restart"}:
+    if mode == "mission-archive":
+        button(window, "Continuer sans inventaire")
     button(window, "Missions")
     archive = Path(os.environ["XDG_CONFIG_HOME"]) / "lab.kepos.wfhelper" / "observed-missions.json"
     if mode == "mission-archive":
