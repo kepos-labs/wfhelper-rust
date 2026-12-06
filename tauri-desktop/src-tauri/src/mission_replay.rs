@@ -240,13 +240,41 @@ pub(crate) async fn replay_mission_log(
 // The UTC header and its uptime estimate the journal session's origin. Use it
 // with the UTC start, end and type so copies deduplicate independently of path,
 // while parallel game sessions with different origins remain distinct.
-#[derive(Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ObservedMission {
     ended_at: i64,
     started_at: i64,
     journal_epoch: i64,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node: Option<String>,
+}
+
+impl ObservedMission {
+    fn identity(&self) -> (i64, i64, i64, &str) {
+        (self.ended_at, self.started_at, self.journal_epoch, &self.kind)
+    }
+}
+
+impl PartialEq for ObservedMission {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+
+impl Eq for ObservedMission {}
+
+impl PartialOrd for ObservedMission {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ObservedMission {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity().cmp(&other.identity())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -288,6 +316,7 @@ fn read_archive(path: &Path) -> Result<Archive, String> {
         || archive.missions.len() > MAX_RUNS
         || archive.missions.iter().any(|mission| {
             !valid_kind(&mission.kind)
+                || mission.node.as_deref().is_some_and(|node| !valid_node(node))
                 || mission
                     .ended_at
                     .checked_sub(mission.started_at)
@@ -324,6 +353,7 @@ fn archive_log(path: &Path, log: &[u8]) -> Result<ArchiveImport, String> {
         duplicates: 0,
         undated: 0,
     };
+    let mut enriched = false;
     for row in rows.into_iter().filter(|row| row.outcome == "committed") {
         let (Some(started_at), Some(ended_at), Some(journal_epoch)) =
             (row.started_at, row.ended_at, row.journal_epoch)
@@ -336,17 +366,23 @@ fn archive_log(path: &Path, log: &[u8]) -> Result<ArchiveImport, String> {
             started_at,
             journal_epoch,
             kind: row.kind,
+            node: row.node,
         };
-        if archive.missions.insert(observed) {
-            report.added += 1;
-        } else {
+        if let Some(existing) = archive.missions.get(&observed) {
             report.duplicates += 1;
+            if existing.node.is_none() && observed.node.is_some() {
+                archive.missions.replace(observed);
+                enriched = true;
+            }
+        } else {
+            archive.missions.insert(observed);
+            report.added += 1;
         }
     }
     if archive.missions.len() > MAX_RUNS {
         return Err("L’historique dépasserait 10 000 missions.".into());
     }
-    if report.added > 0 {
+    if report.added > 0 || enriched {
         crate::history_view::inventory::write_json_atomically(path, &archive)
             .map_err(|_| "Enregistrement de l’historique des missions impossible.")?;
     }
@@ -446,6 +482,14 @@ mod tests {
         assert_eq!(archive_log(&path, first).unwrap().added, 1);
         let copy = [first.as_slice(), b"6.000 Unrelated fixture data\n"].concat();
         assert_eq!(archive_log(&path, &copy).unwrap().duplicates, 1);
+        let legacy = read_archive(&path).unwrap();
+        assert!(legacy.missions.first().unwrap().node.is_none());
+        let with_node = |node| format!("0.000 Sys [Diag]: Current time: Fri Jul 04 10:34:56 2026 [UTC: Fri Jul 04 10:34:56 2026]\n\
+            1.000 Sys [Info]: SyncAutoPopulatedConsumables for mission MT_CAPTURE with location {node}\n\
+            2.000 Game [Info]: OnStateStarted, mission type=MT_CAPTURE\n\
+            5.000 Sys [Info]: EOM missionLocationUnlocked=1\n");
+        assert_eq!(archive_log(&path, with_node("SolNode19").as_bytes()).unwrap().duplicates, 1);
+        assert_eq!(archive_log(&path, with_node("SolNode30").as_bytes()).unwrap().duplicates, 1);
         assert_eq!(archive_log(&path, other).unwrap().added, 1);
         let loaded = read_archive(&path).unwrap();
         assert_eq!(loaded.missions.len(), 2);
@@ -454,6 +498,8 @@ mod tests {
         assert_eq!(one.started_at, two.started_at);
         assert_eq!(one.ended_at, two.ended_at);
         assert_ne!(one.journal_epoch, two.journal_epoch);
+        assert!(one.node.is_none());
+        assert_eq!(two.node.as_deref(), Some("SolNode19"));
     }
 
     #[test]
