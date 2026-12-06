@@ -41,7 +41,7 @@ pub(crate) struct RewardTail {
     active_since_ms: Option<i64>,
     ready: bool,
     picker: Option<PickerSession>,
-    last_picker_open: Option<i64>,
+    picker_closed_at: Option<i64>,
     last_picker_pattern: Option<i64>,
     mission_era: Option<(&'static str, i64)>,
 }
@@ -58,7 +58,7 @@ impl RewardTail {
             active_since_ms: None,
             ready: false,
             picker: None,
-            last_picker_open: None,
+            picker_closed_at: None,
             last_picker_pattern: None,
             mission_era: None,
         };
@@ -182,7 +182,7 @@ impl RewardTail {
     fn reset_screens(&mut self, signals: &mut Vec<RewardSignal>) {
         self.close(signals);
         self.close_picker(signals);
-        self.last_picker_open = None;
+        self.picker_closed_at = None;
         self.last_picker_pattern = None;
         self.mission_era = None;
     }
@@ -193,7 +193,6 @@ impl RewardTail {
                 self.picker = None;
             } else if now >= session.opens_at {
                 session.announced = true;
-                self.last_picker_open = Some(session.opens_at);
                 let era = self
                     .mission_era
                     .filter(|&(_, time)| {
@@ -245,9 +244,7 @@ impl RewardTail {
                 self.last_picker_pattern = Some(time.max(self.last_picker_pattern.unwrap_or(time)));
                 if self.picker.is_none()
                     && self.active_since_ms.is_none()
-                    && self
-                        .last_picker_open
-                        .is_none_or(|open| time.saturating_sub(open) >= PICKER_COOLDOWN_MS)
+                    && self.picker_closed_at.is_none_or(|closed| time > closed)
                 {
                     self.picker = Some(PickerSession {
                         opens_at: time.saturating_add(PICKER_SETTLE_MS),
@@ -263,6 +260,7 @@ impl RewardTail {
                     .as_ref()
                     .is_some_and(|session| time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS)
                 {
+                    self.picker_closed_at = Some(time);
                     self.close_picker(signals);
                 }
                 return;
@@ -607,5 +605,22 @@ mod tests {
             Some("VoidT2")
         );
         assert_eq!(mission_tag("otheractiveMissionTag=VoidT2"), None);
+    }
+
+    #[test]
+    fn picker_reopens_after_a_confirmed_exit_even_inside_the_reward_suppression_window() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(
+            tail.poll(at(51)).unwrap(),
+            [RewardSignal::PickerOpened(None)]
+        );
+
+        file.append("51.200 Sys [Info]: InitMapping for all devices with bindings\n51.200 Script [Info]: ProjectionManager.lua: PopulateInventoryGrid\n51.600 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(
+            tail.poll(at(52)).unwrap(),
+            [RewardSignal::PickerClosed, RewardSignal::PickerOpened(None)]
+        );
     }
 }
