@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { worldDate, remaining } from './worldDisplay.js';
+  import { baroOffersForVisit } from './baroVisits.js';
+  import RelicImage from './RelicImage.svelte';
 
   let { visit, now } = $props();
   const WISHES = 'wfhelper-rust:baro-wishes';
@@ -14,9 +16,14 @@
   let unowned = $state(false);
   let favoritesOnly = $state(false);
   let currentOnly = $state(false);
+  let selectedVisit = $state('');
   let visitsShown = $state(10);
   let openVisits = $state.raw(new Set());
   let favorites = $state({});
+  let wishQuery = $state('');
+  let wishResults = $state.raw([]);
+  let wishStatus = $state('');
+  let wishLimit = $state(100);
   const active = $derived(visit != null && now >= visit.start && now < visit.end);
   const catalog = $derived.by(() => {
     const offers = new Map((data?.history?.rows ?? []).map(row => [row.id, { ...row, current: false }]));
@@ -36,13 +43,16 @@
     return [...offers.values()].sort((a, b) => Number(b.current) - Number(a.current)
       || collator.compare(a.name, b.name));
   });
-  const visible = $derived(catalog.filter(offer => {
-    const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const recordedVisits = $derived(data?.history?.visits ?? []);
+  const historicalVisit = $derived(recordedVisits.find(entry => entry.id === selectedVisit));
+  const visitOffers = $derived(baroOffersForVisit(catalog, historicalVisit, data?.stock));
+  const searchTerms = $derived(query.toLowerCase().trim().split(/\s+/).filter(Boolean));
+  const visible = $derived(visitOffers.filter(offer => {
     return (!unowned || offer.owned === false)
       && (!favoritesOnly || favorites[offer.id])
-      && (!currentOnly || offer.current)
-      && tokens.every(term => offer.name.toLowerCase().includes(term) || offer.id.toLowerCase().includes(term));
-  }));
+      && (historicalVisit || !currentOnly || offer.current)
+      && searchTerms.every(term => offer.name.toLowerCase().includes(term) || offer.id.toLowerCase().includes(term));
+  }).sort((a, b) => Number(b.current) - Number(a.current) || collator.compare(a.name, b.name)));
   const budget = $derived.by(() => {
     let ducats = 0, credits = 0, unknown = 0, absent = 0;
     for (const offer of catalog) {
@@ -54,6 +64,26 @@
       credits += (offer.credits ?? 0) * quantity;
     }
     return { ducats, credits, unknown, absent };
+  });
+  $effect(() => {
+    const text = wishQuery.trim();
+    const exclude = Object.keys(favorites);
+    wishResults = [];
+    wishStatus = '';
+    if (text.length < 2) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await invoke('baro_catalog', { reload: false, query: text, exclude });
+        if (active) {
+          wishResults = result.candidates;
+          if (!wishResults.length) wishStatus = 'Aucun objet trouvé dans le catalogue.';
+        }
+      } catch {
+        if (active) wishStatus = 'Recherche dans le catalogue indisponible.';
+      }
+    }, 140);
+    return () => { active = false; clearTimeout(timer); };
   });
 
   async function load(reload = false) {
@@ -67,6 +97,10 @@
 
   function setFavorite(offer, quantity) {
     if (quantity > 0) {
+      if (!favorites[offer.id] && Object.keys(favorites).length >= 500) {
+        error = 'La limite de 500 favoris est atteinte.';
+        return;
+      }
       favorites[offer.id] = { name: offer.name, quantity };
     } else {
       delete favorites[offer.id];
@@ -80,6 +114,22 @@
     if (isOpen) next.add(id);
     else next.delete(id);
     openVisits = next;
+  }
+
+  function chooseVisit(id) {
+    selectedVisit = id;
+    if (id) currentOnly = false;
+    wishLimit = 100;
+  }
+
+  function addCatalogFavorite(item) {
+    setFavorite(item, 1);
+    wishQuery = '';
+    query = '';
+    unowned = false;
+    currentOnly = false;
+    favoritesOnly = true;
+    chooseVisit('');
   }
 
   onMount(() => {
@@ -109,6 +159,26 @@
   {#if data?.historyWarning}
     <p class="notice" role="status">{data.history ? '' : 'Historique indisponible · '}{data.historyWarning}</p>
   {/if}
+  <details class="baro-catalog-search">
+    <summary>Ajouter un objet du catalogue aux favoris</summary>
+    <div class="baro-catalog-field">
+      <label for="baro-wish-query">Recherche dans le catalogue complet</label>
+      <input id="baro-wish-query" type="search" bind:value={wishQuery} maxlength="80">
+    </div>
+    <p role="status">{wishStatus}</p>
+    {#if wishResults.length}
+      <ul class="baro-candidates">
+        {#each wishResults as item (item.id)}
+          <li>
+            <RelicImage image={item.image} fallback={item.fallbackImage} size={36} />
+            <span>{item.name}</span>
+            <button type="button" aria-label={'Ajouter ' + item.name + ' depuis le catalogue'}
+              onclick={() => addCatalogFavorite(item)}>Ajouter</button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </details>
   {#if data?.inventoryWarning && !data.stock.available}<p class="notice">{data.inventoryWarning}</p>{/if}
   {#if Object.keys(favorites).length}
     <section class="baro-budget" aria-label="Budget des favoris">
@@ -127,11 +197,27 @@
   {/if}
   <search class="baro-filters" aria-label="Filtrer les offres de Baro">
     <div><label for="baro-query">Rechercher un objet</label><input id="baro-query" type="search" bind:value={query}></div>
-    <span><input id="baro-current" type="checkbox" bind:checked={currentOnly}><label for="baro-current">Visite actuelle</label></span>
+    <span><input id="baro-current" type="checkbox" checked={currentOnly}
+      onchange={(event) => {
+        currentOnly = event.currentTarget.checked;
+        if (currentOnly) chooseVisit('');
+      }}><label for="baro-current">Visite actuelle</label></span>
+    {#if recordedVisits.length}
+      <div>
+        <label for="baro-recorded-visit">Visite enregistrée</label>
+        <select id="baro-recorded-visit" value={selectedVisit} onchange={(event) => chooseVisit(event.currentTarget.value)}>
+          <option value="">Tous les relevés</option>
+          {#each recordedVisits as entry (entry.id)}
+            <option value={entry.id}>{worldDate.format(entry.activation)} · {entry.location || 'Lieu inconnu'}</option>
+          {/each}
+        </select>
+      </div>
+    {/if}
     <span><input id="baro-favorites" type="checkbox" bind:checked={favoritesOnly}><label for="baro-favorites">Favoris</label></span>
     <span><input id="baro-unowned" type="checkbox" bind:checked={unowned} disabled={!data?.stock?.available}>
       <label for="baro-unowned">Non possédés</label></span>
   </search>
+  {#if historicalVisit}<p>Tarifs du {worldDate.format(historicalVisit.activation)} · Fin de la visite le {worldDate.format(historicalVisit.expiry)}</p>{/if}
   {#if data && !data.stock.available}<p>Importe un inventaire complet pour identifier les objets non possédés.</p>{/if}
   <p id="baro-results" role="status">{number.format(visible.length)} offre{visible.length === 1 ? '' : 's'}</p>
   {#if visible.length}
@@ -139,9 +225,9 @@
     <div class="inventory-table baro-table" tabindex="0" role="region" aria-labelledby="baro-results">
       <table>
         <thead><tr><th scope="col">Objet</th><th scope="col">Ducats</th><th scope="col">Crédits</th>
-          <th scope="col">Dernière visite connue</th><th scope="col">Inventaire</th><th scope="col">Favori</th></tr></thead>
+          <th scope="col">{historicalVisit ? 'Visite sélectionnée' : 'Dernière visite connue'}</th><th scope="col">Inventaire</th><th scope="col">Favori</th></tr></thead>
         <tbody>
-          {#each visible as offer (offer.id)}
+          {#each visible.slice(0, wishLimit) as offer (offer.id)}
             <tr>
               <th scope="row">{offer.name}</th>
               <td>{offer.ducats == null ? '—' : number.format(offer.ducats)}</td>
@@ -169,6 +255,7 @@
         </tbody>
       </table>
     </div>
+    {#if visible.length > wishLimit}<button type="button" class="more" onclick={() => { wishLimit += 100; }}>Afficher plus d’offres</button>{/if}
   {:else if data}<p>Aucune offre pour ces filtres.</p>{/if}
   {#if data?.history?.visits.length}
     <section class="baro-visits" aria-labelledby="baro-visits-title">
@@ -216,6 +303,10 @@
   tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
   td:last-child { white-space: nowrap; }
   .baro-visits { margin-block-start: 1rem; }
+  .baro-catalog-search { margin-block: 1rem; }
+  .baro-catalog-field { display: grid; gap: .3rem; max-inline-size: 30rem; margin-block-start: .5rem; }
+  .baro-candidates { padding: 0; list-style: none; }
+  .baro-candidates li { display: flex; align-items: center; gap: .5rem; margin-block: .4rem; }
   .baro-visits details { border-block-end: 1px solid var(--border); padding-block: .55rem; }
   .visit-offers { margin-block-start: .4rem; inline-size: 100%; }
   .visit-offers th { position: static; font-weight: normal; }

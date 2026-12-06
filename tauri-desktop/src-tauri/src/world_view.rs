@@ -36,8 +36,20 @@ pub async fn nightwave_offerings() -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn baro_catalog(app: tauri::AppHandle, reload: bool) -> Result<Value, String> {
+pub async fn baro_catalog(
+    app: tauri::AppHandle,
+    reload: bool,
+    query: Option<String>,
+    exclude: Option<Vec<String>>,
+) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(query) = query {
+            let exclude = exclude.unwrap_or_default();
+            if query.len() > 320 || exclude.len() > 500 || exclude.iter().any(|id| id.len() > 512) {
+                return Err("Recherche dans le catalogue Baro invalide.".into());
+            }
+            return Ok(json!({"candidates": item_catalog::favorite_candidates(&query, &exclude)}));
+        }
         static HISTORY: Mutex<Option<baro::History>> = Mutex::new(None);
         let state = app.state::<Mutex<Library>>();
         let (stock, inventory_warning) = {

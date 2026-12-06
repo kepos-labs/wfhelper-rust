@@ -1,6 +1,6 @@
 //! Exact-ID presentation from the public, versioned WFCD and PEP projections.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::{HashMap, HashSet}, sync::LazyLock};
 use wfhelper_rust::icons::browse_icon_url;
 
 const DATA: &str = include_str!("item_catalog/projection.tsv");
@@ -63,6 +63,51 @@ pub(crate) fn presentation(id: &str) -> Presentation<'_> {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FavoriteCandidate {
+    id: &'static str,
+    name: &'static str,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+pub(crate) fn favorite_candidates(query: &str, exclude: &[String]) -> Vec<FavoriteCandidate> {
+    let query = fold(query.trim());
+    if query.chars().count() < 2 { return Vec::new() }
+    let terms: Vec<_> = query.split_whitespace().collect();
+    let exclude: HashSet<_> = exclude.iter().map(String::as_str).collect();
+    let mut matching: Vec<_> = INDEX.iter()
+        .filter(|item| item.id.starts_with("/Lotus/") && !exclude.contains(item.id))
+        .filter_map(|item| {
+            let label = name(item.id);
+            if label.is_empty() || item.id.rsplit('/').next() == Some(label) { return None }
+            let searchable = fold(label);
+            let id = (item.id.rsplit('/').next().unwrap_or(item.id)).to_ascii_lowercase();
+            terms.iter().all(|term| searchable.contains(term) || id.contains(term)).then_some((
+                searchable != query, !searchable.starts_with(&query), searchable, item.id, label,
+            ))
+        }).collect();
+    matching.sort_unstable();
+    matching.into_iter().take(12).map(|(_, _, _, id, name)| {
+        let item = presentation(id);
+        FavoriteCandidate { id, name, image: item.image, fallback_image: item.fallback_image }
+    }).collect()
+}
+
+fn fold(value: &str) -> String {
+    value.chars().flat_map(char::to_lowercase).map(|character| match character {
+        'à' | 'â' | 'ä' => 'a',
+        'ç' => 'c',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' | 'ö' => 'o',
+        'ù' | 'û' | 'ü' => 'u',
+        'ÿ' => 'y',
+        other => other,
+    }).collect()
+}
+
 fn wfcd_image(name: &str) -> Option<String> {
     let (base, extension) = name.rsplit_once('.')?;
     let safe = name.len() <= 180
@@ -78,6 +123,17 @@ fn wfcd_image(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wishlist_search_uses_localized_whole_names_and_keeps_exact_ids() {
+        let rows = favorite_candidates("arcane concentration", &[]);
+        assert_eq!(rows[0].name, "Arcane Concentration");
+        assert_eq!(rows[0].id, "/Lotus/Upgrades/CosmeticEnhancers/Utility/AbilityDurationOnCast");
+        let excluded = vec![rows[0].id.to_owned()];
+        assert!(!favorite_candidates("arcane concentration", &excluded).iter().any(|item| item.id == excluded[0]));
+        assert!(favorite_candidates("a", &[]).is_empty());
+        assert!(favorite_candidates("coda", &[]).len() <= 12);
+    }
 
     #[test]
     fn resolves_equipment_names_without_matching_an_unrelated_basename() {
