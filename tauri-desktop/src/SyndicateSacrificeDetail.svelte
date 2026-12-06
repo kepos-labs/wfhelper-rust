@@ -233,7 +233,8 @@
   {@const returnKey = 'branch:' + JSON.stringify(path)}
   {@const branch = recipeBranches[JSON.stringify(path)]}
   {@const canExpand = ancestors.length && !node.children.length && !node.childrenHidden
-    && BigInt(node.missing) > 0n && !ancestors.includes(node.id)}
+    && node.recipe_product_id && BigInt(node.missing) > 0n
+    && !ancestors.includes(node.id) && !ancestors.includes(node.recipe_product_id)}
   {@const expanded = branch?.open ? filterExpandedRecipeChildren(branch.children, treeFilters) : []}
   {@const expandedPath = branch?.open && branch.product !== node.id ? [...path, branch.product] : path}
   <li>
@@ -308,9 +309,11 @@
       <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
       {@render acquisition(selectedComponent.result, selectedComponent.error)}
-      <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
-        onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
-      {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
+      {#if node.recipe_product_id}
+        <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
+          onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
+        {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
+      {/if}
       <button type="button" onclick={() => navigate(onSources, node)}>Ouvrir les sources dans l’onglet Wiki</button>
     </section>
   {/if}

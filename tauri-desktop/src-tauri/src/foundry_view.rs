@@ -363,7 +363,8 @@ mod tests {
             ]},
             "/Lotus/PartBp": {"resultType": "/Lotus/Part", "num": 2, "consumeOnUse": false, "ingredients": [
                 {"ItemType": "/Lotus/Ore", "ItemCount": 2},
-                {"ItemType": "/Lotus/Final"}
+                {"ItemType": "/Lotus/Final"},
+                {"ItemType": "/Lotus/Ambiguous"}
             ]},
             "/Lotus/ResourceBp": {"resultType": "/Lotus/Types/Items/MiscItems/Resource", "ingredients": []},
             "/Lotus/ConsumerBp": {"resultType": "/Lotus/Consumer", "ingredients": [{"ItemType": "/Lotus/Final"}]},
@@ -394,6 +395,12 @@ mod tests {
         let cycle = part.children.iter().find(|child| child.id == "/Lotus/Final").unwrap();
         assert!(cycle.children.is_empty());
         assert!(root.children[2].children.is_empty());
+        assert_eq!(root.children[0].recipe_product_id.as_deref(), Some("/Lotus/Final"));
+        assert_eq!(cycle.recipe_product_id.as_deref(), Some("/Lotus/Final"));
+        assert_eq!(root.children[2].recipe_product_id.as_deref(), Some("/Lotus/Types/Items/MiscItems/Resource"));
+        assert!(ore.recipe_product_id.is_none());
+        let ambiguous = part.children.iter().find(|child| child.id == "/Lotus/Ambiguous").unwrap();
+        assert!(ambiguous.recipe_product_id.is_none());
         let expanded = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Part", 3).unwrap().unwrap();
         assert_eq!(expanded.root.needed, "3");
         assert!(expanded.root.children.iter().any(|child| child.id == "/Lotus/Ore" && child.needed == "4"));
@@ -814,6 +821,8 @@ struct RecipeNode {
     missing: String,
     is_blueprint: bool,
     reusable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe_product_id: Option<String>,
     output: Option<String>,
     credits: Option<String>,
     seconds: Option<String>,
@@ -844,8 +853,8 @@ fn contextual_recipe_tree(
             .and_modify(|previous| *previous = None)
             .or_insert(Some((blueprint.as_str(), recipe)));
     }
-    let exact = book.get_key_value(id).map(|(blueprint, recipe)| (blueprint.as_str(), recipe));
-    let Some(recipe) = exact.or_else(|| by_product.get(id).copied().flatten()) else {
+    let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
+    let Some(recipe) = tree.resolve_exact(id) else {
         return Ok(None);
     };
     let product = &recipe.1.product;
@@ -860,15 +869,19 @@ fn contextual_recipe_tree(
         })
         .collect();
     used_for.sort_unstable_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
-    let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
     Ok(Some(ItemRecipeTree {
-        requested_is_blueprint: exact.is_some(),
+        requested_is_blueprint: book.contains_key(id),
         root: tree.node(product, quantity, Some(recipe), false, &mut Vec::new())?,
         used_for,
     }))
 }
 
 impl<'a> RecipeTreeBuilder<'a> {
+    fn resolve_exact(&self, id: &str) -> Option<(&'a str, &'a recipes::Recipe)> {
+        self.book.get_key_value(id).map(|(blueprint, recipe)| (blueprint.as_str(), recipe))
+            .or_else(|| self.by_product.get(id).copied().flatten())
+    }
+
     fn node(
         &mut self,
         id: &'a str,
@@ -885,6 +898,7 @@ impl<'a> RecipeTreeBuilder<'a> {
             fallback_image: metadata.fallback_image, needed: needed.to_string(), owned: owned.to_string(),
             missing: needed.saturating_sub(owned).to_string(), is_blueprint,
             reusable: is_blueprint && self.book.get(id).is_some_and(|recipe| recipe.reusable),
+            recipe_product_id: self.resolve_exact(id).map(|(_, recipe)| recipe.product.clone()),
             output: None, credits: None, seconds: None, children: Vec::new(),
         };
         let Some((blueprint, recipe)) = recipe else { return Ok(node); };
