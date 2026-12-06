@@ -221,14 +221,15 @@
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
   const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
 
-  async function showEquipment(id, event) {
+  async function showEquipment(id, event, loadAcquisition = false) {
     if (busy) return;
     detailTrigger = event.currentTarget;
     linkError = '';
     detailId = id;
     await tick();
     detailHeading?.focus();
-    await refresh();
+    if (loadAcquisition) await refresh(false, true, true);
+    else await refresh();
   }
 
   function closeEquipment() {
@@ -318,16 +319,6 @@
   function closeIncarnon() {
     incarnonDetail = null;
     incarnonTrigger?.focus();
-  }
-
-  async function openCollectionRecipe(id) {
-    if (busy || !collectionById.has(id)) return;
-    chooseTab('Collection');
-    detailTrigger = null;
-    detailId = id;
-    await tick();
-    detailHeading?.focus();
-    await refresh(false, true, true);
   }
 
   function chooseFamily(value) {
@@ -781,7 +772,7 @@
                   <td>
                     {#each row.holders as holder (`${holder.item_type}-${holder.copy}`)}
                       {#if collectionById.has(holder.item_type)}
-                        <button class="equipment-link" type="button" disabled={busy} onclick={(event) => showEquipment(holder.item_type, event)}>
+                        <button class="equipment-link" type="button" aria-disabled={busy} onclick={(event) => showEquipment(holder.item_type, event)}>
                           {holder.name} · exemplaire {holder.copy} · ×{holder.count}
                         </button>
                       {:else}
@@ -825,7 +816,7 @@
               {/each}
             </ul>
             {#if equipment}
-              <button type="button" aria-pressed={detailId === set.id} disabled={busy}
+              <button type="button" class="equipment-action" aria-pressed={detailId === set.id} aria-disabled={busy}
                 onclick={(event) => showEquipment(set.id, event)}>Voir l’équipement</button>
             {/if}
           </article>
@@ -842,7 +833,7 @@
       <tbody>
         {#each collection.slice(0, limit) as row (row.id)}
           <tr><th scope="row"><button class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
-            <button type="button" class="equipment-link" aria-pressed={detailId === row.id} disabled={busy}
+            <button type="button" class="equipment-link" aria-pressed={detailId === row.id} aria-disabled={busy}
               onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
             <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}
               {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
@@ -861,66 +852,6 @@
   </div>
   {#if data && !collection.length}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
   {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
-  {/if}
-  {#if selectedEquipment}
-    <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
-      <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
-        <button type="button" onclick={closeEquipment}>Fermer la fiche</button></div>
-      <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
-        selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
-      <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
-        selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
-      {#if selectedEquipment.subsumed != null}<p>Helminth · {selectedEquipment.subsumed ? 'Absorbé' : 'À absorber'}</p>{/if}
-      {#if selectedEquipment.vaulted != null}<p>Voûte · {selectedEquipment.vaulted ? 'En voûte' : 'Hors voûte'} · Catalogue WFCD</p>{/if}
-      {@render rankRequirement(selectedEquipment.mastery_required)}
-      {#if selectedShardCopies.length}
-        <h3>Éclats implantés</h3>
-        <div class="completion-groups">
-          {#each selectedShardCopies as copy, copyIndex}
-            <section>
-              <h4>Exemplaire {copyIndex + 1}</h4>
-              <ol>
-                {#each copy.slots as slot}
-                  <li>{slot ? shardLabel(slot.kind, slot.tauforged) : 'Emplacement vide'}
-                    {#if slot?.effect} · {slot.effect}{/if}</li>
-                {/each}
-                {#each { length: Math.max(0, 5 - copy.slots.length) } as _}<li>Emplacement vide</li>{/each}
-              </ol>
-            </section>
-          {/each}
-        </div>
-      {/if}
-      <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
-      <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
-      {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
-      {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}
-        <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger recettes et sources</button>
-      {/if}
-      {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
-      {#if equipmentDetail?.sources}
-        {@const sources = equipmentDetail.sources}
-        {#if sources.market}<p>Schéma au Marché du jeu · {sources.market_credits == null ? 'Prix inconnu' : count.format(sources.market_credits) + ' crédits'}</p>{/if}
-        {@render dojoResearch(sources.dojo ? sources.dojo_credits : selectedEquipment.dojo_research)}
-      {:else}
-        {@render dojoResearch(selectedEquipment.dojo_research)}
-      {/if}
-      {#if equipmentDetail?.recipes_loaded && !equipmentDetail.recipes.length}<p>Aucune recette dans le catalogue chargé.</p>{/if}
-      {#each equipmentDetail?.recipes ?? [] as recipe (recipe.blueprint)}
-        <details>
-          <summary>{recipe.blueprint_name}{recipe.reusable ? ' · Réutilisable' : ''}</summary>
-          <p>Fabrication · {recipe.credits == null ? 'Coût inconnu' : count.format(BigInt(recipe.credits)) + ' crédits'}
-            {#if recipe.pending && BigInt(recipe.pending) > 0n} · {count.format(BigInt(recipe.pending))} en fonderie{/if}
-          </p>
-          <ul class="objective-list">
-            {#each recipe.materials as item}
-              <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·
-                {item.available == null ? 'Stock inconnu' : count.format(BigInt(item.available)) + ' disponibles'}</p></div>
-                <button type="button" onclick={() => showMaterialSources(item)} aria-label={'Sources · ' + item.name}>Sources</button></li>
-            {/each}
-          </ul>
-        </details>
-      {/each}
-    </section>
   {/if}
 {:else if tab === 'Feuille de route'}
   <section class="inventory-detail" aria-label="Progression du compte">
@@ -993,7 +924,7 @@
   {/snippet}
   {#snippet roadmapItemLink(item)}
     {#if collectionById.has(item.id)}
-      <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(item.id)}>{item.name}</button>
+      <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
     {:else}{item.name}{/if}
   {/snippet}
   {#if roadmapMode === 'relics'}
@@ -1105,7 +1036,7 @@
       {#if acquisitions.length}
         <ul class="objective-list">
           {#each acquisitions.slice(0, acquisitionLimit) as item (item.id)}
-            <li><div><strong>{item.name}</strong>
+            <li><div><strong>{@render roadmapItemLink(item)}</strong>
               {#if item.sources.market}<p>Marché du jeu · {item.sources.market_credits == null ? 'Prix inconnu' : count.format(item.sources.market_credits) + ' crédits'}</p>{/if}
               {#if item.sources.dojo}<p>Dojo · {item.sources.dojo_credits == null ? 'Prix de duplication inconnu' : count.format(item.sources.dojo_credits) + ' crédits pour la duplication'}</p>{/if}
             </div><button type="button" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler<span class="visually-hidden"> {item.name}</span></button></li>
@@ -1150,7 +1081,7 @@
         <div>
           <strong>
             {#if collectionById.has(item.id)}
-              <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(item.id)}>{item.name}</button>
+              <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
             {:else}{item.name}{/if}
           </strong>
           <p>{goalLabels[item.plan?.state] ?? (item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer'))}
@@ -1357,7 +1288,7 @@
           {#each selectedIncarnon.installed_variants as variant (variant.id)}
             <li>
               {#if collectionById.has(variant.id)}
-                <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(variant.id)}>{variant.name}</button>
+                <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(variant.id, event, true)}>{variant.name}</button>
               {:else}{variant.name}{/if}
             </li>
           {/each}
@@ -1366,11 +1297,72 @@
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
       {#if collectionById.has(selectedIncarnon.id)}
-        <button type="button" disabled={busy} onclick={() => openCollectionRecipe(selectedIncarnon.id)}>Voir les recettes dans la Collection</button>
+        <button type="button" class="equipment-action" aria-disabled={busy} onclick={(event) => showEquipment(selectedIncarnon.id, event, true)}>Voir les recettes</button>
       {/if}
     </section>
   {/if}
 {/if}
+
+  {#if selectedEquipment}
+    <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
+      <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
+        <button type="button" onclick={closeEquipment}>Fermer la fiche</button></div>
+      <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
+        selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
+      <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
+        selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
+      {#if selectedEquipment.subsumed != null}<p>Helminth · {selectedEquipment.subsumed ? 'Absorbé' : 'À absorber'}</p>{/if}
+      {#if selectedEquipment.vaulted != null}<p>Voûte · {selectedEquipment.vaulted ? 'En voûte' : 'Hors voûte'} · Catalogue WFCD</p>{/if}
+      {@render rankRequirement(selectedEquipment.mastery_required)}
+      {#if selectedShardCopies.length}
+        <h3>Éclats implantés</h3>
+        <div class="completion-groups">
+          {#each selectedShardCopies as copy, copyIndex}
+            <section>
+              <h4>Exemplaire {copyIndex + 1}</h4>
+              <ol>
+                {#each copy.slots as slot}
+                  <li>{slot ? shardLabel(slot.kind, slot.tauforged) : 'Emplacement vide'}
+                    {#if slot?.effect} · {slot.effect}{/if}</li>
+                {/each}
+                {#each { length: Math.max(0, 5 - copy.slots.length) } as _}<li>Emplacement vide</li>{/each}
+              </ol>
+            </section>
+          {/each}
+        </div>
+      {/if}
+      <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
+      <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
+      {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+      {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}
+        <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger recettes et sources</button>
+      {/if}
+      {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
+      {#if equipmentDetail?.sources}
+        {@const sources = equipmentDetail.sources}
+        {#if sources.market}<p>Schéma au Marché du jeu · {sources.market_credits == null ? 'Prix inconnu' : count.format(sources.market_credits) + ' crédits'}</p>{/if}
+        {@render dojoResearch(sources.dojo ? sources.dojo_credits : selectedEquipment.dojo_research)}
+      {:else}
+        {@render dojoResearch(selectedEquipment.dojo_research)}
+      {/if}
+      {#if equipmentDetail?.recipes_loaded && !equipmentDetail.recipes.length}<p>Aucune recette dans le catalogue chargé.</p>{/if}
+      {#each equipmentDetail?.recipes ?? [] as recipe (recipe.blueprint)}
+        <details>
+          <summary>{recipe.blueprint_name}{recipe.reusable ? ' · Réutilisable' : ''}</summary>
+          <p>Fabrication · {recipe.credits == null ? 'Coût inconnu' : count.format(BigInt(recipe.credits)) + ' crédits'}
+            {#if recipe.pending && BigInt(recipe.pending) > 0n} · {count.format(BigInt(recipe.pending))} en fonderie{/if}
+          </p>
+          <ul class="objective-list">
+            {#each recipe.materials as item}
+              <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·
+                {item.available == null ? 'Stock inconnu' : count.format(BigInt(item.available)) + ' disponibles'}</p></div>
+                <button type="button" onclick={() => showMaterialSources(item)} aria-label={'Sources · ' + item.name}>Sources</button></li>
+            {/each}
+          </ul>
+        </details>
+      {/each}
+    </section>
+  {/if}
 
 <style>
   .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
@@ -1382,6 +1374,7 @@
   .codex-portrait { display: inline-flex; align-items: center; gap: .55rem; text-align: start; }
   .codex-credit { color: var(--muted); }
   .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
+  :is(.equipment-link, .equipment-action)[aria-disabled=true] { opacity: .48; cursor: default; }
   .equipment-detail { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .equipment-detail details { margin-block-start: .6rem; }
   .equipment-detail summary { cursor: pointer; }
