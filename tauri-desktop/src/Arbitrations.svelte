@@ -88,8 +88,10 @@
     busy = true;
     warning = '';
     try {
-      data = await invoke('arbitration_schedule');
-      warning = data.warning ?? '';
+      const incoming = await invoke('arbitration_schedule');
+      exportSelection = new Set(selectedArbitrationSlots(incoming.rows, exportSelection).map(arbitrationSlotKey));
+      data = incoming;
+      warning = incoming.warning ?? '';
       goTo(0);
     } catch (reason) { warning = String(reason); }
     finally { busy = false; }
@@ -159,16 +161,17 @@
     const key = arbitrationSlotKey(row);
     const selection = new Set(exportSelection);
     if (selection.has(key)) selection.delete(key);
-    else if (exportRows.length >= MAX_ARBITRATION_EXPORT_SLOTS) {
-      exportStatus = 'Sélection limitée à ' + MAX_ARBITRATION_EXPORT_SLOTS + ' créneaux par image.';
-      return;
-    } else selection.add(key);
+    else selection.add(key);
     exportSelection = selection;
     exportStatus = '';
   }
 
   async function shareImage(download = false) {
     if (exportBusy || !exportRows.length) return;
+    if (exportRows.length > MAX_ARBITRATION_EXPORT_SLOTS) {
+      exportStatus = 'Choisis au plus ' + MAX_ARBITRATION_EXPORT_SLOTS + ' créneaux visibles par image.';
+      return;
+    }
     exportBusy = true;
     exportStatus = '';
     try {
