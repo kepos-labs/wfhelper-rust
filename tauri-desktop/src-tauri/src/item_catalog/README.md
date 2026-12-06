@@ -8,4 +8,6 @@ The app loads no image data with the index. It uses image references for visible
 
 `prime-sets.json` lists Prime equipment sets whose parts can be matched to the published WFCD component table. The Public Export Plus recipe link resolves crafted Warframe components back to their tradable blueprints. Ordinary resources used for fabrication do not form part of a trade set. Regenerate with `node generate-sets.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.
 
+`mastery-sets.json` adds non-Prime sets with verified tradeable parts from the same package pair and the explicit exceptions from WFHelper 2.1.1’s `src/lib/inventory/fullSetOverrides.ts`. The generator emits both files from those inputs. The Mastery collection also uses a separate count for unranked, unlevelled equipment components.
+
 `foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

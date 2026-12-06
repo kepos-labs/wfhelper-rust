@@ -85,7 +85,7 @@
     .sort((a, b) => sort === 'rank'
       ? (b.credited ?? -1) - (a.credited ?? -1) || collator.compare(a.name, b.name)
       : collator.compare(a.name, b.name)));
-  const setCategory = 'incomplete-prime-sets';
+  const setCategory = 'incomplete-sets';
   const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
   const incompleteSets = $derived((data?.incomplete_sets ?? []).filter(set => {
     const equipment = collectionById.get(set.id);
@@ -320,7 +320,7 @@
   {#if tab === 'Collection'}
     <div><label for="mastery-category">Catégorie</label>
     <select id="mastery-category" value={family} disabled={busy} onchange={(event) => chooseFamily(event.currentTarget.value)}><option value="">Toutes</option>
-      <option value={setCategory}>Ensembles Prime incomplets</option>
+      <option value={setCategory}>Ensembles incomplets</option>
       {#each categories as group (group)}<option value={group}>{group}</option>{/each}
     </select></div>
     <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}><option value="name">Nom</option><option value="rank">Rang crédité</option></select></label>
@@ -403,7 +403,7 @@
   {/if}
   {#if family === setCategory}
     {#if data?.source}
-      <p>{count.format(incompleteSets.length)} ensembles Prime incomplets</p>
+      <p>{count.format(incompleteSets.length)} ensembles incomplets</p>
       {#if !busy && data.incomplete_sets && !incompleteSets.length}<p>Aucun ensemble pour ces filtres.</p>{/if}
       <div class="cards mastery-sets">
         {#each incompleteSets.slice(0, limit) as set (set.id)}

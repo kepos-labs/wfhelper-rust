@@ -866,7 +866,7 @@ pub async fn mastery_snapshot(
         });
         let completion = completion::project(snapshot, regions);
         let incomplete_sets = (load_sets == Some(true))
-            .then(|| crate::inventory_sets::incomplete_prime_sets(inventory));
+            .then(|| crate::inventory_sets::incomplete_sets(inventory));
         let archon_shards = upgrades::shard_summary(snapshot);
         Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards })
     }).await.map_err(|error| error.to_string())?

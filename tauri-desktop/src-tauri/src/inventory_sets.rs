@@ -1,15 +1,29 @@
 use crate::item_catalog;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::LazyLock};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 use wfhelper_rust::Inventory;
 
 const DATA: &str = include_str!("item_catalog/prime-sets.json");
+const MASTERY_DATA: &str = include_str!("item_catalog/mastery-sets.json");
 
 #[derive(Deserialize)]
-struct Definition(&'static str, &'static str, Vec<(&'static str, u64)>);
+struct Definition(
+    &'static str,
+    &'static str,
+    Vec<(&'static str, u64)>,
+    #[serde(default)] Option<&'static str>,
+);
 
 static DEFINITIONS: LazyLock<Vec<Definition>> =
     LazyLock::new(|| serde_json::from_str(DATA).expect("catalogue des ensembles Prime"));
+static MASTERY_DEFINITIONS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
+    serde_json::from_str(MASTERY_DATA).expect("catalogue des ensembles de maîtrise")
+});
+const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 #[derive(Serialize)]
 pub(crate) struct PrimeSet {
@@ -34,7 +48,7 @@ pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, false)
 }
 
-pub(crate) fn incomplete_prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
+pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, true)
 }
 
@@ -49,10 +63,97 @@ fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
             *counts.entry(order.blueprint).or_default() += 1;
             counts
         });
-    DEFINITIONS
+    let mut definitions: BTreeMap<_, _> = DEFINITIONS
         .iter()
-        .filter_map(|definition| set_view(definition, &stock, &pending, incomplete_only))
+        .map(|definition| (definition.0, definition))
+        .collect();
+    let equipment = incomplete_only.then(|| {
+        definitions.extend(
+            MASTERY_DEFINITIONS
+                .iter()
+                .map(|definition| (definition.0, definition)),
+        );
+        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+        let ids = MASTERY_DEFINITIONS
+            .iter()
+            .flat_map(|definition| &definition.2)
+            .map(|&(id, _)| id)
+            .filter(|id| {
+                masterable.contains(id)
+                    || id.contains("/SentinelPowersuits/")
+                    || id.contains("/SentinelWeapons/")
+            });
+        sellable_equipment(inventory.snapshot(), ids)
+    });
+    definitions
+        .into_values()
+        .filter_map(|definition| {
+            set_view(
+                definition,
+                &stock,
+                &pending,
+                equipment.as_ref(),
+                incomplete_only,
+            )
+        })
         .collect()
+}
+
+fn sellable_equipment<'a>(
+    snapshot: &Value,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> BTreeMap<&'a str, u64> {
+    let mut counts: BTreeMap<_, u64> = ids.into_iter().map(|id| (id, 0)).collect();
+    const COLLECTIONS: &[&str] = &[
+        "Suits",
+        "LongGuns",
+        "Pistols",
+        "Melee",
+        "Sentinels",
+        "SentinelWeapons",
+        "SpaceSuits",
+        "SpaceGuns",
+        "SpaceMelee",
+        "MechSuits",
+    ];
+    const RANK_FIELDS: &[&str] = &[
+        "XP",
+        "Rank",
+        "ItemLevel",
+        "Level",
+        "CurrentLevel",
+        "CurrentRank",
+        "ItemRank",
+        "FusionLevel",
+        "UpgradeLevel",
+        "UpgradeRank",
+        "ModRank",
+        "ArcaneRank",
+    ];
+    for collection in COLLECTIONS {
+        for entry in snapshot[collection].as_array().into_iter().flatten() {
+            let Some(id) = entry["ItemType"].as_str() else {
+                continue;
+            };
+            let Some(count) = counts.get_mut(id) else {
+                continue;
+            };
+            if entry["ModularParts"].is_array()
+                || entry["AccountBound"] == true
+                || RANK_FIELDS.iter().any(|key| {
+                    let value = &entry[key];
+                    value
+                        .as_f64()
+                        .or_else(|| value.as_str()?.parse().ok())
+                        .is_some_and(|rank| rank > 0.0)
+                })
+            {
+                continue;
+            }
+            *count = count.saturating_add(entry["ItemCount"].as_u64().unwrap_or(1));
+        }
+    }
+    counts
 }
 
 fn stock_by_item(rows: &[(String, String, u64)]) -> BTreeMap<&str, u64> {
@@ -82,16 +183,19 @@ fn set_view(
     definition: &Definition,
     stock: &BTreeMap<&str, u64>,
     pending: &BTreeMap<String, u64>,
+    equipment: Option<&BTreeMap<&str, u64>>,
     incomplete_only: bool,
 ) -> Option<PrimeSet> {
-    let Definition(id, category, components) = definition;
+    let Definition(id, category, components, display_name) = definition;
     let mut complete = u64::MAX;
     let mut any_owned = false;
     let mut any_satisfied = false;
     let parts = components
         .iter()
         .map(|&(id, required)| {
-            let owned = part_owned(id, stock, pending);
+            let owned = equipment
+                .and_then(|counts| counts.get(id).copied())
+                .unwrap_or_else(|| part_owned(id, stock, pending));
             any_owned |= owned > 0;
             any_satisfied |= owned >= required;
             complete = complete.min(owned / required);
@@ -107,10 +211,11 @@ fn set_view(
         return None;
     }
     let metadata = item_catalog::presentation(id);
+    let item_name = display_name.unwrap_or(metadata.name).to_owned();
     Some(PrimeSet {
         id,
         category,
-        name: format!("Ensemble {}", metadata.name),
+        name: format!("Ensemble {item_name}"),
         quantity: complete.to_string(),
         image: metadata.image,
         fallback_image: metadata.fallback_image,
@@ -121,6 +226,79 @@ fn set_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn normal_amesha_parts_appear_only_in_mastery_from_a_real_snapshot() {
+        let part =
+            "/Lotus/Types/Recipes/ArchwingRecipes/SupportArchwing/SupportArchwingSystemsComponent";
+        let root = "/Lotus/Powersuits/Archwing/SupportJetPack/SupportJetPack";
+        let snapshot = json!({"MiscItems":[{"ItemType":part,"ItemCount":1}]});
+        let name = std::env::temp_dir().join(format!(
+            "wfhelper-amesha-{}-{}.json",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&name, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let inventory = Inventory::load(&name, None).unwrap().unwrap();
+        std::fs::remove_file(&name).unwrap();
+        let rows = incomplete_sets(&inventory);
+        let amesha = rows.iter().find(|row| row.id == root).unwrap();
+        assert_eq!(amesha.quantity, "0");
+        assert!(amesha
+            .parts
+            .iter()
+            .any(|entry| entry.id == part && entry.owned == "1"));
+        assert!(prime_sets(&inventory).iter().all(|row| row.id != root));
+    }
+
+    #[test]
+    fn mastery_catalog_includes_upstream_non_prime_overrides_and_uses_unranked_stock() {
+        let names = MASTERY_DEFINITIONS
+            .iter()
+            .map(|set| set.0)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(names.contains("/Lotus/Powersuits/Archwing/SupportJetPack/SupportJetPack"));
+        assert!(names.contains("/WFHelper/Sets/DamagedNecramech"));
+        assert!(names.contains("/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit"));
+        assert!(names.len() >= 16);
+        assert!(DEFINITIONS
+            .iter()
+            .all(|set| !set.0.ends_with("SupportJetPack")));
+
+        let shade = "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit";
+        let burst = "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol";
+        let definition = MASTERY_DEFINITIONS
+            .iter()
+            .find(|set| set.0 == shade)
+            .unwrap();
+        let pending = BTreeMap::new();
+        let stock = BTreeMap::new();
+        let mixed = json!({"Sentinels":[{"ItemType":shade,"XP":0}],"SentinelWeapons":[
+            {"ItemType":burst,"XP":500},{"ItemType":burst,"XP":0,"Rank":1},
+            {"ItemType":burst,"XP":0,"ModularParts":["example"]}
+        ]});
+        let equipment = sellable_equipment(&mixed, [shade, burst]);
+        let set = set_view(definition, &stock, &pending, Some(&equipment), true).unwrap();
+        assert!(set
+            .parts
+            .iter()
+            .any(|part| part.id == shade && part.owned == "1"));
+        assert!(set
+            .parts
+            .iter()
+            .any(|part| part.id == burst && part.owned == "0"));
+        let complete =
+            json!({"Sentinels":[{"ItemType":shade}],"SentinelWeapons":[{"ItemType":burst}]});
+        assert!(set_view(
+            definition,
+            &stock,
+            &pending,
+            Some(&sellable_equipment(&complete, [shade, burst])),
+            true
+        )
+        .is_none());
+    }
 
     #[test]
     fn prime_warframe_needs_tradeable_blueprints_and_excludes_pending_copies() {
@@ -141,39 +319,61 @@ mod tests {
             .map(|id| (id.as_str(), 2))
             .collect::<BTreeMap<_, _>>();
         let pending = BTreeMap::from([(ids[2].clone(), 1)]);
-        assert_eq!(set_view(rhino, &stock, &pending, false).unwrap().quantity, "1");
+        assert_eq!(
+            set_view(rhino, &stock, &pending, None, false)
+                .unwrap()
+                .quantity,
+            "1"
+        );
         stock.remove(ids[1].as_str());
-        assert_eq!(set_view(rhino, &stock, &pending, true).unwrap().quantity, "0");
+        assert_eq!(
+            set_view(rhino, &stock, &pending, None, true)
+                .unwrap()
+                .quantity,
+            "0"
+        );
     }
 
     #[test]
     fn repeated_parts_divide_stock_and_variant_spellings_are_not_added() {
         const ROOT: &str = "/Lotus/Mock";
         const PART: &str = "/Lotus/Part";
-        let definition = Definition(ROOT, "Primary", vec![(PART, 2), ("/Lotus/Other", 1)]);
+        let definition = Definition(ROOT, "Primary", vec![(PART, 2), ("/Lotus/Other", 1)], None);
         let rows = [
             ("MiscItems".into(), PART.into(), 5),
             ("Recipes".into(), PART.into(), 5),
             ("Recipes".into(), "/Lotus/PartBlueprint".into(), 5),
             ("MiscItems".into(), "/Lotus/Other".into(), 9),
         ];
-        let set = set_view(&definition, &stock_by_item(&rows), &BTreeMap::new(), false).unwrap();
+        let set = set_view(
+            &definition,
+            &stock_by_item(&rows),
+            &BTreeMap::new(),
+            None,
+            false,
+        )
+        .unwrap();
         assert_eq!(set.parts[0].owned, "5");
         assert_eq!(set.quantity, "2");
     }
 
     #[test]
     fn mastery_incomplete_requires_a_complete_component_but_no_complete_set() {
-        let definition = Definition("/Lotus/Mock", "Primary", vec![("/Lotus/Part", 2), ("/Lotus/OtherBlueprint", 1)]);
+        let definition = Definition(
+            "/Lotus/Mock",
+            "Primary",
+            vec![("/Lotus/Part", 2), ("/Lotus/OtherBlueprint", 1)],
+            None,
+        );
         let mut stock = BTreeMap::from([("/Lotus/Part", 1)]);
         let pending = BTreeMap::new();
-        assert!(set_view(&definition, &stock, &pending, true).is_none());
-        assert!(set_view(&definition, &stock, &pending, false).is_some());
+        assert!(set_view(&definition, &stock, &pending, None, true).is_none());
+        assert!(set_view(&definition, &stock, &pending, None, false).is_some());
         stock.insert("/Lotus/OtherBlueprint", 1);
-        assert!(set_view(&definition, &stock, &pending, true).is_some());
+        assert!(set_view(&definition, &stock, &pending, None, true).is_some());
         let reserved = BTreeMap::from([("/Lotus/OtherBlueprint".into(), 1)]);
-        assert!(set_view(&definition, &stock, &reserved, true).is_none());
+        assert!(set_view(&definition, &stock, &reserved, None, true).is_none());
         stock.insert("/Lotus/Part", 2);
-        assert!(set_view(&definition, &stock, &pending, true).is_none());
+        assert!(set_view(&definition, &stock, &pending, None, true).is_none());
     }
 }
