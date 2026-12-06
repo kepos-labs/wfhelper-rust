@@ -15,13 +15,14 @@ const UTC_MARKER: &str = "Sys [Diag]: Current time:";
 const PICKER_SETTLE_MS: i64 = 300;
 const PICKER_ENTRY_MS: i64 = 800;
 const PICKER_COOLDOWN_MS: i64 = 3_000;
+const MISSION_TAG_MAX_AGE_MS: i64 = 60_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RewardSignal {
     Candidate,
     Ready,
     Closed,
-    PickerOpened,
+    PickerOpened(Option<&'static str>),
     PickerClosed,
 }
 
@@ -42,6 +43,7 @@ pub(crate) struct RewardTail {
     picker: Option<PickerSession>,
     last_picker_open: Option<i64>,
     last_picker_pattern: Option<i64>,
+    mission_era: Option<(&'static str, i64)>,
 }
 
 impl RewardTail {
@@ -58,6 +60,7 @@ impl RewardTail {
             picker: None,
             last_picker_open: None,
             last_picker_pattern: None,
+            mission_era: None,
         };
         let file = File::open(&tail.path)?;
         tail.seek_to_end(file)?;
@@ -181,6 +184,7 @@ impl RewardTail {
         self.close_picker(signals);
         self.last_picker_open = None;
         self.last_picker_pattern = None;
+        self.mission_era = None;
     }
 
     fn publish_picker(&mut self, now: i64, signals: &mut Vec<RewardSignal>) {
@@ -190,7 +194,14 @@ impl RewardTail {
             } else if now >= session.opens_at {
                 session.announced = true;
                 self.last_picker_open = Some(session.opens_at);
-                signals.push(RewardSignal::PickerOpened);
+                let era = self
+                    .mission_era
+                    .filter(|&(_, time)| {
+                        (0..=MISSION_TAG_MAX_AGE_MS)
+                            .contains(&session.opens_at.saturating_sub(time))
+                    })
+                    .map(|(era, _)| era);
+                signals.push(RewardSignal::PickerOpened(era));
             }
         }
     }
@@ -211,6 +222,23 @@ impl RewardTail {
         let age = now.saturating_sub(time);
         if !(-2_000..=MAX_AGE_MS).contains(&age) {
             return;
+        }
+        if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
+            || event.contains("TopMenu.lua: Abort:")
+        {
+            self.mission_era = None;
+        }
+        if let Some(tag) = mission_tag(event) {
+            self.mission_era = [
+                ("VoidT1", "Lith"),
+                ("VoidT2", "Meso"),
+                ("VoidT3", "Neo"),
+                ("VoidT4", "Axi"),
+                ("VoidT5", "Requiem"),
+                ("VoidT6", "Omnia"),
+            ]
+            .into_iter()
+            .find_map(|(known, era)| tag.eq_ignore_ascii_case(known).then_some((era, time)));
         }
         match picker_marker(event) {
             Some(PickerMarker::Loaded) => {
@@ -271,6 +299,25 @@ impl RewardTail {
 enum PickerMarker {
     Loaded,
     Mapping,
+}
+
+fn mission_tag(event: &str) -> Option<&str> {
+    let (prefix, rest) = event.split_once("activeMissionTag")?;
+    if prefix
+        .chars()
+        .next_back()
+        .is_some_and(|last| !last.is_whitespace() && last != '"')
+    {
+        return None;
+    }
+    let rest = rest.strip_prefix('"').unwrap_or(rest).trim_start();
+    let rest = rest.strip_prefix(['=', ':'])?.trim_start();
+    let tag = rest
+        .strip_prefix('"')
+        .unwrap_or(rest)
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .next()?;
+    (!tag.is_empty()).then_some(tag)
 }
 
 fn picker_marker(event: &str) -> Option<PickerMarker> {
@@ -492,7 +539,7 @@ mod tests {
         file.append("128.701 Script [Info]: ProjectionManager.lua: PopulateInventoryGrid\n129.100 Sys [Info]: InitMapping for all devices with bindings\n129.103 Sys [Info]: InitMapping for all devices with bindings\n");
         assert_eq!(
             tail.poll(at(129) + Duration::from_millis(300)).unwrap(),
-            [RewardSignal::PickerOpened]
+            [RewardSignal::PickerOpened(None)]
         );
         file.append("129.501 Sys [Info]: InitMapping for all devices with bindings\n129.504 Sys [Info]: InitMapping for all devices with bindings\n");
         assert_eq!(tail.poll(at(130)).unwrap(), [RewardSignal::PickerClosed]);
@@ -506,7 +553,7 @@ mod tests {
         file.append("50.000 Script [Info]: Projection_Foo.lua: PopulateInventoryGrid\n51.000 Sys [Info]: Got rewards\n51.010 Script [Info]: ProjectionRewardChoice.lua: Missing icon data! example\n");
         assert_eq!(
             tail.poll(at(51) + Duration::from_millis(100)).unwrap(),
-            [RewardSignal::PickerOpened]
+            [RewardSignal::PickerOpened(None)]
         );
         file.append("54.000 Sys [Info]: Pause countdown done\n54.010 Script [Info]: ProjectionRewardChoice.lua: Missing icon data! example\n");
         assert_eq!(
@@ -528,7 +575,10 @@ mod tests {
         file.append("52.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n54.000 Sys [Info]: InitMapping for all devices with bindings\n");
         assert!(tail.poll(at(55)).unwrap().is_empty());
         file.append("56.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
-        assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::PickerOpened]);
+        assert_eq!(
+            tail.poll(at(57)).unwrap(),
+            [RewardSignal::PickerOpened(None)]
+        );
         fs::write(
             &file.0,
             format!("{HEADER}57.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n"),
@@ -536,5 +586,26 @@ mod tests {
         .unwrap();
         assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::PickerClosed]);
         assert!(tail.poll(at(58)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn picker_uses_fresh_mission_era_and_clears_it_after_the_mission() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000     activeMissionTag=VoidT1\n51.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(
+            tail.poll(at(52)).unwrap(),
+            [RewardSignal::PickerOpened(Some("Lith"))]
+        );
+        file.append("53.000 Sys [Info]: InitMapping for all devices with bindings\n54.000 Sys [Info]: EOM missionLocationUnlocked=example\n55.000 Script [Info]: ProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(
+            tail.poll(at(56)).unwrap(),
+            [RewardSignal::PickerClosed, RewardSignal::PickerOpened(None)]
+        );
+        assert_eq!(
+            mission_tag(r#"    {"activeMissionTag":"VoidT2"}"#),
+            Some("VoidT2")
+        );
+        assert_eq!(mission_tag("otheractiveMissionTag=VoidT2"), None);
     }
 }

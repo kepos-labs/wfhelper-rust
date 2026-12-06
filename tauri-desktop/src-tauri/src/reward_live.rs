@@ -161,10 +161,7 @@ pub(crate) mod native {
                 if let Ok(hwnd) = owner.hwnd() {
                     if let Ok(overlay) = Overlay::new(hwnd.0) {
                         overlay.set_layout(layout);
-                        if overlay
-                            .show_in_game(anchor as _, title, &body)
-                            .is_ok()
-                        {
+                        if overlay.show_in_game(anchor as _, title, &body).is_ok() {
                             *panel = Some(overlay);
                             return true;
                         }
@@ -284,8 +281,10 @@ pub(crate) mod native {
         let mut candidate = None;
         let mut visible: Option<(usize, Instant)> = None;
         let mut picker_visible = false;
+        let mut picker_era = None;
         let mut picker_body = String::new();
         let mut picker_check = Instant::now();
+        let mut pending = Vec::new();
         while flag.load(Ordering::Acquire) {
             let signals = match log.poll(SystemTime::now()) {
                 Ok(signals) => signals,
@@ -295,7 +294,8 @@ pub(crate) mod native {
                     break;
                 }
             };
-            for signal in signals {
+            pending.extend(signals);
+            for signal in std::mem::take(&mut pending) {
                 match signal {
                     RewardSignal::Candidate => {
                         if picker_visible {
@@ -313,18 +313,55 @@ pub(crate) mod native {
                             hide(&window);
                         }
                     }
-                    RewardSignal::PickerOpened => {
-                        let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else { continue };
+                    RewardSignal::PickerOpened(log_era) => {
+                        let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else {
+                            continue;
+                        };
                         let now = Instant::now();
                         let attempt = ("relic-picker", now);
                         candidate = None;
                         relic_picker::prewarm(window.app_handle().clone());
-                        match relic_picker::body(window.app_handle()) {
-                            Ok(Some(body)) => {
+                        picker_era = log_era.or_else(|| {
+                            let frame = capture_foreground_game().ok()?;
+                            if frame.anchor != anchor {
+                                return None;
+                            }
+                            reward_ocr::recognize_picker_era(
+                                &frame.bmp,
+                                now + Duration::from_secs(2),
+                            )
+                            .ok()
+                            .flatten()
+                        });
+                        // OCR may have taken long enough for the selector to close.
+                        match log.poll(SystemTime::now()) {
+                            Ok(signals) => pending.extend(signals),
+                            Err(_) => {
+                                record(&window, &flag, Outcome::JournalUnavailable, None);
+                                flag.store(false, Ordering::Release);
+                                break;
+                            }
+                        }
+                        if pending.contains(&RewardSignal::PickerClosed)
+                            || pending.contains(&RewardSignal::Candidate)
+                        {
+                            continue;
+                        }
+                        match relic_picker::body(window.app_handle(), picker_era) {
+                            Ok(body) => {
                                 let expires = now + Duration::from_secs(90);
                                 picker_body.clone_from(&body);
                                 picker_check = now + Duration::from_secs(2);
-                                show(&window, &flag, anchor, layout, "Reliques en stock · estimation solo", body, expires, attempt);
+                                show(
+                                    &window,
+                                    &flag,
+                                    anchor,
+                                    layout,
+                                    "Choix de la relique",
+                                    body,
+                                    expires,
+                                    attempt,
+                                );
                                 picker_visible = true;
                                 visible = Some((anchor, expires));
                             }
@@ -352,15 +389,26 @@ pub(crate) mod native {
             if picker_visible && Instant::now() >= picker_check {
                 picker_check = Instant::now() + Duration::from_secs(2);
                 if let Some((anchor, expires)) = visible {
-                    if let Ok(Some(body)) = relic_picker::body(window.app_handle()) {
+                    if let Ok(body) = relic_picker::body(window.app_handle(), picker_era) {
                         if body != picker_body {
                             picker_body.clone_from(&body);
-                            show(&window, &flag, anchor, layout, "Reliques en stock · estimation solo", body, expires, ("relic-picker", Instant::now()));
+                            show(
+                                &window,
+                                &flag,
+                                anchor,
+                                layout,
+                                "Choix de la relique",
+                                body,
+                                expires,
+                                ("relic-picker", Instant::now()),
+                            );
                         }
                     }
                 }
             }
-            if shortcut.as_ref().is_some_and(CaptureShortcut::pressed) && foreground_game().is_some() {
+            if shortcut.as_ref().is_some_and(CaptureShortcut::pressed)
+                && foreground_game().is_some()
+            {
                 if picker_visible {
                     picker_visible = false;
                     visible = None;
@@ -375,11 +423,27 @@ pub(crate) mod native {
                 let expires = start + DISPLAY_TIME;
                 match scan(&window, expires) {
                     Ok((anchor, body)) => {
-                        let still_open = log
-                            .poll(SystemTime::now())
-                            .is_ok_and(|signals| !signals.contains(&RewardSignal::Closed));
+                        let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
+                            let open = !signals.iter().any(|signal| {
+                                matches!(
+                                    signal,
+                                    RewardSignal::Closed | RewardSignal::PickerOpened(_)
+                                )
+                            });
+                            pending.extend(signals);
+                            open
+                        });
                         if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
-                            show(&window, &flag, anchor, layout, "Récompenses de fissure", body, expires, attempt);
+                            show(
+                                &window,
+                                &flag,
+                                anchor,
+                                layout,
+                                "Récompenses de fissure",
+                                body,
+                                expires,
+                                attempt,
+                            );
                             visible = Some((anchor, expires));
                         } else {
                             record(&window, &flag, Outcome::Expired, Some(attempt));

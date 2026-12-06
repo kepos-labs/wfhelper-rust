@@ -1,4 +1,4 @@
-//! Local OCR of reward titles in a full screenshot explicitly selected by the user.
+//! Local OCR of relic picker labels and reward titles from in-memory frames or a selected image.
 use std::path::Path;
 
 pub(crate) fn recognize_slot_candidates(
@@ -29,6 +29,19 @@ pub(crate) fn recognize_frame_layouts(
     })
 }
 
+#[cfg(windows)]
+pub(crate) fn recognize_picker_era(
+    bytes: &[u8],
+    deadline: std::time::Instant,
+) -> Result<Option<&'static str>, String> {
+    if std::time::Instant::now() >= deadline {
+        return Ok(None);
+    }
+    native::with_decoder(bytes, |decoder, engine, width, height| {
+        native::read_picker_era(decoder, engine, width, height, deadline)
+    })
+}
+
 #[cfg(not(windows))]
 mod native {
     use super::*;
@@ -41,7 +54,7 @@ mod native {
 #[cfg(windows)]
 mod native {
     use super::*;
-    use std::{fs::File, io::Read};
+    use std::{fs::File, io::Read, time::Instant};
     use windows::{
         core::{Result as WinResult, HSTRING},
         Globalization::Language,
@@ -68,6 +81,9 @@ mod native {
     const CARD_WIDTH: f64 = 0.122;
     const TITLE_TOP: f64 = 0.225 + 0.225 * 0.70;
     const TITLE_HEIGHT: f64 = 0.225 * 0.18;
+    // Ratios of the whole frame from services/rewardScannerSupport.ts in WFHelper 2.1.1.
+    const PICKER_FILTER: (f64, f64, f64, f64) = (0.02, 0.085, 0.19, 0.058);
+    const PICKER_TILES: [f64; 5] = [0.02, 0.2, 0.38, 0.56, 0.74];
 
     #[derive(Clone, Copy)]
     enum Preprocess {
@@ -145,6 +161,152 @@ mod native {
                 Height: (TITLE_HEIGHT * canvas_height).round() as u32,
             })
             .collect()
+    }
+
+    fn picker_words(text: &str) -> Vec<String> {
+        text.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(|word| word.to_ascii_lowercase().replace(['é', 'É', 'è', 'È'], "e"))
+            .collect()
+    }
+
+    fn era_word(word: &str) -> Option<&'static str> {
+        match word {
+            "lith" => Some("Lith"),
+            "meso" => Some("Meso"),
+            "neo" => Some("Neo"),
+            "axi" => Some("Axi"),
+            "requiem" => Some("Requiem"),
+            "omnia" => Some("Omnia"),
+            _ => None,
+        }
+    }
+
+    fn choose_filter_era(readings: &[&str]) -> Result<Option<&'static str>, ()> {
+        let mut observed = None;
+        for text in readings {
+            let mut recognized = false;
+            let mut unrelated = false;
+            for word in picker_words(text) {
+                let era = match word.as_str() {
+                    "all" | "a11" | "aii" | "al1" | "a1l" | "ali" | "ail" | "ai1" | "a1i"
+                    | "toutes" => Some("Omnia"),
+                    "relic" | "relics" | "relique" | "reliques" => continue,
+                    word => era_word(word),
+                };
+                let Some(era) = era else {
+                    unrelated = true;
+                    continue;
+                };
+                if observed.is_some_and(|previous| previous != era) {
+                    return Err(());
+                }
+                recognized = true;
+                observed = Some(era);
+            }
+            if recognized && unrelated {
+                return Err(());
+            }
+        }
+        Ok(observed)
+    }
+
+    fn choose_tile_era(tiles: &[&str]) -> Option<&'static str> {
+        let mut matched_era = None;
+        let mut first_code = None;
+        let mut confirmed = false;
+        for (crop, text) in tiles.iter().enumerate() {
+            let words = picker_words(text);
+            for fields in words.windows(3) {
+                let [a, b, c] = fields else { unreachable!() };
+                let (era, code) = if a == "relique" {
+                    (b.as_str(), c.as_str())
+                } else if c == "relic" {
+                    (a.as_str(), b.as_str())
+                } else {
+                    continue;
+                };
+                let Some(era) = era_word(era) else { continue };
+                let valid_code = if era == "Requiem" {
+                    matches!(code, "i" | "ii" | "iii" | "iv")
+                } else {
+                    let code = code.as_bytes();
+                    (2..=4).contains(&code.len())
+                        && code[0].is_ascii_lowercase()
+                        && code[1..].iter().all(u8::is_ascii_digit)
+                };
+                if !valid_code {
+                    continue;
+                }
+                if matched_era.is_some_and(|previous| previous != era) {
+                    return None;
+                }
+                matched_era = Some(era);
+                let (original, first_crop) =
+                    first_code.get_or_insert_with(|| (code.to_owned(), crop));
+                confirmed |= original != code && *first_crop != crop;
+            }
+        }
+        if confirmed {
+            matched_era
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn read_picker_era(
+        decoder: &BitmapDecoder,
+        engine: &OcrEngine,
+        width: u32,
+        height: u32,
+        deadline: Instant,
+    ) -> Result<Option<&'static str>, String> {
+        let limit = win(OcrEngine::MaxImageDimension(), "Lecture de la limite OCR")?;
+        let scale = (3840.0 / f64::from(width)).clamp(1.0, 3.0);
+        let (w, h) = (
+            (f64::from(width) * scale).round() as u32,
+            (f64::from(height) * scale).round() as u32,
+        );
+        let read = |(x, y, dw, dh): (f64, f64, f64, f64), mode| {
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            let bounds = BitmapBounds {
+                X: (f64::from(w) * x).floor() as u32,
+                Y: (f64::from(h) * y).floor() as u32,
+                Width: (f64::from(w) * dw).floor().max(24.0) as u32,
+                Height: (f64::from(h) * dh).floor().max(24.0) as u32,
+            };
+            if bounds.Width > limit || bounds.Height > limit {
+                return Ok(None);
+            }
+            read_title(engine, &crop_title(decoder, bounds, w, h, mode)?)
+        };
+        let filter = [
+            read(PICKER_FILTER, Preprocess::Raw)?,
+            read(PICKER_FILTER, Preprocess::Contrast)?,
+        ];
+        let filter = filter
+            .iter()
+            .filter_map(Option::as_deref)
+            .collect::<Vec<_>>();
+        match choose_filter_era(&filter) {
+            Ok(None) => {}
+            Ok(era) if Instant::now() < deadline => return Ok(era),
+            _ => return Ok(None),
+        }
+        let mut tiles = Vec::new();
+        for x in PICKER_TILES {
+            if let Some(text) = read((x, 0.5, 0.18, 0.42), Preprocess::Raw)? {
+                tiles.push(text);
+            }
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        Ok(choose_tile_era(
+            &tiles.iter().map(String::as_str).collect::<Vec<_>>(),
+        ))
     }
 
     fn normalize_title(pixels: &mut [u8], mode: Preprocess) {
@@ -370,6 +532,12 @@ mod native {
     mod tests {
         use super::*;
 
+        fn choose_picker_era(filter: &[&str], tiles: &[&str]) -> Option<&'static str> {
+            choose_filter_era(filter)
+                .ok()?
+                .or_else(|| choose_tile_era(tiles))
+        }
+
         #[test]
         fn widens_only_the_off_axis_padding_and_preserves_four_slots() {
             let regular = title_bounds(1920, 1080, 4);
@@ -388,6 +556,55 @@ mod native {
             assert!(recognize_slot_candidates(Path::new("unused.png"), 0)
                 .unwrap_err()
                 .contains("quatre"));
+        }
+
+        #[test]
+        fn picker_filter_overrides_lith_first_tiles_only_when_it_is_unambiguous() {
+            assert_eq!(
+                choose_picker_era(&["ALL", "A11"], &["Lith A1 Relic", "Lith A2 Relic"]),
+                Some("Omnia")
+            );
+            assert_eq!(choose_picker_era(&["TOUTES"], &[]), Some("Omnia"));
+            assert_eq!(
+                choose_picker_era(&["AXI FISSURE"], &["Axi A1 Relic", "Axi A2 Relic"]),
+                None
+            );
+            assert_eq!(
+                choose_picker_era(&["AXI", "MESO"], &["Meso A1 Relic", "Meso A2 Relic"]),
+                None
+            );
+            assert_eq!(
+                choose_picker_era(&["LITH MESO"], &["Meso A1 Relic", "Meso A2 Relic"]),
+                None
+            );
+        }
+
+        #[test]
+        fn tile_fallback_requires_distinct_exact_labels_and_rejects_conflicting_eras() {
+            assert_eq!(
+                choose_picker_era(&[], &["Lith A1 Relic Lith A2 Relic"]),
+                None
+            );
+            assert_eq!(
+                choose_picker_era(&[""], &["Relique Méso V6", "Meso A2 Relic"]),
+                Some("Meso")
+            );
+            assert_eq!(
+                choose_picker_era(&[], &["Lith A1 Relic", "Lith A1 Relic"]),
+                None
+            );
+            assert_eq!(
+                choose_picker_era(&[], &["Requiem IV Relic", "Requiem II Relic"]),
+                Some("Requiem")
+            );
+            assert_eq!(
+                choose_picker_era(&[], &["Axi Fissure 14m", "Axi Fissure 8m"]),
+                None
+            );
+            assert_eq!(
+                choose_picker_era(&[], &["Lith V6 Relic", "Meso A2 Relic", "Meso A3 Relic"]),
+                None
+            );
         }
     }
 }
