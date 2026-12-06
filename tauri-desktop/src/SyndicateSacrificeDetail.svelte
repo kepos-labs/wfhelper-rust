@@ -43,10 +43,14 @@
   });
 
   onMount(() => {
+    let removeBackdropFallback;
+    if ('closedBy' in dialog) dialog.closedBy = 'any';
+    else removeBackdropFallback = listenForBackdropDismiss(dialog);
     dialog.showModal();
     searchSources(item).then((sources) => { result = sources; }).catch(() => {
       searchError = 'Les tables de butin sont indisponibles pour le moment.';
     });
+    return removeBackdropFallback;
   });
 
   $effect(() => {
@@ -197,14 +201,40 @@
     (recipeVisible ? recipeHeading : recipeToggle)?.focus();
   }
 
-  function dismissNestedDetails(event) {
+  function dismissNestedDetails() {
     if (selectedComponent) {
-      event.preventDefault();
       void backToRecipe();
     } else if (recipeVisible) {
-      event.preventDefault();
       void toggleRecipeVisibility();
+    } else return false;
+    return true;
+  }
+
+  function cancelDialog(event) {
+    if (dismissNestedDetails()) event.preventDefault();
+  }
+
+  function listenForBackdropDismiss(element) {
+    let pressOutside = false;
+    function isBackdrop(event) {
+      if (event.target !== element) return false;
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
     }
+    function pointerDown(event) {
+      pressOutside = event.isPrimary && event.button === 0 && isBackdrop(event);
+    }
+    function click(event) {
+      const shouldDismiss = pressOutside && isBackdrop(event);
+      pressOutside = false;
+      if (shouldDismiss && !dismissNestedDetails()) element.close();
+    }
+    element.addEventListener('pointerdown', pointerDown);
+    element.addEventListener('click', click);
+    return () => {
+      element.removeEventListener('pointerdown', pointerDown);
+      element.removeEventListener('click', click);
+    };
   }
 
   function rememberRecipeButton(button, key) {
@@ -346,7 +376,7 @@
   </li>
 {/snippet}
 
-<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose} oncancel={dismissNestedDetails}>
+<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose} oncancel={cancelDialog}>
   <header>
     <div class="detail-title">
       <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
