@@ -660,6 +660,7 @@ fn main() {
             inventory_source::change_inventory_source,
             inventory_source::set_inventory_disabled,
             inventory_source::pick_inventory_file,
+            inventory_source::pick_aleca_inventory_file,
             inventory_source::export_inventory,
             history_view::import_stats,
             history_view::choose_stats_source,

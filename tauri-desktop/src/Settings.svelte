@@ -142,11 +142,11 @@
     } finally { inventoryBusy = false; }
   }
 
-  async function browseInventory() {
-    if (inventoryBusy || pickerOpen) return;
+  async function browseInventory(command = 'pick_inventory_file') {
+    if (inventoryBusy || pickerOpen || exportBusy) return;
     pickerOpen = true;
     try {
-      const selected = await invoke('pick_inventory_file');
+      const selected = await invoke(command);
       if (selected !== null && !destroyed) {
         path = selected;
         await changeSource(selected);
@@ -255,7 +255,8 @@
     {#if sacrificePreferenceError}<p class="notice" role="alert">{sacrificePreferenceError}</p>{/if}
   </div>
   {#if inventory}
-    <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper' : 'Fichier JSON personnalisé'}</p>
+    <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper'
+      : inventory.aleca ? 'Cache local AlecaFrame' : 'Fichier JSON personnalisé'}</p>
     {#if !inventory.disabled}
       <code>{inventory.path ?? 'Chemin indisponible'}</code>
       <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
@@ -267,13 +268,15 @@
     event.preventDefault();
     if (!pickerOpen && !exportBusy) changeSource(path.trim().replace(/^"(.*)"$/, '$1'));
   }}>
-    <label for="inventory-json-path">Chemin absolu du fichier JSON</label>
-    <p id="inventory-json-help">Utilise un instantané JSON de WFHelper ou un export d’inventaire compatible.</p>
+    <label for="inventory-json-path">Chemin absolu du fichier d’inventaire</label>
+    <p id="inventory-json-help">Choisis un instantané JSON compatible ou le cache local <code>lastData.dat</code> créé par AlecaFrame.</p>
     <input id="inventory-json-path" name="inventory-path" bind:value={path} required maxlength="4096" spellcheck="false"
       aria-invalid={Boolean(inventoryError)} aria-describedby={inventoryError ? 'inventory-json-help inventory-source-error' : 'inventory-json-help'}
       oninput={() => { inventoryError = ''; }} />
     <div class="source-actions">
-      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={browseInventory}>Parcourir…</button>
+      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => browseInventory()}>Parcourir les JSON…</button>
+      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy}
+        onclick={() => browseInventory('pick_aleca_inventory_file')}>Choisir le cache AlecaFrame…</button>
       <button disabled={inventoryBusy || pickerOpen || exportBusy}>Charger ce fichier</button>
       {#if inventory && !inventory.automatic}
         <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>Revenir à la source automatique</button>

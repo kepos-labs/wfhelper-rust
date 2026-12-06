@@ -16,6 +16,7 @@ const SETTINGS_LIMIT: u64 = 64 * 1024;
 pub(crate) struct Source {
     path: Option<String>,
     automatic: bool,
+    aleca: bool,
     configured: bool,
     disabled: bool,
     last_import: Option<u64>,
@@ -117,6 +118,8 @@ fn source(library: &Library, warning: Option<String>) -> Source {
             .flatten()
             .map(|path| path.to_string_lossy().into_owned()),
         automatic: !library.inventory_disabled && library.inventory_override.is_none(),
+        aleca: !library.inventory_disabled
+            && library.inventory_override.as_deref().is_some_and(wfhelper_rust::is_aleca_cache),
         configured: library.inventory_configured,
         disabled: library.inventory_disabled,
         last_import,
@@ -284,18 +287,41 @@ pub(crate) async fn inventory_source(app: tauri::AppHandle) -> Result<Source, St
 pub(crate) async fn pick_inventory_file(
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, String> {
+    pick_inventory(window, false).await
+}
+
+#[tauri::command]
+pub(crate) async fn pick_aleca_inventory_file(
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, String> {
+    pick_inventory(window, true).await
+}
+
+async fn pick_inventory(window: tauri::WebviewWindow, aleca: bool) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        window
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("Choisir un instantané d’inventaire")
-            .add_filter("Fichiers JSON", &["json"])
+        let dialog = window.dialog().file().set_parent(&window);
+        let dialog = if aleca {
+            let mut dialog = dialog.set_title("Choisir le cache AlecaFrame lastData.dat")
+                .add_filter("Cache AlecaFrame", &["dat"]);
+            if let Some(directory) = std::env::var_os("LOCALAPPDATA")
+                .map(|path| PathBuf::from(path).join("AlecaFrame"))
+                .filter(|path| path.is_absolute() && path.is_dir())
+            {
+                dialog = dialog.set_directory(directory);
+            }
+            dialog
+        } else {
+            dialog.set_title("Choisir un instantané d’inventaire")
+                .add_filter("Fichiers JSON", &["json"])
+        };
+        dialog
             .blocking_pick_file()
             .map(|file| {
-                file.into_path()
-                    .map_err(|error| error.to_string())?
-                    .into_os_string()
+                let path = file.into_path().map_err(|error| error.to_string())?;
+                if aleca && !wfhelper_rust::is_aleca_cache(&path) {
+                    return Err("Sélectionne le fichier lastData.dat d’AlecaFrame.".into());
+                }
+                path.into_os_string()
                     .into_string()
                     .map_err(|_| "Le chemin contient des caractères non pris en charge.".into())
             })
@@ -320,7 +346,7 @@ pub(crate) async fn change_inventory_source(
             .or_else(default_inventory_path)
             .ok_or("La source automatique est indisponible.")?;
         if !candidate.is_absolute() {
-            return Err("Saisis le chemin absolu du fichier JSON.".into());
+            return Err("Saisis le chemin absolu du fichier d’inventaire.".into());
         }
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;

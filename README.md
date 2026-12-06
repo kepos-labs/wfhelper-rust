@@ -16,11 +16,12 @@ Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement d’
 
 - **warframe-api-helper**, sous Windows. WFHelper Rust suit le fichier local `inventory.json` généré par le helper de Sainan pendant le jeu. Le helper est un programme séparé qui lit la mémoire du jeu. Le bouton ouvre sa page officielle pour une installation manuelle.
 - **Importer un JSON**. Sélectionnez un instantané d’inventaire compatible déjà disponible sur votre appareil.
+- **Importer le cache AlecaFrame**. Sélectionnez le fichier local `lastData.dat`. WFHelper Rust suit les mises à jour du fichier et conserve le dernier inventaire valide si une réécriture est incomplète.
 - **Continuer sans inventaire**. Le Monde et les offres publiques du Marché restent accessibles. Les quantités possédées et les calculs de stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire.
 
-L’assistant reste accessible depuis **Réglages → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. L’import JSON lit le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
+L’assistant reste accessible depuis **Réglages → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. Les imports JSON et AlecaFrame lisent le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
 
-Le téléchargement automatique du helper, l’import direct du cache chiffré d’AlecaFrame et la collecte en direct sous Linux restent indisponibles dans cette version.
+Le téléchargement automatique du helper et la collecte en direct sous Linux restent à intégrer.
 
 ## Fonctionnalités et parité
 

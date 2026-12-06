@@ -31,6 +31,24 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ALECA_BYTES: u64 = 50 * 1024 * 1024;
+
+pub fn is_aleca_cache(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("lastData.dat"))
+}
+
+fn decode_aleca_cache(bytes: &mut [u8]) -> Result<&[u8], String> {
+    use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
+
+    // Fixed format parameters from WFHelper 2.1.1's AlecaFrame importer.
+    const KEY: &[u8; 16] = b"LEO-ALEC\x09EO-ALEC";
+    const IV: &[u8; 16] = b"12FGB36-LE3-q=9\0";
+    cbc::Decryptor::<aes::Aes128>::new(KEY.into(), IV.into())
+        .decrypt_padded_mut::<Pkcs7>(bytes)
+        .map_err(|_| "Cache AlecaFrame illisible ou incomplet.".into())
+}
 const ENVELOPES: &[&str] = &[
     "InventoryJson",
     "inventoryJson",
@@ -117,12 +135,14 @@ impl Inventory {
         if previous == Some(current) {
             return Ok(None);
         }
-        if current.size > MAX_BYTES {
-            return Err("Fichier supérieur à 16 Mio".into());
+        let aleca = is_aleca_cache(path);
+        let limit = if aleca { MAX_ALECA_BYTES } else { MAX_BYTES };
+        if current.size > limit {
+            return Err(format!("Fichier supérieur à {} Mio", limit / (1024 * 1024)));
         }
         let file = File::open(path).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
+        file.take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
         let after = fs::metadata(path)
@@ -131,7 +151,8 @@ impl Inventory {
         if current != after || bytes.len() as u64 != after.size {
             return Err("Le fichier est en cours de modification".into());
         }
-        let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let content = if aleca { decode_aleca_cache(&mut bytes)? } else { &bytes };
+        let json = content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content);
         let value = unwrap_snapshot(serde_json::from_slice(json).map_err(|e| e.to_string())?)?;
         let rows = inventory_rows(&value)?;
         let rivens = rivens::project(&value)?;
@@ -276,6 +297,29 @@ mod tests {
                 ("Upgrades".into(), "Arcane".into(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn aleca_cache_retains_the_last_valid_snapshot_after_a_truncated_write() {
+        let unique = UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = env::temp_dir().join(format!("wfhelper-aleca-{}-{unique}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("lastData.dat");
+        // Generated with the upstream Node cipher, with nested InventoryJson and 42 Ferrite.
+        let hex = "aeef7ca2a977439230938dcbd2457be545626425b582d37fa93f7b4a5b0c428b0e4cf1394a54a89bf0798d42e803202f5dc5c2b3c926f2e0e7b0a8746c2ce2cb70095cc7409006e22211e545824172f8d3565b3ee2e049eec94877defae98aa8";
+        let data: Vec<_> = (0..hex.len()).step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect();
+        let mut inventory = Inventory::default();
+        fs::write(&path, &data).unwrap();
+        let first = inventory.refresh(&path);
+        fs::write(&path, &data[..data.len() - 1]).unwrap();
+        let truncated = inventory.refresh(&path);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert_eq!(first, Ok(true));
+        assert!(truncated.is_err());
+        assert_eq!(inventory.rows, [("MiscItems".into(), "Ferrite".into(), 42)]);
     }
 
     #[test]

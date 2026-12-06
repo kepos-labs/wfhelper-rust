@@ -10,6 +10,7 @@
   const progress = {
     automatic: 'Activation du suivi de l’inventaire…',
     json: 'Sélection et lecture de l’inventaire…',
+    aleca: 'Sélection et lecture du cache AlecaFrame…',
     skip: 'Enregistrement du choix…',
     helper: 'Ouverture de la page des versions…',
   };
@@ -43,11 +44,14 @@
         await onComplete(await invoke('set_inventory_disabled', { disabled: true }));
         return;
       }
-      const path = action === 'json' ? await invoke('pick_inventory_file') : null;
-      if (action === 'json' && !path) return;
+      const picker = action === 'json' ? 'pick_inventory_file'
+        : action === 'aleca' ? 'pick_aleca_inventory_file' : null;
+      const path = picker ? await invoke(picker) : null;
+      if (picker && !path) return;
       const source = await invoke('change_inventory_source', { path });
-      if (action === 'json' && source?.state !== 'ready') {
-        throw new Error('Cet instantané n’a pas pu être chargé.');
+      if (picker && source?.state !== 'ready') {
+        throw new Error(action === 'aleca' ? 'Ce cache AlecaFrame n’a pas pu être chargé.'
+          : 'Cet instantané n’a pas pu être chargé.');
       }
       await onComplete(source);
     } catch (reason) {
@@ -80,10 +84,14 @@
       <p>Charge un fichier d’inventaire déjà disponible sur cet appareil. Cet import lit uniquement le fichier choisi.</p>
       <button type="button" class:setup-primary={!windows} disabled={Boolean(busy)} onclick={() => choose('json')}>Choisir un fichier JSON…</button>
     </section>
+    <section class="setup-source" aria-labelledby="setup-aleca-title">
+      <h2 id="setup-aleca-title">Importer le cache AlecaFrame</h2>
+      <p>Choisis le fichier local <code>lastData.dat</code> créé par AlecaFrame. WFHelper Rust suit les mises à jour de ce fichier.</p>
+      <button type="button" disabled={Boolean(busy)} onclick={() => choose('aleca')}>Choisir le cache AlecaFrame…</button>
+    </section>
   </div>
 
   {#if !windows}<p>La collecte directe depuis Warframe sous Linux reste indisponible.</p>{/if}
-  <p>L’import direct du cache chiffré d’AlecaFrame reste indisponible. Si tu as déjà un instantané JSON compatible, tu peux l’importer ici.</p>
   <p>Sans inventaire, tu peux consulter le Monde et les offres publiques du Marché. Les quantités possédées et les calculs basés sur ton stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire. Tu peux le connecter plus tard dans Réglages.</p>
   {#if windows}<p>Les overlays Windows de cette version utilisent les données publiques ou une capture d’écran, sans lire la mémoire du jeu.</p>{/if}
   <p role="status">{progress[busy] ?? ''}</p>
