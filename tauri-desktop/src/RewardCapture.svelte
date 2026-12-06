@@ -8,6 +8,7 @@
   let error = $state('');
   let visible = $state(false);
   let previewBusy = $state(false);
+  let pickerPreview = $state(false);
   let quoteBusy = $state(false);
   const price = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
   let destroyed = false;
@@ -56,7 +57,21 @@
   onDestroy(() => {
     destroyed = true;
     if (visible) void invoke('reward_capture_preview', { slots: null }).catch(() => {});
+    if (pickerPreview) void invoke('preview_live_relic_picker', { show: false }).catch(() => {});
   });
+
+  async function togglePickerPreview() {
+    const show = !pickerPreview;
+    previewBusy = true;
+    error = '';
+    try {
+      await invoke('preview_live_relic_picker', { show });
+      if (destroyed && show) await invoke('preview_live_relic_picker', { show: false });
+      else pickerPreview = show;
+    } catch (reason) {
+      if (!destroyed) error = String(reason);
+    } finally { previewBusy = false; }
+  }
 
   async function togglePreview() {
     const show = !visible;
@@ -107,6 +122,9 @@
   <button type="button" disabled={liveBusy} aria-describedby="reward-live-help" onclick={toggleLive}>
     {live ? 'Arrêter l’overlay en mission' : 'Activer l’overlay en mission'}
   </button>
+  <button type="button" disabled={previewBusy || visible} aria-pressed={pickerPreview} onclick={togglePickerPreview}>
+    {pickerPreview ? 'Masquer l’aperçu du choix des reliques' : 'Aperçu du choix des reliques'}
+  </button>
   <p role="status">{liveBusy ? 'Mise à jour de l’overlay…' : live ? 'Suivi actif' : 'Suivi désactivé'}</p>
   {#if liveStatus}
     <p role="status">{outcomes[liveStatus.outcome]}{liveStatus.trigger === 'shortcut' ? ' · Raccourci' : liveStatus.trigger === 'journal' ? ' · Journal' : ''}{liveStatus.elapsed_ms !== null ? ' · ' + liveStatus.elapsed_ms + ' ms depuis la détection' : ''}</p>
@@ -141,7 +159,7 @@
       </button>
     {/if}
     {#if slots.some(slot => slot.name)}
-      <button type="button" disabled={busy || previewBusy || quoteBusy} aria-pressed={visible} onclick={togglePreview}>
+      <button type="button" disabled={busy || previewBusy || quoteBusy || pickerPreview} aria-pressed={visible} onclick={togglePreview}>
         {visible ? 'Masquer l’aperçu' : 'Afficher l’aperçu des récompenses'}
       </button>
     {/if}

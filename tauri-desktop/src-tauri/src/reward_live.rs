@@ -65,6 +65,17 @@ pub(crate) fn set_relic_picker_players(window: Window, players: u8) -> Result<()
     Ok(())
 }
 
+#[tauri::command]
+pub(crate) async fn preview_live_relic_picker(window: Window, show: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    return native::preview_picker(window, show).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (window, show);
+        Err("L’aperçu natif est disponible sous Windows.".into())
+    }
+}
+
 #[cfg(any(windows, test))]
 mod scan_schedule {
     use std::time::{Duration, Instant};
@@ -171,6 +182,25 @@ pub(crate) mod native {
 
     fn picker_players(window: &Window) -> u8 {
         window.state::<Session>().2.load(Ordering::Relaxed).max(1)
+    }
+
+    pub(super) async fn preview_picker(window: Window, show: bool) -> Result<(), String> {
+        let content = if show {
+            let app = window.app_handle().clone();
+            let players = picker_players(&window);
+            Some(
+                tauri::async_runtime::spawn_blocking(move || {
+                    reward_capture::prepare_catalog(&app)?;
+                    relic_picker::prewarm(app.clone());
+                    relic_picker::cards(&app, None, players).map(PanelContent::Rewards)
+                })
+                .await
+                .map_err(|error| error.to_string())??,
+            )
+        } else {
+            None
+        };
+        overlay_view::show_native_preview(window, content).await
     }
 
     pub(super) fn status(window: &Window) -> Option<ScanStatus> {
