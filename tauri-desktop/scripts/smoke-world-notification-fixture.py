@@ -10,7 +10,7 @@ import sys
 
 class WorldFixture(http.server.BaseHTTPRequestHandler):
     def do_CONNECT(self):
-        if self.path not in ("api.warframestat.us:443", "api.warframe.com:443"):
+        if self.path not in ("api.warframestat.us:443", "api.warframe.com:443", "drops.warframestat.us:443"):
             self.send_error(403)
             return
         self.authority = self.path
@@ -28,6 +28,12 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         authority = getattr(self, "authority", None)
+        if authority == "drops.warframestat.us:443" and self.path == "/data/all.json":
+            self.send_json({"missionRewards": {"Earth": {
+                "Baro CI Rubedo": {"gameMode": "Survival", "rewards": [{"itemName": "Rubedo", "chance": 25}]},
+                "Baro CI Rubico": {"gameMode": "Survival", "rewards": [{"itemName": "Rubico", "chance": 45}]},
+            }}})
+            return
         if authority == "api.warframe.com:443":
             # Only the synthetic profile used by the installed-app test is available.
             if self.path != "/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567":
