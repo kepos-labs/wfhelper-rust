@@ -27,6 +27,9 @@ pub(crate) mod tracking;
 #[path = "world_weekly.rs"]
 mod weekly;
 
+#[path = "fissure_notifications.rs"]
+pub(crate) mod fissure_notifications;
+
 #[tauri::command]
 pub async fn nightwave_offerings(app: tauri::AppHandle, offline: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -123,11 +126,14 @@ pub async fn arbitration_schedule(app: tauri::AppHandle) -> Result<Value, String
 }
 
 #[tauri::command]
-pub async fn world_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
+pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let payload = fetch_json(world::PC_ENDPOINT)?;
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
         let state = world::parse(&payload, now).map_err(|error| error.to_string())?;
+        if window.label() == "main" {
+            fissure_notifications::observe(state.source_timestamp_ms, &state.fissures, now);
+        }
         let cycles: Vec<_> = state.cycles.iter().map(|cycle| cycle_row(cycle, &payload)).collect();
         let fissures: Vec<_> = state.fissures.into_iter().map(|fissure| {
             let mode = match fissure.mode {
@@ -136,7 +142,7 @@ pub async fn world_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
                 world::FissureMode::VoidStorm => "Tempête du Néant",
                 world::FissureMode::SteelPathStorm => "Tempête · Route de l’Acier",
             };
-            json!({"node": fissure.node, "mission": fissure.mission, "tier": fissure.tier, "mode": mode, "end": fissure.end_ms})
+            json!({"id": fissure.id, "node": fissure.node, "mission": fissure.mission, "tier": fissure.tier, "mode": mode, "end": fissure.end_ms})
         }).collect();
         let baro = state.baro.map(|baro| {
             let inventory = baro::live(&payload["voidTrader"]["inventory"]);

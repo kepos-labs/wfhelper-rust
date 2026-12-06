@@ -6,6 +6,7 @@
   import Foundry from './Foundry.svelte';
   import Mastery from './Mastery.svelte';
   import World from './World.svelte';
+  import WorldAlerts from './WorldAlerts.svelte';
   import Dashboard from './Dashboard.svelte';
   import Syndicates from './Syndicates.svelte';
   import Market from './Market.svelte';
@@ -442,6 +443,8 @@
     </nav>
   </aside>
   <main>
+    <WorldAlerts data={world} refresh={refreshWorld} navigateToSettings={() => openWorld('Fissures')}
+      controls={view === 'Monde' && !inventorySetup} showMessages={!inventorySetup} />
     <p class="sr-only" role="status">{baroNotice && !inventorySetup
       ? 'Baro propose ' + baroNotice.matching.length + ' de tes objets favoris.' : ''}</p>
     {#if baroNotice && !inventorySetup}

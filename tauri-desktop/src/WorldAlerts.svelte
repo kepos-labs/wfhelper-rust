@@ -1,19 +1,23 @@
 <script>
   import { untrack } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import { alertsEnabled, CYCLES, DIFFICULTIES, dueWorldAlerts, fissureRuleKey, MAX_RULES, MINUTES, MISSIONS,
     newFissureAlerts, PLANETS, readWorldAlerts, TIERS } from './worldAlerts.js';
   import { worldDate } from './worldDisplay.js';
 
-  let { data, now, refresh } = $props();
+  let { data, refresh, controls, showMessages, navigateToSettings } = $props();
   const key = 'wfhelper-rust:rotation-alerts-v1';
   const refreshInterval = 5 * 60_000;
   let state = $state.raw(load());
   let pending = $state.raw([]);
   let warning = $state('');
   let announcement = $state('');
+  let notificationWarning = $state('');
   let settingsControl = $state(null);
+  let messagesControl = $state(null);
   let rule = $state({ tier: 'any', mission: 'any', mode: 'any', planet: 'any' });
   let previous = null;
+  let now = $state(Date.now());
   const fields = [
     { key: 'tier', label: 'Ère', any: 'Toutes les ères', choices: TIERS },
     { key: 'mission', label: 'Type de mission', any: 'Toutes les missions', choices: MISSIONS },
@@ -57,6 +61,13 @@
     for (const entry of due) seen[entry.id] = entry.end;
     save({ ...current, seen });
     pending = [...pending, ...due].slice(-30);
+    for (const entry of due) {
+      if (entry.kind === 'appearance' && entry.nativeId) {
+        invoke('notify_new_fissure', { id: entry.nativeId, end: entry.end }).catch(() => {
+          notificationWarning = 'Notification système indisponible. L’alerte reste visible ici.';
+        });
+      }
+    }
     announcement = due.length === 1 ? due[0].label + ' à ' + worldDate.format(due[0].end)
       : due.length + ' nouvelles alertes de rotation.';
   }
@@ -71,17 +82,20 @@
   const monitoring = $derived(alertsEnabled(state.settings));
   $effect(() => {
     if (!monitoring) return;
+    now = Date.now();
     if (!untrack(() => data?.source && Date.now() - data.source < refreshInterval)) {
       untrack(() => refresh());
     }
     const interval = setInterval(refresh, refreshInterval);
-    return () => clearInterval(interval);
+    const timer = setInterval(() => { now = Date.now(); }, 1000);
+    return () => { clearInterval(interval); clearInterval(timer); };
   });
 
   function dismiss() {
     pending = [];
+    notificationWarning = '';
     announcement = 'Alertes effacées.';
-    settingsControl?.focus();
+    (settingsControl ?? messagesControl)?.focus();
   }
 
   function addRule(event) {
@@ -99,10 +113,12 @@
   }
 </script>
 
-<section class="world-alerts" aria-label="Alertes de rotation">
+{#if controls || (showMessages && pending.length)}
+<section class="world-alerts" aria-label="Alertes de rotation" bind:this={messagesControl} tabindex="-1">
+  {#if controls}
   <details>
     <summary bind:this={settingsControl}>Alertes de rotation</summary>
-    <p>Les rappels s’affichent ici pendant que Monde est ouvert.</p>
+    <p>Les rappels restent visibles dans les autres onglets. Les nouvelles fissures correspondantes déclenchent aussi une notification système.</p>
     <label for="rotation-minutes">Anticipation</label>
     <select id="rotation-minutes" value={state.settings.minutes}
       onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>
@@ -150,8 +166,9 @@
     {/if}
     {#if warning}<p role="status">{warning}</p>{/if}
   </details>
+  {/if}
   <span class="sr-only" role="status">{announcement}</span>
-  {#if pending.length}
+  {#if showMessages && pending.length}
     <div class="rotation-messages">
       <ul>
         {#each pending as entry (entry.id)}
@@ -159,9 +176,12 @@
         {/each}
       </ul>
       <button type="button" onclick={dismiss}>Effacer les alertes affichées</button>
+      {#if !controls}<button type="button" onclick={navigateToSettings}>Voir les fissures</button>{/if}
+      {#if notificationWarning}<p role="status">{notificationWarning}</p>{/if}
     </div>
   {/if}
 </section>
+{/if}
 
 <style>
   .world-alerts { margin-block: 1rem; }

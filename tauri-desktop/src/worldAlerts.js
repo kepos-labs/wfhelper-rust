@@ -53,7 +53,7 @@ export function alertsEnabled(settings) {
 }
 
 function fissureIdentity(row) {
-  return JSON.stringify([row.tier, row.mode, row.node, row.mission, row.end]);
+  return JSON.stringify(row.id ? [row.id, row.end] : [row.tier, row.mode, row.node, row.mission, row.end]);
 }
 
 function matchesFissure(rule, row) {
@@ -75,7 +75,7 @@ export function newFissureAlerts(previous, current, settings, seen, now) {
     const id = 'appearance:' + identity;
     if (Number.isSafeInteger(row.end) && row.end > now && id.length < 512
       && !prior.has(identity) && !Object.hasOwn(seen, id) && settings.rules.some(rule => matchesFissure(rule, row))) {
-      due.set(id, { id, kind: 'appearance', end: row.end,
+      due.set(id, { id, nativeId: row.id, kind: 'appearance', end: row.end,
         label: 'Nouvelle fissure ' + row.tier + ' · ' + row.node + ' · ' + row.mode });
     }
   }

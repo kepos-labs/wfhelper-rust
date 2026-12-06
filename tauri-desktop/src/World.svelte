@@ -5,7 +5,6 @@
   import Baro from './Baro.svelte';
   import WorldTracker from './WorldTracker.svelte';
   import NightwaveShop from './NightwaveShop.svelte';
-  import WorldAlerts from './WorldAlerts.svelte';
   import WorldBounties from './WorldBounties.svelte';
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
@@ -259,7 +258,6 @@
 </header>
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
 {#if !detached}
-<WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
   {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}
