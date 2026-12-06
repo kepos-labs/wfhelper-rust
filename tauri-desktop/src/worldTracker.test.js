@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addTask, evidenceAt, matchesTrackerStatus, nightwaveAccountAt, nightwaveTasks, periodEnd, progressAt, removeTask, setNightwaveVisible,
+import { addTask, alertTasks, evidenceAt, matchesTrackerStatus, nightwaveAccountAt, nightwaveTasks, periodEnd, progressAt, removeTask, setNightwaveVisible,
   resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
@@ -173,4 +173,25 @@ test('standing and partial counts require the exact active season and accept zer
   assert.equal(nightwaveAccountAt(report, {...season, start: 2000}, 3999), null);
   assert.equal(nightwaveAccountAt(report, season, season.end), null);
   assert.equal(nightwaveAccountAt(null, season, 3999), null);
+});
+
+test('alert checkmarks restore by id and expiry, preserving a same-node alert as a separate task', () => {
+  const end = instant('2026-12-07T00:00:00Z');
+  const feed = [
+    { id: 'a', name: 'Venus', detail: 'Defense', rewards: ['Ferrite'], end },
+    { id: 'b', name: 'Venus', detail: 'Defense', end },
+    { name: 'Unknown identity', end },
+  ];
+  const [first, second] = alertTasks(feed, end - 1);
+  assert.equal(first.name, 'Defense · Venus');
+  assert.deepEqual(first.rewards, ['Ferrite']);
+  const saved = updateProgress({}, first, end - 1, first.end, 1);
+  const reopened = restoreTracker({ progress: saved, hidden: ['section:alerts'] }, [], {}, end - 1);
+  assert.equal(progressAt(reopened.progress, first, end - 1, first.end), 1);
+  assert.equal(progressAt(reopened.progress, second, end - 1, second.end), 0);
+  assert.deepEqual(reopened.hidden, ['section:alerts']);
+  assert.deepEqual(alertTasks(feed, end), []);
+  const [renewed] = alertTasks([{ ...feed[0], end: end + 1_000 }], end);
+  assert.equal(progressAt(reopened.progress, renewed, end, renewed.end), 0);
+  assert.deepEqual(restoreTracker(reopened, [], {}, end).progress, {});
 });

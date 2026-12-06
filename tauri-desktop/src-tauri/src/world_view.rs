@@ -224,11 +224,17 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
         .filter(|row| currently_available(row, now))
         .filter_map(|row| {
             let mission = &row["mission"];
+            let levels = mission["minEnemyLevel"].as_u64().zip(mission["maxEnemyLevel"].as_u64())
+                .filter(|(min, max)| *min > 0 && min <= max);
             Some(json!({
+                "id": text(&row["id"]),
                 "name": text(&mission["node"])?,
                 "detail": text(&mission["type"]),
+                "start": time(&row["activation"]),
                 "end": time(&row["expiry"]),
                 "rewards": rewards(&mission["reward"]),
+                "minLevel": levels.map(|(min, _)| min),
+                "maxLevel": levels.map(|(_, max)| max),
             }))
         })
         .collect();
@@ -461,7 +467,9 @@ mod tests {
             "alerts": [
                 {"expiry":"2026-12-06T09:00:00Z","mission":{"node":"Earth","type":"Rescue"}},
                 {"expiry":"unknown","mission":{"node":"Earth","type":"Rescue"}},
-                {"expiry":"2026-12-06T11:00:00Z","mission":{"node":"Venus","type":"Defense",
+                {"id":"alert-venus", "activation":"2026-12-06T09:00:00Z",
+                    "expiry":"2026-12-06T11:00:00Z","mission":{"node":"Venus","type":"Defense",
+                    "minEnemyLevel":20,"maxEnemyLevel":30,
                     "reward":{"items":["Ferrite"],"countedItems":[{"type":"Ferrite","count":3}]}}}
             ],
             "invasions":[
@@ -476,6 +484,10 @@ mod tests {
         let now = world::parse_time("2026-12-06T10:00:00Z").unwrap();
         let view = activities(&payload, now, &baro::stock(None));
         assert_eq!(view["alerts"].as_array().unwrap().len(), 1);
+        assert_eq!(view["alerts"][0]["id"], "alert-venus");
+        assert_eq!(view["alerts"][0]["start"], world::parse_time("2026-12-06T09:00:00Z").unwrap());
+        assert_eq!(view["alerts"][0]["minLevel"], 20);
+        assert_eq!(view["alerts"][0]["maxLevel"], 30);
         assert_eq!(view["alerts"][0]["rewards"], json!(["3 × Ferrite"]));
         assert_eq!(view["invasions"].as_array().unwrap().len(), 1);
         assert_eq!(

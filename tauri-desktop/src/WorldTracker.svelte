@@ -1,5 +1,5 @@
 <script>
-  import { addTask, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
+  import { addTask, alertTasks, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
     nightwaveTasks, periodEnd, progressAt, removeTask, resetTrackerCustomization, restoreTracker, setNightwaveVisible,
     setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
@@ -38,6 +38,7 @@
   const sections = [
     ...groups.map(group => ({ id: 'section:' + (group.period ?? 'vendors'), name: group.name, group })),
     { id: 'section:nightwave', name: 'Ondes nocturnes' },
+    { id: 'section:alerts', name: 'Alertes' },
   ];
   const weekIds = ['archonHunt', 'circuitNormal', 'circuitSteel', 'netracells', 'steel'];
   const weekTasks = weekIds.map(id => groups[1].tasks.find(task => task.id === id));
@@ -48,6 +49,8 @@
   let status = $state('all');
   let search = $state('');
   const acts = $derived(nightwaveTasks(activities?.nightwave, now));
+  const alerts = $derived(alertTasks(activities?.alerts, now));
+  const visibleAlerts = $derived(alerts.filter(alert => matchesRow(alert, progressAt(tracker.progress, alert, now, alert.end))));
   const season = $derived(activities?.nightwaveSeason);
   const account = $derived(nightwaveAccountAt(nightwaveProgress, season, now));
   const actCategories = ['Quotidiens', 'Hebdomadaires', 'Hebdomadaires élite'];
@@ -308,7 +311,7 @@
               {/if}
             </div>
           {/each}
-        {:else}
+        {:else if section.id === 'section:nightwave'}
           {#each acts as act (act.id)}
             <div class="tracker-custom-row">
               <input id={'visibility-' + act.id} type="checkbox" checked={!actHidden(act)}
@@ -421,6 +424,32 @@
     <p>Aucun défi actif dans le relevé disponible.</p>
   {/if}
 </section>
+{/if}
+{#if isVisible('section:alerts')}
+  <section class="world-tracker" aria-labelledby="tracker-alerts">
+    <h2 id="tracker-alerts">Alertes</h2>
+    <ul class="tracker-list">
+      {#each visibleAlerts as alert (alert.id)}
+        <li>
+          <div class="tracker-control">
+            <input id={'tracker-' + alert.id} type="checkbox"
+              checked={progressAt(tracker.progress, alert, now, alert.end) === 1}
+              onchange={(event) => change(alert, event.currentTarget.checked ? 1 : -1)}>
+            <label for={'tracker-' + alert.id}>{alert.name}</label>
+          </div>
+          {#if alert.rewards?.length}<p>{alert.rewards.join(' · ')}</p>{/if}
+          <p>
+            {#if alert.minLevel != null && alert.maxLevel != null}
+              Niveau {alert.minLevel === alert.maxLevel ? alert.minLevel : alert.minLevel + '–' + alert.maxLevel} ·
+            {/if}
+            {remaining(alert.end, now)}
+          </p>
+        </li>
+      {:else}
+        <li>{alerts.length ? 'Aucune alerte ne correspond aux filtres.' : 'Aucune alerte active dans le relevé disponible.'}</li>
+      {/each}
+    </ul>
+  </section>
 {/if}
 {/if}
 

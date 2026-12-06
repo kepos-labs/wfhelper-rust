@@ -16,7 +16,20 @@ function customTask(name, period, target) {
 }
 
 const NIGHTWAVE_ID = /^nw:[A-Za-z0-9_-]{1,128}$/;
-const SECTIONS = ['section:daily', 'section:weekly', 'section:vendors', 'section:nightwave'];
+const ALERT_ID = /^alert:[A-Za-z0-9_-]{1,128}$/;
+const SECTIONS = ['section:daily', 'section:weekly', 'section:vendors', 'section:nightwave', 'section:alerts'];
+
+export function alertTasks(rows, now) {
+  const alerts = new Map();
+  for (const row of rows ?? []) {
+    const id = 'alert:' + row?.id;
+    if (typeof row?.id === 'string' && ALERT_ID.test(id) && Number.isSafeInteger(row.end)
+        && row.end > now && (row.start == null || row.start <= now) && alerts.size < 100) {
+      alerts.set(id, { ...row, id, name: [row.detail, row.name].filter(Boolean).join(' · '), target: 1, period: 'live' });
+    }
+  }
+  return [...alerts.values()].sort((first, second) => first.end - second.end);
+}
 
 export function nightwaveTasks(rows, now) {
   const acts = new Map();
@@ -59,8 +72,10 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
     .filter(id => clockPeriod(raw?.periods?.[id]))
     .map(id => [id, raw.periods[id]]));
   const savedProgress = raw?.progress ?? legacyProgress;
-  for (const id of Object.keys(savedProgress ?? {}).filter(id =>
-    NIGHTWAVE_ID.test(id) && savedProgress[id]?.end > now).slice(0, 100)) ids.add(id);
+  for (const pattern of [NIGHTWAVE_ID, ALERT_ID]) {
+    for (const id of Object.keys(savedProgress ?? {}).filter(id =>
+      pattern.test(id) && savedProgress[id]?.end > now).slice(0, 100)) ids.add(id);
+  }
   const progress = Object.fromEntries([...ids].flatMap(id => {
     const entry = savedProgress?.[id];
     return Number.isSafeInteger(entry?.end) && entry.end > 0 &&
