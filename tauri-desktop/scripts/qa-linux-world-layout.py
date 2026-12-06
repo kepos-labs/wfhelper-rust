@@ -173,6 +173,18 @@ def verify_right(window):
 
 
 def stop(process):
+    windows = xdo("search", "--onlyvisible", "--name", TITLE).stdout.splitlines()
+    if windows and process.poll() is None:
+        subprocess.run(["wmctrl", "-ic", hex(int(windows[0]))], check=True, timeout=5)
+        try:
+            process.wait(timeout=8)
+            print("Package closed through the window manager with exit code", process.returncode, flush=True)
+            if process.returncode != 0:
+                raise RuntimeError("The package exited unsuccessfully on normal window close.")
+            until(lambda: xdo("search", "--onlyvisible", "--name", TITLE).returncode != 0, "package window closed")
+            return
+        except subprocess.TimeoutExpired:
+            print("The package did not exit on window close.", flush=True)
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -247,6 +259,9 @@ def main():
                 print("PASS", args.executable.name,
                       "independent narrow/wide preferences after restart" if restart else "real controls and cross-width undo",
                       flush=True)
+                if not restart:
+                    # The WebKit storage write is asynchronous; allow it to settle before normal shutdown.
+                    time.sleep(2)
             finally:
                 stop(package)
 
