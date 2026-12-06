@@ -37,6 +37,10 @@
   let exportSelection = $state.raw(new Set());
   let exportBusy = $state(false);
   let exportStatus = $state('');
+  let reminders = $state.raw(null);
+  let remindersBusy = $state(false);
+  let remindersMessage = $state('');
+  let noticeMinutes = $state(10);
   let table = $state(null);
   const catalog = $derived(data?.rows ?? []);
   const options = (key) => [...new Set(catalog.map(row => row[key]).filter(Boolean))].sort(collator.compare);
@@ -52,6 +56,28 @@
   const pages = $derived(Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = $derived(Math.min(page, Math.max(0, pages - 1)));
   const paged = $derived(rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE));
+  const noticeRows = $derived(new Map((reminders?.rows ?? []).map(row => [row.key, row])));
+
+  async function loadReminders(changes = {}) {
+    if (remindersBusy) return;
+    remindersBusy = true;
+    try {
+      const previousLead = reminders?.leadMinutes;
+      const incoming = await invoke('arbitration_reminders', changes);
+      if (previousLead == null || noticeMinutes === previousLead || changes.leadMinutes != null) {
+        noticeMinutes = incoming.leadMinutes;
+      }
+      reminders = incoming;
+      if (changes.key != null) remindersMessage = changes.enabled ? 'Rappel enregistré.' : 'Rappel retiré.';
+      else if (changes.leadMinutes != null) remindersMessage = 'Délai enregistré.';
+    } catch (reason) { remindersMessage = String(reason); }
+    finally { remindersBusy = false; }
+  }
+
+  function changeNotice(row) {
+    const key = arbitrationSlotKey(row);
+    loadReminders({ key, enabled: !noticeRows.has(key) });
+  }
 
   async function refresh() {
     if (busy) return;
@@ -175,6 +201,9 @@
     favorites = saved.favorites;
     presets = saved.presets;
     refresh();
+    loadReminders();
+    const statusTimer = setInterval(() => loadReminders(), 15_000);
+    return () => clearInterval(statusTimer);
   });
 </script>
 
@@ -238,6 +267,18 @@
       {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
     </details>
     <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}</p>
+    <details class="node-filters">
+      <summary>Rappels système</summary>
+      <p>Les rappels sont envoyés avant le créneau pendant que WFHelper Rust est ouvert, y compris depuis un autre onglet.</p>
+      <form class="arbitration-filters" onsubmit={(event) => {
+        event.preventDefault();
+        loadReminders({ leadMinutes: noticeMinutes });
+      }}>
+        <label for="arbi-reminder-lead">Minutes avant le début<input id="arbi-reminder-lead" type="number" min="1" max="120" required bind:value={noticeMinutes}></label>
+        <button type="submit" disabled={!reminders || remindersBusy}>Enregistrer le délai</button>
+      </form>
+    </details>
+    {#if remindersMessage}<p role="status">{remindersMessage}</p>{/if}
     <div class="arbitration-export" aria-label="Partager les créneaux">
       <button type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage()}>
         Copier l’image ({exportRows.length})
@@ -250,12 +291,19 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable results need a keyboard focus target.) -->
       <div class="inventory-table arbitration-table" bind:this={table} tabindex="0" role="region" aria-labelledby="arbitration-results">
         <table>
-          <thead><tr><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th><th scope="col">Heure locale</th><th scope="col">Créneau</th><th scope="col">Image</th></tr></thead>
+          <thead><tr><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th><th scope="col">Heure locale</th><th scope="col">Créneau</th><th scope="col">Rappel</th><th scope="col">Image</th></tr></thead>
           <tbody>
             {#each paged as row (arbitrationSlotKey(row))}
+              {@const reminder = noticeRows.get(arbitrationSlotKey(row))}
               <tr><th scope="row">{row.node}</th><td>{row.mission ?? '—'}</td><td>{row.faction ?? '—'}</td>
                 <td>{day.format(row.epochMs)} · {time.format(row.epochMs)}</td>
                 <td>{row.epochMs <= now ? 'En cours · ' + remaining(row.epochMs + HOUR, now) : 'Dans ' + remaining(row.epochMs, now)}</td>
+                <td>{#if reminder?.sent}Traité
+                  {:else if row.epochMs > now}
+                    <button type="button" disabled={!reminders || remindersBusy} aria-pressed={Boolean(reminder)}
+                      aria-label={'Rappel · ' + row.node + ' · ' + day.format(row.epochMs) + ' · ' + time.format(row.epochMs)}
+                      onclick={() => changeNotice(row)}>{reminder ? 'Activé' : 'Activer'}</button>
+                  {:else}—{/if}</td>
                 <td><input type="checkbox" checked={exportSelection.has(arbitrationSlotKey(row))}
                   aria-label={'Inclure ' + row.node + ' · ' + day.format(row.epochMs) + ' · ' + time.format(row.epochMs)}
                   onchange={() => toggleExport(row)}></td>

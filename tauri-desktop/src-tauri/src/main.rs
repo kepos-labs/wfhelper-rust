@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity_view;
+mod arbitration_reminders;
 mod foundry_view;
 mod history_view;
 mod inventory_source;
@@ -624,6 +625,7 @@ async fn relic_snapshot(app: tauri::AppHandle, force: bool) -> Result<Option<Sna
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
             #[cfg(windows)]
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -638,6 +640,7 @@ fn main() {
         .manage(Mutex::new(wiki_view::WikiCatalog::default()))
         .setup(|app| {
             use tauri::Manager;
+            arbitration_reminders::initialize(app.handle())?;
             #[cfg(windows)]
             app.manage(reward_live::native::Session::default());
             let state = app.state::<Mutex<Library>>();
@@ -701,6 +704,7 @@ fn main() {
             world_view::vendors::adversary::adversary_vendor_snapshot,
             world_view::nightwave::nightwave_tracker,
             world_view::arbitration_schedule,
+            arbitration_reminders::arbitration_reminders,
             world_view::baro_catalog,
             world_view::syndicate_snapshot
         ])

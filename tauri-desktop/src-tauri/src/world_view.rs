@@ -5,7 +5,7 @@ use tauri::Manager;
 use wfhelper_rust::{foundry, syndicates, world};
 
 #[path = "arbitrations.rs"]
-mod arbitrations;
+pub(crate) mod arbitrations;
 #[path = "baro.rs"]
 mod baro;
 
@@ -89,8 +89,8 @@ pub async fn baro_catalog(app: tauri::AppHandle, reload: bool) -> Result<Value, 
 }
 
 #[tauri::command]
-pub async fn arbitration_schedule() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn arbitration_schedule(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
         let schedule = fetch_bytes("https://browse.wf/arbys.txt", 2 * 1024 * 1024)?;
         let raw = std::str::from_utf8(&schedule).map_err(|error| error.to_string())?;
@@ -98,7 +98,9 @@ pub async fn arbitration_schedule() -> Result<Value, String> {
             Ok(nodes) => (nodes, None),
             Err(_) => (Value::Null, Some("Les noms de nœuds sont indisponibles. Leurs identifiants restent affichés.")),
         };
-        Ok(json!({"source": now, "rows": arbitrations::schedule(raw, &nodes, now)?, "warning": warning}))
+        let rows = arbitrations::schedule(raw, &nodes, now)?;
+        crate::arbitration_reminders::register_schedule(&app, &rows, now);
+        Ok(json!({"source": now, "rows": rows, "warning": warning}))
     }).await.map_err(|error| error.to_string())?
 }
 

@@ -7,12 +7,12 @@ const HORIZON: i64 = 60 * 24 * HOUR;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Entry {
-    epoch_ms: i64,
-    node_id: String,
-    node: String,
-    mission: Option<String>,
-    faction: Option<String>,
+pub(crate) struct Entry {
+    pub(crate) epoch_ms: i64,
+    pub(crate) node_id: String,
+    pub(crate) node: String,
+    pub(crate) mission: Option<String>,
+    pub(crate) faction: Option<String>,
 }
 
 fn text(value: &Value) -> Option<String> {
