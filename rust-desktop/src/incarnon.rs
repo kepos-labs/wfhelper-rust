@@ -42,6 +42,8 @@ pub enum IncarnonSlot {
 pub struct IncarnonWeapon {
     pub name: String,
     pub item_type: Option<String>,
+    pub adapter_type: Option<String>,
+    pub installed_variants: Vec<String>,
     pub kind: IncarnonKind,
     pub slot: Option<IncarnonSlot>,
     pub weapon_owned: bool,
@@ -58,6 +60,8 @@ impl IncarnonWeapon {
         Self {
             name: name.into(),
             item_type: None,
+            adapter_type: None,
+            installed_variants: Vec::new(),
             kind,
             slot: None,
             weapon_owned: false,
@@ -181,7 +185,7 @@ pub fn project(
     let mut owned = BTreeMap::new();
     let mut owned_ids = BTreeMap::new();
     let mut blueprints = BTreeSet::new();
-    let mut installed = BTreeMap::new();
+    let mut installed = BTreeMap::<_, BTreeMap<_, _>>::new();
     let mut adapters = BTreeMap::<&str, u64>::new();
     let mut observed_slots = BTreeSet::new();
     let mut resolved_slots = BTreeSet::new();
@@ -199,11 +203,9 @@ pub fn project(
             owned_ids.insert(id, slot);
             let key = item_key(id, name);
             if item["Features"].as_u64().unwrap_or(0) & GENESIS_FEATURE != 0 {
-                installed.entry(key.clone()).or_insert((
-                    id,
-                    name.unwrap_or_else(|| leaf(id)),
-                    slot,
-                ));
+                installed.entry(key.clone()).or_default().insert(
+                    id, (name.unwrap_or_else(|| leaf(id)), slot)
+                );
             }
             owned.entry(key).or_insert(slot);
         }
@@ -238,6 +240,7 @@ pub fn project(
                 if row.item_type.is_none() {
                     row.item_type = Some(id.clone());
                 }
+                row.adapter_type.get_or_insert_with(|| id.clone());
                 row.slot = adapter_slot(id).or(row.slot);
             }
         }
@@ -268,10 +271,12 @@ pub fn project(
             IncarnonWeapon::new(name.unwrap_or_else(|| leaf(id)), IncarnonKind::Genesis)
         });
         row.item_type.get_or_insert_with(|| id.to_owned());
+        row.adapter_type.get_or_insert_with(|| id.to_owned());
         row.slot = adapter_slot(id).or(row.slot);
         row.adapter_count = row.adapter_count.saturating_add(count);
     }
-    for (key, (id, name, slot)) in installed {
+    for (key, variants) in installed {
+        let (&id, &(name, slot)) = variants.first_key_value().expect("installed family has one variant");
         let row = rows
             .entry(key)
             .or_insert_with(|| IncarnonWeapon::new(name, IncarnonKind::Genesis));
@@ -279,6 +284,7 @@ pub fn project(
         row.item_type.get_or_insert_with(|| id.to_owned());
         row.slot = row.slot.or(Some(slot));
         row.unlocked = true;
+        row.installed_variants = variants.into_keys().map(str::to_owned).collect();
     }
     for (id, item) in collection(snapshot, "EvolutionProgress") {
         let Some(rank) = item["Rank"].as_f64() else {
@@ -357,11 +363,13 @@ mod tests {
         let catalog = json!({
             "base": {"name": "Braton", "category": "Primary"},
             "prime": {"name": "Braton Prime", "category": "Primary"},
+            "vandal": {"name": "Braton Vandal", "category": "Primary"},
+            "/IncarnonAdapters/Primary/BratonIncarnonUnlocker": {"name": "Braton Incarnon Genesis"},
             "/IncarnonAdapters/Primary/ToridIncarnonUnlocker": {"name": "Torid Incarnon Genesis"},
             "sidearm": {"name": "Lato", "category": "Secondary"}
         });
         let snapshot = json!({
-            "LongGuns": [{"ItemType": "prime", "Features": 547}],
+            "LongGuns": [{"ItemType": "prime", "Features": 547}, {"ItemType": "vandal", "Features":512}, {"ItemType": "prime", "Features": 547}],
             "Pistols": [{"ItemType": "sidearm", "Features": 33}],
             "MiscItems": [
                 {"ItemType": "/IncarnonAdapters/Primary/ToridIncarnonUnlocker", "ItemCount": 2},
@@ -377,6 +385,8 @@ mod tests {
         let rows = project(&snapshot, Some(&catalog), &["Braton", "Lato", "Skana"]);
         let braton = by_name(&rows, "Braton");
         assert_eq!(braton.item_type.as_deref(), Some("base"));
+        assert_eq!(braton.adapter_type.as_deref(), Some("/IncarnonAdapters/Primary/BratonIncarnonUnlocker"));
+        assert_eq!(braton.installed_variants, ["prime", "vandal"]);
         assert!(braton.unlocked && braton.weapon_owned);
         assert_eq!(braton.evolution, Some(5));
         assert_eq!(braton.circuit_weeks, Some(0));

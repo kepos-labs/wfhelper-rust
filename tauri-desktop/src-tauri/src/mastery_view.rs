@@ -431,6 +431,13 @@ struct Incarnon {
     unlocked: bool,
     evolution: Option<u8>,
     weeks: Option<usize>,
+    installed_variants: Vec<IncarnonVariant>,
+}
+
+#[derive(Serialize)]
+struct IncarnonVariant {
+    id: String,
+    name: String,
 }
 
 fn category(id: &str, observed: Option<&str>) -> &'static str {
@@ -1369,10 +1376,13 @@ pub async fn mastery_snapshot(
         let hard: Vec<_> = circuit.iter().map(String::as_str).collect();
         let known_incarnons = incarnon_catalog.unwrap_or(&OFFLINE_INCARNON_CATALOG);
         let incarnons = incarnon::project(snapshot, Some(known_incarnons), &hard).into_iter().map(|item| {
-            let (image, fallback_image) = item.item_type.as_deref().map(|id| {
-                let metadata = crate::item_catalog::presentation(id);
-                (metadata.image, metadata.fallback_image)
-            }).unwrap_or_default();
+            let (image, fallback_image) = item.adapter_type.iter().chain(item.item_type.iter())
+                .map(|id| crate::item_catalog::presentation(id))
+                .find(|metadata| metadata.image.is_some() || metadata.fallback_image.is_some())
+                .map(|metadata| (metadata.image, metadata.fallback_image)).unwrap_or_default();
+            let installed_variants = item.installed_variants.into_iter().map(|id| {
+                IncarnonVariant { name: item_name(&id).into(), id }
+            }).collect();
             Incarnon {
             name: item.item_type.as_deref().map(item_name).filter(|name| *name != item.item_type.as_deref().unwrap_or_default().rsplit('/').next().unwrap_or_default()).unwrap_or(&item.name).into(),
             id: item.item_type,
@@ -1394,6 +1404,7 @@ pub async fn mastery_snapshot(
             weeks: item.circuit_weeks,
             image,
             fallback_image,
+            installed_variants,
         }}).collect();
         let objective_materials = if source_time(inventory).is_some() && !objective_ids.is_empty() {
             library.recipes.as_ref().map(|book| objective_materials(&objective_ids, &collection, inventory, book))

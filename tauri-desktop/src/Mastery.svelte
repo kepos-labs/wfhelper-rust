@@ -1237,6 +1237,18 @@
       </div>
       <p>{selectedIncarnon.owned === null ? 'Possession inconnue' : selectedIncarnon.owned ? 'Arme possédée' : 'Arme non possédée'}</p>
       {#if selectedIncarnon.kind === 'Genesis'}<p>Adaptateur Genesis pour la famille {selectedIncarnon.name}</p>{/if}
+      {#if selectedIncarnon.installed_variants?.length}
+        <h4>Adaptateur installé sur</h4>
+        <ul>
+          {#each selectedIncarnon.installed_variants as variant (variant.id)}
+            <li>
+              {#if collectionById.has(variant.id)}
+                <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(variant.id)}>{variant.name}</button>
+              {:else}{variant.name}{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
       {#if collectionById.has(selectedIncarnon.id)}
