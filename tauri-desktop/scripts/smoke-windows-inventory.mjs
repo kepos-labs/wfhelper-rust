@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { basename, dirname, join, win32 } from 'node:path';
@@ -387,6 +388,46 @@ async function exerciseSidebarPersistence() {
   console.log('Installed Windows sidebar restored compact mode, width, labels and visibility after reopening, then reset to defaults.');
 }
 
+async function exerciseNativeRivenPreview() {
+  const fixture = {
+    name: 'Kuva Bramma CI',
+    rank: 0,
+    rerolls: 12,
+    grade: 'A+',
+    attributes: [
+      { label: 'Chance critique', positive: true, value: '+82,5 %', grade: 'S' },
+      { label: 'Dégâts aux Grineer', positive: false, value: '×0,7', grade: 'B-' },
+    ],
+  };
+  const probe = fileURLToPath(new URL('./read-windows-overlay.ps1', import.meta.url));
+  const panels = () => JSON.parse(execFileSync('pwsh', [
+    '-NoProfile', '-NonInteractive', '-File', probe, '-OwnerProcessId', String(child.pid),
+  ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }));
+  const toggle = payload => evaluate(`
+    window.__TAURI_INTERNALS__.invoke('overlay_riven_preview', { payload: ${text(payload)} }).then(() => true)
+  `);
+  assert.equal(panels().length, 0, 'Expected a clean native preview before the Riven test.');
+  await toggle(fixture);
+  try {
+    await waitFor('the installed native Riven overlay', () => {
+      const windows = panels();
+      const panel = windows.find(window => window.Visible && window.Text.startsWith('Riven · Kuva Bramma CI'));
+      if (!panel) return false;
+      assert.equal(windows.length, 1, 'Expected exactly one Riven panel.');
+      assert(panel.Text.includes('Jet actuel · Note A+') && panel.Text.includes('Rang 0 · 12 relances'));
+      assert(panel.Text.includes('Bonus · Chance critique') && panel.Text.includes('+82,5 % · S'));
+      assert(panel.Text.includes('Malus · Dégâts aux Grineer') && panel.Text.includes('×0,7 · B-'));
+      assert((panel.ExtendedStyle & 0x08000000) !== 0, 'Expected WS_EX_NOACTIVATE.');
+      assert((panel.ExtendedStyle & 0x20) !== 0, 'Expected WS_EX_TRANSPARENT.');
+      return true;
+    });
+  } finally {
+    await toggle(null);
+  }
+  await waitFor('the installed Riven overlay to be destroyed', () => panels().length === 0);
+  console.log('Installed Windows Riven preview rendered its synthetic roll in a click-through, non-activating native panel and closed it.');
+}
+
 async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
   await seedSyndicateRecipes();
@@ -415,6 +456,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Réglages');
   await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
   await exerciseSidebarPersistence();
+  await exerciseNativeRivenPreview();
   await clickView('Inventaire');
   await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
   await clickView('Maîtrise');
