@@ -9,6 +9,7 @@
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
+  import { selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -16,6 +17,7 @@
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const breakdownKey = 'wfhelper.mastery.breakdown';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
+  const roadmapModeKey = 'wfhelper.mastery.roadmap.mode';
   const goalLabels = {
     mastered: 'Maîtrisé', owned: 'Possédé', queued: 'Déjà en Fonderie',
     unavailable: 'Recette indisponible', materials: 'Composants ou schéma manquants',
@@ -47,6 +49,8 @@
   let acquisitionSource = $state('all');
   let acquisitionLimit = $state(20);
   let roadmapMode = $state('easy');
+  let easyCategory = $state('');
+  let roadmapSort = $state('recommended');
   let relicCategory = $state('');
   let platinumCategory = $state('');
   let platinumSort = $state('efficiency');
@@ -130,10 +134,13 @@
   }).sort((a, b) => sort === 'rank'
     ? (collectionById.get(b.id)?.credited ?? -1) - (collectionById.get(a.id)?.credited ?? -1) || collator.compare(a.name, b.name)
     : collator.compare(a.name, b.name)));
-  const suggestions = $derived((data?.roadmap ?? []).filter((row) => match(row.name)));
+  const easyCategories = $derived([...new Set((data?.roadmap ?? []).map(row => collectionById.get(row.id)?.category)
+    .filter(Boolean))].sort(collator.compare));
+  const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
+    collectionById, easyCategory, roadmapSort));
   const relicCategories = $derived([...new Set((data?.relic_routes?.rows ?? []).map(row => row.category))].sort(collator.compare));
-  const relicRecommendations = $derived((data?.relic_routes?.rows ?? []).filter(row =>
-    (!relicCategory || row.category === relicCategory) && (match(row.name) || row.parts.some(part => match(part.name)))));
+  const relicRecommendations = $derived(selectRoadmap((data?.relic_routes?.rows ?? []).filter(row =>
+    match(row.name) || row.parts.some(part => match(part.name))), collectionById, relicCategory, roadmapSort));
   const platinumCategories = $derived([...new Set((data?.platinum_routes ?? []).map(row => row.category))].sort(collator.compare));
   const platinumRecommendations = $derived(rankMasteryPlatinum(
     (data?.platinum_routes ?? []).filter(row =>
@@ -219,8 +226,10 @@
   }
 
   function chooseRoadmapMode(mode) {
-    roadmapMode = mode;
+    roadmapMode = validRoadmapMode(mode);
+    roadmapSort = 'recommended';
     limit = 40;
+    try { localStorage.setItem(roadmapModeKey, roadmapMode); } catch {}
     if (mode === 'relics' && !data?.relic_routes && data?.source != null) refresh(false, true);
     if (mode === 'platinum' && !data?.platinum_routes && data?.source != null) refresh(false, true);
   }
@@ -261,11 +270,11 @@
     incarnonTrigger?.focus();
   }
 
-  async function openIncarnonRecipes(row) {
-    if (busy) return;
+  async function openCollectionRecipe(id) {
+    if (busy || !collectionById.has(id)) return;
     chooseTab('Collection');
     detailTrigger = null;
-    detailId = row.id;
+    detailId = id;
     await tick();
     detailHeading?.focus();
     await refresh(false, true, true);
@@ -417,6 +426,7 @@
       incarnonFilter = validIncarnonFilter(localStorage.getItem(incarnonFilterKey));
       if (localStorage.getItem(breakdownKey) === 'rings') breakdown = 'rings';
       plannerSort = validPlannerSort(localStorage.getItem(plannerSortKey));
+      roadmapMode = validRoadmapMode(localStorage.getItem(roadmapModeKey));
     } catch {}
     if (initialItem) {
       linkedId = initialItem.id;
@@ -426,7 +436,7 @@
         await tick();
         detailHeading?.focus();
       });
-    } else refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
+    } else refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'));
     if (tab === 'Codex') pollCodexProfile();
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
     const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
@@ -441,7 +451,8 @@
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
-    refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0, acquisitionsLoaded, completionOpen && tab === 'Collection');
+    refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'),
+      acquisitionsLoaded, completionOpen && tab === 'Collection');
     if (tab === 'Codex') pollCodexProfile();
   }} disabled={busy}>Actualiser</button>
 </header>
@@ -743,6 +754,25 @@
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
     <button type="button" aria-pressed={roadmapMode === 'platinum'} disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
   </div>
+  {#snippet roadmapFilters(categories, category, chooseCategory)}
+    <div class="filters">
+      <label>Catégorie<select value={category} onchange={event => {
+        chooseCategory(event.currentTarget.value);
+        limit = 40;
+      }}>
+        <option value="">Toutes</option>
+        {#each categories as name (name)}<option value={name}>{name}</option>{/each}
+      </select></label>
+      <label>Tri<select bind:value={roadmapSort} onchange={() => { limit = 40; }}>
+        <option value="recommended">Recommandés</option><option value="xp">XP restants</option>
+      </select></label>
+    </div>
+  {/snippet}
+  {#snippet roadmapItemLink(item)}
+    {#if collectionById.has(item.id)}
+      <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(item.id)}>{item.name}</button>
+    {:else}{item.name}{/if}
+  {/snippet}
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
       <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true)}>Recalculer</button>
@@ -753,17 +783,12 @@
       <p>Pour chaque équipement, la probabilité utilise tes reliques aux raffinements actuels. Elle suppose une récompense par ouverture en solo.</p>
       {#if data.relic_routes.insufficient_catalog}<p class="notice">Tables incomplètes pour {count.format(data.relic_routes.insufficient_catalog)} variantes possédées. Les chances affichées utilisent les récompenses identifiées.</p>{/if}
       {#if data.relic_routes.excessive_stock}<p class="notice">{count.format(data.relic_routes.excessive_stock)} calculs dépassent la limite de calcul locale.</p>{/if}
-      {#if relicCategories.length > 1}
-        <div class="filters"><label>Catégorie<select bind:value={relicCategory} onchange={() => { limit = 40; }}>
-          <option value="">Toutes</option>
-          {#each relicCategories as category (category)}<option value={category}>{category}</option>{/each}
-        </select></label></div>
-      {/if}
+      {@render roadmapFilters(relicCategories, relicCategory, value => { relicCategory = value; })}
       <div class="cards">
         {#each relicRecommendations.slice(0, limit) as item (item.id)}
           <article>
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-            <h3>{item.name}</h3>
+            <h3>{@render roadmapItemLink(item)}</h3>
             <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
               {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
             <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
@@ -796,7 +821,7 @@
         {#each platinumRecommendations.slice(0, limit) as item (item.id)}
           <article>
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-            <h3>{item.name}</h3>
+            <h3>{@render roadmapItemLink(item)}</h3>
             {#if item.estimate}
               <p>{platinumNumber.format(item.estimate.cost)} platines · {item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
                 {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
@@ -825,9 +850,10 @@
     </p>
   {/if}
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
+  {@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
   <div class="cards">
     {#each suggestions.slice(0, limit) as item (item.id)}
-      <article><h2>{item.name}</h2><p>{item.action} · {item.xp === null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+      <article><h3>{@render roadmapItemLink(item)}</h3><p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
         <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
       </article>
     {/each}
@@ -1039,7 +1065,7 @@
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
       {#if collectionById.has(selectedIncarnon.id)}
-        <button type="button" disabled={busy} onclick={() => openIncarnonRecipes(selectedIncarnon)}>Voir les recettes dans la Collection</button>
+        <button type="button" disabled={busy} onclick={() => openCollectionRecipe(selectedIncarnon.id)}>Voir les recettes dans la Collection</button>
       {/if}
     </section>
   {/if}
