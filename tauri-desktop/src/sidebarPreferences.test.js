@@ -1,0 +1,27 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSidebar, moveSidebarView, visibleSidebarViews } from './sidebarPreferences.js';
+
+test('restoring old preferences keeps new views in their default slot and settings reachable', () => {
+  const saved = normalizeSidebar({
+    order: ['Wiki', 'Monde', 'Wiki', 'Inconnu', 'Réglages'],
+    hidden: ['Inventaire', 'Wiki', 'Réglages'],
+    labels: { Wiki: '  Butin\u0000  ', Monde: 8, Inconnu: 'Supprimer' },
+  });
+  assert.equal(new Set(saved.order).size, 15);
+  assert.equal(saved.order[saved.order.indexOf('Monde') + 1], 'Syndicats');
+  assert.deepEqual(saved.hidden, ['Wiki']);
+  assert.deepEqual(saved.labels, { Wiki: 'Butin' });
+  assert(visibleSidebarViews(saved, 'Inventaire').includes('Réglages'));
+  assert(!visibleSidebarViews(saved, 'Inventaire').includes('Wiki'));
+  assert(visibleSidebarViews(saved, 'Wiki').includes('Wiki'));
+});
+
+test('moving an entry respects bounds and preserves labels and visibility', () => {
+  const saved = normalizeSidebar({ hidden: ['Wiki'], labels: { Maîtrise: 'Collection' } });
+  const moved = moveSidebarView(saved, 'Maîtrise', -1);
+  assert.equal(moved.order.indexOf('Maîtrise'), saved.order.indexOf('Maîtrise') - 1);
+  assert.equal(moved.labels.Maîtrise, 'Collection');
+  assert.deepEqual(moved.hidden, ['Wiki']);
+  assert.equal(moveSidebarView(saved, 'Tableau de bord', -1), saved);
+});

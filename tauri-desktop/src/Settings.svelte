@@ -4,10 +4,11 @@
   import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
   import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
   import RewardCapture from './RewardCapture.svelte';
+  import SidebarSettings from './SidebarSettings.svelte';
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup } = $props();
+  let { data, refresh, openInventorySetup, sidebar, applySidebar } = $props();
   let visible = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -246,6 +247,7 @@
       onclick={() => changeTextScale(textScaleRange.defaultValue)}>Rétablir 100 %</button>
   </div>
 </section>
+<SidebarSettings preferences={sidebar} apply={applySidebar} />
 <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
   <h2 id="inventory-source-title">Source d’inventaire</h2>
   <div>

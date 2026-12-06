@@ -16,6 +16,7 @@
   import History from './History.svelte';
   import Activity from './Activity.svelte';
   import Settings from './Settings.svelte';
+  import { readSidebar, sidebarKey, visibleSidebarViews } from './sidebarPreferences.js';
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
@@ -28,7 +29,6 @@
   const eras = ['Toutes', 'Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia', 'Vanguard'];
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
   const copyThresholds = [2, 4, 6, 8, 10];
-  const names = ['Tableau de bord', 'Inventaire', 'Fonderie', 'Maîtrise', 'Statistiques', 'Monde', 'Syndicats', 'Marché', 'Analyse des échanges', 'Reliques', 'Wiki', 'Rivens', 'Analyse de partie', 'Missions', 'Réglages'];
   const percentage = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const layoutKey = 'wfhelper-relic-layout-v1';
   const defaultLayout = { filters: true, images: true, odds: true, market: true, wide: false };
@@ -113,7 +113,16 @@
   let masteryWarning = $state(null);
   let limit = $state(24);
   let selections = $state({});
-  let view = $state('Tableau de bord');
+  const initialSidebar = readSidebar(localStorage);
+  let sidebar = $state.raw(initialSidebar);
+  let view = $state(initialSidebar.hidden.includes('Tableau de bord') ? 'Inventaire' : 'Tableau de bord');
+  const visibleNav = $derived(visibleSidebarViews(sidebar, view));
+
+  function applySidebar(next) {
+    sidebar = next;
+    try { localStorage.setItem(sidebarKey, JSON.stringify(next)); return true; }
+    catch { return false; }
+  }
   let statsHistory = $state.raw(null);
   let tradeHistory = $state.raw(null);
   let localTradeHistory = $state.raw(null);
@@ -525,13 +534,13 @@
   <aside>
     <div class="brand">WFHelper <span>Rust</span></div>
     <nav aria-label="Navigation">
-      {#each names as name}
+      {#each visibleNav as name (name)}
         {#if name !== 'Marché'}
           <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
-            onclick={() => { wikiItem = null; wikiQuery = null; navigate(name); }}>{name}</button>
+            onclick={() => { wikiItem = null; wikiQuery = null; navigate(name); }}>{sidebar.labels[name] ?? name}</button>
         {:else}
           <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
-            onclick={() => showMarket(null)}>{name}</button>
+            onclick={() => showMarket(null)}>{sidebar.labels[name] ?? name}</button>
         {/if}
       {/each}
     </nav>
@@ -583,7 +592,8 @@
       <Activity bind:histories={activityHistory} />
     {:else if view === 'Réglages'}
       {#key inventorySetup === 'settings'}
-        <Settings data={world} refresh={refreshWorld} openInventorySetup={() => { inventorySetup = 'settings'; }} />
+        <Settings data={world} refresh={refreshWorld} openInventorySetup={() => { inventorySetup = 'settings'; }}
+          {sidebar} {applySidebar} />
       {/key}
     {:else}
     <header>
