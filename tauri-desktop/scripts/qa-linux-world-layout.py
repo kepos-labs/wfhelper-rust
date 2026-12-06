@@ -137,39 +137,97 @@ def verify(window, name, visible):
 
 
 def resize(window, window_id, width, mode):
-    xdo("windowsize", "--sync", window_id, str(width), "900").check_returncode()
-    find(window, "Blocs de la vue d’ensemble · " + mode)
-
-
-def select_right(window):
-    combo = find(window, "Position · " + CYCLES, {"combo box"})
-    # A native WebKit select supports End, Up, Enter. End is Pleine largeur,
-    # so Up selects Colonne droite in the candidate's actual options.
-    combo.queryComponent().grabFocus()
-    xdo("key", "space", "End", "Up", "Return").check_returncode()
-    verify_right(window)
-
-
-def verify_right(window):
-    def selected():
-        combo = find(window, "Position · " + CYCLES, {"combo box"})
-        if "Selection" in combo.get_interfaces():
-            selection = combo.querySelection()
-            if selection.nSelectedChildren and selection.getSelectedChild(0).name == "Colonne droite":
-                return True
-        return any(
-            text == "Colonne droite" and (
-                node.getState().contains(pyatspi.STATE_SELECTED)
-                or (role not in {"menu item", "list item", "option"}
-                    and node.getState().contains(pyatspi.STATE_SHOWING))
-            )
-            for node, role, text in nodes(combo) if node != combo
-        )
+    xdo("windowsize", window_id, str(width), "900").check_returncode()
+    def ready():
+        geometry = xdo("getwindowgeometry", "--shell", window_id).stdout
+        if f"WIDTH={width}" not in geometry.splitlines():
+            xdo("windowsize", window_id, str(width), "900").check_returncode()
+            return False
+        return any(text.strip() == "Blocs de la vue d’ensemble · " + mode for _, _, text in nodes(window))
     try:
-        until(selected, "Colonne droite selected")
+        until(ready, f"width {width}, layout {mode}")
     except RuntimeError:
+        print("X11 window geometry:", xdo("getwindowgeometry", "--shell", window_id).stdout, flush=True)
         diagnostic(window)
         raise
+
+
+def column_anchors(window):
+    button = next((node for node, role, text in nodes(window)
+                   if role in BUTTON and text.strip() == "Ouvrir en fenêtre · " + CYCLES), None)
+    if button is None:
+        return None
+    # Compare against a default full-width panel. Its X coordinate is the
+    # content origin regardless of panel Y position and editor scrolling.
+    week = next((node for node, role, text in nodes(window)
+                 if text.strip() == "Cette semaine"
+                 and role in {"article", "document frame", "region", "section", "landmark"}), None)
+    if week is None:
+        return None
+    cycles = button.parent
+    while cycles and not (cycles.name == CYCLES and cycles.getRoleName() in {
+        "article", "document frame", "region", "section", "landmark",
+    }):
+        cycles = cycles.parent
+    if cycles is None:
+        return None
+    def horizontal(node):
+        box = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        return box.x, box.width
+    left, first_width = horizontal(week)
+    right, second_width = horizontal(cycles)
+    if first_width < 200 or second_width < 100:
+        return None
+    return left, right, first_width
+
+
+def verify_right(window, explicit, timeout=20):
+    editor = find(window, "Disposition")
+    # Keep both panel anchors inside the viewport to obtain meaningful X11
+    # coordinates, even when the editor has enough controls to scroll.
+    click(editor)
+    xdo("key", "ctrl+Home").check_returncode()
+    def positioned():
+        anchors = column_anchors(window)
+        if anchors is None:
+            return False
+        left, right, width = anchors
+        in_right_column = width * .4 <= right - left <= width * .6
+        return in_right_column == explicit and anchors
+    try:
+        anchors = until(positioned, "Cycles panel in right column" if explicit else "Cycles panel geometry",
+                        timeout=timeout)
+    except RuntimeError:
+        print("Layout coordinates (week, cycles, content width):", column_anchors(window), flush=True)
+        diagnostic(window)
+        raise
+    finally:
+        click(find(window, "Disposition"))
+    return anchors
+
+
+def select_right(window, window_id):
+    left, panel, width = verify_right(window, explicit=False)
+    assert abs(panel - left) < width * .1, (left, panel, width)
+    combo = find(window, "Position · " + CYCLES, {"combo box"})
+    xdo("windowfocus", window_id).check_returncode()
+    combo.queryComponent().grabFocus()
+    until(lambda: combo.getState().contains(pyatspi.STATE_FOCUSED), "focus on Cycles column control")
+    # Open only this native popup. Activating its exact option avoids assuming
+    # where keyboard navigation happened to start in WebKitGTK.
+    xdo("key", "space").check_returncode()
+    def option():
+        return next((node for node, role, text in nodes(combo)
+                     if role in {"menu item", "list item", "option"} and text.strip() == "Colonne droite"
+                     and node.getState().contains(pyatspi.STATE_SHOWING)), None)
+    try:
+        target = until(option, "right-column option in focused popup", timeout=3)
+        # Native option selection can be exposed either as an Action or as the
+        # currently focused keyboard row, depending on the WebKitGTK release.
+        click(target)
+    except RuntimeError:
+        xdo("key", "--delay", "100", "Home", "Down", "Down", "Return").check_returncode()
+    verify_right(window, explicit=True)
 
 
 def stop(process):
@@ -245,9 +303,9 @@ def main():
                 resize(window, window_id, 1400, "Large")
                 verify(window, CYCLES, True)
                 if not restart:
-                    select_right(window)
+                    select_right(window, window_id)
                     click(checkbox(window, RESETS))
-                verify_right(window)
+                verify_right(window, explicit=True)
                 verify(window, RESETS, False)
 
                 resize(window, window_id, 850, "Compacte")
@@ -257,7 +315,7 @@ def main():
                     click(find(window, "Annuler le dernier changement", BUTTON))
                     resize(window, window_id, 1400, "Large")
                     verify(window, RESETS, True)
-                    verify_right(window)
+                    verify_right(window, explicit=True)
                     click(checkbox(window, RESETS))
                     verify(window, RESETS, False)
                 print("PASS", args.executable.name,
