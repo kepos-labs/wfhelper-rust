@@ -193,7 +193,7 @@ jobs:
           echo 'The packaged app delivered one Arbitration reminder to the Linux notification service.'
           BASH
 
-      - name: Deliver a scheduled World reminder to the desktop
+      - name: Verify the World reminder, Wiki routing and manual Codex
         shell: bash
         run: |
           test_root=$(mktemp -d)
@@ -237,7 +237,7 @@ jobs:
             sleep 0.1
           done
           grep -Fq 'NameAcquired' "$log"
-          # The test CA and loopback proxy serve the synthetic World state and drop tables.
+          # The test CA and proxy serve only synthetic World, drop and Codex data.
           HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
             /usr/bin/wfhelper-tauri &
           app=$!
@@ -259,8 +259,10 @@ jobs:
           PY
           test "$(grep -Fc 'member=Notify' "$log")" -eq 1
           echo 'The installed app delivered one World reminder to the Linux notification service.'
-          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki
-          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex
+          result=0
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki || result=1
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          exit "$result"
           BASH
 
       - name: Exercise packaged World, Syndicates and Mastery
