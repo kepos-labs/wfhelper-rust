@@ -28,6 +28,10 @@ const synthetic = await mkdtemp(join(process.env.RUNNER_TEMP, 'wfhelper-inventor
 const appdata = join(synthetic, 'roaming');
 const snapshot = join(appdata, 'WFHelper', 'api-helper', 'inventory.json');
 const syntheticItem = '/Lotus/Types/Items/MiscItems/Rubedo';
+const gallium = '/Lotus/Types/Items/MiscItems/Gallium';
+const blade = '/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBlade';
+const bladeBlueprint = blade + 'Blueprint';
+const keratinos = '/Lotus/Weapons/Infested/Melee/InfTransformClaw/InfTransformClawsWeapon';
 let child;
 let socket;
 let port;
@@ -163,20 +167,87 @@ async function writeSnapshot(raw) {
   await rename(pending, snapshot);
 }
 
-const stock = (count, rank, forma = 1) => JSON.stringify({
+const stock = (count, rank, forma = 1, bladeGallium = null) => JSON.stringify({
   PlayerLevel: rank,
   RegularCredits: 80000,
-  Affiliations: [{ Tag: 'ArbitersSyndicate', Standing: -20000, Title: -1 }],
+  Affiliations: [
+    { Tag: 'ArbitersSyndicate', Standing: -20000, Title: -1 },
+    ...(bladeGallium == null ? [] : [{ Tag: 'EntratiSyndicate', Standing: 5000, Title: 1, Initiated: true }]),
+  ],
   MiscItems: [
     { ItemType: syntheticItem, ItemCount: count },
     { ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: forma },
+    ...(bladeGallium == null ? [] : [{ ItemType: gallium, ItemCount: bladeGallium }]),
   ],
+  ...(bladeGallium == null ? {} : { XPInfo: [], Recipes: [{ ItemType: bladeBlueprint, ItemCount: 1 }] }),
 });
 
 const hasMasteryRank = rank => hasText('main section[aria-label="Progression du compte"] h2', `Rang de maîtrise ${rank}`);
 
+async function seedSyndicateRecipes() {
+  const directory = join(appdata, 'WFHelper Rust');
+  await mkdir(directory, { recursive: true });
+  const recipe = (resultType, ItemType, ItemCount) => ({
+    resultType, num: 1, consumeOnUse: true, buildPrice: 20000, buildTime: 43200,
+    ingredients: [{ ItemType, ItemCount }],
+  });
+  await writeFile(join(directory, 'catalogue-recettes-tauri.json'), JSON.stringify({
+    [bladeBlueprint]: recipe(blade, gallium, 4),
+    '/Lotus/Types/Recipes/Weapons/InfTransformClawsBlueprint': recipe(keratinos, blade, 2),
+  }), { flag: 'wx' });
+}
+
+async function exerciseSyndicateRecipe() {
+  await writeSnapshot(stock(27, 9, 4, 1));
+  await waitFor('the updated Entrati rank goal', () => evaluate(`
+    (() => {
+      const card = [...document.querySelectorAll('main article')].find(article =>
+        article.querySelector('h3')?.textContent.trim() === 'Entrati');
+      const target = [...(card?.querySelectorAll('button') ?? [])]
+        .find(button => button.textContent.trim() === 'Rang 2');
+      if (!target || card.querySelector(':scope > p')?.textContent.replace(/\\s+/g, ' ').trim()
+          !== 'STRANGER · 5 000 points') return false;
+      if (target.getAttribute('aria-pressed') !== 'true') target.click();
+      return true;
+    })()
+  `));
+  await waitFor('the exact Keratinos blade sacrifice control', () => evaluate(`
+    (() => {
+      const button = document.querySelector('main button[aria-label="Schéma · Keratinos - Lames · fiche de sacrifice"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `));
+  await click('dialog[open] summary', 'Stock protégé ou réservé · équipement non maîtrisé');
+  const protection = 'Équipement non maîtrisé · 1 exemplaire(s) conservé(s) sur 2 requis.';
+  await waitFor('the automatic Keratinos recommendation for the unpinned account',
+    () => hasText('dialog[open] details[open] p', protection));
+  await waitFor('the exact Keratinos dependency', () => evaluate(`
+    [...document.querySelectorAll('dialog[open] details[open] li')].some(item =>
+      item.textContent.trim() === 'Keratinos - Lames → Keratinos · 2')
+  `));
+  await clickWizard('Afficher l’arbre de fabrication');
+  await click('dialog[open] button[aria-label="Gallium · sources d’acquisition"]', 'Gallium');
+  const hasGallium = stock => evaluate(`
+    Boolean(document.activeElement?.id === 'sacrifice-component-title' &&
+      document.activeElement.textContent.trim() === 'Gallium' &&
+      document.activeElement.nextElementSibling?.textContent.trim() ===
+        ${text(`4 requis · ${stock} en stock · ${4 - stock} manquant(s)`)})
+  `);
+  await waitFor('the focused Gallium component before the refresh', () => hasGallium(1));
+  const changed = stock(27, 9, 4, 4);
+  await writeSnapshot(changed);
+  await waitFor('the same focused Gallium component updated without reopening the tree', () => hasGallium(4));
+  await clickWizard('Fermer');
+  await waitFor('the Keratinos sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  console.log('Installed Windows Syndicates showed the Keratinos claim and refreshed its focused Gallium recipe component.');
+  return changed;
+}
+
 async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
+  await seedSyndicateRecipes();
   await rm(preference);
   await openInstalledApp();
   await clickWizard('Suivre l’instantané');
@@ -236,6 +307,8 @@ async function exerciseInventoryAndWorkspace() {
   await waitFor('the updated Forma stock in the same sacrifice dialog', () => hasForma(4));
   await clickWizard('Fermer');
   console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
+  await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  const lastSnapshot = await exerciseSyndicateRecipe();
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
@@ -243,7 +316,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Inventaire');
   await waitFor('the disconnected inventory', () =>
     hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
-  assert(await readFile(snapshot, 'utf8') === stock(27, 9, 4), 'Disconnecting modified the synthetic source.');
+  assert(await readFile(snapshot, 'utf8') === lastSnapshot, 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
 
   await closeInstalledApp();
