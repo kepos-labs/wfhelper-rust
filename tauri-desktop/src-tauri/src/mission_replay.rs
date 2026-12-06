@@ -10,6 +10,8 @@ use tauri_plugin_dialog::DialogExt;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RUNS: usize = 10_000;
 const START: &str = "Game [Info]: OnStateStarted, mission type=";
+const SYNC_NODE: &str = "Sys [Info]: SyncAutoPopulatedConsumables for mission ";
+const NODE_LEAD_SECONDS: f64 = 10.0;
 const COMMIT: &str = "Sys [Info]: EOM missionLocationUnlocked=";
 const ABORT: &str = "TopMenu.lua: Abort:";
 const ARCHIVE_MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -20,6 +22,7 @@ pub(crate) mod follow;
 #[derive(Clone, PartialEq, Serialize)]
 struct Session {
     kind: String,
+    node: Option<String>,
     started: f64,
     ended: Option<f64>,
     outcome: &'static str,
@@ -63,6 +66,13 @@ fn valid_kind(kind: &str) -> bool {
         && kind.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
 }
 
+fn valid_node(node: &str) -> bool {
+    (1..=64).contains(&node.len())
+        && node
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 fn record(
     rows: &mut Vec<Session>,
     pending: &mut Option<Session>,
@@ -86,6 +96,7 @@ struct Parser {
     pending: Option<Session>,
     last_time: f64,
     anchor: Option<i64>,
+    upcoming_node: Option<(f64, String, String)>,
 }
 
 impl Parser {
@@ -108,6 +119,7 @@ impl Parser {
         }
         if time + 1.0 < self.last_time || event.starts_with("Sys [Diag]: Current time:") {
             record(&mut self.rows, &mut self.pending, None, "reset")?;
+            self.upcoming_node = None;
             self.last_time = time;
             self.anchor = if event.starts_with("Sys [Diag]: Current time:") {
                 utc_anchor(event, time)
@@ -117,22 +129,46 @@ impl Parser {
         } else {
             self.last_time = self.last_time.max(time);
         }
-        if let Some(kind) = event.strip_prefix(START) {
+        if let Some(sync) = event.strip_prefix(SYNC_NODE) {
+            self.upcoming_node = sync
+                .split_once(" with location ")
+                .and_then(|(kind, location)| {
+                    let node = location.split_whitespace().next()?;
+                    (valid_kind(kind)
+                        && valid_node(node)
+                        && !node.to_ascii_lowercase().contains("hub"))
+                    .then(|| (time, kind.to_owned(), node.to_owned()))
+                });
+        } else if let Some(kind) = event.strip_prefix(START) {
             let Some(kind) = kind.split_whitespace().next() else {
                 return Ok(());
             };
             if !valid_kind(kind) {
                 return Ok(());
             }
-            if self.pending.as_ref().is_some_and(|session: &Session| {
-                session.kind == kind && time - session.started <= 2.0
+            let node =
+                self.upcoming_node
+                    .take()
+                    .and_then(|(announced_at, announced_kind, node)| {
+                        (announced_kind == kind
+                            && (0.0..=NODE_LEAD_SECONDS).contains(&(time - announced_at)))
+                        .then_some(node)
+                    });
+            if let Some(current) = self.pending.as_mut().filter(|session| {
+                session.kind == kind
+                    && (0.0..=2.0).contains(&(time - session.started))
+                    && (node.is_none() || session.node.is_none() || session.node == node)
             }) {
+                if current.node.is_none() {
+                    current.node = node;
+                }
                 return Ok(());
             }
             record(&mut self.rows, &mut self.pending, None, "interrupted")?;
             if !matches!(kind, "MT_HUB" | "MT_PVP") {
                 self.pending = Some(Session {
                     kind: kind.into(),
+                    node,
                     started: time,
                     ended: None,
                     outcome: "open",
@@ -142,6 +178,7 @@ impl Parser {
                 });
             }
         } else if event.starts_with(COMMIT) {
+            self.upcoming_node = None;
             if let Some(session) = self
                 .pending
                 .as_mut()
@@ -151,6 +188,7 @@ impl Parser {
                 record(&mut self.rows, &mut self.pending, Some(time), "committed")?;
             }
         } else if event.contains(ABORT) && !event.contains("Abort: in hub") {
+            self.upcoming_node = None;
             if self
                 .pending
                 .as_ref()
@@ -373,6 +411,27 @@ pub(crate) async fn archive_mission_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_attaches_only_a_recent_exact_type_node_and_ignores_hubs() {
+        let log = b"10.000 Sys [Info]: SyncAutoPopulatedConsumables for mission MT_SURVIVAL with location SolNode409\n\
+            12.000 Game [Info]: OnStateStarted, mission type=MT_SURVIVAL\n\
+            12.500 Game [Info]: OnStateStarted, mission type=MT_SURVIVAL\n\
+            50.000 Sys [Info]: EOM missionLocationUnlocked=1\n\
+            60.000 Sys [Info]: SyncAutoPopulatedConsumables for mission MT_CAPTURE with location CetusHub4\n\
+            62.000 Game [Info]: OnStateStarted, mission type=MT_CAPTURE\n\
+            72.000 Sys [Info]: EOM missionLocationUnlocked=1\n\
+            80.000 Sys [Info]: SyncAutoPopulatedConsumables for mission MT_CAPTURE with location SolNode19\n\
+            82.000 Game [Info]: OnStateStarted, mission type=MT_RESCUE\n\
+            92.000 Sys [Info]: EOM missionLocationUnlocked=1\n\
+            100.000 Sys [Info]: SyncAutoPopulatedConsumables for mission MT_CAPTURE with location SolNode30\n\
+            120.000 Game [Info]: OnStateStarted, mission type=MT_CAPTURE\n\
+            130.000 Sys [Info]: EOM missionLocationUnlocked=1\n";
+        let rows = parse(&log[..]).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].node.as_deref(), Some("SolNode409"));
+        assert!(rows[1..].iter().all(|row| row.node.is_none()));
+    }
 
     #[test]
     fn archive_reopening_deduplicates_a_copy_but_keeps_simultaneous_distinct_sessions() {
