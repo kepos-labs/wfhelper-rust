@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout, updateWorldLayout } from './worldLayout.js';
+import {
+  DEFAULT_WORLD_LAYOUT, WORLD_LAYOUT_PRESETS, normalizeWorldLayout, normalizeWorldPresets,
+  saveWorldPreset, updateWorldLayout,
+} from './worldLayout.js';
 
 test('stored overview normalizes obsolete modules and keeps new panels available', () => {
   const saved = normalizeWorldLayout({
@@ -12,6 +15,28 @@ test('stored overview normalizes obsolete modules and keeps new panels available
   assert.deepEqual(saved.hidden, ['cycles']);
   assert.deepEqual(saved.wide, ['baro']);
   assert.deepEqual(normalizeWorldLayout(JSON.parse(JSON.stringify(saved))), saved);
+});
+
+test('named presets preserve layout snapshots and refuse implicit overwrite', () => {
+  const customized = updateWorldLayout(DEFAULT_WORLD_LAYOUT, 'fissures', 'hide');
+  const presets = saveWorldPreset([], '  Mon farming  ', customized);
+  assert.equal(presets[0].name, 'Mon farming');
+  assert.deepEqual(presets[0].layout.hidden, ['fissures']);
+  assert.equal(saveWorldPreset(presets, 'mon farming', DEFAULT_WORLD_LAYOUT), null);
+  const replaced = saveWorldPreset(presets, 'mon farming', DEFAULT_WORLD_LAYOUT, true);
+  assert.equal(replaced.length, 1);
+  assert.deepEqual(replaced[0].layout.hidden, []);
+  assert.deepEqual(normalizeWorldPresets(JSON.parse(JSON.stringify(presets))), presets);
+  assert.deepEqual(normalizeWorldPresets([{ name: 'bizarre', layout: false }]), []);
+});
+
+test('all upstream names are represented and destinations agree with their purpose', () => {
+  assert.deepEqual(WORLD_LAYOUT_PRESETS.map(row => row.id), [
+    'compactTrader', 'dailyChecklist', 'relicFarmer', 'masteryFocus', 'runAnalyst',
+  ]);
+  assert.equal(WORLD_LAYOUT_PRESETS.find(row => row.id === 'relicFarmer').layout.order[0], 'fissures');
+  assert.equal(WORLD_LAYOUT_PRESETS.find(row => row.id === 'masteryFocus').layout.order[0], 'circuit');
+  assert.equal(WORLD_LAYOUT_PRESETS.find(row => row.id === 'dailyChecklist').layout.order[0], 'resets');
 });
 
 test('moves a panel by identity and cannot hide the last visible panel', () => {

@@ -10,11 +10,19 @@
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
-  import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout, updateWorldLayout, WORLD_MODULES } from './worldLayout.js';
+  import {
+    DEFAULT_WORLD_LAYOUT, MAX_WORLD_PRESET_NAME, normalizeWorldLayout, normalizeWorldPresets,
+    saveWorldPreset, updateWorldLayout, WORLD_LAYOUT_PRESETS, WORLD_MODULES,
+  } from './worldLayout.js';
 
   let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble') } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
+  const presetsKey = 'wfhelper-rust:world-overview-presets';
   let layout = $state.raw(readLayout());
+  let customPresets = $state.raw(readPresets());
+  let selectedPreset = $state('');
+  let presetName = $state('');
+  let overwritePreset = $state(false);
   let previousLayout = $state.raw(null);
   let layoutStatus = $state('');
   const overview = $derived(tab === 'Vue d’ensemble');
@@ -120,6 +128,49 @@
     catch { return DEFAULT_WORLD_LAYOUT; }
   }
 
+  function readPresets() {
+    try { return normalizeWorldPresets(JSON.parse(localStorage.getItem(presetsKey) ?? 'null')); }
+    catch { return []; }
+  }
+
+  function writePresets(next, message) {
+    customPresets = next;
+    try {
+      localStorage.setItem(presetsKey, JSON.stringify(next));
+      layoutStatus = message;
+    } catch { layoutStatus = 'Préréglages conservés pour cette session.'; }
+  }
+
+  function saveCustomPreset() {
+    const name = presetName.trim();
+    if (!name) return;
+    const next = saveWorldPreset(customPresets, name, layout, overwritePreset);
+    if (!next) {
+      if (customPresets.some(preset => preset.name.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase())) {
+        overwritePreset = true;
+        layoutStatus = 'Ce nom existe déjà. Confirme son remplacement.';
+      } else {
+        layoutStatus = 'Impossible d’ajouter ce nom. La limite est de 24 préréglages.';
+      }
+      return;
+    }
+    writePresets(next, 'Préréglage « ' + name + ' » enregistré.');
+    selectedPreset = name;
+    presetName = '';
+    overwritePreset = false;
+  }
+
+  function applyCustomPreset() {
+    const preset = customPresets.find(item => item.name === selectedPreset);
+    if (preset) setLayout(normalizeWorldLayout(preset.layout), 'Préréglage « ' + preset.name + ' » appliqué.');
+  }
+
+  function deleteCustomPreset() {
+    writePresets(customPresets.filter(preset => preset.name !== selectedPreset),
+      'Préréglage « ' + selectedPreset + ' » supprimé.');
+    selectedPreset = '';
+  }
+
   function setLayout(next, message, remember = true) {
     if (next === layout) return;
     if (remember) previousLayout = layout;
@@ -186,6 +237,30 @@
       <button type="button" disabled={!previousLayout} onclick={undoLayout}>Annuler le dernier changement</button>
       <button type="button" onclick={() => setLayout(DEFAULT_WORLD_LAYOUT, 'Disposition réinitialisée.')}>Rétablir la disposition</button>
     </div>
+    <details class="layout-presets">
+      <summary>Préréglages</summary>
+      <div class="layout-controls" role="group" aria-label="Préréglages fournis">
+        {#each WORLD_LAYOUT_PRESETS as preset (preset.id)}
+          <button type="button" onclick={() => setLayout(preset.layout, 'Préréglage « ' + preset.name + ' » appliqué.')}>{preset.name}</button>
+        {/each}
+      </div>
+      <form class="layout-controls" onsubmit={(event) => { event.preventDefault(); saveCustomPreset(); }}>
+        <label for="world-preset-name">Nom du préréglage</label>
+        <input id="world-preset-name" type="text" maxlength={MAX_WORLD_PRESET_NAME} bind:value={presetName} oninput={() => { overwritePreset = false; }}>
+        <button type="submit" disabled={!presetName.trim()}>{overwritePreset ? 'Confirmer le remplacement' : 'Enregistrer la disposition'}</button>
+      </form>
+      {#if customPresets.length}
+        <div class="layout-controls">
+          <label for="world-user-preset">Mes préréglages</label>
+          <select id="world-user-preset" bind:value={selectedPreset}>
+            <option value="">Choisir</option>
+            {#each customPresets as preset (preset.name)}<option value={preset.name}>{preset.name}</option>{/each}
+          </select>
+          <button type="button" disabled={!selectedPreset} onclick={applyCustomPreset}>Appliquer</button>
+          <button type="button" disabled={!selectedPreset} onclick={deleteCustomPreset}>Supprimer</button>
+        </div>
+      {/if}
+    </details>
     <fieldset>
       <legend>Blocs de la vue d’ensemble</legend>
       {#each layout.order as id, index (id)}
@@ -340,6 +415,7 @@
   .world-section h3 { margin: 0; font-size: 1.08rem; }
   .layout-options { margin-block: .75rem; }
   .layout-options summary { cursor: pointer; }
+  .layout-presets { margin-block: .65rem; }
   .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
   .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
   .layout-row > button[aria-pressed='true'] { color: var(--accent); }

@@ -17,6 +17,8 @@ export const DEFAULT_WORLD_LAYOUT = {
   hidden: [],
   wide: ['week', 'vendors', 'baro', 'bounties'],
 };
+const MAX_WORLD_PRESETS = 24;
+export const MAX_WORLD_PRESET_NAME = 60;
 
 function knownIds(value) {
   return Array.isArray(value) ? [...new Set(value.filter(id => moduleIds.includes(id)))] : [];
@@ -29,6 +31,44 @@ export function normalizeWorldLayout(value) {
     hidden: hidden.length < moduleIds.length ? hidden : [],
     wide: Array.isArray(value?.wide) ? knownIds(value.wide) : DEFAULT_WORLD_LAYOUT.wide,
   };
+}
+
+// Project the World part of WFHelper's presets onto the Rust panels. Some panels
+// group several upstream sections (for example Invasions and public alerts).
+export const WORLD_LAYOUT_PRESETS = [
+  ['compactTrader', 'Échanges', ['fissures', 'cycles', 'vendors', 'activities', 'baro'], ['resets', 'circuit', 'bounties']],
+  ['dailyChecklist', 'Suivi quotidien', ['resets', 'cycles', 'fissures', 'activities', 'vendors', 'bounties', 'baro'], ['circuit']],
+  ['relicFarmer', 'Collecte de reliques', ['fissures', 'cycles', 'vendors', 'circuit', 'bounties', 'baro'], ['activities', 'resets']],
+  ['masteryFocus', 'Maîtrise', ['circuit', 'vendors', 'cycles', 'fissures', 'resets', 'baro'], ['activities', 'bounties']],
+  ['runAnalyst', 'Analyse de partie', ['cycles', 'resets', 'fissures', 'activities'], ['vendors', 'circuit', 'baro', 'bounties']],
+].map(([id, name, order, hidden]) => ({
+  id, name, layout: normalizeWorldLayout({ order, hidden }),
+}));
+
+const presetNameKey = name => name.trim().normalize('NFC').toLowerCase();
+
+export function normalizeWorldPresets(value) {
+  const presets = new Map();
+  for (const preset of Array.isArray(value) ? value.slice(0, MAX_WORLD_PRESETS) : []) {
+    const name = typeof preset?.name === 'string' ? preset.name.trim() : '';
+    if (!name || name.length > MAX_WORLD_PRESET_NAME || !Array.isArray(preset.layout?.order)) continue;
+    const key = presetNameKey(name);
+    if (!presets.has(key)) presets.set(key, { name, layout: normalizeWorldLayout(preset.layout) });
+  }
+  return [...presets.values()];
+}
+
+export function saveWorldPreset(presets, name, layout, overwrite = false) {
+  name = name.trim();
+  if (!name || name.length > MAX_WORLD_PRESET_NAME) return null;
+  const key = presetNameKey(name);
+  const index = presets.findIndex(preset => presetNameKey(preset.name) === key);
+  if (index >= 0 ? !overwrite : presets.length >= MAX_WORLD_PRESETS) return null;
+  const next = presets.slice();
+  const entry = { name, layout: normalizeWorldLayout(layout) };
+  if (index < 0) next.push(entry);
+  else next[index] = entry;
+  return next;
 }
 
 export function updateWorldLayout(layout, id, action) {
