@@ -239,6 +239,11 @@ jobs:
             sleep 0.1
           done
           port=$(cat "$root/proxy-port")
+          curl --silent --show-error --fail --max-time 10 --noproxy '' \
+            --proxy "http://127.0.0.1:$port" --cacert "$root/ca.crt" \
+            'https://api.warframe.com/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567' \
+            | python3 -c 'import json, sys; assert [row["scans"] for row in json.load(sys.stdin)["Stats"]["Scans"]] == [11, 2]'
+          echo 'Codex fixture preflight verified the TLS tunnel and both scan counts.'
           timeout 10 gdbus call --session --dest org.freedesktop.Notifications \
             --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation
           gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
