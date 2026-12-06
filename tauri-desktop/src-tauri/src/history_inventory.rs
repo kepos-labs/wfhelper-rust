@@ -301,10 +301,14 @@ fn readings(snapshot: &Value) -> BTreeMap<String, u64> {
 }
 
 fn save(path: &Path, days: &Days) -> Result<(), String> {
+    write_json_atomically(path, days)
+}
+
+pub(super) fn write_json_atomically(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let parent = path.parent().ok_or("Dossier d’historique indisponible.")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-    serde_json::to_writer(&mut file, days).map_err(|error| error.to_string())?;
+    serde_json::to_writer(&mut file, value).map_err(|error| error.to_string())?;
     file.as_file()
         .sync_all()
         .map_err(|error| error.to_string())?;

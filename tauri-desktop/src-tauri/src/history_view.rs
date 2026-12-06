@@ -10,6 +10,10 @@ pub(crate) mod follow;
 #[path = "history_inventory.rs"]
 pub(crate) mod inventory;
 
+#[allow(dead_code, reason = "The ledger IPC and UI will be wired separately")]
+#[path = "trade_ledger.rs"]
+pub(crate) mod ledger;
+
 fn parse_stats(content: &str) -> Result<Value, String> {
     let value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|error| error.to_string())?;

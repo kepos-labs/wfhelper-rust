@@ -1,0 +1,301 @@
+use crate::history_view::inventory::write_json_atomically;
+use chrono::{SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{self, Read},
+    path::Path,
+    sync::Mutex,
+};
+use wfhelper_rust::trade_history::{self, LedgerIdentity, Trade, TradeDirection, TradeKind};
+
+const VERSION: u32 = 1;
+const LIMIT: u64 = 32 * 1024 * 1024;
+const MAX_ROWS: usize = 200_000;
+static WRITE: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Ledger {
+    version: u32,
+    pub(crate) rows: Vec<Value>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct ImportReport {
+    pub(crate) added: usize,
+    pub(crate) duplicates: usize,
+    pub(crate) conflicts: usize,
+    pub(crate) rejected: usize,
+    pub(crate) rejected_items: usize,
+}
+
+fn normalized(trade: Trade, identity: LedgerIdentity) -> Value {
+    let items = trade
+        .items
+        .into_iter()
+        .map(|item| {
+            json!({
+                "displayName": item.display_name, "internalName": item.internal_name,
+                "wfmSlug": item.market_slug, "count": item.quantity,
+                "direction": match item.direction {
+                    TradeDirection::Given => "given",
+                    TradeDirection::Received => "received",
+                    TradeDirection::Unknown => "unknown",
+                },
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut row = json!({
+        "id": identity.id, "date": trade.date, "platChange": trade.platinum,
+        "type": match trade.kind {
+            TradeKind::Sale => "sale",
+            TradeKind::Purchase => "purchase",
+            TradeKind::Trade => "trade",
+        },
+        "items": items, "itemsIncomplete": trade.items_incomplete,
+    });
+    for (field, value) in [
+        (
+            "sourceRecordId",
+            identity.source_record_id.map(Value::String),
+        ),
+        ("partner", identity.partner.map(Value::String)),
+        ("source", identity.source.map(Value::String)),
+        ("editedAt", identity.edited_at.map(Value::String)),
+        ("credits", trade.credits.map(Value::from)),
+        ("tradeTax", trade.tax.map(Value::from)),
+    ] {
+        if let Some(value) = value {
+            row[field] = value;
+        }
+    }
+    row
+}
+
+fn rows(bytes: &[u8]) -> Result<(Vec<Value>, ImportReport), String> {
+    let (history, identities) =
+        trade_history::parse_ledger_json(bytes).map_err(|error| error.to_string())?;
+    let report = ImportReport {
+        duplicates: history.duplicate_trades,
+        rejected: history.rejected_trades,
+        rejected_items: history.rejected_items,
+        ..ImportReport::default()
+    };
+    Ok((
+        history
+            .trades
+            .into_iter()
+            .zip(identities)
+            .map(|(trade, id)| normalized(trade, id))
+            .collect(),
+        report,
+    ))
+}
+
+pub(crate) fn read(path: &Path) -> Result<Ledger, String> {
+    let mut input = match File::open(path) {
+        Ok(file) => file.take(LIMIT + 1),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Ledger {
+                version: VERSION,
+                rows: Vec::new(),
+            });
+        }
+        Err(_) => return Err("Lecture du registre impossible.".into()),
+    };
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Lecture du registre impossible.")?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Registre trop volumineux.".into());
+    }
+    let ledger: Ledger = serde_json::from_slice(&bytes).map_err(|_| "Registre illisible.")?;
+    if ledger.version != VERSION {
+        return Err("Version de registre non prise en charge.".into());
+    }
+    let row_bytes = serde_json::to_vec(&ledger.rows).map_err(|_| "Registre invalide.")?;
+    let (validated, _) = rows(&row_bytes)?;
+    let mut ids = HashSet::new();
+    let mut source_ids = HashSet::new();
+    let unique = ledger.rows.iter().all(|row| {
+        row["id"].as_str().is_some_and(|id| ids.insert(id))
+            && row["sourceRecordId"]
+                .as_str()
+                .is_none_or(|id| source_ids.insert(id))
+    });
+    if validated != ledger.rows || !unique {
+        return Err("Registre invalide.".into());
+    }
+    Ok(ledger)
+}
+
+fn write(path: &Path, ledger: &Ledger) -> Result<(), String> {
+    if ledger.rows.len() > MAX_ROWS
+        || serde_json::to_vec(ledger).map_or(true, |bytes| bytes.len() as u64 > LIMIT)
+    {
+        return Err("Registre trop volumineux.".into());
+    }
+    write_json_atomically(path, ledger).map_err(|_| "Enregistrement du registre impossible.".into())
+}
+
+pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> {
+    let (incoming, mut report) = rows(bytes)?;
+    let _guard = WRITE
+        .lock()
+        .map_err(|_| "Registre temporairement indisponible.")?;
+    let mut ledger = read(path)?;
+    let mut ids = HashMap::new();
+    let mut source_ids = HashMap::new();
+    for (pos, row) in ledger.rows.iter().enumerate() {
+        ids.insert(row["id"].as_str().unwrap_or_default().to_owned(), pos);
+        if let Some(id) = row["sourceRecordId"].as_str() {
+            source_ids.insert(id.to_owned(), pos);
+        }
+    }
+    for row in incoming {
+        let id = row["id"].as_str().unwrap_or_default();
+        let source = row["sourceRecordId"].as_str();
+        let by_id = ids.get(id).copied();
+        let by_source = source.and_then(|id| source_ids.get(id)).copied();
+        if let Some(pos) = by_id.or(by_source) {
+            let previous = &ledger.rows[pos];
+            let conflicting_identity = by_id.zip(by_source).is_some_and(|(a, b)| a != b)
+                || by_id.is_some()
+                    && source.is_some()
+                    && previous["sourceRecordId"].as_str().is_some()
+                    && source != previous["sourceRecordId"].as_str();
+            if conflicting_identity
+                || previous["date"] != row["date"]
+                || previous["items"] != row["items"]
+            {
+                report.conflicts += 1;
+            } else {
+                report.duplicates += 1;
+            }
+            continue;
+        }
+        let pos = ledger.rows.len();
+        ids.insert(id.into(), pos);
+        if let Some(source) = source {
+            source_ids.insert(source.into(), pos);
+        }
+        ledger.rows.push(row);
+        report.added += 1;
+    }
+    if report.added > 0 {
+        write(path, &ledger)?;
+    }
+    Ok(report)
+}
+
+pub(crate) fn edit(path: &Path, id: &str, patch: &Value) -> Result<Value, String> {
+    let patch = patch
+        .as_object()
+        .filter(|patch| !patch.is_empty())
+        .ok_or("Correction invalide.")?;
+    for (key, value) in patch {
+        let valid = match key.as_str() {
+            "type" => matches!(value.as_str(), Some("sale" | "purchase" | "trade")),
+            "platChange" => value.as_u64().is_some_and(|amount| amount <= 10_000_000),
+            "credits" | "tradeTax" => {
+                value.is_null()
+                    || value
+                        .as_u64()
+                        .is_some_and(|amount| amount <= 10_000_000_000)
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err("Correction invalide.".into());
+        }
+    }
+    let _guard = WRITE
+        .lock()
+        .map_err(|_| "Registre temporairement indisponible.")?;
+    let mut ledger = read(path)?;
+    let row = ledger
+        .rows
+        .iter_mut()
+        .find(|row| row["id"].as_str() == Some(id))
+        .and_then(Value::as_object_mut)
+        .ok_or("Échange introuvable.")?;
+    for (key, value) in patch {
+        if value.is_null() {
+            row.remove(key);
+        } else {
+            row.insert(key.clone(), value.clone());
+        }
+    }
+    row.insert(
+        "editedAt".into(),
+        Utc::now()
+            .to_rfc3339_opts(SecondsFormat::Millis, true)
+            .into(),
+    );
+    let changed = Value::Object(row.clone());
+    write(path, &ledger)?;
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn event(id: &str, record: &str) -> Value {
+        json!({
+            "id":id, "sourceRecordId":record, "source":"gdpr", "partner":"Local test player",
+            "date":"2026-01-02T03:04:05Z", "type":"sale", "platChange":25,
+            "credits":0, "tradeTax":150, "items":[]
+        })
+    }
+
+    #[test]
+    fn edit_survives_reopen_duplicate_source_id_and_conflicting_reimport() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let first = json!([event("original", "row-1")]).to_string();
+        let original = import(&path, first.as_bytes()).unwrap();
+        assert_eq!(original.added, 1);
+        assert_eq!(read(&path).unwrap().rows[0]["partner"], "Local test player");
+        let changed = edit(&path, "original", &json!({"platChange":0,"credits":null})).unwrap();
+        assert_eq!(changed["platChange"], 0);
+        assert!(changed.get("credits").is_none());
+        assert_eq!(changed["tradeTax"], 150);
+        let duplicate = json!([
+            event("original", "row-1"),
+            event("renamed", "row-1"),
+            event("original", "row-2")
+        ])
+        .to_string();
+        let result = import(&path, duplicate.as_bytes()).unwrap();
+        assert_eq!(
+            (result.added, result.duplicates, result.conflicts),
+            (0, 2, 1)
+        );
+        assert_eq!(read(&path).unwrap().rows, vec![changed]);
+    }
+
+    #[test]
+    fn invalid_patches_and_corrupt_file_leave_original_bytes_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let payload = json!([event("original", "row-1")]).to_string();
+        import(&path, payload.as_bytes()).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(edit(&path, "missing", &json!({"platChange":0})).is_err());
+        assert!(edit(&path, "original", &json!({"platChange":-1,"tradeTax":0})).is_err());
+        assert!(edit(&path, "original", &json!({"id":"other"})).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::write(&path, br#"{"version":1,"rows":[{}]}"#).unwrap();
+        let corrupt = fs::read(&path).unwrap();
+        assert!(import(&path, payload.as_bytes()).is_err());
+        assert!(edit(&path, "original", &json!({"credits":0})).is_err());
+        assert_eq!(fs::read(&path).unwrap(), corrupt);
+    }
+}
