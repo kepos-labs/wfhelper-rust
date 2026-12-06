@@ -420,6 +420,27 @@ fn unix_now_ms() -> Result<i64, &'static str> {
 }
 
 #[tauri::command]
+pub(super) async fn market_closed_history(
+    app: tauri::AppHandle,
+    slug: String,
+) -> Result<statistics::ClosedHistory, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = catalog(&app)?;
+        let item = catalog.by_slug(&slug).ok_or("Objet absent du catalogue du Marché.")?;
+        let payload = fetch_closed_statistics(&item.slug)?;
+        Ok(statistics::closed_history(&payload, unix_now_ms()?)?)
+    })
+    .await.map_err(|error| error.to_string())?
+}
+
+fn fetch_closed_statistics(slug: &str) -> Result<Value, String> {
+    market::item_page_url(slug).ok_or("Identifiant du Marché invalide.")?;
+    let url = format!("https://api.warframe.market/v1/items/{slug}/statistics");
+    serde_json::from_slice(&market_fetch(&url, 1024 * 1024)?)
+        .map_err(|_| "Statistiques de vente illisibles.".into())
+}
+
+#[tauri::command]
 pub(crate) async fn market_closed_average(
     app: tauri::AppHandle,
     game_ref: String,
@@ -439,11 +460,7 @@ fn load_closed_average(app: &tauri::AppHandle, game_ref: String) -> Result<Marke
     let catalog = catalog(app)?;
     let item = catalog.by_game_ref(&game_ref)
         .ok_or("Correspondance exacte indisponible sur warframe.market.")?;
-    // Validate the catalog slug before placing it in the legacy statistics route.
-    market::item_page_url(&item.slug).ok_or("Identifiant du Marché invalide.")?;
-    let url = format!("https://api.warframe.market/v1/items/{}/statistics", item.slug);
-    let payload = serde_json::from_slice(&market_fetch(&url, 1024 * 1024)?)
-        .map_err(|_| "Statistiques de vente illisibles.")?;
+    let payload = fetch_closed_statistics(&item.slug)?;
     let now_ms = unix_now_ms()?;
     let stats = statistics::closed_average(&payload, now_ms)?;
     let valid_until = stats.as_ref().map_or(i64::MAX, |stats| stats.valid_until_ms);
