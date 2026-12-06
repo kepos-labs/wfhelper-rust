@@ -260,6 +260,10 @@ struct Acquisition {
 
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
+fn masterable_ids() -> impl Iterator<Item = &'static str> {
+    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
+}
+
 fn include_mastery_equipment(id: &str, hide_founder: bool) -> bool {
     !hide_founder || !matches!(id,
         "/Lotus/Powersuits/Excalibur/ExcaliburPrime"
@@ -507,6 +511,9 @@ struct IncarnonVariant {
 }
 
 fn category(id: &str, observed: Option<&str>) -> &'static str {
+    if crate::inventory_sets::VENARI_MASTERY_IDS.contains(&id) {
+        return "Compagnons";
+    }
     match observed {
         Some("Suits") => "Warframes",
         Some("LongGuns") => "Principales",
@@ -1158,6 +1165,38 @@ mod tests {
     }
 
     #[test]
+    fn venari_variants_are_separate_companions_and_credit_account_xp_once_each() {
+        let venari = "/Lotus/Powersuits/Khora/Kavat/KhoraKavatPowerSuit";
+        let prime = "/Lotus/Powersuits/Khora/Kavat/KhoraPrimeKavatPowerSuit";
+        let other = "/Lotus/Powersuits/Khora/Kavat/UnrelatedPowerSuit";
+        let snapshot = json!({
+            "XPInfo": [
+                { "ItemType": venari, "XP": 900000 },
+                { "ItemType": venari, "XP": 160000 },
+                { "ItemType": prime, "XP": 900000 },
+                { "ItemType": other, "XP": 900000 }
+            ]
+        });
+        for id in [venari, prime] {
+            assert!(masterable_ids().any(|entry| entry == id));
+            assert_eq!(category(id, None), "Compagnons");
+            assert_eq!(category(id, Some("Suits")), "Compagnons");
+            assert_eq!(
+                untracked_mastery_xp(crate::inventory_sets::equipment_status(id), true),
+                (Some(30), Some(6000))
+            );
+        }
+        assert_eq!(category(other, None), "Warframes");
+        assert!(!masterable_ids().any(|entry| entry == other));
+        let tracked = mastery::tracked_with_catalog(&snapshot, |id| {
+            let status = crate::inventory_sets::equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let observed = observed_account_xp(&tracked, &completion::project(&snapshot, None));
+        assert_eq!(observed, Some(12_000));
+    }
+
+    #[test]
     fn account_mastery_uses_observed_xp_without_overriding_the_earned_rank_or_exported_total() {
         let frame = "/Lotus/Powersuits/Excalibur/Excalibur";
         let inventory = json!({
@@ -1424,7 +1463,7 @@ pub async fn mastery_snapshot(
             let equipment = crate::inventory_sets::equipment_status(id);
             (equipment.mastery_cap, equipment.mastery_xp_per_rank)
         });
-        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().filter(|id| included(id)).collect();
+        let masterable: BTreeSet<_> = masterable_ids().filter(|id| included(id)).collect();
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();

@@ -32,6 +32,12 @@ static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(||
 });
 const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
+// WFHelper 2.1.1 keeps these masterable despite their SpecialItems classification.
+pub(crate) const VENARI_MASTERY_IDS: [&str; 2] = [
+    "/Lotus/Powersuits/Khora/Kavat/KhoraKavatPowerSuit",
+    "/Lotus/Powersuits/Khora/Kavat/KhoraPrimeKavatPowerSuit",
+];
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct EquipmentStatus {
     pub(crate) prime: Option<bool>,
@@ -42,6 +48,14 @@ pub(crate) struct EquipmentStatus {
 }
 
 pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
+    if let Some(variant) = VENARI_MASTERY_IDS.iter().position(|&entry| entry == id) {
+        return EquipmentStatus {
+            prime: Some(variant == 1),
+            mastery_cap: Some(30),
+            mastery_xp_per_rank: Some(200),
+            ..EquipmentStatus::default()
+        };
+    }
     static STATUS: LazyLock<BTreeMap<&str, EquipmentStatus>> = LazyLock::new(|| {
         let flag = |raw| match raw { "0" => Some(false), "1" => Some(true), _ => None };
         include_str!("item_catalog/mastery-equipment-status.tsv").lines().filter_map(|row| {
