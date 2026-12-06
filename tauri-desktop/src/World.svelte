@@ -327,16 +327,24 @@
             onchange={() => editLayout(id, 'hide')}>{WORLD_MODULES[id]}</label>
           <button type="button" data-move="up" aria-label={'Monter ' + WORLD_MODULES[id]} disabled={index === 0} onclick={() => editLayout(id, 'up')}>↑</button>
           <button type="button" data-move="down" aria-label={'Descendre ' + WORLD_MODULES[id]} disabled={index === layout.order.length - 1} onclick={() => editLayout(id, 'down')}>↓</button>
-          <button type="button" aria-label={'Pleine largeur · ' + WORLD_MODULES[id]}
-            aria-pressed={layout.wide.includes(id)} onclick={() => editLayout(id, 'width')}>Pleine largeur</button>
+          <label for={'world-placement-' + id}>Position
+            <select id={'world-placement-' + id} aria-label={'Position · ' + WORLD_MODULES[id]}
+              value={layout.wide.includes(id) ? 'width' : layout.columns[id] === 1 ? 'left' : layout.columns[id] === 2 ? 'right' : 'auto'}
+              onchange={(event) => editLayout(id, event.currentTarget.value)}>
+              <option value="auto">Automatique</option>
+              <option value="left">Colonne gauche</option>
+              <option value="right">Colonne droite</option>
+              <option value="width">Pleine largeur</option>
+            </select>
+          </label>
         </div>
       {/each}
     </fieldset>
     <p role="status">{layoutStatus}</p>
   </details>
-  <div class="world-overview">
+  <div class="world-grid-width"><div class="world-overview">
     {#each modules as id (id)}
-      <section class="world-panel" class:wide={layout.wide.includes(id)} aria-label={WORLD_MODULES[id]}>
+      <section class="world-panel" class:wide={layout.wide.includes(id)} data-column={layout.columns[id]} aria-label={WORLD_MODULES[id]}>
         {#if id === 'week'}
           {@render weekBlock()}
         {:else}
@@ -362,7 +370,7 @@
         {/if}
       </section>
     {/each}
-  </div>
+  </div></div>
 {:else if tab === 'Cycles'}
   {#if fullWorld}{@render weekBlock()}{/if}
   {@render cycleBlock()}
@@ -532,8 +540,13 @@
   .layout-presets { margin-block: .65rem; }
   .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
   .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
-  .layout-row > button[aria-pressed='true'] { color: var(--accent); }
-  .world-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .85rem; align-items: start; }
+  .world-grid-width { container: world-overview / inline-size; }
+  .world-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
+  @container world-overview (inline-size >= 49rem) {
+    .world-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .world-panel[data-column='1'] { grid-column: 1; }
+    .world-panel[data-column='2'] { grid-column: 2; }
+  }
   .world-panel { min-inline-size: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; }
   .world-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
   .panel-heading { justify-content: space-between; }

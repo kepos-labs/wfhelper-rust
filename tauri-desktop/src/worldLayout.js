@@ -18,6 +18,7 @@ export const DEFAULT_WORLD_LAYOUT = {
   order: moduleIds,
   hidden: [],
   wide: ['week', 'vendors', 'baro', 'bounties'],
+  columns: {},
 };
 const MAX_WORLD_PRESETS = 24;
 export const MAX_WORLD_PRESET_NAME = 60;
@@ -31,10 +32,16 @@ export function normalizeWorldLayout(value) {
   const order = oldLayout ? value.order.flatMap(id => id === 'activities' ? [id, 'invasions'] : [id]) : value?.order;
   const hidden = knownIds(value?.hidden);
   if (oldLayout && hidden.includes('activities') && !hidden.includes('invasions')) hidden.push('invasions');
+  const wide = Array.isArray(value?.wide) ? knownIds(value.wide) : DEFAULT_WORLD_LAYOUT.wide;
+  const columns = Object.fromEntries(moduleIds.flatMap(id => {
+    const column = value?.columns?.[id];
+    return !wide.includes(id) && (column === 1 || column === 2) ? [[id, column]] : [];
+  }));
   return {
     order: [...new Set([...knownIds(order), ...moduleIds])],
     hidden: hidden.length < moduleIds.length ? hidden : [],
-    wide: Array.isArray(value?.wide) ? knownIds(value.wide) : DEFAULT_WORLD_LAYOUT.wide,
+    wide,
+    columns,
   };
 }
 
@@ -82,10 +89,14 @@ export function updateWorldLayout(layout, id, action) {
     if (layout.hidden.includes(id)) return { ...layout, hidden: layout.hidden.filter(item => item !== id) };
     if (layout.hidden.length + 1 < layout.order.length) return { ...layout, hidden: [...layout.hidden, id] };
   }
-  if (action === 'width') return {
-    ...layout,
-    wide: layout.wide.includes(id) ? layout.wide.filter(item => item !== id) : [...layout.wide, id],
-  };
+  if (['width', 'left', 'right', 'auto'].includes(action)) {
+    const columns = { ...layout.columns };
+    delete columns[id];
+    if (action === 'left' || action === 'right') columns[id] = action === 'left' ? 1 : 2;
+    const wide = layout.wide.filter(item => item !== id);
+    if (action === 'width' && !layout.wide.includes(id)) wide.push(id);
+    return { ...layout, columns, wide };
+  }
   const offset = action === 'up' ? -1 : action === 'down' ? 1 : 0;
   const target = index + offset;
   if (!offset || target < 0 || target >= layout.order.length) return layout;

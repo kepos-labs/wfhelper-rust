@@ -58,3 +58,15 @@ test('moves a panel by identity and cannot hide the last visible panel', () => {
   assert.equal(updateWorldLayout(moved, 'week', 'width').wide.includes('week'), false);
   assert.deepEqual(normalizeWorldLayout({ hidden: list }).hidden, []);
 });
+
+test('a panel retains its chosen column across presets and reload without moving other panels', () => {
+  const left = updateWorldLayout(DEFAULT_WORLD_LAYOUT, 'cycles', 'left');
+  const right = updateWorldLayout(left, 'baro', 'right');
+  assert.deepEqual(right.columns, { cycles: 1, baro: 2 });
+  assert(!right.wide.includes('baro'));
+  assert.deepEqual(right.order, DEFAULT_WORLD_LAYOUT.order);
+  const saved = saveWorldPreset([], 'Deux colonnes', right)[0].layout;
+  assert.deepEqual(normalizeWorldLayout(JSON.parse(JSON.stringify(saved))), right);
+  assert.deepEqual(updateWorldLayout(right, 'baro', 'auto').columns, { cycles: 1 });
+  assert.deepEqual(normalizeWorldLayout({ columns: { cycles: 99, invalid: 2 } }).columns, {});
+});
