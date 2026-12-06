@@ -6,6 +6,14 @@ const OFFICIAL: &str = "https://api.warframe.com/cdn/worldState.php";
 const NODES: &str =
     "https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/solNodes.json";
 const MAX_SOURCE_AGE_MS: i64 = 15 * 60_000;
+// WFHelper 2.1.1 config/runtime/worldState.ts clock constants.
+const VALLIS_EPOCH_MS: i64 = 1_541_837_628_000; // 2018-11-10T08:13:48Z
+const VALLIS_PERIOD_MS: i64 = 1_600_000;
+const VALLIS_WARM_MS: i64 = 400_000;
+const CETUS_NIGHT_MS: i64 = 3_000_000;
+const BOUNTY_PERIOD_MS: i64 = 9_000_000;
+const DUVIRI_MOOD_MS: i64 = 7_200_000;
+const DUVIRI_MOODS: [&str; 5] = ["sorrow", "fear", "joy", "anger", "envy"];
 
 pub(super) struct Snapshot {
     pub(super) payload: Value,
@@ -60,7 +68,7 @@ fn load(
             .and_then(|seconds| seconds.checked_mul(1000))
             .filter(|&time| fresh(time, now))
             .ok_or("Horodatage officiel absent, périmé ou futur.")?;
-        let mut payload = project(&raw, source)?;
+        let mut payload = project(&raw, source, now)?;
         if let Ok(nodes) = get(NODES) {
             enrich_nodes(&mut payload, &nodes);
         }
@@ -227,7 +235,55 @@ fn vendor(entries: &Value, character: &str) -> Option<Value> {
     )
 }
 
-fn project(raw: &Value, source: i64) -> Result<Value, String> {
+fn bounty_cycle(raw: &Value, tag: &str, now: i64, long: &str, short: &str) -> Option<Value> {
+    let mut windows = super::rows(&raw["SyndicateMissions"])
+        .filter(|entry| entry["Tag"] == tag)
+        .filter_map(dates)
+        .filter(|&(start, end)| {
+            start <= now
+                && now < end
+                && (CETUS_NIGHT_MS..=BOUNTY_PERIOD_MS + 5_000).contains(&(end - start))
+        });
+    let (start, end) = windows.next()?;
+    if windows.any(|window| window != (start, end)) {
+        return None;
+    }
+    let short_start = end - CETUS_NIGHT_MS;
+    let (phase, start, end) = if now < short_start {
+        (long, start, short_start)
+    } else {
+        (short, short_start, end)
+    };
+    Some(json!({"state":phase,"activation":start,"expiry":end}))
+}
+
+fn vallis_cycle(now: i64) -> Value {
+    let elapsed = (now - VALLIS_EPOCH_MS).rem_euclid(VALLIS_PERIOD_MS);
+    let period_start = now - elapsed;
+    let (phase, start, end) = if elapsed < VALLIS_WARM_MS {
+        ("warm", period_start, period_start + VALLIS_WARM_MS)
+    } else {
+        (
+            "cold",
+            period_start + VALLIS_WARM_MS,
+            period_start + VALLIS_PERIOD_MS,
+        )
+    };
+    json!({"state":phase,"activation":start,"expiry":end})
+}
+
+fn duviri_cycle(now: i64) -> Value {
+    let period = now.div_euclid(DUVIRI_MOOD_MS);
+    let mood = period.rem_euclid(DUVIRI_MOODS.len() as i64) as usize;
+    let start = period * DUVIRI_MOOD_MS;
+    json!({
+        "state": DUVIRI_MOODS[mood],
+        "nextState": DUVIRI_MOODS[(mood + 1) % DUVIRI_MOODS.len()],
+        "activation": start, "expiry": start + DUVIRI_MOOD_MS,
+    })
+}
+
+fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
     let mut fissures = Vec::new();
     for (field, storm) in [("ActiveMissions", false), ("VoidStorms", true)] {
         let entries = match raw.get(field) {
@@ -259,6 +315,10 @@ fn project(raw: &Value, source: i64) -> Result<Value, String> {
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
         "vaultTrader":vendor(&raw["PrimeVaultTraders"], "Varzia"),
         "nightwave":nightwave,
+        "cetusCycle": bounty_cycle(raw, "CetusSyndicate", now, "day", "night"),
+        "cambionCycle": bounty_cycle(raw, "EntratiSyndicate", now, "fass", "vome"),
+        "vallisCycle": vallis_cycle(now),
+        "duviriCycle": duviri_cycle(now),
     }))
 }
 
@@ -269,6 +329,72 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn cycles_keep_exact_phase_and_expiry_when_node_metadata_is_unavailable() {
+        let now = 1_796_575_580_000_i64;
+        let raw = json!({"Time": now / 1000, "ActiveMissions": [], "SyndicateMissions": [
+            {"Tag":"CetusSyndicate","Activation":date(now-1000),"Expiry":date(now+3_000_001)},
+            {"Tag":"EntratiSyndicate","Activation":date(now-1000),"Expiry":date(now+3_000_000)}
+        ]});
+        let fetch = |url| match url {
+            OFFICIAL => Ok(raw.clone()),
+            _ => Err("offline".into()),
+        };
+        let snapshot = load(now, fetch).unwrap();
+        assert!(snapshot.partial);
+        assert_eq!(snapshot.state.cycles.len(), 4);
+        assert_eq!(snapshot.payload["cetusCycle"]["state"], "day");
+        assert_eq!(snapshot.payload["cetusCycle"]["expiry"], now + 1);
+        assert_eq!(snapshot.payload["cambionCycle"]["state"], "vome");
+        assert_eq!(snapshot.payload["cambionCycle"]["expiry"], now + 3_000_000);
+        assert_eq!(snapshot.payload["vallisCycle"]["state"], "warm");
+        assert_eq!(snapshot.payload["duviriCycle"]["state"], "envy");
+        assert_eq!(snapshot.payload["duviriCycle"]["nextState"], "sorrow");
+        assert!(snapshot.payload.get("earthCycle").is_none());
+        assert_eq!(
+            load(now + 1, fetch).unwrap().payload["cetusCycle"]["state"],
+            "night"
+        );
+        let expired = load(now + 3_000_000, |url| match url {
+            OFFICIAL => {
+                let mut later = raw.clone();
+                later["Time"] = json!((now + 3_000_000) / 1000);
+                Ok(later)
+            }
+            _ => Err("offline".into()),
+        })
+        .unwrap();
+        assert!(expired.payload["cambionCycle"].is_null());
+        assert_eq!(expired.payload["cetusCycle"]["state"], "night");
+    }
+
+    #[test]
+    fn fixed_clocks_advance_only_at_the_published_boundary() {
+        let raw = json!({"ActiveMissions":[]});
+        let epoch = 1_541_837_628_000_i64;
+        for (now, phase) in [
+            (epoch, "warm"),
+            (epoch + 399_999, "warm"),
+            (epoch + 400_000, "cold"),
+            (epoch + 1_599_999, "cold"),
+            (epoch + 1_600_000, "warm"),
+        ] {
+            assert_eq!(
+                load(now, |url| match url {
+                    OFFICIAL => {
+                        let mut data = raw.clone();
+                        data["Time"] = json!(now / 1000);
+                        Ok(data)
+                    }
+                    _ => Err("offline".into()),
+                })
+                .unwrap()
+                .payload["vallisCycle"]["state"],
+                phase
+            );
+        }
     }
 
     #[test]
