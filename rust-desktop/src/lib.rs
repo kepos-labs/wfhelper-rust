@@ -179,7 +179,7 @@ fn unwrap_snapshot(mut value: Value) -> Result<Value, String> {
         if CATEGORIES
             .iter()
             .chain(EXTRA_CATEGORIES)
-            .any(|(key, _)| value.get(key).is_some())
+            .any(|(key, _)| value.get(key).is_some_and(Value::is_array))
         {
             return Ok(value);
         }
@@ -273,6 +273,16 @@ mod tests {
             [("MiscItems".into(), "Ferrite".into(), 9_007_199_254_740_993)]
         );
         assert!(parse_rows(br#"{"data":{"other":[]}}"#).is_err());
+    }
+
+    #[test]
+    fn a_partial_optional_collection_does_not_replace_the_inventory() {
+        assert!(parse_rows(br#"{"Arcanes":null,"SpaceGuns":{}}"#).is_err());
+        assert_eq!(
+            parse_rows(br#"{"Arcanes":null,"payload":{"Suits":[{"ItemType":"Excalibur"}]}}"#).unwrap(),
+            [("Suits".into(), "Excalibur".into(), 1)],
+        );
+        assert!(parse_rows(br#"{"Suits":[],"MiscItems":{}}"#).is_err());
     }
 
     #[test]
