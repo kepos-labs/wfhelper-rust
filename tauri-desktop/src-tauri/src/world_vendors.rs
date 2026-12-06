@@ -191,6 +191,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn official_varzia_skus_resolve_sevagoth_and_dual_pack_equipment() {
+        let sevagoth = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothPrimeSinglePack";
+        let dual = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothHydroidPrimeDualPack";
+        let inventory = json!([
+            {"uniqueName":sevagoth, "item":"Sevagoth Prime Pack","ducats":6},
+            {"uniqueName":dual, "item":"Dual Pack","ducats":10},
+            {"uniqueName":"/Lotus/Types/StoreItems/Packages/MegaPrimeVault/UnknownSevagoth",
+             "item":"Sevagoth Prime Pack","ducats":6}
+        ]);
+        let stock = super::super::baro::stock(None);
+        let packs = resurgence_packs(&inventory, &stock);
+        let ids = |pack: &Value| -> Vec<String> {
+            rows(&pack["equipment"]).map(|item| item["id"].as_str().unwrap().to_owned()).collect()
+        };
+        assert_eq!(ids(&packs[0]), [
+            "/Lotus/Powersuits/Wraith/SevagothPrime",
+            "/Lotus/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon",
+            "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit",
+        ]);
+        assert_eq!(ids(&packs[1]), [
+            "/Lotus/Powersuits/Pirate/HydroidPrime",
+            "/Lotus/Powersuits/Wraith/SevagothPrime",
+            "/Lotus/Weapons/Tenno/Pistols/PrimeBallistica/PrimeBallistica",
+            "/Lotus/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon",
+            "/Lotus/Weapons/Tenno/Melee/Swords/PrimeNamiSkyla/PrimeNamiSkyla",
+            "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit",
+        ]);
+        assert_eq!(packs[1]["regalAya"], 10);
+        assert!(packs[2]["equipment"].is_null());
+    }
+
+    #[test]
     fn varzia_bundle_joins_exact_items_without_claiming_an_individual_price() {
         let bundle = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVHydroidPrimeSinglePack";
         let unknown = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVUnpublishedPack";

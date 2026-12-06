@@ -3,10 +3,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const source = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+// The official store identifies these pack IDs in its tabs and publishes their gear.
+// Prefer fresh Public Export Plus records when they become available.
+const verified = JSON.parse(readFileSync(new URL('./varzia-official-packs.json', import.meta.url), 'utf8'));
 const prefix = '/Lotus/Types/StoreItems/Packages/MegaPrimeVault/';
 const lotusPath = /^\/Lotus\/[A-Za-z0-9_/.]+$/u;
 const gear = /^\/Lotus\/(?:StoreItems\/)?(?:Powersuits|Weapons|Types\/Sentinels)\//u;
-const packs = Object.fromEntries(Object.entries(source).filter(([id]) => id.startsWith(prefix) && lotusPath.test(id))
+const packs = Object.fromEntries(Object.entries({ ...verified.packs, ...source })
+  .filter(([id]) => id.startsWith(prefix) && lotusPath.test(id))
   .map(([id, bundle]) => [id, {
     icon: lotusPath.test(bundle.icon) ? bundle.icon : undefined,
     components: (bundle.components ?? []).filter(({ typeName, purchaseQuantity }) =>

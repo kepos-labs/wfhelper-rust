@@ -1,0 +1,23 @@
+{
+  "source": "https://www.warframe.com/en/shop/prime/resurgence",
+  "verified": "2026-12-06",
+  "packs": {
+    "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothPrimeSinglePack": {
+      "components": [
+        {"typeName": "/Lotus/StoreItems/Powersuits/Wraith/SevagothPrime", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit", "purchaseQuantity": 1}
+      ]
+    },
+    "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothHydroidPrimeDualPack": {
+      "components": [
+        {"typeName": "/Lotus/StoreItems/Powersuits/Pirate/HydroidPrime", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Powersuits/Wraith/SevagothPrime", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Weapons/Tenno/Pistols/PrimeBallistica/PrimeBallistica", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Weapons/Tenno/Melee/Swords/PrimeNamiSkyla/PrimeNamiSkyla", "purchaseQuantity": 1},
+        {"typeName": "/Lotus/StoreItems/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit", "purchaseQuantity": 1}
+      ]
+    }
+  }
+}
