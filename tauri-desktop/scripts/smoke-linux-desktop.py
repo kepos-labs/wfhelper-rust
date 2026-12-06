@@ -244,16 +244,12 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Platine")
     expected = ("17,5 platines · Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
-    for _ in range(20):
-        target = find(window, "Rhino Prime card or more roadmap entries",
-                      lambda role, name: (name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
-                      or (name == "Afficher 40 de plus" and role in BUTTON_ROLES))
-        if target.name == "Rhino Prime":
-            break
-        click(target, "Afficher 40 de plus")
-        time.sleep(0.25)
-    else:
-        raise RuntimeError("The Rhino Prime card could not be found in the roadmap.")
+    search = find(window, "Mastery roadmap search field", lambda role, name:
+                  name == "Recherche" and role in {"entry", "text", "search box"})
+    assert search.queryComponent().grabFocus(), "Could not focus the Mastery roadmap search field."
+    subprocess.run(["xdotool", "type", "Rhino Prime"], check=True, timeout=5)
+    target = find(window, "Rhino Prime card", lambda role, name:
+                  name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
     card = target.parent
     while card is not None and card != window:
         if any(role in BUTTON_ROLES and name == "Coter Rhino Prime"
