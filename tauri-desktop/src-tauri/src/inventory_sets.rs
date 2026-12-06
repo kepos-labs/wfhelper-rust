@@ -59,6 +59,16 @@ pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
     STATUS.get(id).copied().unwrap_or_default()
 }
 
+pub(crate) fn dojo_research(id: &str) -> Option<Option<u64>> {
+    static DOJO: LazyLock<BTreeMap<&str, Option<u64>>> = LazyLock::new(|| {
+        include_str!("item_catalog/mastery-dojo-research.tsv").lines().filter_map(|row| {
+            let (id, price) = row.split_once('\t')?;
+            Some((id, price.parse().ok()))
+        }).collect()
+    });
+    DOJO.get(id).copied()
+}
+
 type MissingParts = Vec<(&'static str, u64)>;
 
 #[derive(Serialize)]

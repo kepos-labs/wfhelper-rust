@@ -65,6 +65,8 @@ struct Equipment {
     vaulted: Option<bool>,
     mastery_required: Option<u16>,
     parts_owned: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dojo_research: Option<Option<u64>>,
 }
 
 #[derive(Serialize)]
@@ -799,6 +801,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dojo_research_badges_follow_exact_recipe_products() {
+        let wraith = "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith";
+        let regular = "/Lotus/Weapons/ClanTech/Chemical/FlameThrower";
+        let unrelated = "/Lotus/Weapons/Tenno/Rifle/BratonPrime";
+        assert_eq!(crate::inventory_sets::dojo_research(wraith), Some(Some(20000)));
+        assert_eq!(crate::inventory_sets::dojo_research(regular), Some(Some(15000)));
+        assert_eq!(crate::inventory_sets::dojo_research(unrelated), None);
+        assert_eq!(crate::inventory_sets::dojo_research("/Lotus/Unknown/FlameThrowerWraith"), None);
+    }
+
+    #[test]
     fn catalogue_xp_for_missing_equipment_keeps_exact_caps_and_requires_history() {
         let rhino = "/Lotus/Powersuits/Rhino/Rhino";
         let bramma = "/Lotus/Weapons/Grineer/Bows/GrnBow/GrnBowWeapon";
@@ -1315,6 +1328,7 @@ pub async fn mastery_snapshot(
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
             prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).copied(),
+            dojo_research: crate::inventory_sets::dojo_research(item.item_type),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
         if source_time(inventory).is_some() {
@@ -1327,7 +1341,7 @@ pub async fn mastery_snapshot(
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,
-                parts_owned: parts.get(id).copied(),
+                parts_owned: parts.get(id).copied(), dojo_research: crate::inventory_sets::dojo_research(id),
             }}));
         }
         let mut account = roadmap::account_progress(snapshot).map(|progress| Account {

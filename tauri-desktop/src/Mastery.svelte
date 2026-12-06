@@ -530,6 +530,12 @@
   {/if}
 {/snippet}
 
+{#snippet dojoResearch(price)}
+  {#if price !== undefined}
+    <p>Schéma au Dojo · {price == null ? 'Prix de duplication inconnu' : count.format(price) + ' crédits pour la duplication'} · Recherche selon le clan</p>
+  {/if}
+{/snippet}
+
 {#snippet collectionPrice(id)}
   {@const price = validCollectionPrice(platinumQuotes.get(id))}
   <span class="mastery-upgrade">
@@ -841,7 +847,9 @@
       {#if equipmentDetail?.sources}
         {@const sources = equipmentDetail.sources}
         {#if sources.market}<p>Schéma au Marché du jeu · {sources.market_credits == null ? 'Prix inconnu' : count.format(sources.market_credits) + ' crédits'}</p>{/if}
-        {#if sources.dojo}<p>Schéma au Dojo · {sources.dojo_credits == null ? 'Prix de duplication inconnu' : count.format(sources.dojo_credits) + ' crédits pour la duplication'}</p>{/if}
+        {@render dojoResearch(sources.dojo ? sources.dojo_credits : selectedEquipment.dojo_research)}
+      {:else}
+        {@render dojoResearch(selectedEquipment.dojo_research)}
       {/if}
       {#if equipmentDetail?.recipes_loaded && !equipmentDetail.recipes.length}<p>Aucune recette dans le catalogue chargé.</p>{/if}
       {#each equipmentDetail?.recipes ?? [] as recipe (recipe.blueprint)}
@@ -946,6 +954,7 @@
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
             <h3>{@render roadmapItemLink(item)}</h3>
             {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
+            {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
             <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
               {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
             <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
@@ -980,6 +989,7 @@
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
             <h3>{@render roadmapItemLink(item)}</h3>
             {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
+            {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
             {#if item.estimate}
               <p>{platinumNumber.format(item.estimate.cost)} platines · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
                 {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
@@ -1013,6 +1023,7 @@
     {#each suggestions.slice(0, limit) as item (item.id)}
       <article><h3>{@render roadmapItemLink(item)}</h3>
         {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
+        {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
         <p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
         {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
         <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
