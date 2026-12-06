@@ -52,17 +52,47 @@ pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, true)
 }
 
+pub(crate) fn missing_prime_set_parts<'a>(
+    inventory: &'a Inventory,
+    eligible: &'a BTreeSet<&'a str>,
+) -> impl Iterator<Item = (&'static str, Vec<(&'static str, u64)>)> + 'a {
+    let stock = stock_by_item(&inventory.rows);
+    let pending = pending_blueprints(inventory);
+    DEFINITIONS.iter().filter_map(move |definition| {
+        if !eligible.contains(definition.0) {
+            return None;
+        }
+        let exact = MASTERY_DEFINITIONS
+            .iter()
+            .find(|row| row.0 == definition.0)
+            .unwrap_or(definition);
+        let missing: Vec<_> = exact
+            .2
+            .iter()
+            .filter_map(|&(id, required)| {
+                let missing = required.saturating_sub(part_owned(id, &stock, &pending));
+                (missing > 0).then_some((id, missing))
+            })
+            .collect();
+        (!missing.is_empty()).then_some((definition.0, missing))
+    })
+}
+
+fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
+    wfhelper_rust::foundry::pending_orders(inventory.snapshot())
+        .into_iter()
+        .fold(BTreeMap::<String, u64>::new(), |mut counts, order| {
+            *counts.entry(order.blueprint).or_default() += 1;
+            counts
+        })
+}
+
 fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
     if inventory.modified().is_none() {
         return Vec::new();
     }
     let stock = stock_by_item(&inventory.rows);
-    let pending = wfhelper_rust::foundry::pending_orders(inventory.snapshot())
-        .into_iter()
-        .fold(BTreeMap::<String, u64>::new(), |mut counts, order| {
-            *counts.entry(order.blueprint).or_default() += 1;
-            counts
-        });
+    let pending = pending_blueprints(inventory);
     let mut definitions: BTreeMap<_, _> = DEFINITIONS
         .iter()
         .map(|definition| (definition.0, definition))

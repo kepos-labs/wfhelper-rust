@@ -14,6 +14,7 @@
   const breakdownKey = 'wfhelper.mastery.breakdown';
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+  const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 });
   const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
   const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   let tab = $state(views[0]);
@@ -34,6 +35,8 @@
   let acquisitionsLoaded = $state(false);
   let acquisitionSource = $state('all');
   let acquisitionLimit = $state(20);
+  let roadmapMode = $state('easy');
+  let relicCategory = $state('');
   let detailId = $state(null);
   let detailHeading = $state(null);
   let detailTrigger;
@@ -112,6 +115,9 @@
     ? (collectionById.get(b.id)?.credited ?? -1) - (collectionById.get(a.id)?.credited ?? -1) || collator.compare(a.name, b.name)
     : collator.compare(a.name, b.name)));
   const suggestions = $derived((data?.roadmap ?? []).filter((row) => match(row.name)));
+  const relicCategories = $derived([...new Set((data?.relic_routes?.rows ?? []).map(row => row.category))].sort(collator.compare));
+  const relicRecommendations = $derived((data?.relic_routes?.rows ?? []).filter(row =>
+    (!relicCategory || row.category === relicCategory) && (match(row.name) || row.parts.some(part => match(part.name)))));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
     match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
     .sort((a, b) => collator.compare(a.name, b.name)));
@@ -171,6 +177,13 @@
     if (name === 'Codex' && !data?.codex) refresh();
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
+    if (name === 'Feuille de route' && roadmapMode === 'relics') refresh(false, true);
+  }
+
+  function chooseRoadmapMode(mode) {
+    roadmapMode = mode;
+    limit = 40;
+    if (mode === 'relics' && !data?.relic_routes && data?.source != null) refresh(false, true);
   }
 
   function chooseIncarnonFilter(value) {
@@ -319,7 +332,8 @@
     busy = true;
     try {
       const objectiveIds = [...pins];
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion, loadSets: tab === 'Collection' && family === setCategory });
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion,
+        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes: tab === 'Feuille de route' && roadmapMode === 'relics' });
       const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
         incarnonRotation = {
@@ -656,6 +670,42 @@
       <progress aria-label="Progression vers le prochain rang" max="1000" value={data.account.progress}></progress>
     {/if}
   </section>
+  <div class="eras" role="group" aria-label="Sources de progression">
+    <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
+    <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
+  </div>
+  {#if roadmapMode === 'relics'}
+    <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
+      <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true)}>Recalculer</button>
+    </div>
+    {#if data?.relic_error}<p class="notice" role="status">{data.relic_error}</p>{/if}
+    {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes reliques et tes pièces.</p>{/if}
+    {#if data?.relic_routes}
+      <p>Pour chaque équipement, la probabilité utilise tes reliques aux raffinements actuels. Elle suppose une récompense par ouverture en solo.</p>
+      {#if data.relic_routes.insufficient_catalog}<p class="notice">Tables incomplètes pour {count.format(data.relic_routes.insufficient_catalog)} variantes possédées. Les chances affichées utilisent les récompenses identifiées.</p>{/if}
+      {#if data.relic_routes.excessive_stock}<p class="notice">{count.format(data.relic_routes.excessive_stock)} calculs dépassent la limite de calcul locale.</p>{/if}
+      {#if relicCategories.length > 1}
+        <div class="filters"><label>Catégorie<select bind:value={relicCategory} onchange={() => { limit = 40; }}>
+          <option value="">Toutes</option>
+          {#each relicCategories as category (category)}<option value={category}>{category}</option>{/each}
+        </select></label></div>
+      {/if}
+      <div class="cards">
+        {#each relicRecommendations.slice(0, limit) as item (item.id)}
+          <article>
+            <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
+            <h3>{item.name}</h3>
+            <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
+              {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
+            <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
+            <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+          </article>
+        {/each}
+      </div>
+      {#if !relicRecommendations.length}<p class="empty">Aucun équipement ne peut être complété avec ces reliques et ces filtres.</p>{/if}
+      {#if limit < relicRecommendations.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+    {/if}
+  {:else}
   <div class="roadmap-heading"><h2>Actions accessibles</h2><button disabled={busy} onclick={() => refresh(false, true)}>Charger les recettes</button></div>
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
   <div class="cards">
@@ -691,6 +741,7 @@
       {/if}
     {/if}
   </details>
+  {/if}
 {:else if tab === 'Objectifs'}
   <div class="roadmap-heading"><h2>Objectifs de maîtrise</h2><button disabled={busy || !pins.length} onclick={() => refresh(false, true)}>Calculer les composants</button></div>
   {#if pins.length}

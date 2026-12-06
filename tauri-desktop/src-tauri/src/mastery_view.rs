@@ -18,6 +18,9 @@ mod completion;
 #[path = "mastery_upgrades.rs"]
 mod upgrades;
 
+#[path = "mastery_relics.rs"]
+mod relic_routes;
+
 #[derive(Serialize)]
 pub struct Snapshot {
     source: Option<u64>,
@@ -36,6 +39,8 @@ pub struct Snapshot {
     equipment_detail: Option<EquipmentDetail>,
     codex: Option<codex::Codex>,
     archon_shards: Option<upgrades::ShardSummary>,
+    relic_routes: Option<relic_routes::Report>,
+    relic_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -320,6 +325,16 @@ fn action_label(access: roadmap::Access) -> &'static str {
 }
 
 static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
+
+fn relic_route_catalog() -> Result<&'static wfhelper_rust::relics::Catalog, String> {
+    static CATALOG: OnceLock<wfhelper_rust::relics::Catalog> = OnceLock::new();
+    if let Some(value) = CATALOG.get() {
+        return Ok(value);
+    }
+    let data = fetch_json(crate::CATALOG)?;
+    let relics = wfhelper_rust::relics::Catalog::parse(&data)?;
+    Ok(CATALOG.get_or_init(|| relics))
+}
 
 fn seed_native_incarnons(entries: &mut serde_json::Map<String, Value>) {
     // WFCD Items 1.1276.6 marks these exact weapon rows with the Incarnon tag.
@@ -739,6 +754,7 @@ pub async fn mastery_snapshot(
     load_codex: Option<bool>,
     load_completion: Option<bool>,
     load_sets: Option<bool>,
+    load_relic_routes: Option<bool>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -755,6 +771,7 @@ pub async fn mastery_snapshot(
         return Err("Identifiant d’équipement invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let relic_catalog = (load_relic_routes == Some(true)).then(relic_route_catalog);
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
             Ok(regions) => (regions, None),
             Err(error) => (None, Some(error)),
@@ -917,6 +934,18 @@ pub async fn mastery_snapshot(
         let incomplete_sets = (load_sets == Some(true))
             .then(|| crate::inventory_sets::incomplete_sets(inventory));
         let archon_shards = upgrades::shard_summary(snapshot);
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards })
+        let (relic_routes, relic_error) = match relic_catalog {
+            Some(Ok(catalog)) if source_time(inventory).is_some() && warning.is_none() => {
+                let easy: BTreeSet<_> = roadmap.iter().map(|row| row.id.as_str()).collect();
+                let targets: BTreeMap<_, _> = collection.iter()
+                    .filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
+                    .map(|item| (item.id.as_str(), item.remaining_xp)).collect();
+                (Some(relic_routes::project(inventory, catalog, &targets)), None)
+            }
+            Some(Ok(_)) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
+            Some(Err(error)) => (None, Some(error)),
+            None => (None, None),
+        };
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, incomplete_sets, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, archon_shards, relic_routes, relic_error })
     }).await.map_err(|error| error.to_string())?
 }
