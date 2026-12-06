@@ -200,7 +200,7 @@
   <p role="status">{archiveBusy ? 'Traitement de l’historique…' : archiveMessage}</p>
   {#if archiveError}<p class="notice" role="alert">{archiveError}</p>{/if}
   {#if archived?.length}
-    <p>{format.format(archived.length)} fins de mission enregistrées</p>
+    <p>{format.format(archived.length)} {archived.length === 1 ? 'fin de mission enregistrée' : 'fins de mission enregistrées'}</p>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (the overflow region must be keyboard-scrollable) -->
     <div class="replay-table" tabindex="0" role="region" aria-labelledby="mission-archive-title">
       <table>

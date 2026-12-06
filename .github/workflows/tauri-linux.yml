@@ -265,7 +265,7 @@ jobs:
           exit "$result"
           BASH
 
-      - name: Exercise packaged World, Syndicates and Mastery
+      - name: Exercise packaged World, Syndicates, Mastery and Missions
         if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
@@ -327,7 +327,7 @@ jobs:
 
           failures=()
           for executable in /usr/bin/wfhelper-tauri "$image"; do
-            for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices syndicate-offline-parent syndicate-baro-expiry; do
+            for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices syndicate-offline-parent syndicate-baro-expiry mission-archive; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
@@ -408,6 +408,12 @@ jobs:
                   trap '\''if [[ -n $app ]]; then stop_package; fi'\'' EXIT
                   start_package "$@"
                   /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  if [[ $mode == mission-archive ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mission-archive-restart
+                  fi
                   if [[ $mode == mastery-offline-prices ]]; then
                     stop_package
                     wait_for_package_window_to_close

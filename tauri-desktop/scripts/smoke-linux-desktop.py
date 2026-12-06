@@ -1,5 +1,6 @@
 """Exercise the installed Linux WebKitGTK application through AT-SPI."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -211,6 +212,52 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode in {"mission-archive", "mission-archive-restart"}:
+    button(window, "Missions")
+    archive = Path(os.environ["XDG_CONFIG_HOME"]) / "lab.kepos.wfhelper" / "observed-missions.json"
+    if mode == "mission-archive":
+        journal = Path(os.environ["XDG_CONFIG_HOME"]) / "mission-fixture.log"
+        journal.write_text(
+            "0.000 Sys [Diag]: Current time: Fri Jul 04 10:34:56 2026 "
+            "[UTC: Fri Jul 04 10:34:56 2026]\n"
+            "1.000 Game [Info]: OnStateStarted, mission type=MT_CAPTURE\n"
+            "2.000 Sys [Info]: EOM missionLocationUnlocked=1",
+            encoding="ascii",
+        )
+        button(window, "Suivre un journal…")
+        chooser = find(desktop, "the native mission log chooser",
+                       lambda role, name: role in {"dialog", "file chooser", "frame"}
+                       and name == "Choisir le journal Warframe à suivre")
+        chooser.queryComponent().grabFocus()
+        subprocess.run(["xdotool", "key", "ctrl+l", "type", "--clearmodifiers", str(journal)],
+                       check=True, timeout=5)
+        subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
+        includes_content(window, "Fin absente du journal")
+        checkbox = find(window, "mission archive opt-in",
+                        lambda role, name: role == "check box"
+                        and name == "Archiver les fins datées du journal suivi", enabled=True)
+        if checkbox.getState().contains(pyatspi.STATE_CHECKED):
+            raise RuntimeError("Archive consent must be off for a newly chosen journal.")
+        click(checkbox, "mission archive opt-in")
+        includes_content(window, "0 ajoutées")
+        assert not archive.exists(), "A partial journal line created a durable archive."
+        with journal.open("a", encoding="ascii") as output:
+            output.write("\n")
+        includes_content(window, "1 ajoutées")
+        with journal.open("a", encoding="ascii") as output:
+            output.write("2.000 Sys [Info]: EOM missionLocationUnlocked=1\n")
+
+    disclosure = find(window, "local mission archive disclosure",
+                      lambda _, name: name == "Historique local des fins de mission")
+    click(disclosure, "Historique local des fins de mission")
+    button(window, "Afficher l’historique local")
+    includes_content(window, "1 fin de mission enregistrée")
+    rows = json.loads(archive.read_text(encoding="utf-8"))["missions"]
+    assert len(rows) == 1 and rows[0]["kind"] == "MT_CAPTURE"
+    assert rows[0]["ended_at"] - rows[0]["started_at"] == 1000
+    print(f"Verified the dated local mission and exact duration ({mode}).")
+    sys.exit(0)
+
 if mode in {"syndicate-offline-parent", "syndicate-baro-expiry"}:
     button(window, "Syndicats")
     if mode == "syndicate-baro-expiry":
