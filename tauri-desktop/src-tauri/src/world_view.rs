@@ -261,6 +261,8 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
             "progress": row["completion"].as_f64().filter(|value| (0.0..=100.0).contains(value)),
             "attacker": text(&row["attacker"]["faction"]),
             "defender": text(&row["defender"]["faction"]),
+            "attackerKey": text(&row["attacker"]["factionKey"]),
+            "defenderKey": text(&row["defender"]["factionKey"]),
             "attackRewards": rewards(&row["attacker"]["reward"]),
             "defendRewards": rewards(&row["defender"]["reward"]),
         }))).collect();
@@ -479,7 +481,8 @@ mod tests {
             "invasions":[
                 {"node":"Earth","completed":true},
                 {"node":"Mars","completed":false,"completion":55.0,
-                    "attacker":{"faction":"Corpus","reward":{"credits":700}}}
+                    "attacker":{"faction":"Corpus","factionKey":"Corpus","reward":{"credits":700}},
+                    "defender":{"faction":"Grineer","factionKey":"Grineer"}}
             ],
             "syndicateMissions":[{"syndicate":"Ostrons","expiry":"2026-12-06T12:00:00Z",
                 "jobs":[{"type":"Bounty","rewardPool":["Endo","Credits","Endo"]}]}],
@@ -494,6 +497,9 @@ mod tests {
         assert_eq!(view["alerts"][0]["maxLevel"], 30);
         assert_eq!(view["alerts"][0]["rewards"], json!(["3 × Ferrite"]));
         assert_eq!(view["invasions"].as_array().unwrap().len(), 1);
+        assert_eq!(view["invasions"][0]["attackerKey"], "Corpus");
+        assert_eq!(view["invasions"][0]["defenderKey"], "Grineer");
+        assert_eq!(view["invasions"][0]["progress"], 55.0);
         assert_eq!(
             view["invasions"][0]["attackRewards"],
             json!(["700 crédits"])

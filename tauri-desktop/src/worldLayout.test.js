@@ -30,6 +30,14 @@ test('named presets preserve layout snapshots and refuse implicit overwrite', ()
   assert.deepEqual(normalizeWorldPresets([{ name: 'bizarre', layout: false }]), []);
 });
 
+test('legacy layouts keep separated invasions adjacent to and hidden with their old panel', () => {
+  const saved = normalizeWorldLayout({ order: ['week', 'activities', 'cycles'], hidden: ['activities'] });
+  assert.deepEqual(saved.order.slice(0, 4), ['week', 'activities', 'invasions', 'cycles']);
+  assert.deepEqual(saved.hidden, ['activities', 'invasions']);
+  assert.deepEqual(updateWorldLayout(saved, 'invasions', 'hide').hidden, ['activities']);
+  assert.doesNotThrow(() => normalizeWorldLayout({ order: ['activities'], hidden: {} }));
+});
+
 test('all upstream names are represented and destinations agree with their purpose', () => {
   assert.deepEqual(WORLD_LAYOUT_PRESETS.map(row => row.id), [
     'compactTrader', 'dailyChecklist', 'relicFarmer', 'masteryFocus', 'runAnalyst',

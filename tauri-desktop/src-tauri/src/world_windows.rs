@@ -4,7 +4,8 @@ use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilde
 const PANELS: &[(&str, &str, &[&str])] = &[
     ("cycles", "Cycles planétaires", &["world_snapshot"]),
     ("fissures", "Fissures", &["world_snapshot"]),
-    ("activities", "Activités et invasions", &["world_snapshot"]),
+    ("activities", "Activités", &["world_snapshot"]),
+    ("invasions", "Invasions", &["world_snapshot"]),
     ("baro", "Baro Ki’Teer", &["world_snapshot", "baro_catalog"]),
     (
         "tracker",
@@ -108,6 +109,8 @@ mod tests {
         assert!(allowed("world-arbitrations", "arbitration_reminders"));
         assert!(!allowed("world-tracker", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "nightwave_tracker"));
+        assert!(allowed("world-invasions", "world_snapshot"));
+        assert!(!allowed("world-invasions", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "export_inventory"));
         assert!(!allowed("world-baro", "open_world_window"));
         assert!(!allowed("world-unknown", "world_snapshot"));

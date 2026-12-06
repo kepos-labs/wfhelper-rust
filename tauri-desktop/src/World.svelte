@@ -11,6 +11,7 @@
   import WorldCircuit from './WorldCircuit.svelte';
   import PrimeResurgence from './PrimeResurgence.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
+  import WorldInvasions from './WorldInvasions.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
   import { cycleDisplay } from './worldCycles.js';
   import {
@@ -237,7 +238,7 @@
 {#if !detached}
 <WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
-  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
+  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}
       <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
     {:else}
@@ -318,6 +319,7 @@
           {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} {onEquipment} {onSources} />
           {:else if id === 'fissures'}{@render fissureBlock()}
           {:else if id === 'activities'}{@render activityBlock()}
+          {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
           {:else if id === 'nightwave'}<NightwaveShop />
           {:else if id === 'baro'}<Baro visit={data?.baro} {now} />
           {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} />
@@ -346,6 +348,8 @@
   {@render fissureBlock()}
 {:else if tab === 'Activités'}
   {@render activityBlock()}
+{:else if tab === 'Invasions'}
+  <WorldInvasions invasions={activities?.invasions} />
 {:else if tab === 'Mises à prix'}
   <WorldBounties bounties={activities?.bounties} {now} />
 {:else if tab === 'Réinitialisations'}
@@ -401,8 +405,8 @@
 
 {#snippet activityBlock()}
     {#if activities}
-      {#if activities.events.length || activities.alerts.length || activities.invasions.length || activities.nightwave.length}
-        {#each [['Événements et alertes', [...activities.events, ...activities.alerts]], ['Invasions', activities.invasions], ['Ondes nocturnes', activities.nightwave]] as [heading, rows]}
+      {#if activities.events.length || activities.alerts.length || activities.nightwave.length}
+        {#each [['Événements et alertes', [...activities.events, ...activities.alerts]], ['Ondes nocturnes', activities.nightwave]] as [heading, rows]}
           {#if rows.length}
             <section class="world-section" aria-label={heading}>
               <h2>{heading}</h2>
@@ -416,9 +420,6 @@
                       {#if row.end != null}<p>{remaining(row.end, now)}</p>{/if}
                       {#if row.points != null}<p>{count.format(row.points)} points · {row.elite ? 'Élite' : row.daily ? 'Quotidien' : 'Hebdomadaire'}</p>{/if}
                       {#if row.rewards?.length}<p>{row.rewards.join(' · ')}</p>{/if}
-                      {#if row.progress != null}<progress max="100" value={row.progress} aria-label={'Avancée de ' + row.name}></progress>{/if}
-                      {#if row.attackRewards?.length}<p>{row.attacker ?? 'Attaquants'} · {row.attackRewards.join(' · ')}</p>{/if}
-                      {#if row.defendRewards?.length}<p>{row.defender ?? 'Défenseurs'} · {row.defendRewards.join(' · ')}</p>{/if}
                     </article>
                   {/if}
                 {/each}
@@ -476,6 +477,5 @@
   .panel-heading { justify-content: space-between; }
   .panel-heading > h2 { margin-block: 0 .55rem; }
   .world-panel.wide { grid-column: 1 / -1; }
-  progress { inline-size: 100%; accent-color: var(--accent); }
   ul { padding-inline-start: 1.2rem; }
 </style>

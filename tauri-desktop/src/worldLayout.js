@@ -6,7 +6,8 @@ export const WORLD_MODULES = {
   resurgence: 'Résurgence Prime',
   circuit: 'Circuit',
   fissures: 'Fissures',
-  activities: 'Activités et invasions',
+  activities: 'Activités',
+  invasions: 'Invasions',
   nightwave: 'Boutique des Ondes nocturnes',
   baro: 'Baro Ki’Teer',
   bounties: 'Mises à prix',
@@ -26,16 +27,18 @@ function knownIds(value) {
 }
 
 export function normalizeWorldLayout(value) {
+  const oldLayout = Array.isArray(value?.order) && value.order.includes('activities') && !value.order.includes('invasions');
+  const order = oldLayout ? value.order.flatMap(id => id === 'activities' ? [id, 'invasions'] : [id]) : value?.order;
   const hidden = knownIds(value?.hidden);
+  if (oldLayout && hidden.includes('activities') && !hidden.includes('invasions')) hidden.push('invasions');
   return {
-    order: [...new Set([...knownIds(value?.order), ...moduleIds])],
+    order: [...new Set([...knownIds(order), ...moduleIds])],
     hidden: hidden.length < moduleIds.length ? hidden : [],
     wide: Array.isArray(value?.wide) ? knownIds(value.wide) : DEFAULT_WORLD_LAYOUT.wide,
   };
 }
 
-// Project the World part of WFHelper's presets onto the Rust panels. Some panels
-// group several upstream sections (for example Invasions and public alerts).
+// Project the World part of WFHelper's presets onto the Rust panels.
 export const WORLD_LAYOUT_PRESETS = [
   ['compactTrader', 'Échanges', ['fissures', 'cycles', 'vendors', 'activities', 'baro'], ['resets', 'circuit', 'bounties']],
   ['dailyChecklist', 'Suivi quotidien', ['resets', 'cycles', 'fissures', 'activities', 'vendors', 'bounties', 'baro'], ['circuit']],

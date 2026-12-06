@@ -1,7 +1,8 @@
 export const WORLD_DETACHED_PANELS = {
   cycles: { name: 'Cycles planétaires', tab: 'Cycles' },
   fissures: { name: 'Fissures', tab: 'Fissures' },
-  activities: { name: 'Activités et invasions', tab: 'Activités' },
+  activities: { name: 'Activités', tab: 'Activités' },
+  invasions: { name: 'Invasions', tab: 'Invasions' },
   baro: { name: 'Baro Ki’Teer', tab: 'Baro' },
   tracker: { name: 'Quotidien / Hebdo', tab: 'Quotidien / Hebdo' },
   arbitrations: { name: 'Arbitrages', tab: 'Arbitrages' },
