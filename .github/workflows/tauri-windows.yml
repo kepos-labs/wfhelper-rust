@@ -151,6 +151,8 @@ jobs:
             throw 'The upgrade changed the saved inventory preference.'
           }
           Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
+          node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory source validation failed.' }
           Uninstall-Setup
       - uses: actions/upload-artifact@v4
         with:

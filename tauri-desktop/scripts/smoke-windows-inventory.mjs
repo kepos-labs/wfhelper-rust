@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { basename, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true'
+    || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || !process.env.RUNNER_TEMP) {
+  throw new Error('This installed-app smoke requires a GitHub-hosted Windows runner.');
+}
+
+const [executable, applicationId] = process.argv.slice(2);
+assert.equal(basename(executable), 'wfhelper-tauri.exe');
+assert.equal(applicationId, 'lab.kepos.wfhelper');
+const roaming = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
+  "[Environment]::GetFolderPath('ApplicationData')"], { encoding: 'utf8', windowsHide: true }).trim();
+assert(roaming, 'The runner roaming AppData directory could not be resolved.');
+const preference = join(roaming, applicationId, 'inventory-source.json');
+const originalPreference = await readFile(preference);
+// Tauri resolves the known Roaming AppData folder independently of the child environment.
+assert(originalPreference.toString('utf8').replace(/^\uFEFF/, '').trim() === '{"disabled":true}',
+  'Expected the skip preference created by the preceding upgrade smoke.');
+
+const synthetic = await mkdtemp(join(process.env.RUNNER_TEMP, 'wfhelper-inventory-smoke-'));
+const appdata = join(synthetic, 'roaming');
+const snapshot = join(appdata, 'WFHelper', 'api-helper', 'inventory.json');
+const syntheticItem = '/Lotus/Types/Items/MiscItems/Rubedo';
+let child;
+let socket;
+let launch = 0;
+
+async function waitFor(description, check) {
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error('The installed app stopped during the inventory smoke.');
+    }
+    if (await check()) return;
+    await delay(250);
+  }
+  throw new Error(`Timed out waiting for ${description}.`);
+}
+
+async function evaluate(expression) {
+  const received = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
+  socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+  const [{ data }] = await received;
+  const reply = JSON.parse(data);
+  assert.equal(reply.id, 1, 'Expected a DevTools evaluation response.');
+  assert(!reply.error && !reply.result?.exceptionDetails, 'The browser could not evaluate a smoke assertion.');
+  return reply.result.result.value;
+}
+
+async function openInstalledApp() {
+  const listener = createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  listener.close();
+  await once(listener, 'close');
+  child = spawn(executable, [], {
+    env: {
+      ...process.env,
+      APPDATA: appdata,
+      LOCALAPPDATA: join(synthetic, 'local'),
+      WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${++launch}`),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    },
+    stdio: 'ignore',
+  });
+  await once(child, 'spawn');
+  let page;
+  await waitFor('the installed WebView2 page', async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+      page = (await response.json()).find(target => target.type === 'page' && target.webSocketDebuggerUrl);
+      return Boolean(page);
+    } catch { return false; }
+  });
+  const debuggerUrl = new URL(page.webSocketDebuggerUrl);
+  assert.equal(debuggerUrl.origin, `ws://127.0.0.1:${port}`);
+  socket = new WebSocket(debuggerUrl);
+  await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
+}
+
+async function closeInstalledApp() {
+  socket?.close();
+  socket = undefined;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit', { signal: AbortSignal.timeout(12_000) });
+  // Ask the verified test PID to close normally so the real WebView can release its profile.
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `$app = Get-Process -Id ${child.pid} -ErrorAction SilentlyContinue; if ($app) { $null = $app.CloseMainWindow() }`],
+    { timeout: 5000, windowsHide: true });
+  } catch {
+    child.kill();
+  }
+  await Promise.race([exited, delay(5500)]);
+  if (child.exitCode === null && child.signalCode === null) child.kill();
+  await exited;
+}
+
+const text = value => JSON.stringify(value);
+async function click(selector, label) {
+  await waitFor(label, () => evaluate(`
+    (() => {
+      const button = [...document.querySelectorAll(${text(selector)})]
+        .find(node => !node.disabled && node.textContent.trim() === ${text(label)});
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `));
+}
+
+const clickView = name => click('nav button', name);
+const clickWizard = name => click('dialog[open] button', name);
+const settings = '.source-settings';
+const hasText = (selector, label) => evaluate(`
+  [...document.querySelectorAll(${text(selector)})].some(node => node.textContent.trim() === ${text(label)})
+`);
+const hasSyntheticStock = count => evaluate(`
+  [...document.querySelectorAll('.inventory-table tbody tr')].some(row =>
+    row.querySelector('th button')?.textContent.trim() === 'Rubedo' &&
+    row.lastElementChild.textContent.trim() === ${text(String(count))})
+`);
+
+async function writeSnapshot(raw) {
+  const pending = `${snapshot}.next`;
+  await writeFile(pending, raw, { flag: 'wx' });
+  await rename(pending, snapshot);
+}
+
+const stock = count => JSON.stringify({ MiscItems: [{ ItemType: syntheticItem, ItemCount: count }] });
+try {
+  await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
+  await rm(preference);
+  await openInstalledApp();
+  await clickWizard('Suivre l’instantané');
+  await waitFor('the first-run assistant to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  await clickView('Réglages');
+  await waitFor('the missing automatic snapshot', async () =>
+    await hasText(`${settings} [role="status"]`, 'Aucun inventaire disponible')
+      && await hasText(`${settings} code`, snapshot));
+  await clickView('Inventaire');
+  await writeSnapshot(stock(12));
+  await waitFor('the first synthetic stock on the open Inventory view', () => hasSyntheticStock(12));
+  await writeSnapshot('{"MiscItems":[');
+  await waitFor('a rejection warning with the last valid stock still visible', async () => {
+    const warning = await evaluate(`
+      [...document.querySelectorAll('main .notice[role=status]')].some(node =>
+        node.textContent.includes('Inventaire local indisponible'))
+    `);
+    return warning && await hasSyntheticStock(12);
+  });
+  await writeSnapshot(stock(27));
+  await waitFor('the new stock after the provider replaces its file', () => hasSyntheticStock(27));
+  await closeInstalledApp();
+
+  await openInstalledApp();
+  await clickView('Réglages');
+  await waitFor('the restored automatic source', async () =>
+    await hasText(`${settings} [role="status"]`, 'Inventaire chargé')
+      && await hasText(`${settings} code`, snapshot));
+  await clickView('Inventaire');
+  await waitFor('the restored synthetic stock', () => hasSyntheticStock(27));
+  await clickView('Réglages');
+  await click(`${settings} button`, 'Choisir un mode d’inventaire…');
+  await clickWizard('Continuer sans inventaire');
+  await waitFor('the configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  await clickView('Inventaire');
+  await waitFor('the disconnected inventory', () =>
+    hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
+  assert(await readFile(snapshot, 'utf8') === stock(27), 'Disconnecting modified the synthetic source.');
+  console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
+} finally {
+  try {
+    await closeInstalledApp();
+  } finally {
+    await writeFile(preference, originalPreference);
+    await rm(synthetic, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+  }
+}
