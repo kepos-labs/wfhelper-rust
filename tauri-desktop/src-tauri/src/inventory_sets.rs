@@ -59,7 +59,7 @@ type MissingParts = Vec<(&'static str, u64)>;
 
 #[derive(Serialize)]
 pub(crate) struct PrimeSet {
-    id: &'static str,
+    pub(crate) id: &'static str,
     category: &'static str,
     name: String,
     prime: Option<bool>,

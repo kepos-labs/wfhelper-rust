@@ -18,6 +18,7 @@
   const breakdownKey = 'wfhelper.mastery.breakdown';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
   const roadmapModeKey = 'wfhelper.mastery.roadmap.mode';
+  const founderPreferenceKey = 'wfhelper.mastery.hide-founder';
   const goalLabels = {
     mastered: 'Maîtrisé', owned: 'Possédé', queued: 'Déjà en Fonderie',
     unavailable: 'Recette indisponible', materials: 'Composants ou schéma manquants',
@@ -41,6 +42,7 @@
   const pins = $derived(savedPins.ids);
   let completedPins = $state.raw([]);
   let pinnedOnly = $state(false);
+  let hideFounder = $state(false);
   let foundryFilter = $state('all');
   let primeFilter = $state('all');
   let vaultFilter = $state('all');
@@ -419,7 +421,7 @@
       const objectiveIds = [...pins];
       const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
       const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion,
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
       if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
       if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
@@ -435,12 +437,28 @@
       acquisitionsLoaded = data.acquisitions !== null;
       materialsFor = JSON.stringify(autoRemoved ? pins : objectiveIds);
       error = data.warning ?? '';
+      return true;
     } catch (problem) {
       error = String(problem);
+      return false;
     } finally {
       busy = false;
     }
   }
+
+  async function changeFounderPreference(event) {
+    const previous = hideFounder;
+    hideFounder = event.currentTarget.checked;
+    limit = 40;
+    roadmapRelicSnapshot = null;
+    roadmapPlatinumSnapshot = null;
+    if (!await refresh(false, false, acquisitionsLoaded, completionOpen)) {
+      hideFounder = previous;
+      return;
+    }
+    try { localStorage.setItem(founderPreferenceKey, String(hideFounder)); } catch {}
+  }
+
   onMount(() => {
     try {
       savedPins = decodeMasteryPins(localStorage.getItem(masteryPinKey));
@@ -452,6 +470,7 @@
       if (localStorage.getItem(breakdownKey) === 'rings') breakdown = 'rings';
       plannerSort = validPlannerSort(localStorage.getItem(plannerSortKey));
       roadmapMode = validRoadmapMode(localStorage.getItem(roadmapModeKey));
+      hideFounder = localStorage.getItem(founderPreferenceKey) === 'true';
     } catch {}
     if (initialItem) {
       linkedId = initialItem.id;
@@ -562,6 +581,7 @@
       <button type="button" disabled={busy} onclick={() => refresh(false, true)}>Charger les états de fabrication</button>
     {/if}
     <label class="pin-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
+    <label class="pin-filter"><input type="checkbox" checked={hideFounder} disabled={busy} onchange={changeFounderPreference} /> Masquer les équipements Fondateurs</label>
   {:else if tab === 'Incarnon'}
     <label>Emplacement<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Tous</option>
       <option>Principale</option><option>Secondaire</option><option>Mêlée</option>

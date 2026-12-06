@@ -193,6 +193,14 @@ struct Acquisition {
 
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
+fn include_mastery_equipment(id: &str, hide_founder: bool) -> bool {
+    !hide_founder || !matches!(id,
+        "/Lotus/Powersuits/Excalibur/ExcaliburPrime"
+        | "/Lotus/Weapons/Tenno/Pistol/LatoPrime"
+        | "/Lotus/Weapons/Tenno/Melee/LongSword/SkanaPrime"
+    )
+}
+
 struct AcquisitionCatalog {
     by_blueprint: BTreeMap<String, String>,
     by_product: BTreeMap<String, AcquisitionSources>,
@@ -770,6 +778,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn founder_preference_uses_exact_ids_without_hiding_homonyms() {
+        let founder = "/Lotus/Weapons/Tenno/Pistol/LatoPrime";
+        assert!(include_mastery_equipment(founder, false));
+        assert!(!include_mastery_equipment(founder, true));
+        assert!(!include_mastery_equipment("/Lotus/Powersuits/Excalibur/ExcaliburPrime", true));
+        assert!(!include_mastery_equipment("/Lotus/Weapons/Tenno/Melee/LongSword/SkanaPrime", true));
+        assert!(include_mastery_equipment("/Lotus/Weapons/Tenno/Pistol/Lato", true));
+        assert!(include_mastery_equipment("/Lotus/Unknown/LatoPrime", true));
+    }
+
+    #[test]
     fn mastery_equipment_status_never_substitutes_a_base_item_or_an_unknown_modular_id() {
         use crate::inventory_sets::{EquipmentStatus, equipment_status};
         let rhino = "/Lotus/Powersuits/Rhino/Rhino";
@@ -1172,6 +1191,7 @@ pub async fn mastery_snapshot(
     load_sets: Option<bool>,
     load_relic_routes: Option<bool>,
     load_platinum_routes: Option<bool>,
+    hide_founder: Option<bool>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -1188,6 +1208,7 @@ pub async fn mastery_snapshot(
         return Err("Identifiant d’équipement invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
         let relic_catalog = (load_relic_routes == Some(true)).then(relic_route_catalog);
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
             Ok(regions) => (regions, None),
@@ -1222,7 +1243,7 @@ pub async fn mastery_snapshot(
             (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
         };
         let tracked = mastery::tracked(snapshot);
-        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+        let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().filter(|id| included(id)).collect();
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
@@ -1231,7 +1252,7 @@ pub async fn mastery_snapshot(
         } else {
             BTreeMap::new()
         };
-        let mut collection: Vec<_> = tracked.iter().map(|item| {
+        let mut collection: Vec<_> = tracked.iter().filter(|item| included(item.item_type)).map(|item| {
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required } = crate::inventory_sets::equipment_status(item.item_type);
             Equipment {
             name: item_name(item.item_type).into(),
@@ -1276,7 +1297,7 @@ pub async fn mastery_snapshot(
             ready_rank: None,
             objective_rank: None,
         });
-        let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().map(|item| Suggestion {
+        let mut roadmap: Vec<_> = roadmap::recommend(&candidates).easy.into_iter().filter(|item| included(item.item_type)).map(|item| Suggestion {
             id: item.item_type.into(),
             name: item_name(item.item_type).into(),
             xp: item.remaining_xp,
@@ -1324,7 +1345,7 @@ pub async fn mastery_snapshot(
                     .filter(|(group, _, count)| group == "Recipes" && *count > 0)
                     .filter_map(|(_, blueprint, _)| catalog.by_blueprint.get(blueprint).map(String::as_str))
                     .collect();
-                catalog.by_product.iter().filter(|(id, _)| !excluded.contains(id.as_str()) && !held.contains(id.as_str()))
+                catalog.by_product.iter().filter(|(id, _)| included(id) && !excluded.contains(id.as_str()) && !held.contains(id.as_str()))
                     .map(|(id, sources)| Acquisition {
                         id: id.clone(), name: item_name(id).into(), sources: sources.clone(),
                     }).collect()
@@ -1377,8 +1398,11 @@ pub async fn mastery_snapshot(
             codex::project(local)
         });
         let completion = completion::project(snapshot, regions);
-        let incomplete_sets = (load_sets == Some(true))
-            .then(|| crate::inventory_sets::incomplete_sets(inventory));
+        let incomplete_sets = (load_sets == Some(true)).then(|| {
+            let mut rows = crate::inventory_sets::incomplete_sets(inventory);
+            rows.retain(|row| included(row.id));
+            rows
+        });
         let archon_shards = upgrades::shard_summary(snapshot);
         let route_targets = || {
             let easy: BTreeSet<_> = roadmap.iter().map(|row| row.id.as_str()).collect();
