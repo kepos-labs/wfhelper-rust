@@ -1,5 +1,8 @@
 use serde::Serialize;
 
+#[path = "profit_taker_archive.rs"]
+pub(crate) mod archive;
+
 const MAX_RUNS: usize = 1_000;
 const MAP: &str = "Script [Info]: EidolonMP.lua: Session map string: ";
 const BOUNTY: &str = "/Lotus/Types/Gameplay/Venus/Jobs/Heists/HeistProfitTakerBountyFour";
@@ -18,15 +21,18 @@ struct Run {
     phase_marks_ms: [Option<u64>; 4],
     end_ms: Option<u64>,
     status: &'static str,
+    #[serde(skip)]
+    journal_epoch: Option<i64>,
 }
 
 impl Run {
-    fn new(map_ms: u64) -> Self {
+    fn new(map_ms: u64, journal_epoch: Option<i64>) -> Self {
         Self {
             map_ms,
             phase_marks_ms: [None; 4],
             end_ms: None,
             status: "truncated",
+            journal_epoch,
         }
     }
 
@@ -45,6 +51,7 @@ fn parse(log: &[u8]) -> Result<Vec<Run>, String> {
     let mut runs = Vec::new();
     let mut active: Option<Run> = None;
     let mut high_water = 0;
+    let mut journal_epoch = None;
     for complete_line in log.split_inclusive(|&byte| byte == b'\n') {
         let Some(line) = complete_line.strip_suffix(b"\n") else {
             break;
@@ -69,6 +76,11 @@ fn parse(log: &[u8]) -> Result<Vec<Run>, String> {
         };
         if ms.saturating_add(1000) < high_water || event.starts_with("Sys [Diag]: Current time:") {
             runs.extend(active.take());
+            journal_epoch = if event.starts_with("Sys [Diag]: Current time:") {
+                crate::mission_replay::utc_anchor(event, ms as f64 / 1000.0)
+            } else {
+                None
+            };
             high_water = ms;
         } else if ms < high_water {
             continue;
@@ -88,7 +100,7 @@ fn parse(log: &[u8]) -> Result<Vec<Run>, String> {
                 runs.extend(active.take());
             }
             if observed && active.is_none() {
-                active = Some(Run::new(ms));
+                active = Some(Run::new(ms, journal_epoch));
             }
         } else if let Some(run) = active.as_mut() {
             if let Some(index) = event
@@ -132,7 +144,9 @@ pub(crate) async fn replay_profit_taker_log(
         else {
             return Ok(None);
         };
-        Ok(Some(serde_json::json!({"rows": parse(&bytes)?})))
+        let rows = parse(&bytes)?;
+        let offer = archive::stage(&rows)?;
+        Ok(Some(serde_json::json!({"rows": rows, "offer": offer})))
     })
     .await
     .map_err(|_| "Rejeu Profit-Taker interrompu.".to_owned())?
