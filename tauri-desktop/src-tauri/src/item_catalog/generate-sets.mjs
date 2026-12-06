@@ -111,8 +111,11 @@ for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
     if (!masterable.has(id) && !sets.has(id) && !masterySets.has(id)) continue;
     if (typeof item.isPrime !== 'boolean') continue;
     const vault = typeof item.vaulted === 'boolean' ? Number(item.vaulted) : '-';
+    const rank = Number.isSafeInteger(item.masteryReq) && item.masteryReq >= 0 ? item.masteryReq : '-';
     const previous = masteryEquipment.get(id);
-    if (!previous || (previous[1] === '-' && vault !== '-')) masteryEquipment.set(id, [Number(item.isPrime), vault]);
+    masteryEquipment.set(id, [Number(item.isPrime),
+      previous && vault === '-' ? previous[1] : vault,
+      previous && rank === '-' ? previous[2] : rank]);
   }
 }
 const masteryStatus = [...masteryEquipment.keys()].sort().map(id => [id, ...masteryEquipment.get(id)].join('\t')).join('\n') + '\n';

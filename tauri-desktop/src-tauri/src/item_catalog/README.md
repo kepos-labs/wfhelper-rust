@@ -16,6 +16,6 @@ The app loads no image data with the index. It uses image references for visible
 
 `mastery-market-blueprints.tsv` uses the pinned Public Export Plus sale metadata and exact blueprint-product IDs. Mastery suggests the in-game credit purchase when the remaining recipe ingredients are available. The listed credits cover the blueprint.
 
-`mastery-equipment-status.tsv` records Prime and vault status by exact item ID from pinned WFCD Items. Missing vault labels remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
+`mastery-equipment-status.tsv` records Prime status, vault status and mastery rank requirements by exact item ID from pinned WFCD Items. Missing vault or rank fields remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
 
 `foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

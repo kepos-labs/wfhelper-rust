@@ -4,6 +4,11 @@ export function validRoadmapMode(value) {
   return value === 'relics' || value === 'platinum' ? value : 'easy';
 }
 
+export function roadmapRankRequirement(required, currentRank) {
+  if (!Number.isInteger(required) || required <= 0) return null;
+  return { rank: required, locked: Number.isInteger(currentRank) && currentRank < required };
+}
+
 export function selectRoadmap(rows, collection, category, sort) {
   const visible = rows.map(row => {
     const equipment = collection.get(row.id);

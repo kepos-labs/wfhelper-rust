@@ -61,6 +61,7 @@ struct Equipment {
     subsumed: Option<bool>,
     prime: Option<bool>,
     vaulted: Option<bool>,
+    mastery_required: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -768,13 +769,16 @@ mod tests {
 
     #[test]
     fn mastery_equipment_status_never_substitutes_a_base_item_or_an_unknown_modular_id() {
+        use crate::inventory_sets::{EquipmentStatus, equipment_status};
         let rhino = "/Lotus/Powersuits/Rhino/Rhino";
         let prime = "/Lotus/Powersuits/Rhino/RhinoPrime";
         let braton = "/Lotus/Weapons/Tenno/Rifle/BratonPrime";
-        assert_eq!(crate::inventory_sets::equipment_status(rhino), (Some(false), None));
-        assert_eq!(crate::inventory_sets::equipment_status(prime), (Some(true), Some(true)));
-        assert_eq!(crate::inventory_sets::equipment_status(braton), (Some(true), Some(false)));
-        assert_eq!(crate::inventory_sets::equipment_status("/Lotus/Unknown/RhinoPrime"), (None, None));
+        let hek = "/Lotus/Weapons/Syndicates/SteelMeridian/LongGuns/SMHek";
+        assert_eq!(equipment_status(rhino), EquipmentStatus { prime: Some(false), vaulted: None, mastery_required: Some(0) });
+        assert_eq!(equipment_status(prime), EquipmentStatus { prime: Some(true), vaulted: Some(true), mastery_required: Some(0) });
+        assert_eq!(equipment_status(braton), EquipmentStatus { prime: Some(true), vaulted: Some(false), mastery_required: Some(8) });
+        assert_eq!(equipment_status(hek).mastery_required, Some(12));
+        assert_eq!(equipment_status("/Lotus/Unknown/RhinoPrime"), EquipmentStatus::default());
     }
 
     #[test]
@@ -1218,7 +1222,7 @@ pub async fn mastery_snapshot(
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
         let mut collection: Vec<_> = tracked.iter().map(|item| {
-            let (prime, vaulted) = crate::inventory_sets::equipment_status(item.item_type);
+            let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required } = crate::inventory_sets::equipment_status(item.item_type);
             Equipment {
             name: item_name(item.item_type).into(),
             id: item.item_type.into(),
@@ -1237,17 +1241,17 @@ pub async fn mastery_snapshot(
                 }),
             gilding: item.needs_gilding,
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
-            prime, vaulted,
+            prime, vaulted, mastery_required,
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
         if source_time(inventory).is_some() {
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
-                let (prime, vaulted) = crate::inventory_sets::equipment_status(id);
+                let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required } = crate::inventory_sets::equipment_status(id);
                 Equipment {
                 name: item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum: None, xp: None, remaining_xp: None, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
-                prime, vaulted,
+                prime, vaulted, mastery_required,
             }}));
         }
         let mut account = roadmap::account_progress(snapshot).map(|progress| Account {

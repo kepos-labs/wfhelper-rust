@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
+import { roadmapRankRequirement, selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
 
 test('roadmap filters before ranking and preserves the recommended order until XP is selected', () => {
   const equipment = new Map([
@@ -22,4 +22,12 @@ test('roadmap filters before ranking and preserves the recommended order until X
   equal(rows[0].id, '/future');
   equal(validRoadmapMode('relics'), 'relics');
   equal(validRoadmapMode('retired'), 'easy');
+});
+
+test('a roadmap rank lock uses the earned rank and preserves unknown requirements', () => {
+  deepEqual(roadmapRankRequirement(12, 8), { rank: 12, locked: true });
+  deepEqual(roadmapRankRequirement(12, 12), { rank: 12, locked: false });
+  deepEqual(roadmapRankRequirement(12, null), { rank: 12, locked: false });
+  equal(roadmapRankRequirement(0, 0), null);
+  equal(roadmapRankRequirement(null, 10), null);
 });

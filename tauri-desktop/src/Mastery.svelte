@@ -9,7 +9,7 @@
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
-  import { selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
+  import { roadmapRankRequirement, selectRoadmap, validRoadmapMode } from './masteryRoadmap.js';
   let { initialItem } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
@@ -184,6 +184,7 @@
   const knownXp = $derived(objectiveXp.known);
   const unknownXp = $derived(objectiveXp.unknown);
   const trustedAccount = $derived(data?.source != null && !data?.warning);
+  const earnedRank = $derived(trustedAccount ? data?.account?.rank ?? null : null);
   const easyXp = $derived(sumMasteryXp((data?.roadmap ?? []).map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
   const readyItems = $derived((data?.roadmap ?? []).filter(item => item.ready));
   const readyXp = $derived(sumMasteryXp(readyItems.map(item => item.xp ?? collectionById.get(item.id)?.remaining_xp)));
@@ -458,6 +459,13 @@
   });
 </script>
 
+{#snippet rankRequirement(required)}
+  {@const requirement = roadmapRankRequirement(required, earnedRank)}
+  {#if requirement}
+    <p class:rank-locked={requirement.locked}>Rang de maîtrise {requirement.rank} requis{requirement.locked ? ' · Rang actuel ' + earnedRank : ''}</p>
+  {/if}
+{/snippet}
+
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
@@ -714,6 +722,7 @@
         selectedEquipment.remaining_xp != null ? count.format(selectedEquipment.remaining_xp) + ' XP de maîtrise restants' : 'Progression restante inconnue'}</p>
       {#if selectedEquipment.subsumed != null}<p>Helminth · {selectedEquipment.subsumed ? 'Absorbé' : 'À absorber'}</p>{/if}
       {#if selectedEquipment.vaulted != null}<p>Voûte · {selectedEquipment.vaulted ? 'En voûte' : 'Hors voûte'} · Catalogue WFCD</p>{/if}
+      {@render rankRequirement(selectedEquipment.mastery_required)}
       {#if selectedShardCopies.length}
         <h3>Éclats implantés</h3>
         <div class="completion-groups">
@@ -823,6 +832,7 @@
           <article>
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
             <h3>{@render roadmapItemLink(item)}</h3>
+            {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
             <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
               {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
             <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
@@ -856,6 +866,7 @@
           <article>
             <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
             <h3>{@render roadmapItemLink(item)}</h3>
+            {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
             {#if item.estimate}
               <p>{platinumNumber.format(item.estimate.cost)} platines · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
                 {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
@@ -890,7 +901,9 @@
   {@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
   <div class="cards">
     {#each suggestions.slice(0, limit) as item (item.id)}
-      <article><h3>{@render roadmapItemLink(item)}</h3><p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+      <article><h3>{@render roadmapItemLink(item)}</h3>
+        {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
+        <p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
         {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
         <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
       </article>
@@ -1110,6 +1123,7 @@
 {/if}
 
 <style>
+  .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
   .set-heading { display: flex; gap: .75rem; align-items: center; }
   .set-heading h2 { margin: 0; }
   .set-heading p { margin-block: .2rem 0; }

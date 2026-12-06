@@ -32,13 +32,24 @@ static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(||
 });
 const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
-pub(crate) fn equipment_status(id: &str) -> (Option<bool>, Option<bool>) {
-    static STATUS: LazyLock<BTreeMap<&str, (Option<bool>, Option<bool>)>> = LazyLock::new(|| {
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct EquipmentStatus {
+    pub(crate) prime: Option<bool>,
+    pub(crate) vaulted: Option<bool>,
+    pub(crate) mastery_required: Option<u16>,
+}
+
+pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
+    static STATUS: LazyLock<BTreeMap<&str, EquipmentStatus>> = LazyLock::new(|| {
         let flag = |raw| match raw { "0" => Some(false), "1" => Some(true), _ => None };
         include_str!("item_catalog/mastery-equipment-status.tsv").lines().filter_map(|row| {
-            let (id, fields) = row.split_once('\t')?;
-            let (prime, vault) = fields.split_once('\t')?;
-            Some((id, (flag(prime), flag(vault))))
+            let mut fields = row.split('\t');
+            let id = fields.next()?;
+            Some((id, EquipmentStatus {
+                prime: flag(fields.next()?),
+                vaulted: flag(fields.next()?),
+                mastery_required: fields.next()?.parse().ok(),
+            }))
         }).collect()
     });
     STATUS.get(id).copied().unwrap_or_default()
@@ -298,7 +309,7 @@ fn set_view(
     }
     let metadata = item_catalog::presentation(id);
     let item_name = display_name.unwrap_or(metadata.name).to_owned();
-    let (prime, vaulted) = equipment_status(id);
+    let EquipmentStatus { prime, vaulted, .. } = equipment_status(id);
     Some(PrimeSet {
         id,
         category,
