@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use tauri::Manager;
 
@@ -807,7 +807,7 @@ mod tests {
     fn saved_overlay_layout_round_trips_and_invalid_changes_preserve_it() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         fs::create_dir_all(&dir).unwrap();
-        struct Scratch(PathBuf);
+        struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
             fn drop(&mut self) {
                 let _ = fs::remove_file(&self.0);
