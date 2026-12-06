@@ -481,12 +481,24 @@ mod tests {
     #[test]
     #[ignore = "requires live Browse.wf public exports"]
     fn public_relic_icons_are_available() {
-        for name in ["ExportResources", "ExportRelics"] {
+        for (name, id) in [
+            ("ExportResources", "/Lotus/Types/Items/MiscItems/Ferrite"),
+            (
+                "ExportRelics",
+                "/Lotus/Types/Game/Projections/T1VoidProjectionCalibanPrimeEBronze",
+            ),
+        ] {
             let bytes = fetch_bytes(&format!("{BROWSE_EXPORT}/{name}.json"), 8 * 1024 * 1024)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             let catalog = IconCatalog::parse(&bytes)
                 .unwrap_or_else(|error| panic!("{name}: {error} ({} bytes)", bytes.len()));
-            assert!(!catalog.is_empty());
+            let icon = catalog.get(id).unwrap_or_else(|| panic!("{name}: missing {id}"));
+            let image = fetch_bytes(icon, 2 * 1024 * 1024)
+                .unwrap_or_else(|error| panic!("{name}: {icon}: {error}"));
+            assert!(
+                image.starts_with(b"\x89PNG\r\n\x1a\n"),
+                "{name}: {icon} did not return a PNG"
+            );
         }
     }
 
