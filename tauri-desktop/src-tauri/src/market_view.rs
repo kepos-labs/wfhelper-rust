@@ -22,7 +22,7 @@ pub(crate) struct RewardQuotes(Mutex<BTreeMap<String, (Instant, f64)>>);
 
 #[derive(Serialize)]
 pub(crate) struct RecentQuote {
-    price: f64,
+    price: Option<f64>,
     ttl_ms: u64,
 }
 
@@ -49,14 +49,6 @@ impl RewardQuotes {
         (now.saturating_duration_since(*time) < REWARD_QUOTE_TTL).then_some(*price)
     }
 
-    pub(crate) fn recent(&self, now: Instant) -> BTreeMap<String, RecentQuote> {
-        self.0.lock().map(|entries| {
-            entries.iter().filter_map(|(id, (time, price))| {
-                let ttl_ms = REWARD_QUOTE_TTL.saturating_sub(now.saturating_duration_since(*time)).as_millis() as u64;
-                (ttl_ms > 0).then(|| (id.clone(), RecentQuote { price: *price, ttl_ms }))
-            }).collect()
-        }).unwrap_or_default()
-    }
 }
 
 fn market_fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -352,6 +344,7 @@ pub(crate) struct MarketClosedAverage {
     slug: String,
     average: Option<f64>,
     last_sale_ms: Option<i64>,
+    valid_until_ms: i64,
 }
 
 #[derive(Default)]
@@ -375,6 +368,22 @@ impl ClosedAverageCache {
         }
         self.0.insert(result.game_ref.clone(), (now, until.min(now.saturating_add(300_000)), result));
     }
+
+    fn recent(&self, now: i64) -> BTreeMap<String, RecentQuote> {
+        self.0.iter().filter_map(|(id, (fetched, until, result))| {
+            (*fetched..*until).contains(&now).then(|| (id.clone(), RecentQuote {
+                price: result.average, ttl_ms: until.saturating_sub(now) as u64,
+            }))
+        }).collect()
+    }
+}
+
+static CLOSED_AVERAGES: std::sync::LazyLock<Mutex<ClosedAverageCache>> =
+    std::sync::LazyLock::new(|| Mutex::new(ClosedAverageCache::default()));
+
+pub(crate) fn cached_closed_averages() -> BTreeMap<String, RecentQuote> {
+    let Ok(now) = unix_now_ms() else { return BTreeMap::new() };
+    CLOSED_AVERAGES.lock().map(|cache| cache.recent(now)).unwrap_or_default()
 }
 
 fn unix_now_ms() -> Result<i64, &'static str> {
@@ -390,38 +399,40 @@ pub(crate) async fn market_closed_average(
     app: tauri::AppHandle,
     game_ref: String,
 ) -> Result<MarketClosedAverage, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        static CACHE: std::sync::LazyLock<Mutex<ClosedAverageCache>> =
-            std::sync::LazyLock::new(|| Mutex::new(ClosedAverageCache::default()));
-        let now_ms = unix_now_ms()?;
-        if let Some(cached) = CACHE.lock().ok().and_then(|cache| cache.get(&game_ref, now_ms)) {
-            return Ok(cached);
-        }
-        let catalog = catalog(&app)?;
-        let item = catalog
-            .by_game_ref(&game_ref)
-            .ok_or("Correspondance exacte indisponible sur warframe.market.")?;
-        // Validate the catalog slug before placing it in the legacy statistics route.
-        market::item_page_url(&item.slug).ok_or("Identifiant du Marché invalide.")?;
-        let url = format!("https://api.warframe.market/v1/items/{}/statistics", item.slug);
-        let payload = serde_json::from_slice(&market_fetch(&url, 1024 * 1024)?)
-            .map_err(|_| "Statistiques de vente illisibles.")?;
-        let now_ms = unix_now_ms()?;
-        let stats = statistics::closed_average(&payload, now_ms)?;
-        let valid_until = stats.as_ref().map_or(i64::MAX, |stats| stats.valid_until_ms);
-        let result = MarketClosedAverage {
-            game_ref,
-            slug: item.slug.clone(),
-            average: stats.as_ref().map(|stats| stats.average),
-            last_sale_ms: stats.map(|stats| stats.last_sale_ms),
-        };
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.insert(now_ms, valid_until, result.clone());
-        }
-        Ok(result)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || load_closed_average(&app, game_ref))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn load_closed_average(app: &tauri::AppHandle, game_ref: String) -> Result<MarketClosedAverage, String> {
+    if !game_ref.starts_with("/Lotus/") || game_ref.len() > 240 {
+        return Err("Identifiant d’objet Warframe invalide.".into());
+    }
+    let now_ms = unix_now_ms()?;
+    if let Some(cached) = CLOSED_AVERAGES.lock().ok().and_then(|cache| cache.get(&game_ref, now_ms)) {
+        return Ok(cached);
+    }
+    let catalog = catalog(app)?;
+    let item = catalog.by_game_ref(&game_ref)
+        .ok_or("Correspondance exacte indisponible sur warframe.market.")?;
+    // Validate the catalog slug before placing it in the legacy statistics route.
+    market::item_page_url(&item.slug).ok_or("Identifiant du Marché invalide.")?;
+    let url = format!("https://api.warframe.market/v1/items/{}/statistics", item.slug);
+    let payload = serde_json::from_slice(&market_fetch(&url, 1024 * 1024)?)
+        .map_err(|_| "Statistiques de vente illisibles.")?;
+    let now_ms = unix_now_ms()?;
+    let stats = statistics::closed_average(&payload, now_ms)?;
+    let valid_until = stats.as_ref().map_or(i64::MAX, |stats| stats.valid_until_ms);
+    let result = MarketClosedAverage {
+        game_ref,
+        slug: item.slug.clone(),
+        average: stats.as_ref().map(|stats| stats.average),
+        last_sale_ms: stats.map(|stats| stats.last_sale_ms),
+        valid_until_ms: valid_until.min(now_ms.saturating_add(300_000)),
+    };
+    if let Ok(mut cache) = CLOSED_AVERAGES.lock() {
+        cache.insert(now_ms, valid_until, result.clone());
+    }
+    Ok(result)
 }
 
 fn market_item_url(
@@ -515,20 +526,25 @@ mod tests {
 
     #[test]
     fn recent_roadmap_quotes_keep_exact_ids_and_the_original_expiry() {
-        let quotes = RewardQuotes::default();
-        let now = Instant::now();
-        assert!(quotes.recent(now).is_empty());
-        quotes.remember(&BTreeMap::from([
-            ("/Lotus/Weapon".into(), Some(12.5)),
-            ("/Lotus/WeaponPrime".into(), Some(28.0)),
-            ("/Lotus/Unpriced".into(), None),
-        ]), now);
-        let report = quotes.recent(now + Duration::from_secs(299));
-        assert_eq!(report["/Lotus/Weapon"].price, 12.5);
-        assert_eq!(report["/Lotus/WeaponPrime"].price, 28.0);
-        assert_eq!(report["/Lotus/Weapon"].ttl_ms, 1000);
-        assert!(!report.contains_key("/Lotus/Unpriced"));
-        assert!(quotes.recent(now + REWARD_QUOTE_TTL).is_empty());
+        let mut quotes = ClosedAverageCache::default();
+        assert!(quotes.recent(1000).is_empty());
+        for (id, price, expiry) in [
+            ("/Lotus/Weapon", Some(15.0), 2000),
+            ("/Lotus/WeaponPrime", Some(28.0), 3000),
+            ("/Lotus/Unpriced", None, 2000),
+        ] {
+            quotes.insert(1000, expiry, MarketClosedAverage {
+                game_ref: id.into(), slug: "fixture".into(), average: price,
+                last_sale_ms: Some(999), valid_until_ms: expiry,
+            });
+        }
+        let report = quotes.recent(1500);
+        assert_eq!(report["/Lotus/Weapon"].price, Some(15.0));
+        assert_eq!(report["/Lotus/WeaponPrime"].price, Some(28.0));
+        assert_eq!(report["/Lotus/Weapon"].ttl_ms, 500);
+        assert_eq!(report["/Lotus/Unpriced"].price, None);
+        assert!(!quotes.recent(2000).contains_key("/Lotus/Weapon"));
+        assert!(quotes.recent(3000).is_empty());
     }
 
     #[test]
@@ -561,6 +577,7 @@ mod tests {
             slug: "one".into(),
             average: Some(19.0),
             last_sale_ms: Some(9_000),
+            valid_until_ms: 10_010,
         });
         let cached = cache.get("/Lotus/Items/One", 10_009).unwrap();
         assert_eq!(cached.average, Some(19.0));

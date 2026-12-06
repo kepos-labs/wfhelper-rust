@@ -2199,7 +2199,7 @@ pub async fn mastery_snapshot(
                 .map(|item| (item.id.as_str(), item.remaining_xp)).collect::<BTreeMap<_, _>>()
         };
         let cached_roadmap = cached_roadmap == Some(true);
-        let mut roadmap_prices = cached_roadmap.then(|| app.state::<crate::market_view::RewardQuotes>().recent(Instant::now()));
+        let mut roadmap_prices = cached_roadmap.then(crate::market_view::cached_closed_averages);
         let platinum_routes = (trusted_inventory && (load_platinum_routes == Some(true)
             || roadmap_prices.as_ref().is_some_and(|prices| !prices.is_empty())))
             .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));

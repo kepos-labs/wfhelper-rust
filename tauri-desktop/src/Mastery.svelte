@@ -172,7 +172,7 @@
       (!platinumCategory || row.category === platinumCategory) && (match(row.name) || row.parts.some(part => match(part.name)))),
     platinumQuotes, platinumSort,
   ));
-  const platinumBatch = $derived(selectMasteryQuoteIds(platinumRecommendations.slice(0, limit), platinumQuotes));
+  const platinumBatch = $derived(selectMasteryQuoteIds(platinumRecommendations, platinumQuotes));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
     match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
     .sort((a, b) => collator.compare(a.name, b.name)));
@@ -306,24 +306,38 @@
     platinumQuotes = next;
   }
 
-  async function quotePlatinum(ids, reset = false) {
+  async function quotePlatinum(ids) {
     if (!ids.length || platinumBusy) return;
     platinumBusy = true;
     platinumWarning = '';
     try {
-      const report = await invoke('relic_quotes', { ids });
-      if (disposed) return;
       const next = new Map(platinumQuotes);
-      if (reset) for (const id of ids) next.delete(id);
       const expiries = new Map(roadmapQuoteExpiry);
-      for (const id of ids) if (Object.hasOwn(report.prices, id)) {
-        next.set(id, report.prices[id]);
-        if (report.prices[id] > 0) expiries.set(id, performance.now() + 300_000);
-        else expiries.delete(id);
+      let failed = 0;
+      for (const id of ids.slice(0, 16)) {
+        if (disposed) return;
+        try {
+          const history = await invoke('market_closed_average', { gameRef: id });
+          if (history.game_ref !== id) throw new Error('Résultat du Marché incohérent.');
+          const ttl = history.valid_until_ms - Date.now();
+          if (ttl > 0) {
+            next.set(id, history.average);
+            expiries.set(id, performance.now() + ttl);
+          }
+        } catch (reason) {
+          failed += 1;
+          if (failed === 1) platinumWarning = String(reason);
+          if (/429/.test(String(reason))) break;
+          // A transient failure stays unknown, but skipping it briefly
+          // allows the next explicit batch to reach other equipment.
+          if (!next.has(id)) next.set(id, null);
+          if (!expiries.has(id)) expiries.set(id, performance.now() + 30_000);
+        }
       }
+      if (disposed) return;
       roadmapQuoteExpiry = expiries;
       platinumQuotes = next;
-      platinumWarning = report.warning ?? '';
+      expireRoadmapQuotes();
     } catch (reason) {
       if (!disposed) platinumWarning = String(reason);
     } finally { platinumBusy = false; }
@@ -763,10 +777,10 @@
 {#if tab === 'Collection'}
   {#if sort === 'platinum'}
     <div class="roadmap-heading">
-      <p>Offres publiques pour l’équipement ou l’ensemble complet, classées du prix le plus élevé au plus bas.</p>
+      <p>Moyenne pondérée des ventes closes sur 48 h pour l’équipement ou l’ensemble complet, du prix le plus élevé au plus bas.</p>
       <div>
         <button type="button" disabled={platinumBusy || !nextCollectionQuotes.length} onclick={() => quotePlatinum(nextCollectionQuotes)}>Coter les suivants</button>
-        <button type="button" disabled={platinumBusy || !visibleCollectionQuotes.length} onclick={() => quotePlatinum(visibleCollectionQuotes, true)}>Recoter les premiers</button>
+        <button type="button" disabled={platinumBusy || !visibleCollectionQuotes.length} onclick={() => quotePlatinum(visibleCollectionQuotes)}>Vérifier les premiers prix</button>
       </div>
     </div>
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
@@ -983,7 +997,7 @@
   <section class="cards" aria-label="Résumé des parcours de maîtrise">
     {@render routeXp('Actions accessibles', easyXp, 'Inventaire nécessaire')}
     {@render routeXp('Avec les reliques possédées', relicXp, 'Tables de reliques à charger')}
-    {@render routeXp('Acquisitions avec une cotation', pricedXp?.total ? pricedXp : null, 'Aucune offre récente en cache')}
+    {@render routeXp('Acquisitions avec une cotation', pricedXp?.total ? pricedXp : null, 'Aucun historique de ventes en cache')}
     <article>
       <h3>Meilleur gain par platine</h3>
       {#if bestPlatinum}
@@ -992,7 +1006,7 @@
       {:else}<p>Aucun gain coté pour le moment.</p>{/if}
     </article>
   </section>
-  {#if pricedXp?.total}<p role="status">Estimations fondées sur les offres de vente récentes de warframe.market, conservées cinq minutes.</p>{/if}
+  {#if pricedXp?.total}<p role="status">Estimations fondées sur la moyenne pondérée des ventes closes sur 48 h de warframe.market, hors frais d’échange.</p>{/if}
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
@@ -1060,13 +1074,13 @@
     <div class="roadmap-heading"><h2>Équipements à compléter en platine</h2>
       <button type="button" disabled={platinumBusy || !platinumBatch.length} onclick={() => quotePlatinum(platinumBatch)}>Coter les prochains objets</button>
     </div>
-    {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes pièces aux offres publiques.</p>{/if}
+    {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes pièces aux ventes closes.</p>{/if}
     {#if !busy && !data?.foundry_states_available && data?.source != null}
       <button type="button" onclick={() => refresh(false, true, false)}>Charger les recettes</button>
     {/if}
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
     {#if data?.platinum_routes}
-      <p>Estimations par pièce à partir des offres de vente publiques sur warframe.market. Les prix et les quantités disponibles peuvent évoluer.</p>
+      <p>Moyenne pondérée par quantité des ventes closes sur les 48 dernières heures, hors frais d’échange. Charge l’historique pour obtenir une estimation.</p>
       <div class="filters">
         <label>Catégorie<select bind:value={platinumCategory} onchange={() => { limit = 40; }}>
           <option value="">Toutes</option>
@@ -1099,7 +1113,7 @@
               {/each}</ul>
               {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
             {/if}
-            <button type="button" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()), true)}>Coter <span class="visually-hidden">{item.name}</span></button>
+            <button type="button" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
             <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
           </article>
         {/each}

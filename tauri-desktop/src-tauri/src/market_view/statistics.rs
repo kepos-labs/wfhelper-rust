@@ -129,6 +129,20 @@ mod tests {
     }
 
     #[test]
+    fn purchase_price_weights_closed_trade_volume_instead_of_using_the_live_ask() {
+        let payload = json!({"payload": {
+            "statistics_live": {"48hours": [{"order_type":"sell","median":5}]},
+            "statistics_closed": {"48hours": [
+                {"datetime":"2026-12-06T08:00:00Z","wa_price":10,"volume":3},
+                {"datetime":"2026-12-06T09:00:00Z","wa_price":30,"volume":1}
+            ]}
+        }});
+        let average = closed_average(&payload, time("2026-12-06T10:00:00Z"))
+            .unwrap().unwrap();
+        assert_eq!(average.average, 15.0);
+    }
+
+    #[test]
     fn weights_eligible_unique_closed_buckets_and_prefers_live_reference() {
         let payload = json!({"payload": {
             "statistics_live": {"48hours": [
