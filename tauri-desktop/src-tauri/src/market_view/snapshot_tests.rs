@@ -1,0 +1,120 @@
+use super::*;
+
+const NOW: i64 = 1_796_583_900_000;
+
+#[test]
+fn rejects_stale_and_wrong_basis_quotes_and_keeps_exact_ids() {
+    let source = serde_json::json!({
+        "version": 1, "generatedAt": NOW - 1_000,
+        "prices": {
+            "test_item": {"status":"ok","median":13.5,"timestamp":NOW - 30_000,"priceBasis": PRICE_BASIS},
+            "other_item": {"status":"ok","median":500,"timestamp":NOW - PRICE_TTL_MS - 1,"priceBasis": PRICE_BASIS},
+            "exact_boundary": {"status":"ok","median":14,"timestamp":NOW - PRICE_TTL_MS,"priceBasis": PRICE_BASIS},
+            "future_item": {"status":"ok","median":71,"timestamp":NOW + 1,"priceBasis": PRICE_BASIS},
+            "unknown_item": {"status":"ok","median":90,"timestamp":NOW,"priceBasis":PRICE_BASIS},
+            "old_formula": {"status":"ok","median":40,"timestamp":NOW,"priceBasis":"closed-daily-median-v1"},
+            "test_item:rank-v3:r3": {"status":"ok","median":185,"timestamp":NOW,"priceBasis": PRICE_BASIS},
+            "not_listed": {"status":"no_data","median":null,"timestamp":NOW,"priceBasis":PRICE_BASIS},
+            "ambiguous_a": {"status":"ok","median":200,"timestamp":NOW,"priceBasis":PRICE_BASIS}
+        },
+        "meta": {}, "orderSummaries": {}
+    });
+    let catalog = MarketCatalog::parse(
+        br#"{"data":[
+        {"slug":"test_item","gameRef":"/Lotus/Test"},
+        {"slug":"other_item","gameRef":"/Lotus/Other"},
+        {"slug":"exact_boundary","gameRef":"/Lotus/Boundary"},
+        {"slug":"future_item","gameRef":"/Lotus/Future"},
+        {"slug":"old_formula","gameRef":"/Lotus/Old"},
+        {"slug":"not_listed","gameRef":"/Lotus/Unlisted"},
+        {"slug":"ambiguous_a","gameRef":"/Lotus/Ambiguous"},
+        {"slug":"ambiguous_b","gameRef":"/Lotus/Ambiguous"}
+    ]}"#,
+    )
+    .unwrap();
+    let snapshot = parse_snapshot(&serde_json::to_vec(&source).unwrap(), NOW).unwrap();
+    let quotes = project_quotes(&snapshot, &catalog, NOW);
+    assert_eq!(quotes.len(), 3);
+    assert_eq!(quotes["/Lotus/Test"].median, Some(13.5));
+    assert_eq!(quotes["/Lotus/Unlisted"].median, None);
+    assert_eq!(quotes["/Lotus/Boundary"].expires_at(NOW), Some(NOW));
+    assert!(quote_view(&quotes, NOW + 1)
+        .get("/Lotus/Boundary")
+        .is_none());
+    assert!(quote_view(&quotes, NOW + NO_DATA_TTL_MS + 1)
+        .get("/Lotus/Unlisted")
+        .is_none());
+    assert!(quote_view(&quotes, NOW + PRICE_TTL_MS).is_empty());
+}
+
+#[test]
+fn rate_limit_and_bad_updates_preserve_fresh_prior_quote() {
+    let entry = PriceEntry {
+        timestamp: NOW,
+        median: Some(11.0),
+        status: "ok".into(),
+        price_basis: PRICE_BASIS.into(),
+    };
+    let old = StoredSnapshot {
+        version: 1,
+        generated_at: NOW,
+        checked_at: NOW,
+        etag: Some("\"wf-test\"".into()),
+        prices: BTreeMap::from([("/Lotus/Keep".into(), entry)]),
+    };
+    let mut state = SnapshotCache {
+        data: Some(old),
+        ..SnapshotCache::default()
+    };
+    let attempt = NOW + REFRESH_MS;
+    state.fail(attempt, 120_000, "Limite du serveur".into());
+    assert!(!state.can_refresh(attempt + 119_999));
+    assert!(state.can_refresh(attempt + 120_000));
+    assert_eq!(state.current(attempt).0["/Lotus/Keep"].price, Some(11.0));
+    let invalid =
+        br#"{"version":2,"generatedAt":1796583900000,"prices":{},"meta":{},"orderSummaries":{}}"#;
+    assert!(parse_snapshot(invalid, attempt).is_err());
+    assert_eq!(
+        state.current(attempt + 120_000).0["/Lotus/Keep"].price,
+        Some(11.0)
+    );
+}
+
+#[test]
+fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
+    let dir = std::env::temp_dir().join(format!(
+        "wfhelper-market-{}-{}",
+        std::process::id(),
+        UNIX_EPOCH.elapsed().unwrap().as_nanos()
+    ));
+    let path = dir.join("market-public-prices-v1.json");
+    let mut recorded = StoredSnapshot {
+        version: 1,
+        generated_at: NOW,
+        checked_at: NOW,
+        etag: Some("\"wf-test\"".into()),
+        prices: BTreeMap::from([(
+            "/Lotus/Keep".into(),
+            PriceEntry {
+                timestamp: NOW,
+                median: Some(11.0),
+                status: "ok".into(),
+                price_basis: PRICE_BASIS.into(),
+            },
+        )]),
+    };
+    save_cache(&path, &recorded).unwrap();
+    recorded.prices.get_mut("/Lotus/Keep").unwrap().median = Some(12.0);
+    save_cache(&path, &recorded).unwrap();
+    let mut restored = SnapshotCache::default();
+    initialize(&mut restored, Some(&path), NOW + REFRESH_MS - 1);
+    let warm = NOW + REFRESH_MS - 1;
+    assert!(!restored.can_refresh(warm));
+    assert_eq!(restored.current(warm).0["/Lotus/Keep"].price, Some(12.0));
+    let after_expiry = NOW + PRICE_TTL_MS + 1;
+    assert!(read_cache(&path, after_expiry).is_none());
+    assert!(restored.can_refresh(after_expiry));
+    assert!(restored.current(after_expiry).0.is_empty());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

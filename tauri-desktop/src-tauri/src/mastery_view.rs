@@ -46,6 +46,7 @@ pub struct Snapshot {
     relic_error: Option<String>,
     platinum_routes: Option<Vec<PlatinumRoute>>,
     roadmap_prices: Option<BTreeMap<String, crate::market_view::RecentQuote>>,
+    roadmap_price_warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1973,6 +1974,7 @@ pub async fn mastery_snapshot(
     load_relic_routes: Option<bool>,
     load_platinum_routes: Option<bool>,
     cached_roadmap: Option<bool>,
+    refresh_roadmap_prices: Option<bool>,
     hide_founder: Option<bool>,
     codex_detail_id: Option<String>,
 ) -> Result<Snapshot, String> {
@@ -1994,6 +1996,16 @@ pub async fn mastery_snapshot(
         return Err("Identifiant du Codex invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let cached_roadmap = cached_roadmap == Some(true);
+        if cached_roadmap && refresh_roadmap_prices == Some(true) {
+            crate::market_view::refresh_bulk_prices(&app);
+        }
+        let (mut roadmap_prices, roadmap_price_warning) = if cached_roadmap {
+            let (prices, warning) = crate::market_view::roadmap_prices(&app);
+            (Some(prices), warning)
+        } else {
+            (None, None)
+        };
         let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
         let relic_catalog = requested_relic_catalog(load_relic_routes == Some(true), None, relic_route_catalog);
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
@@ -2198,8 +2210,6 @@ pub async fn mastery_snapshot(
             collection.iter().filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
                 .map(|item| (item.id.as_str(), item.remaining_xp)).collect::<BTreeMap<_, _>>()
         };
-        let cached_roadmap = cached_roadmap == Some(true);
-        let mut roadmap_prices = cached_roadmap.then(crate::market_view::cached_closed_averages);
         let platinum_routes = (trusted_inventory && (load_platinum_routes == Some(true)
             || roadmap_prices.as_ref().is_some_and(|prices| !prices.is_empty())))
             .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
@@ -2228,6 +2238,6 @@ pub async fn mastery_snapshot(
             None => (None, None),
         };
         let source_revision = inventory.revision();
-        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices })
+        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })
     }).await.map_err(|error| error.to_string())?
 }

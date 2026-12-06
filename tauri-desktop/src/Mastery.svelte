@@ -65,10 +65,13 @@
   let platinumSort = $state('efficiency');
   let platinumQuotes = $state.raw(new Map());
   let roadmapQuoteExpiry = $state.raw(new Map());
+  const roadmapQuoteObserved = new Map();
   let roadmapRelicSnapshot = $state.raw(null);
   let roadmapPlatinumSnapshot = $state.raw(null);
   let platinumBusy = $state(false);
   let platinumWarning = $state('');
+  let bulkPricesBusy = $state(false);
+  let bulkPriceWarning = $state('');
   let detailId = $state(null);
   let detailHeading = $state(null);
   let detailTrigger;
@@ -258,7 +261,7 @@
     if (name === 'Codex' && !data?.codex) refresh();
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
-    if (name === 'Feuille de route') refresh();
+    if (name === 'Feuille de route') refresh().then(refreshRoadmapPrices);
     if (name === 'Objectifs' && pins.length) refresh(false, true);
     if (name === 'Collection' && family === setCategory && data?.incomplete_sets == null) refresh();
   }
@@ -300,6 +303,7 @@
     for (const [id, expiry] of expiries) {
       if (expiry > now) continue;
       expiries.delete(id);
+      roadmapQuoteObserved.delete(id);
       next.delete(id);
     }
     roadmapQuoteExpiry = expiries;
@@ -311,33 +315,29 @@
     platinumBusy = true;
     platinumWarning = '';
     try {
-      const next = new Map(platinumQuotes);
-      const expiries = new Map(roadmapQuoteExpiry);
       let failed = 0;
       for (const id of ids.slice(0, 16)) {
         if (disposed) return;
         try {
           const history = await invoke('market_closed_average', { gameRef: id });
           if (history.game_ref !== id) throw new Error('Résultat du Marché incohérent.');
-          const ttl = history.valid_until_ms - Date.now();
-          if (ttl > 0) {
-            next.set(id, history.average);
-            expiries.set(id, performance.now() + ttl);
-          }
+          if (disposed) return;
+          mergeRoadmapPrices({ roadmap_prices: { [id]: {
+            price: history.average, ttl_ms: history.valid_until_ms - Date.now(),
+            observed_at: history.observed_at ?? Date.now(),
+          } } }, performance.now());
         } catch (reason) {
           failed += 1;
           if (failed === 1) platinumWarning = String(reason);
           if (/429/.test(String(reason))) break;
           // A transient failure stays unknown, but skipping it briefly
           // allows the next explicit batch to reach other equipment.
-          if (!next.has(id)) next.set(id, null);
-          if (!expiries.has(id)) expiries.set(id, performance.now() + 30_000);
+          if (disposed) return;
+          if (!platinumQuotes.has(id)) {
+            mergeRoadmapPrices({ roadmap_prices: { [id]: { price: null, ttl_ms: 30_000, observed_at: 0 } } }, performance.now());
+          }
         }
       }
-      if (disposed) return;
-      roadmapQuoteExpiry = expiries;
-      platinumQuotes = next;
-      expireRoadmapQuotes();
     } catch (reason) {
       if (!disposed) platinumWarning = String(reason);
     } finally { platinumBusy = false; }
@@ -552,6 +552,47 @@
     if (completedPins.length) pinError = 'La liste est pleine. Retire un objectif pour restaurer les autres.';
   }
 
+  function mergeRoadmapPrices(snapshot, requestTime) {
+    const next = new Map(platinumQuotes);
+    const expiries = new Map(roadmapQuoteExpiry);
+    const now = performance.now();
+    for (const [id, {price, ttl_ms, observed_at = 0}] of Object.entries(snapshot.roadmap_prices ?? {})) {
+      const expiry = requestTime + ttl_ms;
+      const previousStamp = (expiries.get(id) ?? 0) > now ? roadmapQuoteObserved.get(id) : undefined;
+      if (expiry <= now || observed_at < (previousStamp ?? 0)) continue;
+      if (observed_at === previousStamp && expiry <= expiries.get(id)) continue;
+      next.set(id, price);
+      expiries.set(id, expiry);
+      roadmapQuoteObserved.set(id, observed_at);
+    }
+    roadmapQuoteExpiry = expiries;
+    platinumQuotes = next;
+    expireRoadmapQuotes();
+  }
+
+  async function refreshRoadmapPrices(loaded) {
+    if (!loaded || disposed || tab !== 'Feuille de route' || data?.source == null || bulkPricesBusy) return;
+    bulkPricesBusy = true;
+    try {
+      const revision = data.source_revision;
+      const hideFounderAtRequest = hideFounder;
+      const requestTime = performance.now();
+      const snapshot = await invoke('mastery_snapshot', {
+        cachedRoadmap: true, refreshRoadmapPrices: true,
+        loadPlatinumRoutes: roadmapMode === 'platinum', hideFounder: hideFounderAtRequest,
+      });
+      if (disposed || tab !== 'Feuille de route') return;
+      bulkPriceWarning = snapshot.roadmap_price_warning ?? '';
+      if (data?.source_revision !== revision || snapshot.source_revision !== revision || hideFounder !== hideFounderAtRequest) return;
+      if (snapshot.platinum_routes) roadmapPlatinumSnapshot = { revision, rows: snapshot.platinum_routes };
+      mergeRoadmapPrices(snapshot, requestTime);
+    } catch (problem) {
+      if (!disposed && tab === 'Feuille de route') bulkPriceWarning = String(problem);
+    } finally {
+      bulkPricesBusy = false;
+    }
+  }
+
   async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded, loadCompletion = false, fetchRelicRoutes = false) {
     if (busy) return;
     busy = true;
@@ -573,17 +614,8 @@
       if (data.relic_routes) roadmapRelicSnapshot = { revision: data.source_revision, rows: data.relic_routes.rows };
       if (data.platinum_routes) roadmapPlatinumSnapshot = { revision: data.source_revision, rows: data.platinum_routes };
       if (cachedRoadmap) {
-        const next = new Map(platinumQuotes);
-        const expiries = new Map(roadmapQuoteExpiry);
-        for (const [id, {price, ttl_ms}] of Object.entries(data.roadmap_prices ?? {})) {
-          const expiry = requestTime + ttl_ms;
-          if (expiry <= (expiries.get(id) ?? performance.now())) continue;
-          next.set(id, price);
-          expiries.set(id, expiry);
-        }
-        roadmapQuoteExpiry = expiries;
-        platinumQuotes = next;
-        expireRoadmapQuotes();
+        bulkPriceWarning = data.roadmap_price_warning ?? '';
+        mergeRoadmapPrices(data, requestTime);
       }
       const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
@@ -639,7 +671,10 @@
         await tick();
         detailHeading?.focus();
       });
-    } else refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
+    } else {
+      const loaded = refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
+      if (tab === 'Feuille de route') loaded.then(refreshRoadmapPrices);
+    }
     if (tab === 'Codex') pollCodexProfile();
     const inventoryWatch = watchMasteryInventory({
       snapshot: () => data,
@@ -686,7 +721,7 @@
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
     refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'),
-      acquisitionsLoaded, completionOpen && tab === 'Collection');
+      acquisitionsLoaded, completionOpen && tab === 'Collection').then(refreshRoadmapPrices);
     if (tab === 'Codex') pollCodexProfile();
   }} disabled={busy}>Actualiser</button>
 </header>
@@ -1006,6 +1041,8 @@
       {:else}<p>Aucun gain coté pour le moment.</p>{/if}
     </article>
   </section>
+  {#if bulkPricesBusy}<p>Chargement des cotations groupées…</p>{/if}
+  {#if bulkPriceWarning}<p class="notice" role="status">{bulkPriceWarning}</p>{/if}
   {#if pricedXp?.total}<p role="status">Estimations fondées sur la moyenne pondérée des ventes closes sur 48 h de warframe.market, hors frais d’échange.</p>{/if}
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
@@ -1080,7 +1117,7 @@
     {/if}
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
     {#if data?.platinum_routes}
-      <p>Moyenne pondérée par quantité des ventes closes sur les 48 dernières heures, hors frais d’échange. Charge l’historique pour obtenir une estimation.</p>
+      <p>Moyenne pondérée par quantité des ventes closes sur les 48 dernières heures, hors frais d’échange. Utilise la cotation individuelle pour les objets absents du snapshot.</p>
       <div class="filters">
         <label>Catégorie<select bind:value={platinumCategory} onchange={() => { limit = 40; }}>
           <option value="">Toutes</option>

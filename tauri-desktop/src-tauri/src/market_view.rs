@@ -9,6 +9,7 @@ use std::{
 use tauri::Manager;
 use wfhelper_rust::market::{self, MarketCatalog, MarketItem, OfferFilters, Order};
 
+mod snapshot;
 mod statistics;
 
 #[derive(Default)]
@@ -24,6 +25,7 @@ pub(crate) struct RewardQuotes(Mutex<BTreeMap<String, (Instant, f64)>>);
 pub(crate) struct RecentQuote {
     price: Option<f64>,
     ttl_ms: u64,
+    observed_at: i64,
 }
 
 impl RewardQuotes {
@@ -73,11 +75,6 @@ pub(crate) fn catalog(app: &tauri::AppHandle) -> Result<Arc<MarketCatalog>, Stri
     let catalog = Arc::new(MarketCatalog::parse(&bytes).map_err(|error| error.to_string())?);
     cached.0 = Some(Arc::clone(&catalog));
     Ok(catalog)
-}
-
-#[cfg(windows)]
-pub(crate) fn cached_catalog(app: &tauri::AppHandle) -> Option<Arc<MarketCatalog>> {
-    app.state::<Mutex<CatalogCache>>().try_lock().ok()?.0.clone()
 }
 
 #[derive(Serialize)]
@@ -345,6 +342,7 @@ pub(crate) struct MarketClosedAverage {
     average: Option<f64>,
     last_sale_ms: Option<i64>,
     valid_until_ms: i64,
+    observed_at: i64,
 }
 
 #[derive(Default)]
@@ -372,7 +370,7 @@ impl ClosedAverageCache {
     fn recent(&self, now: i64) -> BTreeMap<String, RecentQuote> {
         self.0.iter().filter_map(|(id, (fetched, until, result))| {
             (*fetched..*until).contains(&now).then(|| (id.clone(), RecentQuote {
-                price: result.average, ttl_ms: until.saturating_sub(now) as u64,
+                price: result.average, ttl_ms: until.saturating_sub(now) as u64, observed_at: *fetched,
             }))
         }).collect()
     }
@@ -381,11 +379,38 @@ impl ClosedAverageCache {
 static CLOSED_AVERAGES: std::sync::LazyLock<Mutex<ClosedAverageCache>> =
     std::sync::LazyLock::new(|| Mutex::new(ClosedAverageCache::default()));
 
-pub(crate) fn cached_closed_averages() -> BTreeMap<String, RecentQuote> {
+fn cached_closed_averages() -> BTreeMap<String, RecentQuote> {
     let Ok(now) = unix_now_ms() else { return BTreeMap::new() };
     CLOSED_AVERAGES.lock().map(|cache| cache.recent(now)).unwrap_or_default()
 }
 
+pub(crate) fn roadmap_prices(app: &tauri::AppHandle) -> (BTreeMap<String, RecentQuote>, Option<String>) {
+    let (mut prices, warning) = snapshot::current(app);
+    for (id, direct) in cached_closed_averages() {
+        if prices.get(&id).is_none_or(|bulk| bulk.observed_at <= direct.observed_at) {
+            prices.insert(id, direct);
+        }
+    }
+    (prices, warning)
+}
+
+pub(crate) fn refresh_bulk_prices(app: &tauri::AppHandle) {
+    snapshot::refresh(app, true);
+}
+
+#[cfg(windows)]
+pub(crate) fn prewarm_bulk_prices(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || snapshot::refresh(&app, false));
+}
+
+#[cfg(windows)]
+pub(crate) fn bulk_reward_prices(ids: impl IntoIterator<Item = String>) -> BTreeMap<String, f64> {
+    snapshot::positive_prices(Some(ids.into_iter().collect()))
+}
+#[cfg(windows)]
+pub(crate) fn bulk_positive_prices() -> BTreeMap<String, f64> {
+    snapshot::positive_prices(None)
+}
 fn unix_now_ms() -> Result<i64, &'static str> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -427,6 +452,7 @@ fn load_closed_average(app: &tauri::AppHandle, game_ref: String) -> Result<Marke
         slug: item.slug.clone(),
         average: stats.as_ref().map(|stats| stats.average),
         last_sale_ms: stats.map(|stats| stats.last_sale_ms),
+        observed_at: now_ms,
         valid_until_ms: valid_until.min(now_ms.saturating_add(300_000)),
     };
     if let Ok(mut cache) = CLOSED_AVERAGES.lock() {
@@ -535,7 +561,7 @@ mod tests {
         ] {
             quotes.insert(1000, expiry, MarketClosedAverage {
                 game_ref: id.into(), slug: "fixture".into(), average: price,
-                last_sale_ms: Some(999), valid_until_ms: expiry,
+                last_sale_ms: Some(999), valid_until_ms: expiry, observed_at: 1_000,
             });
         }
         let report = quotes.recent(1500);
@@ -578,6 +604,7 @@ mod tests {
             average: Some(19.0),
             last_sale_ms: Some(9_000),
             valid_until_ms: 10_010,
+            observed_at: 10_000,
         });
         let cached = cache.get("/Lotus/Items/One", 10_009).unwrap();
         assert_eq!(cached.average, Some(19.0));
