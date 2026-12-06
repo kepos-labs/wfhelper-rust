@@ -2,7 +2,7 @@ use crate::history_view::follow;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -72,12 +72,27 @@ fn extra_entries(catalog: &Value) -> Vec<ExtraEntry<'_>> {
     groups.into_values().collect()
 }
 
+static EXTRA_ENTRIES: LazyLock<Vec<ExtraEntry<'static>>> = LazyLock::new(|| extra_entries(&CATALOG));
+
 static EXTRA_VARIANTS: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
-    extra_entries(&CATALOG).into_iter().flat_map(|group| {
+    EXTRA_ENTRIES.iter().flat_map(|group| {
         let primary = group.primary;
-        group.members.into_iter().map(move |id| (id.to_ascii_lowercase(), primary))
+        group.members.iter().map(move |id| (id.to_ascii_lowercase(), primary))
     }).collect()
 });
+
+static EXTRA_EXIMUS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    EXTRA_ENTRIES.iter().filter(|group| group.eximus_scans.is_some())
+        .map(|group| group.primary).collect()
+});
+
+fn extra_eximus_id(lowercase_id: &str) -> Option<String> {
+    let stem = lowercase_id.strip_suffix("avatarleader")
+        .or_else(|| lowercase_id.strip_suffix("leaderavatar"))?;
+    let base = format!("{stem}avatar");
+    let id = EXTRA_VARIANTS.get(&base)?;
+    EXTRA_EXIMUS.contains(id).then(|| format!("{id}{EXIMUS_SUFFIX}"))
+}
 
 fn parse_profile(content: &str) -> Result<Value, String> {
     let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
@@ -133,8 +148,10 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
                 if binding["eximus"].as_bool() == Some(true) { format!("{key}{EXIMUS_SUFFIX}") }
                 else { key.to_owned() }
             }
-            None => EXTRA_VARIANTS.get(&lowercase_id).copied()
-                .or_else(|| ayatan_treasure(&lowercase_id)).unwrap_or(id).to_owned(),
+            None => extra_eximus_id(&lowercase_id).unwrap_or_else(|| {
+                EXTRA_VARIANTS.get(&lowercase_id).copied()
+                    .or_else(|| ayatan_treasure(&lowercase_id)).unwrap_or(id).to_owned()
+            }),
         };
         let previous = scans.entry(canonical_id).or_default();
         *previous = (*previous).max(count);
@@ -372,6 +389,20 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn grouped_eximus_variants_use_their_own_scan_counter() {
+        let report = parse_profile(r#"{"Stats":{"Scans":[
+            {"type":"/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatar","scans":11},
+            {"type":"/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatarLeader","scans":2},
+            {"type":"/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanLeaderAvatar","scans":3}
+        ]}}"#).unwrap();
+        let rows = project(None).rows;
+        let base = rows.iter().find(|row| row.name == "Narmer Prod Crewman").unwrap();
+        let leader = rows.iter().find(|row| row.name == "Narmer Prod Crewman Eximus").unwrap();
+        assert_eq!(leader.required, Some(3));
+        assert_eq!(report["scans"], json!([[base.id, 11], [leader.id, 3]]));
+    }
 
     #[test]
     fn codex_groups_extra_enemies_across_factions_without_folding_distinct_requirements() {
