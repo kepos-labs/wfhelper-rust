@@ -84,7 +84,7 @@ find(window, "cycle window action",
 button(window, "Maîtrise")
 button(window, "Incarnon")
 visible_content(window, "Armes Incarnon")
-button(window, "Armes Incarnon natives")
+visible_content(window, "Armes Incarnon natives")
 find(window, "Laetum in the native catalogue",
      lambda role, name: role in {"push button", "toggle button"} and name == "Laetum")
 print(f"Verified Syndicates, World and Mastery in the installed app ({mode}).")
