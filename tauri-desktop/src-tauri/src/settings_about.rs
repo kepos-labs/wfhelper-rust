@@ -73,6 +73,40 @@ struct GithubAsset {
     size: u64,
 }
 
+#[derive(Clone, Copy)]
+enum Package {
+    Windows,
+    Debian,
+    AppImage,
+}
+
+impl Package {
+    fn installed() -> Option<Self> {
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            Some(Self::Windows)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(
+                if std::env::var_os("APPIMAGE").is_some_and(|path| !path.is_empty()) {
+                    Self::AppImage
+                } else {
+                    Self::Debian
+                },
+            )
+        } else {
+            None
+        }
+    }
+
+    fn asset_name(self, version: &str) -> String {
+        let suffix = match self {
+            Self::Windows => "windows-x64-setup.exe",
+            Self::Debian => "linux-amd64.deb",
+            Self::AppImage => "linux-amd64.AppImage",
+        };
+        format!("WFHelper-Rust-{version}-{suffix}")
+    }
+}
+
 fn release_version(version: &str) -> Option<[u64; 3]> {
     let mut parts = version.split('.');
     let mut result = [0; 3];
@@ -86,10 +120,11 @@ fn release_version(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
-fn classify_releases(
+fn classify_releases_for_package(
     bytes: &[u8],
     installed: String,
     current: [u64; 3],
+    package: Package,
 ) -> Result<UpdateCheck, String> {
     let releases: Vec<GithubRelease> =
         serde_json::from_slice(bytes).map_err(|_| "La liste des versions GitHub est illisible.")?;
@@ -107,7 +142,7 @@ fn classify_releases(
             {
                 return None;
             }
-            let filename = format!("WFHelper-Rust-{version}-windows-x64-setup.exe");
+            let filename = package.asset_name(version);
             release
                 .assets
                 .iter()
@@ -140,18 +175,18 @@ fn classify_releases(
 pub(crate) async fn about_check_update(app: tauri::AppHandle) -> Result<UpdateCheck, String> {
     let version = &app.package_info().version;
     let installed = version.to_string();
-    if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    let Some(package) = Package::installed() else {
         return Ok(UpdateCheck {
             installed,
             status: UpdateStatus::UnsupportedPlatform,
             release: None,
         });
-    }
+    };
     let current = [version.major, version.minor, version.patch];
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = crate::fetch_bytes(RELEASES_API, RELEASES_MAX_BYTES)
             .map_err(|error| format!("Impossible de consulter les versions GitHub · {error}"))?;
-        classify_releases(&bytes, installed, current)
+        classify_releases_for_package(&bytes, installed, current, package)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -189,6 +224,48 @@ pub(crate) async fn open_in_browser(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn classify_releases(
+        bytes: &[u8],
+        installed: String,
+        current: [u64; 3],
+    ) -> Result<UpdateCheck, String> {
+        classify_releases_for_package(bytes, installed, current, Package::Windows)
+    }
+
+    #[test]
+    fn linux_update_checks_only_consider_the_requested_package_format() {
+        let body = serde_json::to_vec(&[
+            release(
+                "rust-v1.0.0",
+                "WFHelper-Rust-1.0.0-linux-amd64.deb",
+                false,
+                false,
+            ),
+            release(
+                "rust-v1.1.0",
+                "WFHelper-Rust-1.1.0-linux-amd64.AppImage",
+                false,
+                true,
+            ),
+            release(
+                "rust-v2.0.0",
+                "WFHelper-Rust-2.0.0-windows-x64-setup.exe",
+                false,
+                false,
+            ),
+        ])
+        .unwrap();
+        let check = |package| {
+            serde_json::to_value(
+                classify_releases_for_package(&body, "0.9.9".into(), [0, 9, 9], package).unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(check(Package::Debian)["release"]["version"], "1.0.0");
+        assert_eq!(check(Package::AppImage)["release"]["version"], "1.1.0");
+        assert_eq!(check(Package::Windows)["release"]["version"], "2.0.0");
+    }
 
     fn release(tag: &str, filename: &str, draft: bool, prerelease: bool) -> serde_json::Value {
         serde_json::json!({
