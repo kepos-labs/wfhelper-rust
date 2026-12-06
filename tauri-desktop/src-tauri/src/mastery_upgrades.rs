@@ -30,6 +30,20 @@ mod tests {
     }
 
     #[test]
+    fn helminth_matches_known_variant_and_component_families_like_upstream() {
+        let nyx = "/Lotus/Powersuits/Jade/Jade";
+        let prime = "/Lotus/Powersuits/Jade/NyxPrime";
+        let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+        for alias in [prime, "/Lotus/Types/Recipes/WarframeRecipes/NyxPrimeHelmetBlueprint",
+            "/Lotus/Types/Recipes/WarframeRecipes/NyxSystemsBlueprint"] {
+            let consumed = BTreeSet::from([alias]);
+            assert_eq!(subsumed(Some(&consumed), nyx, "Nyx"), Some(true), "{alias}");
+            assert_eq!(subsumed(Some(&consumed), prime, "Nyx Prime"), None);
+            assert_eq!(subsumed(Some(&consumed), rhino, "Rhino"), Some(false));
+        }
+    }
+
+    #[test]
     fn shard_stock_preserves_copy_slots_tauforged_and_unknown_installed() {
         let mag = "/Lotus/Powersuits/Mag/Mag";
         let snapshot = json!({
@@ -96,25 +110,37 @@ pub(super) fn consumed_suits(snapshot: &Value) -> Option<BTreeSet<&str>> {
     )
 }
 
-fn variant(name: &str) -> bool {
-    name.split_whitespace().last().is_some_and(|suffix| {
-        ["prime", "umbra", "dex"]
-            .iter()
-            .any(|kind| suffix.eq_ignore_ascii_case(kind))
-    })
+fn frame_label(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    let name = name.strip_prefix("schéma · ").unwrap_or(&name);
+    let name = name.strip_suffix(" blueprint").unwrap_or(name);
+    [
+        " - châssis", " - neuroptiques", " - systèmes",
+        " chassis", " neuroptics", " systems",
+    ]
+    .iter()
+    .find_map(|suffix| name.strip_suffix(suffix))
+    .unwrap_or(name)
+    .trim()
+    .to_owned()
+}
+
+fn base_frame(label: &str) -> &str {
+    [" prime", " umbra", " dex"]
+        .iter()
+        .find_map(|suffix| label.strip_suffix(suffix))
+        .unwrap_or(label)
 }
 
 pub(super) fn subsumed(consumed: Option<&BTreeSet<&str>>, id: &str, name: &str) -> Option<bool> {
-    if variant(name) {
+    let label = frame_label(name);
+    if base_frame(&label) != label {
         return None;
     }
     let consumed = consumed?;
     Some(
         consumed.contains(id)
-            || consumed.iter().any(|id| {
-                let consumed_name = item_catalog::name(id);
-                consumed_name.eq_ignore_ascii_case(name)
-            }),
+            || consumed.iter().any(|id| base_frame(&frame_label(item_catalog::name(id))) == label),
     )
 }
 
