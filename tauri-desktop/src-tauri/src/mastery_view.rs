@@ -1964,6 +1964,7 @@ pub async fn mastery_snapshot(
     app: tauri::AppHandle,
     load_circuit: Option<bool>,
     load_recipes: Option<bool>,
+    cached_recipes_only: Option<bool>,
     objective_ids: Option<Vec<String>>,
     load_goal_requirements: Option<bool>,
     load_acquisitions: Option<bool>,
@@ -2031,8 +2032,13 @@ pub async fn mastery_snapshot(
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err()
             .map(|error| format!("Inventaire local indisponible · {error}"));
-        if load_recipes == Some(true) {
-            if let Err(error) = crate::foundry_view::load_mastery_recipes(&mut library) {
+        if load_recipes == Some(true) || cached_recipes_only == Some(true) {
+            let recipe_load = if cached_recipes_only == Some(true) {
+                crate::foundry_view::catalog(&mut library)
+            } else {
+                crate::foundry_view::load_mastery_recipes(&mut library)
+            };
+            if let Err(error) = recipe_load {
                 catalog_warning = Some(match catalog_warning {
                     Some(previous) => format!("{previous} · {error}"),
                     None => error,

@@ -8,10 +8,10 @@
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
-  import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
+  import { groupMasteryObjectives, masteryObjectiveRows, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
   import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
-  let { initialItem, onSources } = $props();
+  let { initialItem, initialTab = null, onSources } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
@@ -193,10 +193,7 @@
     (incarnonFilter === 'all' || (incarnonFilter === 'upcoming' ? row.weeks != null : incarnonStatus(row) === incarnonFilter))));
   const incarnonPages = $derived(paginateIncarnonGroups(incarnons, incarnonGroups, limit));
   const selectedIncarnon = $derived(incarnonRows.find(row => (row.id ?? row.name) === incarnonDetail));
-  const objectives = $derived.by(() => {
-    const equipment = new Map((data?.collection ?? []).map((row) => [row.id, row]));
-    return pins.map((id) => equipment.get(id) ?? { id, name: id.split('/').at(-1), remaining_xp: null });
-  });
+  const objectives = $derived(masteryObjectiveRows(pins, data?.collection));
   const foundryAction = $derived(new Map((data?.roadmap ?? []).map((item) => [item.id, item.action])));
   const objectiveXp = $derived(sumMasteryXp(objectives.map(item => item.remaining_xp)));
   const knownXp = $derived(objectiveXp.known);
@@ -662,6 +659,7 @@
       roadmapMode = validRoadmapMode(localStorage.getItem(roadmapModeKey));
       hideFounder = localStorage.getItem(founderPreferenceKey) === 'true';
     } catch {}
+    if (!initialItem && views.includes(initialTab)) tab = initialTab;
     if (!initialItem) restoreCollectionFilters();
     if (initialItem) {
       linkedId = initialItem.id;

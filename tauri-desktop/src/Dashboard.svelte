@@ -1,13 +1,14 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import DashboardMasteryGoals from './DashboardMasteryGoals.svelte';
   import DashboardMarketAlerts from './DashboardMarketAlerts.svelte';
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
 
   let { data, busy, error, refresh, openWorld, openFoundry, tradeHistory = null,
-    activityHistory = $bindable({}), openHistory, marketObservations, openMarket } = $props();
+    activityHistory = $bindable({}), openHistory, marketObservations, openMarket, openMasteryGoals } = $props();
 
   const preference = 'wfhelper-dashboard-layout-v1';
   const labels = {
@@ -16,6 +17,7 @@
     baro: 'Baro Ki’Teer',
     foundry: 'Fabrications prêtes',
     goals: 'Objectifs de fabrication',
+    masteryGoals: 'Objectifs de Maîtrise',
     inventoryValue: 'Valeur du stock',
     marketAlerts: 'Alertes du Marché',
     trades: 'Derniers échanges',
@@ -29,9 +31,9 @@
     arbitration: ['Analyse de partie', 'Voir les arbitrages'],
   };
   const presets = [
-    { label: 'Quotidien', order: ['cycles', 'fissures', 'baro', 'foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: [] },
-    { label: 'Reliques', order: ['fissures', 'cycles', 'baro', 'foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['foundry', 'goals', 'inventoryValue', 'marketAlerts', ...historyModules] },
-    { label: 'Fabrication', order: ['foundry', 'goals', 'cycles', 'baro', 'fissures', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['fissures', 'marketAlerts', ...historyModules] },
+    { label: 'Quotidien', order: ['cycles', 'fissures', 'baro', 'foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: [] },
+    { label: 'Reliques', order: ['fissures', 'cycles', 'baro', 'foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...historyModules] },
+    { label: 'Fabrication', order: ['foundry', 'goals', 'masteryGoals', 'cycles', 'baro', 'fissures', 'inventoryValue', 'marketAlerts', ...historyModules], hidden: ['fissures', 'marketAlerts', ...historyModules] },
   ];
   const number = new Intl.NumberFormat('fr-FR');
 
@@ -62,6 +64,7 @@
   let arbitrationPending = false;
   let closed = false;
   let valueWidget = $state(null);
+  let goalsWidget = $state(null);
   const sections = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const showFoundry = $derived(sections.includes('foundry') || sections.includes('goals'));
   const showArbitrations = $derived(sections.includes('arbitration'));
@@ -116,6 +119,7 @@
     if (showFoundry) loadFoundry();
     if (showArbitrations) void refreshArbitrations();
     void valueWidget?.refresh();
+    void goalsWidget?.refresh();
   }
 
   async function refreshArbitrations() {
@@ -205,6 +209,8 @@
         <button type="button" onclick={() => openFoundry('En cours')}>Voir les fabrications</button>
       {:else if section === 'goals'}
         <button type="button" onclick={() => openFoundry('Objectifs')}>Voir les objectifs</button>
+      {:else if section === 'masteryGoals' && openMasteryGoals}
+        <button type="button" onclick={openMasteryGoals}>Voir les objectifs de Maîtrise</button>
       {:else if section === 'inventoryValue' && openHistory}
         <button type="button" onclick={() => openHistory('Inventaire')}>Voir l’inventaire</button>
       {:else if section === 'marketAlerts' && openMarket}
@@ -259,6 +265,8 @@
           {/each}
           {#if foundry.goals.length > 5}<p>{number.format(foundry.goals.length)} objectifs enregistrés au total.</p>{/if}
         {/if}
+      {:else if section === 'masteryGoals'}
+        <DashboardMasteryGoals bind:this={goalsWidget} />
       {:else if section === 'inventoryValue'}
         <DashboardInventoryValue bind:this={valueWidget} />
       {:else if section === 'marketAlerts'}
