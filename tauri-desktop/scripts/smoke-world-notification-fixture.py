@@ -14,6 +14,8 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             self.send_error(403)
             return
         self.authority = self.path
+        if self.authority == "api.warframe.com:443":
+            print("Codex fixture: HTTPS tunnel opened.", flush=True)
         self.send_response_only(200, "Connection established")
         self.end_headers()
         plain_reader, plain_writer = self.rfile, self.wfile
@@ -37,8 +39,10 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
         if authority == "api.warframe.com:443":
             # Only the synthetic profile used by the installed-app test is available.
             if self.path != "/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567":
+                print("Codex fixture: unexpected request.", flush=True)
                 self.send_error(404)
                 return
+            print("Codex fixture: serving synthetic scans.", flush=True)
             self.send_json({"Stats": {"Scans": [
                 {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatar", "scans": 11},
                 {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatarLeader", "scans": 2},
