@@ -267,6 +267,7 @@ jobs:
                   "DailyAffiliation": 4000,
                   "Affiliations": [
                       {"Tag": "ArbitersSyndicate", "Standing": -20000, "Title": -1},
+                      {"Tag": "CephalonSudaSyndicate", "Standing": -20000, "Title": -1},
                       {"Tag": "CetusSyndicate", "Standing": 25000, "Title": 1, "Initiated": True},
                       {"Tag": "EntratiSyndicate", "Standing": 20000, "Title": 1, "Initiated": True},
                   ],
@@ -277,8 +278,12 @@ jobs:
               }, file)
           PY
 
+          # Encrypt only the generated inventory fixture in the public cache format.
+          openssl enc -aes-128-cbc -K 4c454f2d414c454309454f2d414c4543 \
+            -iv 313246474233362d4c45332d713d3900 -in "$fixture" -out "$test_root/lastData.dat"
+
           for executable in /usr/bin/wfhelper-tauri "$image"; do
-            for mode in with-inventory without-inventory; do
+            for mode in with-inventory without-inventory aleca-inventory; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
@@ -286,14 +291,24 @@ jobs:
                 APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
                   mode=$1
                   fixture=$2
-                  shift 2
+                  aleca_fixture=$3
+                  shift 3
                   gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
                     --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>" >/dev/null
                   if [[ $mode == with-inventory ]]; then set -- "$@" "$fixture"; fi
+                  if [[ $mode == aleca-inventory ]]; then set -- "$@" "$aleca_fixture"; fi
                   "$@" &
                   app=$!
                   trap '\''kill "$app" 2>/dev/null || true'\'' EXIT
                   /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
-                ' bash "$mode" "$fixture" "$executable"
+                  if [[ $mode == with-inventory ]]; then
+                    kill "$app"
+                    wait "$app" || [[ $? == 143 ]]
+                    # The next process reuses the same isolated XDG profile.
+                    "$@" &
+                    app=$!
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py syndicate-restart
+                  fi
+                ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"
             done
           done

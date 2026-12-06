@@ -73,10 +73,10 @@ def includes_content(window, text):
     return find(window, f"content containing {text!r}", contains)
 
 
-def syndicate_rank_flow(window):
+def choose_syndicate_rank_one(window, faction):
     wiki = find(
-        window, "Arbiters of Hexis Wiki control",
-        lambda role, name: role in BUTTON_ROLES and name == "Wiki · Arbiters of Hexis",
+        window, f"{faction} Wiki control",
+        lambda role, name: role in BUTTON_ROLES and name == f"Wiki · {faction}",
     )
     # Use the nearest ancestor with rank controls. WebKitGTK can expose the
     # syndicate card as an article or a generic container.
@@ -86,12 +86,22 @@ def syndicate_rank_flow(window):
                    if role in BUTTON_ROLES and name == "Rang 1"]
         if targets:
             if len(targets) != 1:
-                raise RuntimeError("The Arbiters card does not provide a unique rank 1 control")
-            click(targets[0], "Arbiters rank 1")
+                raise RuntimeError(f"The {faction} card does not provide a unique rank 1 control")
+            click(targets[0], f"{faction} rank 1")
             break
         card = card.parent
     else:
-        raise RuntimeError("No Arbiters rank 1 control in the accessible card")
+        raise RuntimeError(f"No {faction} rank 1 control in the accessible card")
+
+
+def shared_syndicate_costs(window):
+    includes_content(window, "180 000 crédits · 100 000 manquant(s)")
+    includes_content(window, "50 000 points · Arbiters of Hexis, Cephalon Suda · 2 j après aujourd’hui")
+    includes_content(window, "1 / 2 en stock · 1 manquant(s)")
+
+
+def syndicate_rank_flow(window):
+    choose_syndicate_rank_one(window, "Arbiters of Hexis")
     includes_content(window, "Rang 0 · Neutre")
     includes_content(window, "Adhésion comprise")
     includes_content(window, "90 000 crédits · 10 000 manquant(s)")
@@ -103,11 +113,8 @@ def syndicate_rank_flow(window):
         visible_content(modal, label)
     button(modal, "Fermer")
 
-    button(window, "Tableau de bord")
-    button(window, "Syndicats")
-    includes_content(window, "90 000 crédits · 10 000 manquant(s)")
-    button(window, "Effacer les objectifs")
-    visible_content(window, "Aucun objectif de rang sélectionné.")
+    choose_syndicate_rank_one(window, "Cephalon Suda")
+    shared_syndicate_costs(window)
 
 
 desktop = pyatspi.Registry.getDesktop(0)
@@ -116,6 +123,23 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode == "syndicate-restart":
+    button(window, "Syndicats")
+    shared_syndicate_costs(window)
+    button(window, "Effacer les objectifs")
+    visible_content(window, "Aucun objectif de rang sélectionné.")
+    print("Verified both Syndicate goals after restarting with the same profile.")
+    sys.exit(0)
+
+if mode == "aleca-inventory":
+    button(window, "Réglages")
+    visible_content(window, "Cache local AlecaFrame")
+    visible_content(window, "Inventaire chargé")
+    button(window, "Syndicats")
+    visible_content(window, "Ostron")
+    print("Verified a synthetic AlecaFrame cache in the installed app.")
+    sys.exit(0)
+
 if mode == "world-notification":
     button(window, "Continuer sans inventaire")
     button(window, "Monde")
