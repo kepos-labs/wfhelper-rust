@@ -424,11 +424,26 @@ if mode == "mastery-online-codex":
     click(summary, "Actualisation manuelle depuis Warframe")
     submit = find(window, "manual Codex profile submit", lambda role, name:
                   role in BUTTON_ROLES and name == "Consulter mon profil", enabled=True)
-    assert submit.queryComponent().grabFocus(), "Could not focus the Codex profile submit button."
-    subprocess.run(["xdotool", "key", "shift+Tab"], check=True, timeout=5)
-    subprocess.run(["xdotool", "type", "0123456789abcdef01234567"], check=True, timeout=5)
-    activate_button(submit, "Consulter mon profil")
-    includes_content(window, "Profil Warframe consulté · 2 relevés")
+    profile = next((node for node, role, _ in descendants(submit.parent)
+                    if role in {"password text", "protected text"}), None)
+    if profile is None or not profile.queryComponent().grabFocus():
+        if not submit.queryComponent().grabFocus():
+            raise RuntimeError("Could not focus the Codex profile form.")
+        subprocess.run(["xdotool", "key", "shift+Tab"], check=True, timeout=5)
+    deadline = time.monotonic() + 5
+    while not any(node.getState().contains(pyatspi.STATE_FOCUSED)
+                  for node, role, _ in descendants(submit.parent)
+                  if role in {"password text", "protected text", "text", "entry"}):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The Codex profile input did not receive focus.")
+        time.sleep(0.1)
+    subprocess.run(["xdotool", "type", "--clearmodifiers", "0123456789abcdef01234567"], check=True, timeout=5)
+    subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
+    try:
+        includes_content(window, "Profil Warframe consulté · 2 relevés")
+    except RuntimeError as error:
+        alerts = [name for _, role, name in descendants(window) if role == "alert" and name]
+        raise RuntimeError(f"Codex did not display the fixture. Visible alerts: {alerts}") from error
     button(window, "Actualiser les scans")
     includes_content(window, "Dernier relevé conservé · Attends une minute entre deux requêtes Codex.")
     includes_content(window, "Profil Warframe consulté · 2 relevés")
