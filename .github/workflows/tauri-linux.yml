@@ -320,12 +320,13 @@ jobs:
           SH
           chmod +x "$test_root/bin/xdg-open"
 
+          failures=()
           for executable in /usr/bin/wfhelper-tauri "$image"; do
             for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices syndicate-offline-parent syndicate-baro-expiry; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
-              XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
+              if ! XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
                 PATH="$test_root/bin:$PATH" WFHELPER_SMOKE_WIKI_URL="$profile/wiki-url" \
                 APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
                   mode=$1
@@ -422,11 +423,18 @@ jobs:
                     start_package "$@"
                     /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-workspace-restart
                   fi
-                ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"
+                ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"; then
+                failures+=("$(basename "$executable") ($mode)")
+              fi
             done
           done
+          if (( ${#failures[@]} )); then
+            printf 'Failed installed scenario: %s\n' "${failures[@]}" >&2
+            exit 1
+          fi
 
       - name: Preserve the Linux profile when replacing the public 0.1.1 package
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           shopt -s nullglob globstar
