@@ -403,12 +403,15 @@ async function exerciseNativeRivenPreview() {
   const panels = () => JSON.parse(execFileSync('pwsh', [
     '-NoProfile', '-NonInteractive', '-File', probe, '-OwnerProcessId', String(child.pid),
   ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }));
-  const toggle = payload => evaluate(`
-    window.__TAURI_INTERNALS__.invoke('overlay_riven_preview', { payload: ${text(payload)} }).then(() => true)
+  const toggle = (payload, comparison = null) => evaluate(`
+    window.__TAURI_INTERNALS__.invoke('overlay_riven_preview', {
+      payload: ${text(payload)}, comparison: ${text(comparison)}
+    }).then(() => true)
   `);
   assert.equal(panels().length, 0, 'Expected a clean native preview before the Riven test.');
   await toggle(fixture);
   try {
+    let singleWidth;
     await waitFor('the installed native Riven overlay', () => {
       const windows = panels();
       const panel = windows.find(window => window.Visible && window.Text.startsWith('Riven · Kuva Bramma CI'));
@@ -419,13 +422,21 @@ async function exerciseNativeRivenPreview() {
       assert(panel.Text.includes('Malus · Dégâts aux Grineer') && panel.Text.includes('×0,7 · B-'));
       assert((panel.ExtendedStyle & 0x08000000) !== 0, 'Expected WS_EX_NOACTIVATE.');
       assert((panel.ExtendedStyle & 0x20) !== 0, 'Expected WS_EX_TRANSPARENT.');
+      singleWidth = panel.Width;
       return true;
     });
+    await toggle(fixture, { ...fixture, rank: 6, rerolls: 4, grade: 'B-' });
+    await waitFor('the installed two-column Riven preview', () => panels().some(panel =>
+      panel.Visible && panel.Text.startsWith('Riven · Kuva Bramma CI')
+      && panel.Width > singleWidth && (panel.ExtendedStyle & 0x08000020) === 0x08000020));
+    await toggle(fixture);
+    await waitFor('the installed single Riven preview after closing comparison', () => panels().some(panel =>
+      panel.Visible && panel.Width === singleWidth && panel.Text.includes('Jet actuel · Note A+')));
   } finally {
     await toggle(null);
   }
   await waitFor('the installed Riven overlay to be destroyed', () => panels().length === 0);
-  console.log('Installed Windows Riven preview rendered its synthetic roll in a click-through, non-activating native panel and closed it.');
+  console.log('Installed Windows Riven preview opened one roll, expanded for comparison, returned to one roll, and closed the click-through non-activating panel.');
 }
 
 async function exerciseInventoryAndWorkspace() {
