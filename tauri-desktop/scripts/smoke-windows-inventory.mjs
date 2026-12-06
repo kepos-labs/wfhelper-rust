@@ -163,9 +163,14 @@ async function writeSnapshot(raw) {
   await rename(pending, snapshot);
 }
 
-const stock = (count, rank) => JSON.stringify({
+const stock = (count, rank, forma = 1) => JSON.stringify({
   PlayerLevel: rank,
-  MiscItems: [{ ItemType: syntheticItem, ItemCount: count }],
+  RegularCredits: 80000,
+  Affiliations: [{ Tag: 'ArbitersSyndicate', Standing: -20000, Title: -1 }],
+  MiscItems: [
+    { ItemType: syntheticItem, ItemCount: count },
+    { ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: forma },
+  ],
 });
 
 const hasMasteryRank = rank => hasText('main section[aria-label="Progression du compte"] h2', `Rang de maîtrise ${rank}`);
@@ -204,6 +209,33 @@ async function exerciseInventoryAndWorkspace() {
   await writeSnapshot(stock(27, 9));
   await waitFor('the new earned rank without navigating away from the Mastery roadmap', () => hasMasteryRank(9));
   console.log('Installed Windows Mastery refreshed its open roadmap from the updated inventory.');
+  await clickView('Syndicats');
+  await waitFor('the Arbiters rank goal control', () => evaluate(`
+    (() => {
+      const card = [...document.querySelectorAll('main article')].find(article =>
+        [...article.querySelectorAll('h3')].some(title => title.textContent.trim() === 'Arbiters of Hexis'));
+      const target = [...(card?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === 'Rang 1');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()
+  `));
+  await waitFor('the Forma sacrifice control', () => evaluate(`
+    (() => {
+      const button = document.querySelector('main button[aria-label="Forma · fiche de sacrifice"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `));
+  const hasForma = count => evaluate(`
+    document.querySelector('dialog[open] [aria-label="Quantités du sacrifice"] dd')?.textContent.trim() === ${text(String(count))}
+  `);
+  await waitFor('the initial Forma stock in the open sacrifice', () => hasForma(1));
+  await writeSnapshot(stock(27, 9, 4));
+  await waitFor('the updated Forma stock in the same sacrifice dialog', () => hasForma(4));
+  await clickWizard('Fermer');
+  console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
@@ -211,7 +243,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Inventaire');
   await waitFor('the disconnected inventory', () =>
     hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
-  assert(await readFile(snapshot, 'utf8') === stock(27, 9), 'Disconnecting modified the synthetic source.');
+  assert(await readFile(snapshot, 'utf8') === stock(27, 9, 4), 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
 
   await closeInstalledApp();
