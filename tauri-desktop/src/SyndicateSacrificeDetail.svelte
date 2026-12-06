@@ -96,15 +96,24 @@
     try {
       const history = await invoke('market_closed_average', { gameRef: id });
       if (history.game_ref !== id) price.averageStatus = 'Correspondance exacte indisponible pour l’historique.';
-      else if (history.average == null) price.averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
       else {
-        price.averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
+        price.historySlug = history.slug;
+        price.averageStatus = history.average == null ? 'Aucune vente conclue exploitable sur les dernières 48 h.'
+          : `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
         price.lastSale = history.last_sale_ms;
       }
     } catch {
       price.averageStatus = 'Historique des ventes indisponible.';
     } finally {
       price.averageBusy = false;
+    }
+  }
+
+  async function openMarketPage(price, slug) {
+    price.openError = '';
+    try { await invoke('market_open_item', { slug }); }
+    catch {
+      price.openError = 'Impossible d’ouvrir la page warframe.market dans le navigateur.';
     }
   }
 
@@ -210,6 +219,7 @@
 </script>
 
 {#snippet marketPrice(target, price)}
+  {@const slug = price?.historySlug ?? price?.market?.slug}
   <h3>warframe.market{target.id !== item.id ? ' · ' + target.name : ''}</h3>
   {#if price?.averageBusy}<p>Consultation de l’historique des ventes…</p>{/if}
   <div role="status">
@@ -222,10 +232,12 @@
     <button type="button" aria-disabled={price?.marketBusy ?? false}
       onclick={() => loadMarket(target.id)}>Consulter les offres publiques</button>
     {#if price?.market}<button type="button" onclick={() => navigate(onMarket, target)}>Voir les offres dans Marché</button>{/if}
+    {#if slug}<button type="button" onclick={() => openMarketPage(price, slug)}>Ouvrir sur warframe.market</button>{/if}
   </div>
   {#if price?.marketBusy}<p>Consultation des offres publiques…</p>{/if}
   <div role="status">
     {#if price?.marketStatus}<p>{price.marketStatus}</p>{/if}
+    {#if price?.openError}<p>{price.openError}</p>{/if}
   </div>
 {/snippet}
 

@@ -329,6 +329,7 @@ fn min_unit_price(orders: &[Order]) -> Option<f64> {
 #[derive(Clone, Serialize)]
 pub(crate) struct MarketClosedAverage {
     game_ref: String,
+    slug: String,
     average: Option<f64>,
     last_sale_ms: Option<i64>,
 }
@@ -390,6 +391,7 @@ pub(crate) async fn market_closed_average(
         let valid_until = stats.as_ref().map_or(i64::MAX, |stats| stats.valid_until_ms);
         let result = MarketClosedAverage {
             game_ref,
+            slug: item.slug.clone(),
             average: stats.as_ref().map(|stats| stats.average),
             last_sale_ms: stats.map(|stats| stats.last_sale_ms),
         };
@@ -400,6 +402,12 @@ pub(crate) async fn market_closed_average(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn market_open_item(slug: String) -> Result<(), String> {
+    let url = market::item_page_url(&slug).ok_or("Identifiant du Marché invalide.")?;
+    crate::settings_about::open_in_browser(url).await
 }
 
 #[tauri::command]
@@ -465,10 +473,13 @@ mod tests {
         let mut cache = ClosedAverageCache::default();
         cache.insert(10_000, 10_010, MarketClosedAverage {
             game_ref: "/Lotus/Items/One".into(),
+            slug: "one".into(),
             average: Some(19.0),
             last_sale_ms: Some(9_000),
         });
-        assert_eq!(cache.get("/Lotus/Items/One", 10_009).unwrap().average, Some(19.0));
+        let cached = cache.get("/Lotus/Items/One", 10_009).unwrap();
+        assert_eq!(cached.average, Some(19.0));
+        assert_eq!(cached.slug, "one");
         assert!(cache.get("/Lotus/Items/Other", 10_009).is_none());
         assert!(cache.get("/Lotus/Items/One", 9_999).is_none());
         assert!(cache.get("/Lotus/Items/One", 10_010).is_none());

@@ -160,6 +160,10 @@ pub(crate) async fn about_check_update(app: tauri::AppHandle) -> Result<UpdateCh
 #[tauri::command]
 pub(crate) async fn about_open_link(key: String) -> Result<(), String> {
     let url = public_url(&key).ok_or("Lien de référence inconnu.")?;
+    open_in_browser(url.to_owned()).await
+}
+
+pub(crate) async fn open_in_browser(url: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]
         let mut command = {
