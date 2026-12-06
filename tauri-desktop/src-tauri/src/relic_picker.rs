@@ -132,8 +132,15 @@ pub(crate) fn cards(
     use wfhelper_rust::overlay::{RelicCard, RewardCards};
     let state = app.state::<Mutex<crate::Library>>();
     let mut library = state.lock().map_err(|error| error.to_string())?;
-    crate::refresh_inventory(&mut library)?;
-    if library.inventory_disabled || library.inventory.modified().is_none() {
+    if library.inventory_disabled {
+        return Err("Connecte un inventaire pour afficher tes reliques.".into());
+    }
+    let update = crate::refresh_inventory(&mut library);
+    let using_previous_inventory = update.is_err() && library.inventory.modified().is_some();
+    if !using_previous_inventory {
+        update?;
+    }
+    if library.inventory.modified().is_none() {
         return Err("Connecte un inventaire pour afficher tes reliques.".into());
     }
     let catalog = library
@@ -171,7 +178,15 @@ pub(crate) fn cards(
         format!("{players} joueurs")
     };
     let era = era.unwrap_or("Ère indéterminée");
-    let subtitle = format!("{era} · {} types · estimation {scope}", rows.len());
+    let freshness = if using_previous_inventory {
+        " · stock précédent"
+    } else {
+        ""
+    };
+    let subtitle = format!(
+        "{era} · {} types · estimation {scope}{freshness}",
+        rows.len()
+    );
     let cards = rows
         .into_iter()
         .take(6)
