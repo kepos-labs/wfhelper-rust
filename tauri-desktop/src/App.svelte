@@ -606,7 +606,8 @@
       <Activity bind:histories={activityHistory} />
     {:else if view === 'Réglages'}
       {#key inventorySetup === 'settings'}
-        <Settings data={world} refresh={refreshWorld} openInventorySetup={() => { inventorySetup = 'settings'; }}
+        <Settings data={world} refresh={refreshWorld} onSources={showItemSources}
+          openInventorySetup={() => { inventorySetup = 'settings'; }}
           {sidebar} {applySidebar} />
       {/key}
     {:else}

@@ -16,6 +16,8 @@ pub(crate) struct Slot {
     ducats: Option<u64>,
     platinum: Option<f64>,
     owned: Option<bool>,
+    part_progress: Option<[u64; 2]>,
+    set_progress: Option<[u64; 2]>,
 }
 
 #[tauri::command]
@@ -132,6 +134,8 @@ pub(crate) fn overlay_cards(
             platinum: slot.platinum,
             ducats: slot.ducats,
             owned: slot.owned,
+            part_progress: slot.part_progress,
+            set_progress: slot.set_progress,
         })
         .collect();
     RewardCards::new(cards).ok_or_else(|| "Aucune récompense reconnue à afficher.".to_owned())
@@ -216,6 +220,7 @@ pub(crate) fn project_layouts(
             .map(|(_, id, _)| id.as_str())
             .collect()
     });
+    let progress = held.as_ref().map(|_| crate::inventory_sets::RewardSetProgress::new(&library.inventory));
     let project = |titles: Vec<Vec<String>>| {
         titles
             .into_iter()
@@ -223,6 +228,7 @@ pub(crate) fn project_layouts(
                 let item = resolve_slot(&index, &candidates);
                 let id = item.and_then(|item| item.item_id.as_deref());
                 let owned = crate::reward_owned(held.as_ref(), id);
+                let progress = progress.as_ref().and_then(|progress| progress.get(id?));
                 Slot {
                     item_id: id.map(str::to_owned),
                     name: item.map(|item| item.name.clone()),
@@ -230,6 +236,8 @@ pub(crate) fn project_layouts(
                         .and_then(|item| item.ducats)
                         .or_else(|| library.components.get(id?).and_then(|(_, ducats)| *ducats)),
                     owned,
+                    part_progress: progress.map(|(part, _)| part),
+                    set_progress: progress.map(|(_, set)| set),
                     platinum: id.and_then(|id| quotes.price(id, quote_time)),
                     text: candidates.into_iter().next(),
                 }

@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onDestroy, onMount } from 'svelte';
 
+  let { onSources } = $props();
   let count = $state(4);
   let slots = $state(null);
   let busy = $state(false);
@@ -149,7 +150,15 @@
           {#if !slot.name && slot.text}<span> · Texte lu : {slot.text}</span>{/if}
           {#if slot.ducats !== null}<span> · {slot.ducats} ducats</span>{/if}
           {#if slot.platinum !== null}<span> · ≈ {price.format(slot.platinum)} p</span>{/if}
-          {#if slot.name}<span> · {slot.owned === true ? 'En stock' : slot.owned === false ? 'Hors stock' : 'Stock inconnu'}</span>{/if}
+          {#if slot.part_progress && slot.set_progress}
+            <span> · Pièce {slot.part_progress.join('/')} · Ensemble {slot.set_progress.join('/')}</span>
+          {:else if slot.name}
+            <span> · {slot.owned === true ? 'En stock' : slot.owned === false ? 'Hors stock' : 'Stock inconnu'}</span>
+          {/if}
+          {#if slot.item_id && slot.name && onSources}
+            <button type="button" aria-label={'Sources de butin · ' + slot.name}
+              onclick={() => onSources({ id: slot.item_id, name: slot.name })}>Sources de butin</button>
+          {/if}
         </li>
       {/each}
     </ol>
