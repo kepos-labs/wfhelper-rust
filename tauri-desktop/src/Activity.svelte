@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { missionHistoryOverview, rewardSummary, withReward } from './missionRewardSummary.js';
@@ -7,6 +7,7 @@
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
   import ProfitTakerComparison from './ProfitTakerComparison.svelte';
+  import ProfitTakerTrend from './ProfitTakerTrend.svelte';
   import { profitTakerMetrics } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
   import MissionReplay from './MissionReplay.svelte';
@@ -49,6 +50,7 @@
   let selectedRuns = $state([]);
   let arbitrationAverageScope = $state('selection');
   let openProfitTaker = $state([]);
+  let entries = $state(null);
   let followReports = $state({});
   const followedFile = $derived(followReports[kind]?.filename ?? '');
   const followWarning = $derived(followReports[kind]?.warning ?? '');
@@ -128,6 +130,17 @@
     } else {
       openProfitTaker = openProfitTaker.filter(id => id !== row.id);
     }
+  }
+
+  async function openTrendRun(id) {
+    const index = rows.findIndex(row => row.id === id);
+    if (index < 0) return;
+    page = Math.floor(index / pageSize);
+    await tick();
+    const card = [...(entries?.children ?? [])].find(element => element.dataset.runId === id);
+    if (!card) return;
+    card.open = true;
+    card.querySelector('summary')?.focus();
   }
 
   function resetResults() {
@@ -451,6 +464,9 @@
         {/if}
       </section>
     {/if}
+    {#if kind === 'profit-taker'}
+      <ProfitTakerTrend runs={eligibleRuns} onSelect={openTrendRun} />
+    {/if}
     {#if comparisons.length}
       <details class="activity-comparison">
         <summary>Comparer les chronos Profit-Taker</summary>
@@ -467,10 +483,10 @@
     {/if}
   {/if}
 
-  <div class="activity-entries">
+  <div class="activity-entries" bind:this={entries}>
     {#each visible as row (row.id)}
       {@const noteKey = activityNoteKey(kind, row)}
-      <details ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
+      <details data-run-id={row.id} ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
         <summary>
           <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
           <span>{date.format(row.date)} · {missionMode ? number.format(BigInt(row.count)) + ' mission(s)' : duration(row.duration)}</span>
