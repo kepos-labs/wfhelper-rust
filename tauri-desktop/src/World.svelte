@@ -229,10 +229,11 @@
     setLayout(prior, 'Dernière modification annulée.', false);
     previousLayout = null;
   }
-  async function openTracker() {
+  async function openTracker(taskId = null) {
     tab = 'Quotidien / Hebdo';
     await tick();
-    trackerTab?.focus();
+    const task = taskId ? document.getElementById('tracker-task-' + taskId) : null;
+    (task ?? trackerTab)?.focus();
   }
   async function openWindow(id) {
     if (windowBusy) return;

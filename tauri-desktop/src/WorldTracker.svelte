@@ -1,10 +1,12 @@
 <script>
+  import { invoke } from '@tauri-apps/api/core';
   import { addTask, alertTasks, bird3Shard, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
     nightwaveTasks, periodEnd, progressAt, removeTask, resetTrackerCustomization, restoreTracker, setNightwaveVisible,
     setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress, vendorVisit } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
+  import { trackerWikiArticle } from './worldTrackerWiki.js';
 
   let { activities, baroVisit, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning,
     rotations, openTracker = undefined } = $props();
@@ -54,6 +56,7 @@
   let tracker = $state.raw(load());
   let storageWarning = $state('');
   let formMessage = $state('');
+  let wikiWarning = $state('');
   let nameInput = $state(null);
   let status = $state('all');
   let search = $state('');
@@ -74,6 +77,14 @@
   const actPoints = $derived(acts.reduce((sum, act) =>
     sum + (progressAt(tracker.progress, act, now, act.end) === 1 ? act.points ?? 0 : 0), 0));
   const number = new Intl.NumberFormat('fr-FR');
+
+  async function openWiki(id) {
+    const page = trackerWikiArticle(id);
+    if (!page) return;
+    wikiWarning = '';
+    try { await invoke('wiki_open_page', { page }); }
+    catch { wikiWarning = 'Impossible d’ouvrir cette page du Wiki.'; }
+  }
 
   function read(key) {
     try {
@@ -249,19 +260,21 @@
         <h2 id="week-overview-title">Cette semaine</h2>
         <p>Réinitialisation quotidienne dans {remaining(periodEnd('daily', now), now)} · Hebdomadaire dans {remaining(periodEnd('weekly', now), now)}</p>
       </div>
-      <button type="button" onclick={openTracker}>Ouvrir le suivi</button>
+      <button type="button" onclick={() => openTracker()}>Ouvrir le suivi</button>
     </header>
     <ul class="week-tasks">
       {#each visibleWeek as { row, live, end, automatic, current } (row.id)}
         <li>
-          <strong>{row.name}</strong>
-          <span>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
-          {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
-          {#if (end !== null && (live?.boss || live?.reward || (row.id === 'steel' && live?.name))) || details(row.id)}
-            <p>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
-              end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</p>
-          {/if}
-          <p>{end === null ? 'Rotation indisponible' : remaining(end, now)}</p>
+          <button type="button" onclick={() => openTracker(row.id)}>
+            <strong>{row.name}</strong>
+            <span class:completed={current === row.target}>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
+            {#if automatic?.detail}<span>{automatic.detail}</span>{/if}
+            {#if (end !== null && (live?.boss || live?.reward || (row.id === 'steel' && live?.name))) || details(row.id)}
+              <span>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
+                end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</span>
+            {/if}
+            <span>{end === null ? 'Rotation indisponible' : remaining(end, now)}</span>
+          </button>
         </li>
       {/each}
     </ul>
@@ -356,7 +369,7 @@
     {#if group.period}<p>Réinitialisation UTC dans {remaining(periodEnd(group.period, now), now)}</p>{/if}
     <ul class="tracker-list">
       {#each rows as { row, live, end, automatic, current } (row.id)}
-        <li>
+        <li id={'tracker-task-' + row.id} tabindex="-1">
           <div class="tracker-control">
             {#if row.target === 1}
               <input id={'tracker-' + row.id} type="checkbox" checked={current === 1}
@@ -373,6 +386,9 @@
             {#if row.id.startsWith('user-')}
               <button type="button" class="tracker-remove" onclick={() => deleteTask(row)}
                 aria-label={'Retirer la tâche ' + row.name}>Retirer</button>
+            {/if}
+            {#if trackerWikiArticle(row.id)}
+              <button type="button" aria-label={'Ouvrir le Wiki pour ' + row.name} onclick={() => openWiki(row.id)}>Wiki</button>
             {/if}
           </div>
           {#if details(row.id)}<p>{details(row.id)}</p>{/if}
@@ -419,6 +435,7 @@
   </section>
   {/if}
 {/each}
+{#if wikiWarning}<p role="status">{wikiWarning}</p>{/if}
 
 {#if isVisible('section:nightwave')}
 <section class="world-tracker" aria-labelledby="tracker-nightwave">
@@ -494,7 +511,9 @@
   .week-overview h2 { margin: 0; }
   .week-overview p { margin-block: .35rem 0; }
   .week-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .6rem; padding: 0; list-style: none; }
-  .week-tasks li { padding: .65rem .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
+  .week-tasks button { inline-size: 100%; block-size: 100%; padding: .65rem .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; text-align: start; font-weight: normal; }
+  .week-tasks button:hover { border-color: var(--accent); }
+  .week-tasks .completed { color: var(--success, #a5d296); }
   .week-tasks span { display: block; margin-block-start: .25rem; }
   .world-tracker { margin-block: 1.25rem; }
   .tracker-form { margin-block-start: 1.25rem; }
