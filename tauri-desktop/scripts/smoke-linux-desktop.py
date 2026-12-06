@@ -1,5 +1,7 @@
 """Exercise the installed Linux WebKitGTK application through AT-SPI."""
 
+import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -111,6 +113,17 @@ def syndicate_rank_flow(window):
     modal = find(window, "Forma sacrifice dialog", lambda role, name: role == "dialog" and name == "Forma")
     for label in ("En stock", "Nécessaire", "Manquant"):
         visible_content(modal, label)
+    if "WFHELPER_SMOKE_WIKI_URL" in os.environ:
+        destination = Path(os.environ["WFHELPER_SMOKE_WIKI_URL"])
+        button(modal, "Ouvrir sur le Wiki")
+        for _ in range(40):
+            if destination.exists() and destination.stat().st_size:
+                break
+            time.sleep(0.25)
+        expected = "https://wiki.warframe.com/w/Special:Search?search=Forma\n"
+        if not destination.exists() or destination.read_text(encoding="utf-8") != expected:
+            raise RuntimeError("The installed Forma sacrifice did not open its exact Wiki destination.")
+        print("Verified the installed Forma sacrifice Wiki link.")
     button(modal, "Fermer")
 
     choose_syndicate_rank_one(window, "Cephalon Suda")

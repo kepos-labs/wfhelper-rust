@@ -305,12 +305,22 @@ jobs:
           openssl enc -aes-128-cbc -K 4c454f2d414c454309454f2d414c4543 \
             -iv 313246474233362d4c45332d713d3900 -in "$fixture" -out "$test_root/lastData.dat"
 
+          # Capture the URL handed to the desktop opener by the installed app.
+          mkdir "$test_root/bin"
+          cat >"$test_root/bin/xdg-open" <<'SH'
+          #!/bin/sh
+          test "$#" -eq 1 || exit 1
+          printf '%s\n' "$1" >"$WFHELPER_SMOKE_WIKI_URL"
+          SH
+          chmod +x "$test_root/bin/xdg-open"
+
           for executable in /usr/bin/wfhelper-tauri "$image"; do
             for mode in with-inventory without-inventory aleca-inventory; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
               XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
+                PATH="$test_root/bin:$PATH" WFHELPER_SMOKE_WIKI_URL="$profile/wiki-url" \
                 APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
                   mode=$1
                   fixture=$2
