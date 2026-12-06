@@ -108,6 +108,10 @@ jobs:
 
           Install-Setup $setup 'install'
           Test-NotificationIdentity
+          # Windows PowerShell 5.1 can project the built-in WinRT toast API.
+          & powershell.exe -NoProfile -NonInteractive -File scripts/smoke-windows-notification.ps1 `
+            -Executable $app -ApplicationId $appManifest.identifier
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows notification delivery failed.' }
           Install-Setup $setup 'reinstall'
           Uninstall-Setup
 
