@@ -56,6 +56,14 @@ const HOUND_MODELS: [(&str, &str); 3] = [
         "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadC",
     ),
 ];
+const DEIMOS_COMPANIONS: [&str; 6] = [
+    "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit",
+    "/Lotus/Types/Friendly/Pets/CreaturePets/HornedInfestedCatbrowPetPowerSuit",
+    "/Lotus/Types/Friendly/Pets/CreaturePets/MedjayPredatorKubrowPetPowerSuit",
+    "/Lotus/Types/Friendly/Pets/CreaturePets/PharaohPredatorKubrowPetPowerSuit",
+    "/Lotus/Types/Friendly/Pets/CreaturePets/VizierPredatorKubrowPetPowerSuit",
+    "/Lotus/Types/Friendly/Pets/CreaturePets/VulpineInfestedCatbrowPetPowerSuit",
+];
 
 const MOTE_AMP: &str = "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon";
 const AMP_PRISMS: [&str; 8] = [
@@ -230,7 +238,7 @@ fn history_affinity(id: &str) -> Option<Affinity> {
     {
         return Some(Affinity::Weapon);
     }
-    if [
+    if DEIMOS_COMPANIONS.contains(&id) || [
         "/Powersuits/",
         "/SpaceSuits/",
         "/MechSuits/",
@@ -334,13 +342,16 @@ pub fn tracked_with_catalog(
                     continue;
                 }
                 let id = part.unwrap_or_else(|| canonical_mastery_id(id));
+                let deimos_companion = collection == "KubrowPets" && DEIMOS_COMPANIONS.contains(&id)
+                    && entry["ModularParts"].is_array();
                 let cap = cap_for(id, collection);
                 let item = items.entry(id).or_default();
                 item.owned = true;
                 item.affinity.get_or_insert(affinity);
                 item.max_rank = item.max_rank.max(Some(cap));
                 let gilded = entry["Features"].as_u64().unwrap_or(0) & 8 != 0;
-                let needs_gilding = part.is_some() && collection != "Hoverboards" && !gilded;
+                let needs_gilding = (part.is_some() && collection != "Hoverboards" || deimos_companion)
+                    && !gilded;
                 let current = if needs_gilding {
                     item.needs_gilding = true;
                     item.credited_rank = item.credited_rank.max(Some(0));
@@ -353,7 +364,7 @@ pub fn tracked_with_catalog(
                     continue;
                 }
 
-                let modular = part.is_none()
+                let modular = part.is_none() && !deimos_companion
                     && (entry["ModularParts"].is_array() || collection == "MoaPets");
                 if modular {
                     item.has_unresolved_modular_copy = true;

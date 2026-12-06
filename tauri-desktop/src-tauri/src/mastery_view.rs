@@ -1228,6 +1228,44 @@ mod tests {
     }
 
     #[test]
+    fn deimos_companions_earn_mastery_after_gilding_and_keep_historical_credit() {
+        let panzer = "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit";
+        let medjay = "/Lotus/Types/Friendly/Pets/CreaturePets/MedjayPredatorKubrowPetPowerSuit";
+        let pharaoh = "/Lotus/Types/Friendly/Pets/CreaturePets/PharaohPredatorKubrowPetPowerSuit";
+        let antigen = "/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterAntigenB";
+        let inventory = json!({
+            "KubrowPets":[
+                {"ItemType":panzer, "XP":900000, "Features":8, "ModularParts":[antigen]},
+                {"ItemType":medjay, "XP":900000, "Features":0, "Mastered":true, "ModularParts":[antigen]},
+                {"ItemType":pharaoh, "XP":900000, "Features":0, "ModularParts":[antigen]}
+            ],
+            "XPInfo":[{"ItemType":pharaoh, "XP":900000}]
+        });
+        let rows = mastery::tracked_with_catalog(&inventory, |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        assert_eq!(rows.len(), 3);
+        let summary = |id| {
+            let row = rows.iter().find(|row| row.item_type == id).unwrap();
+            (row.current_rank, row.mastery_xp, row.needs_gilding)
+        };
+        assert_eq!(summary(panzer), (Some(30), Some(6000), false));
+        assert_eq!(summary(medjay), (Some(0), Some(0), true));
+        assert_eq!(summary(pharaoh), (Some(0), Some(6000), false));
+        assert_eq!(observed_account_xp(&rows, &completion::project(&inventory, None)), Some(12_000));
+        let candidates = roadmap::owned_candidates(&inventory, &rows);
+        let routes = roadmap::recommend(&candidates);
+        assert_eq!(routes.easy.len(), 1);
+        assert_eq!((routes.easy[0].item_type, routes.easy[0].remaining_xp), (medjay, Some(6000)));
+        assert_eq!(routes.easy[0].access, Some(roadmap::Access::Gild));
+        let sold = json!({"XPInfo":[{"ItemType":panzer, "XP":484000}]});
+        let sold = mastery::tracked(&sold);
+        assert_eq!((sold[0].owned, sold[0].mastery_rank, sold[0].mastery_xp),
+            (false, Some(22), Some(4400)));
+    }
+
+    #[test]
     fn sold_hound_weapons_keep_weapon_credit_alongside_companion_models() {
         let akaten = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponPS";
         let lacerten = "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetMeleeWeaponIS";

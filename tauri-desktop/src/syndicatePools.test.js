@@ -37,5 +37,19 @@ test('preserves reported balances when an export omits the mastery rank', () => 
   ], null);
   assert.equal(unconfirmed.remaining, 20000);
   assert.equal(unconfirmed.used, null);
-  assert.equal(estimateAdditionalDays(40000, unconfirmed.remaining, null), null);
+  assert.deepEqual(estimateAdditionalDays(15000, unconfirmed.remaining, null), [0, 0]);
+  assert.deepEqual(estimateAdditionalDays(40000, unconfirmed.remaining, null), [1, 1]);
+});
+
+test('uses the base reputation cap only as a conservative fallback when mastery rank is absent', () => {
+  const [shared, independent] = dailyPools([
+    { tag: 'A', name: 'Arbiters', dailyBin: 'NORMAL', daily: 10000 },
+    { tag: 'B', name: 'Suda', dailyBin: 'NORMAL', daily: 10000 },
+    { tag: 'C', name: 'Entrati', dailyBin: 'ENTRATI', daily: 0 },
+  ], null);
+  assert.deepEqual(estimateAdditionalDays(15000, shared.remaining, null), [1, 1]);
+  assert.deepEqual(estimateAdditionalDays(20000, independent.remaining, null), [1, 2]);
+  assert.deepEqual(estimateAdditionalDays(0, null, null), [0, 0]);
+  assert.deepEqual(estimateAdditionalDays(40000, null, null), [0, 3]);
+  assert.deepEqual(estimateAdditionalDays(10000, null, null), [0, 1]);
 });

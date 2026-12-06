@@ -1,3 +1,6 @@
+// WFHelper uses the mastery-rank-zero cap for every reputation bin.
+const baseDailyCap = 16_000;
+
 function validBalance(value, cap) {
   return Number.isSafeInteger(cap) && cap > 0
     && Number.isSafeInteger(value) && value >= 0 && value <= cap;
@@ -26,7 +29,16 @@ export function dailyPools(rows, cap) {
 }
 
 export function estimateAdditionalDays(needed, remaining, cap) {
-  if (!Number.isSafeInteger(cap) || cap <= 0 || !Number.isSafeInteger(needed) || needed < 0) return null;
+  if (!Number.isSafeInteger(needed) || needed < 0) return null;
+  if (cap == null) {
+    const observed = Number.isSafeInteger(remaining) && remaining >= 0;
+    const afterToday = Math.max(0, needed - (observed ? remaining : 0));
+    if (afterToday === 0) return [0, 0];
+    // Future days can use at least the base cap or the larger measured balance.
+    const minimumCap = Math.max(baseDailyCap, observed ? remaining : 0);
+    return [observed ? 1 : 0, Math.ceil(afterToday / minimumCap)];
+  }
+  if (!Number.isSafeInteger(cap) || cap <= 0) return null;
   const days = (today) => Math.ceil(Math.max(0, needed - today) / cap);
   if (!validBalance(remaining, cap)) return [days(cap), days(0)];
   const estimate = days(remaining);
