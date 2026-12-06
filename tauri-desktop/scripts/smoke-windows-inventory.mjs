@@ -396,6 +396,7 @@ async function exerciseInventoryAndWorkspace() {
     hasText('main [role="status"]', 'Aucun objet pour ces filtres.'));
   assert(await readFile(snapshot, 'utf8') === lastSnapshot, 'Disconnecting modified the synthetic source.');
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
+  await exerciseDetachedAlertSettings();
 
   await closeInstalledApp();
   await writeFile(workspaces, JSON.stringify({
@@ -415,7 +416,6 @@ async function exerciseInventoryAndWorkspace() {
   } finally {
     cycles.close();
   }
-  await exerciseDetachedAlertSettings();
 }
 
 async function exerciseDetachedAlertSettings() {
