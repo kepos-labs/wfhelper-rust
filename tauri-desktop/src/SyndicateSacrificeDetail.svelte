@@ -5,6 +5,7 @@
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
   import { filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
+  import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
   let { item, onSources, onMarket, onClose } = $props();
   let dialog;
@@ -250,7 +251,9 @@
         <label><input type="checkbox" bind:checked={hideCompleted} /> Masquer les branches complètes</label>
         <label><input type="checkbox" bind:checked={hideBlueprints} /> Masquer les schémas</label>
       </div>
-      <ul class="recipe-tree">{@render recipeNode(visibleRecipe, false)}</ul>
+      <SyndicateRecipeViewport>
+        <ul class="recipe-tree">{@render recipeNode(visibleRecipe, false)}</ul>
+      </SyndicateRecipeViewport>
       <h4>Récapitulatif de fabrication</h4>
       <dl>
         <div><dt>Coût total</dt><dd>{recipeSummary.credits == null ? 'Inconnu' : treeAmount(recipeSummary.credits) + ' crédits'}</dd></div>
