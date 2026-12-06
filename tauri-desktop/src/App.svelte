@@ -461,7 +461,7 @@
     {:else if view === 'Fonderie'}
       <Foundry onSources={showItemSources} initialTab={foundryTab} />
     {:else if view === 'Maîtrise'}
-      <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} />
+      <Mastery initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
     {:else if view === 'Monde'}
       <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
         onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />

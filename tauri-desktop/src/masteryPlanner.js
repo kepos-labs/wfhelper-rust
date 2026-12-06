@@ -5,6 +5,10 @@ export function validPlannerSort(value) {
   return sortOrders.includes(value) ? value : 'xp';
 }
 
+export function selectObjectiveMaterials(rows, showCovered) {
+  return showCovered ? rows : rows.filter(row => BigInt(row.missing) > 0n);
+}
+
 export function groupMasteryObjectives(rows, readiness, sort) {
   const plans = new Map((readiness ?? []).map(plan => [plan.id, plan]));
   const order = validPlannerSort(sort);

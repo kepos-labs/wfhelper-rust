@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
+import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
 
 test('ready objectives stay separate and missing or unknown inputs cannot outrank observed completion', () => {
   const rows = [
@@ -20,4 +20,14 @@ test('ready objectives stay separate and missing or unknown inputs cannot outran
   deepEqual(groupMasteryObjectives(rows, readiness, 'xp').remaining.map(item => item.id), ['weak', 'part', 'unknown']);
   equal(validPlannerSort('replaced-key'), 'xp');
   equal(groupMasteryObjectives(rows, null, 'xp').ready.length, 0);
+});
+
+test('shopping list defaults to deficits without losing exact quantities for covered rows', () => {
+  const rows = [
+    { id: '/Lotus/A', missing: '0' },
+    { id: '/Lotus/B', missing: '9007199254740993' },
+  ];
+  deepEqual(selectObjectiveMaterials(rows, false), [rows[1]]);
+  deepEqual(selectObjectiveMaterials(rows, true), rows);
+  equal(selectObjectiveMaterials(rows, false)[0].missing, '9007199254740993');
 });

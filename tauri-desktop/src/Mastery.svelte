@@ -8,9 +8,9 @@
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
-  import { groupMasteryObjectives, validPlannerSort } from './masteryPlanner.js';
+  import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
   import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
-  let { initialItem } = $props();
+  let { initialItem, onSources } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
@@ -49,6 +49,7 @@
   let pinError = $state('');
   let materialsFor = $state('');
   let plannerSort = $state('xp');
+  let showCoveredMaterials = $state(false);
   let limit = $state(40);
   let acquisitionsLoaded = $state(false);
   let acquisitionSource = $state('all');
@@ -210,6 +211,7 @@
   const neededXp = $derived(data?.account?.xp_into_rank != null && data.account.xp_required != null
     ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
+  const sharedMaterials = $derived(selectObjectiveMaterials(materialPlan?.requirements ?? [], showCoveredMaterials));
   const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
   const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
@@ -399,6 +401,10 @@
     linkError = '';
     try { await invoke('wiki_open_page', { page }); }
     catch (reason) { linkError = String(reason); }
+  }
+
+  function showMaterialSources(item) {
+    onSources({ id: item.id, name: item.name, mode: 'item' });
   }
 
   function togglePin(id) {
@@ -845,7 +851,7 @@
             {#each recipe.materials as item}
               <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·
                 {item.available == null ? 'Stock inconnu' : count.format(BigInt(item.available)) + ' disponibles'}</p></div>
-                <button type="button" onclick={() => openWiki(item.name)} aria-label={'Wiki · ' + item.name}>Wiki</button></li>
+                <button type="button" onclick={() => showMaterialSources(item)} aria-label={'Sources · ' + item.name}>Sources</button></li>
             {/each}
           </ul>
         </details>
@@ -1069,7 +1075,11 @@
     {#snippet objectiveRow(item)}
       <li>
         <div>
-          <strong>{item.name}</strong>
+          <strong>
+            {#if collectionById.has(item.id)}
+              <button type="button" class="equipment-link" disabled={busy} onclick={() => openCollectionRecipe(item.id)}>{item.name}</button>
+            {:else}{item.name}{/if}
+          </strong>
           <p>{goalLabels[item.plan?.state] ?? (item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer'))}
             · {item.remaining_xp == null ? 'Gain inconnu' : count.format(item.remaining_xp) + ' XP restants'}</p>
           {#if item.plan?.parts?.length}
@@ -1077,7 +1087,8 @@
               <summary>{percent.format(item.plan.completeness)} des composants directs disponibles</summary>
               <dl class="objective-parts">
                 {#each item.plan.parts as part (part.id)}
-                  <div><dt title={part.id}>{part.name}</dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
+                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
+                    onclick={() => showMaterialSources(part)}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
                 {/each}
               </dl>
             </details>
@@ -1107,14 +1118,22 @@
       {#if materialPlan.credits !== null}
         <h3>Composants et ressources en commun</h3>
         <p>Fabrication · {count.format(BigInt(materialPlan.credits))} crédits</p>
+        {#if materialPlan.requirements.length}
+          <label><input type="checkbox" bind:checked={showCoveredMaterials} /> Afficher les composants déjà disponibles</label>
+        {/if}
+        {#if !sharedMaterials.length}
+          <p>Aucun composant à obtenir pour ces fabrications.</p>
+        {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
         <div class="inventory-table" role="region" aria-label="Besoins des objectifs" tabindex="0">
           <table><thead><tr><th scope="col">Composant</th><th scope="col">Requis</th><th scope="col">En stock</th><th scope="col">Manquant</th></tr></thead>
-            <tbody>{#each materialPlan.requirements as row}
-              <tr><th scope="row" title={row.id}>{row.name}</th><td>{count.format(BigInt(row.needed))}</td><td>{count.format(BigInt(row.owned))}</td><td>{count.format(BigInt(row.missing))}</td></tr>
+            <tbody>{#each sharedMaterials as row}
+              <tr><th scope="row" title={row.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + row.name}
+                onclick={() => showMaterialSources(row)}>{row.name}</button></th><td>{count.format(BigInt(row.needed))}</td><td>{count.format(BigInt(row.owned))}</td><td>{count.format(BigInt(row.missing))}</td></tr>
             {/each}</tbody>
           </table>
         </div>
+        {/if}
       {/if}
     {/if}
   {:else}
