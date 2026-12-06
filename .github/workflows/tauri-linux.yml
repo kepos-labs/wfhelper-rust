@@ -70,7 +70,7 @@ jobs:
       - name: Install display tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool libegl1
+          sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11
       - name: Open each packaged application in a virtual display
         shell: bash
         run: |
@@ -89,7 +89,7 @@ jobs:
             shift
             mkdir -p "$profile/config" "$profile/data" "$profile/cache"
             XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
-              WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a bash -euo pipefail -c '
+              WEBKIT_DISABLE_DMABUF_RENDERER=1 dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
                 "$@" &
                 app=$!
                 trap '\''kill "$app" 2>/dev/null || true'\'' EXIT
@@ -104,7 +104,8 @@ jobs:
                   fi
                   sleep 0.5
                 done
-                echo "No WFHelper Rust window after 30 seconds." >&2
+                echo "No WFHelper Rust window after 30 seconds. Visible window titles:" >&2
+                xdotool search --onlyvisible --name . getwindowname %@ >&2 || true
                 exit 1
               ' bash "$@"
           }
