@@ -42,10 +42,17 @@
     return { destroy: () => node.removeEventListener('wheel', wheelZoom) };
   }
 
-  async function fit() {
-    const width = content.offsetWidth;
-    const height = content.offsetHeight;
-    if (!width || !height) return;
+  export async function fit() {
+    // Measure the viewport at its natural size even after shrinking a tall branch.
+    const previousZoom = zoom;
+    zoom = 1;
+    await tick();
+    const width = content?.offsetWidth;
+    const height = content?.offsetHeight;
+    if (!width || !height || !viewport?.clientWidth || !viewport.clientHeight) {
+      zoom = previousZoom;
+      return;
+    }
     zoom = Math.max(minimum, Math.min(1, viewport.clientWidth / width, viewport.clientHeight / height));
     await tick();
     viewport?.scrollTo(0, 0);

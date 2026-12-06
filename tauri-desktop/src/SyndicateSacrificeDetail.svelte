@@ -24,6 +24,7 @@
   let recipeHistory = $state.raw([]);
   let recipeBranches = $state({});
   let recipeHeading = $state(null);
+  let recipeViewport = $state(null);
   let selectedComponent = $state(null);
   let componentHeading = $state(null);
   let componentRecipeButton = $state(null);
@@ -32,7 +33,8 @@
   const treeFilters = $derived({ hideCompleted, hideBlueprints });
   const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, treeFilters));
   const recipeSummary = $derived(recipeTree && summarizeRecipeTree(recipeTree.root));
-  const consumerButtons = new Map();
+  const recipeButtons = new Map();
+  const inlineDepthLimit = 3;
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
@@ -125,7 +127,7 @@
     (trigger?.isConnected ? trigger : recipeHeading)?.focus();
   }
 
-  async function loadRecipe(id = item.id, component = null) {
+  async function loadRecipe(id = item.id, { component = null, quantity = null, returnKey = null } = {}) {
     if (recipeBusy) return;
     recipeBusy = true;
     const setStatus = (message) => {
@@ -134,14 +136,14 @@
     };
     setStatus('');
     try {
-      const next = await invoke('item_recipe_tree', { itemId: id, quantity: component?.node.needed ?? null });
+      const next = await invoke('item_recipe_tree', { itemId: id, quantity });
       if (component && selectedComponent !== component) return;
       if (!next) {
         setStatus('Aucune recette exacte trouvée dans le catalogue.');
         return;
       }
       if (recipeTree) {
-        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id, component, branches: recipeBranches }];
+        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, returnKey, component, branches: recipeBranches }];
       }
       selectedComponent = null;
       recipeTree = next;
@@ -162,18 +164,24 @@
     selectedComponent = previous.component;
     recipeStatus = '';
     await tick();
-    (previous.component ? componentRecipeButton : consumerButtons.get(previous.consumer) ?? recipeHeading)?.focus();
+    (previous.component ? componentRecipeButton : recipeButtons.get(previous.returnKey) ?? recipeHeading)?.focus();
   }
 
-  function rememberConsumer(button, id) {
-    consumerButtons.set(id, button);
-    return { destroy: () => { if (consumerButtons.get(id) === button) consumerButtons.delete(id); } };
+  function rememberRecipeButton(button, key) {
+    recipeButtons.set(key, button);
+    return { destroy: () => { if (recipeButtons.get(key) === button) recipeButtons.delete(key); } };
   }
 
-  async function toggleRecipeBranch(node, path, ancestors) {
+  async function refitRecipeBranch(trigger) {
+    await recipeViewport?.fit();
+    if (trigger === document.activeElement) trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  async function toggleRecipeBranch(node, path, ancestors, trigger) {
     const key = JSON.stringify(path);
     if (recipeBranches[key]?.children) {
       recipeBranches[key].open = !recipeBranches[key].open;
+      await refitRecipeBranch(trigger);
       return;
     }
     if (recipeBranches[key]?.busy || recipeBranches[key]?.unavailable) return;
@@ -189,6 +197,7 @@
       branch.children = recipe.root.children.map(child => ({ ...child, children: [] }));
       branch.product = recipe.root.id;
       branch.open = true;
+      if (recipeBranches[key] === branch && trigger.isConnected) await refitRecipeBranch(trigger);
     } catch {
       branch.status = 'La recette du composant est indisponible.';
     } finally { branch.busy = false; }
@@ -221,8 +230,9 @@
 
 {#snippet recipeNode(node, ancestors = [], expansionDepth = 0)}
   {@const path = [...ancestors, node.id]}
+  {@const returnKey = 'branch:' + JSON.stringify(path)}
   {@const branch = recipeBranches[JSON.stringify(path)]}
-  {@const canExpand = ancestors.length && expansionDepth < 3 && !node.children.length && !node.childrenHidden
+  {@const canExpand = ancestors.length && !node.children.length && !node.childrenHidden
     && BigInt(node.missing) > 0n && !ancestors.includes(node.id)}
   {@const expanded = branch?.open ? filterExpandedRecipeChildren(branch.children, treeFilters) : []}
   {@const expandedPath = branch?.open && branch.product !== node.id ? [...path, branch.product] : path}
@@ -245,10 +255,14 @@
         {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
         {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
     {/if}
-    {#if canExpand}
+    {#if canExpand && expansionDepth === inlineDepthLimit}
+      <button type="button" aria-disabled={recipeBusy} use:rememberRecipeButton={returnKey}
+        aria-label={'Ouvrir la recette de ' + node.name + ' séparément'}
+        onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey })}>Ouvrir la recette séparément</button>
+    {:else if canExpand}
       <button type="button" aria-expanded={branch?.open ?? false} aria-disabled={branch?.busy || branch?.unavailable || false}
         aria-label={(branch?.open ? 'Replier la recette de ' : 'Déplier la recette de ') + node.name}
-        onclick={() => toggleRecipeBranch(node, path, ancestors)}>
+        onclick={(event) => toggleRecipeBranch(node, path, ancestors, event.currentTarget)}>
         {branch?.open ? 'Replier la recette' : 'Déplier la recette'}
       </button>
       {#if branch?.busy}<small>Recherche de la recette…</small>{/if}
@@ -295,7 +309,7 @@
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
       {@render acquisition(selectedComponent.result, selectedComponent.error)}
       <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
-        onclick={() => loadRecipe(node.id, selectedComponent)}>Afficher la recette du composant</button>
+        onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
       {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
       <button type="button" onclick={() => navigate(onSources, node)}>Ouvrir les sources dans l’onglet Wiki</button>
     </section>
@@ -307,13 +321,14 @@
       {/if}
       <h4 tabindex="-1" bind:this={recipeHeading}>{recipeTree.root.name}</h4>
       {#if recipeTree.requested_is_blueprint}
-        <p>Ce schéma permet de fabriquer {recipeTree.root.name}. Le sacrifice demande le schéma lui-même.</p>
+        <p>Ce schéma permet de fabriquer {recipeTree.root.name}.{recipeHistory.length
+          ? '' : ' Le sacrifice demande le schéma lui-même.'}</p>
       {/if}
       <div class="recipe-filters">
         <label><input type="checkbox" bind:checked={hideCompleted} /> Masquer les branches complètes</label>
         <label><input type="checkbox" bind:checked={hideBlueprints} /> Masquer les schémas</label>
       </div>
-      <SyndicateRecipeViewport>
+      <SyndicateRecipeViewport bind:this={recipeViewport}>
         {#if visibleRecipe}
           <ul class="recipe-tree">{@render recipeNode(visibleRecipe)}</ul>
         {:else}
@@ -342,8 +357,9 @@
         <h4>Utilisé pour fabriquer</h4>
         <ul class="recipe-consumers">
           {#each recipeTree.used_for as consumer (consumer.id)}
-            <li><button type="button" aria-disabled={recipeBusy} use:rememberConsumer={consumer.id}
-              onclick={() => loadRecipe(consumer.id)}>
+            {@const returnKey = 'consumer:' + consumer.id}
+            <li><button type="button" aria-disabled={recipeBusy} use:rememberRecipeButton={returnKey}
+              onclick={() => loadRecipe(consumer.id, { returnKey })}>
               <RelicImage image={consumer.image} fallback={consumer.fallback_image} size={24} />
               {consumer.name}
             </button></li>
