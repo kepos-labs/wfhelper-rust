@@ -38,6 +38,18 @@ test('recap counts recipe batches and shares observed stock across repeated mate
   assert.equal(summarizeRecipeTree({ ...root, seconds: null, credits: null }).minSeconds, null);
 });
 
+test('a stopped dependency leaves total cost and duration unknown', () => {
+  const tree = row('Result', 1, 0, { output: '1', credits: '1000', seconds: '60', children: [
+    row('Interrupted', 1, 0, { truncated: true, output: '1', credits: '100', seconds: '50' }),
+    row('Ore', 2, 1),
+  ] });
+  const result = summarizeRecipeTree(tree);
+  assert.equal(result.credits, null);
+  assert.equal(result.minSeconds, null);
+  assert.equal(result.maxSeconds, null);
+  assert.deepEqual(result.materials.map(item => [item.id, item.missing]), [['Ore', 1n]]);
+});
+
 test('filtering leaves no expansion on hidden branches and hides completed deferred ingredients', () => {
   const filters = { hideBlueprints: true, hideCompleted: true };
   const blueprint = row('Hidden blueprint', 1, 0, { is_blueprint: true });

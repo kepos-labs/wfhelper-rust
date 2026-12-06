@@ -394,6 +394,7 @@ mod tests {
         assert_eq!((ore.needed.as_str(), ore.owned.as_str(), ore.missing.as_str()), ("4", "2", "2"));
         let cycle = part.children.iter().find(|child| child.id == "/Lotus/Final").unwrap();
         assert!(cycle.children.is_empty());
+        assert!(cycle.truncated);
         assert!(root.children[2].children.is_empty());
         assert_eq!(root.children[0].recipe_product_id.as_deref(), Some("/Lotus/Final"));
         assert_eq!(cycle.recipe_product_id.as_deref(), Some("/Lotus/Final"));
@@ -858,6 +859,7 @@ struct RecipeNode {
     output: Option<String>,
     credits: Option<String>,
     seconds: Option<String>,
+    truncated: bool,
     children: Vec<RecipeNode>,
 }
 
@@ -931,13 +933,14 @@ impl<'a> RecipeTreeBuilder<'a> {
             missing: needed.saturating_sub(owned).to_string(), is_blueprint,
             reusable: is_blueprint && self.book.get(id).is_some_and(|recipe| recipe.reusable),
             recipe_product_id: self.resolve_exact(id).map(|(_, recipe)| recipe.product.clone()),
-            output: None, credits: None, seconds: None, children: Vec::new(),
+            output: None, credits: None, seconds: None, truncated: false, children: Vec::new(),
         };
         let Some((blueprint, recipe)) = recipe else { return Ok(node); };
         node.output = Some(recipe.output.to_string());
         node.credits = recipe.credits_known.then(|| recipe.credits.to_string());
         node.seconds = recipe.duration_seconds.map(|seconds| seconds.to_string());
         if ancestors.len() >= RECIPE_TREE_DEPTH || ancestors.contains(&id) {
+            node.truncated = true;
             return Ok(node);
         }
         ancestors.push(id);

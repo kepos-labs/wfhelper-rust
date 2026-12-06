@@ -26,6 +26,11 @@ export function summarizeRecipeTree(root) {
   function visit(node) {
     const needed = BigInt(node.needed);
     let seconds = 0n;
+    if (node.truncated) {
+      costKnown = false;
+      timeKnown = false;
+      return { min: 0n, max: 0n };
+    }
     if (node.output != null) {
       const output = BigInt(node.output);
       const builds = maximum(1n, (needed + output - 1n) / output);
