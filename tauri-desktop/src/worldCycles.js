@@ -1,3 +1,5 @@
+import { secondsRemaining } from './worldDisplay.js';
+
 const pairByKind = {
   earth: ['day', 'night'],
   cetus: ['day', 'night'],
@@ -21,10 +23,7 @@ export function cycleDisplay(cycle, now) {
   const pair = pairByKind[cycle.kind];
   const next = cycle.kind === 'duviri' ? cycle.nextPhase
     : pair?.includes(phase) ? pair.find(value => value !== phase) : null;
-  const seconds = Math.ceil(left / 1000);
-  const time = [Math.floor(seconds / 3600) ? Math.floor(seconds / 3600) + ' h' : '',
-    Math.floor(seconds / 60) ? Math.floor(seconds / 60) % 60 + ' min' : '', seconds % 60 + ' s']
-    .filter(Boolean).join(' ');
+  const time = secondsRemaining(cycle.end, now);
   const duration = cycle.end - cycle.start;
   return { phase: phaseLabel(cycle.phase), next: phaseLabel(next), time,
     urgent: Boolean(pair && duration > 0 && left / duration < 0.2) };

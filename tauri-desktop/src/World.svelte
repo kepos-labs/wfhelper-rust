@@ -12,7 +12,8 @@
   import PrimeResurgence from './PrimeResurgence.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
   import WorldInvasions from './WorldInvasions.svelte';
-  import { worldDate as date, remaining } from './worldDisplay.js';
+  import { worldDate as date, remaining, secondsRemaining } from './worldDisplay.js';
+  import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
   import { cycleDisplay } from './worldCycles.js';
   import {
     DEFAULT_WORLD_LAYOUT, MAX_WORLD_PRESET_NAME, normalizeWorldLayout, normalizeWorldPresets,
@@ -36,15 +37,35 @@
   const overview = $derived(tab === 'Vue d’ensemble');
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
-  const modes = ['Normale', 'Route de l’Acier', 'Tempête du Néant', 'Tempête · Route de l’Acier'];
+  const fissureModeKey = 'wfhelper-rust:world-fissure-mode';
+  const fissureIcons = {
+    lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
+    meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
+    neo: new URL('../../assets/world-icons/relic-neo.png', import.meta.url).href,
+    axi: new URL('../../assets/world-icons/relic-axi.png', import.meta.url).href,
+    requiem: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
+    omnia: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
+  };
   let now = $state(Date.now());
-  let mode = $state('');
+  let mode = $state(readFissureMode());
   let era = $state('');
 
-  const intervals = $derived((data?.fissures ?? []).filter((row) =>
-    row.end > now && (!mode || mode === row.mode) && (!era || era === row.tier)));
+  const intervals = $derived(filterFissures(data?.fissures ?? [], mode, era, now));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
+  function readFissureMode() {
+    try { return normalizeFissureMode(localStorage.getItem(fissureModeKey)); }
+    catch { return 'normal'; }
+  }
+
+  function setFissureMode(value) {
+    mode = normalizeFissureMode(value);
+    try { localStorage.setItem(fissureModeKey, mode); } catch {}
+  }
+
+  function syncFissureMode(event) {
+    if (event.storageArea === localStorage && (event.key === fissureModeKey || event.key === null)) mode = readFissureMode();
+  }
   const trackerVisible = $derived((tab === 'Cycles' && !detached) || tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
   let evidence = $state.raw(null);
   let evidenceWarning = $state('');
@@ -227,6 +248,7 @@
   });
 </script>
 
+<svelte:window onstorage={syncFissureMode} />
 <header>
   <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? 'WFCD · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
   <div class="world-actions">
@@ -391,15 +413,36 @@
 {#snippet fissureBlock()}
   {#if data}
     <div class="filters">
-      <label>Mode<select bind:value={mode}><option value="">Tous</option>{#each modes as label}<option value={label}>{label}</option>{/each}</select></label>
-      <label>Ère<select bind:value={era}><option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}</select></label>
+      <fieldset class="fissure-modes">
+        <legend>Mode des fissures</legend>
+        {#each Object.entries(FISSURE_MODES) as [value, label] (value)}
+          <label><input type="radio" name="world-fissure-mode" {value} checked={mode === value}
+            onchange={() => setFissureMode(value)}>{label}</label>
+        {/each}
+      </fieldset>
+      <label for="world-fissure-era">Ère</label>
+      <select id="world-fissure-era" bind:value={era}>
+        <option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}
+      </select>
     </div>
-    <p>{intervals.length} fissure{intervals.length === 1 ? '' : 's'}</p>
-    <div class="cards">
-      {#each intervals as fissure}
-        <article><h2>{fissure.node}</h2><p>{fissure.tier} · {fissure.mission} · {fissure.mode}</p><p>{remaining(fissure.end, now)}</p></article>
-      {/each}
-    </div>
+    {#if intervals.length}
+      <ul class="fissure-list">
+        {#each intervals as fissure}
+          {@const icon = fissureIcons[fissure.tier?.toLowerCase()]}
+          <li>
+            <span class="fissure-tier">{#if icon}<img src={icon} width="20" height="20" alt="">{/if}{fissure.tier}</span>
+            <span><strong>{fissure.mission}</strong> · {fissure.node}
+              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}
+                <span class="fissure-steel">Route de l’Acier</span>
+              {/if}
+            </span>
+            <time role="timer">{secondsRemaining(fissure.end, now)}</time>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p>Aucune fissure active pour ce mode et cette ère.</p>
+    {/if}
   {/if}
 {/snippet}
 
@@ -464,6 +507,12 @@
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
+  .fissure-modes { display: flex; flex-wrap: wrap; gap: .35rem .65rem; border: 0; padding: 0; margin: 0 .45rem .45rem 0; }
+  .fissure-modes label, .fissure-tier { display: inline-flex; gap: .35rem; align-items: center; }
+  .fissure-list { list-style: none; padding: 0; }
+  .fissure-list li { display: grid; grid-template-columns: minmax(5.5rem, auto) 1fr auto; gap: .55rem; padding: .5rem 0; border-block-end: 1px solid var(--border); }
+  .fissure-list time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .fissure-steel { display: inline-block; font-size: .75rem; border: 1px solid var(--border); border-radius: .3rem; padding: .03rem .25rem; }
   .cycle-urgent { font-weight: 700; color: var(--warn, #eab54d); }
   .layout-options { margin-block: .75rem; }
   .layout-options summary { cursor: pointer; }

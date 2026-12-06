@@ -1,5 +1,13 @@
 export const worldDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
 
+export function secondsRemaining(end, now) {
+  const seconds = Math.max(0, Math.ceil((end - now) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours && hours + ' h', (hours || minutes) && minutes + ' min', seconds % 60 + ' s']
+    .filter(Boolean).join(' ');
+}
+
 export function remaining(end, now) {
   if (end <= now) return 'Échéance passée · actualise le relevé';
   const minutes = Math.ceil((end - now) / 60000);
