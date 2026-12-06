@@ -9,6 +9,12 @@ const equipment = new Set([
   'MechSuits', 'OperatorAmps', 'Hoverboards',
 ]);
 const pets = new Set(['Sentinels', 'SentinelWeapons', 'MoaPets', 'KubrowPets', 'KubrowPetPrints']);
+const resourcesOutsideItemFolders = new Set([
+  '/Lotus/Types/Items/OrokinCell',
+  '/Lotus/Types/Items/AlloyPlate',
+  '/Lotus/Types/Items/Ferrite',
+  '/Lotus/Types/Gameplay/Zariman/Resources/EclipseVoidWraithItem',
+]);
 
 export function inventoryGroup({ category, id }) {
   if (equipment.has(category)) return 'equipment';
@@ -18,6 +24,7 @@ export function inventoryGroup({ category, id }) {
   if (category === 'Upgrades' || category === 'RawUpgrades') return 'mods';
   if (/voidprojection|\/lotus\/relics\//i.test(id)) return 'relics';
   if (/\/(?:weaponparts|warframerecipes|warframeparts)\//i.test(id)) return 'parts';
-  if (category === 'MiscItems' && /\/items\/(?:miscitems|resources)\//i.test(id)) return 'resources';
+  if (category === 'MiscItems' && !/\/Photobooth/i.test(id)
+    && (resourcesOutsideItemFolders.has(id) || /\/items\/(?:miscitems|resources)\//i.test(id))) return 'resources';
   return 'misc';
 }
