@@ -1,3 +1,5 @@
+import { eligibleArbitrationRun } from './arbitrationRunFilters.js';
+
 function ratio(numerator, divisor) {
   return Number.isFinite(numerator) && divisor > 0 ? numerator / divisor : null;
 }
@@ -21,18 +23,18 @@ export function arbitrationAveragePool(selected, filtered, history, scope) {
     const value = selected[0]?.[field];
     // The Rust projection uses "Arbitrage" when the node is absent.
     if (!value || (field === 'label' && (!value.trim() || value === 'Arbitrage'))) return [];
-    return history.filter(run => !run.truncated && run[field] === value);
+    return history.filter(run => eligibleArbitrationRun(run) && run[field] === value);
   }
   const candidates = scope === 'filtered' ? filtered : selected;
-  return candidates.filter(run => !run.truncated);
+  return candidates.filter(eligibleArbitrationRun);
 }
 
 export function arbitrationComparison(runs, averagePool = runs) {
-  const usablePool = averagePool.filter(run => !run.truncated);
+  const usablePool = averagePool.filter(eligibleArbitrationRun);
   return metrics.map(([label, format, measure, better = 'max']) => {
     const cells = runs.map((run) => {
       const value = measure(run);
-      return { value: Number.isFinite(value) ? value : null, complete: !run.truncated };
+      return { value: Number.isFinite(value) ? value : null, complete: eligibleArbitrationRun(run) };
     });
     const completeValues = cells.filter((cell) => cell.complete && cell.value !== null).map((cell) => cell.value);
     const best = completeValues.length >= 2 ? Math[better](...completeValues) : null;

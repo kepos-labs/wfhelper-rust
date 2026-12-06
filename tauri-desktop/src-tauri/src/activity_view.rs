@@ -64,9 +64,6 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         .filter(|id| !id.is_empty() && id.len() <= 64)?;
     let arb = kind == "arbitrations";
     let duplicate = row["duplicateOf"].is_string();
-    if arb && duplicate {
-        return None;
-    }
     let started = timestamp(&row["startedAt"])?;
     let duration = row["durationSec"]
         .as_f64()
@@ -106,6 +103,7 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         "phase_count": row["phases"].as_array().map(Vec::len),
         "timings": detail, "enemies": row["totalEnemies"].as_u64(), "squad_size": squad_size,
         "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate,
+        "source": row["source"].as_str().filter(|source| matches!(*source, "live" | "imported")),
         "tags": if arb { Vec::new() } else { run_tags(row) }
     }))
 }
@@ -289,6 +287,25 @@ mod tests {
         assert!(parse_profit_taker(arbitration).is_err());
         assert!(parse_arbitrations(pt).is_err());
         assert!(activity_source("unexpected").is_err());
+    }
+
+    #[test]
+    fn arbitration_rows_keep_confirmed_provenance_and_copy_state_without_private_metadata() {
+        let payload = json!({"schemaVersion":1,"runs":[
+            {"id":"a","node":"Rhea","startedAt":1767390000000u64,"durationSec":101,"rotations":2,"vitusActual":0,"source":"imported"},
+            {"id":"b","node":"Rhea","startedAt":1767390000001u64,"durationSec":101,"rotations":2,"duplicateOf":"a","source":"live","players":["Synthetic"]},
+            {"id":"old","node":"Rhea","startedAt":1767390000002u64,"durationSec":100,"rotations":2,"source":"unknown-provider"}
+        ]});
+        let projected = parse_arbitrations(&payload.to_string()).unwrap();
+        let rows = projected["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0]["source"].is_null());
+        assert_eq!(rows[1]["duplicate"], true);
+        assert_eq!(rows[1]["source"], "live");
+        assert!(rows[1].get("players").is_none());
+        assert!(rows[1].get("duplicateOf").is_none());
+        assert_eq!(rows[2]["source"], "imported");
+        assert_eq!(rows[2]["vitus"], 0);
     }
 
     #[test]
