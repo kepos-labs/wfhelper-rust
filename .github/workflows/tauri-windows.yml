@@ -154,8 +154,6 @@ jobs:
             throw 'The upgrade changed the saved inventory preference.'
           }
           Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
-          node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
-          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
           $env:WFHELPER_SMOKE_MASTERY_CACHE = 'true'
           try {
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
@@ -163,6 +161,8 @@ jobs:
           } finally {
             Remove-Item Env:WFHELPER_SMOKE_MASTERY_CACHE -ErrorAction SilentlyContinue
           }
+          node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
           # Confine the synthetic World and Codex responses to the disposable runner.
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
             throw 'The Windows World fixture requires a disposable GitHub-hosted runner.'
