@@ -12,12 +12,17 @@ use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, reci
 #[path = "mastery_codex.rs"]
 mod codex;
 
+#[path = "mastery_completion.rs"]
+mod completion;
+
 #[derive(Serialize)]
 pub struct Snapshot {
     source: Option<u64>,
     warning: Option<String>,
     collection: Vec<Equipment>,
     account: Option<Account>,
+    completion: completion::AccountCompletion,
+    completion_error: Option<String>,
     roadmap: Vec<Suggestion>,
     incarnons: Vec<Incarnon>,
     circuit: Vec<String>,
@@ -517,6 +522,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_completion_counts_unique_mastery_nodes_and_preserves_missing_fields() {
+        let regions = json!({
+            "SolNode1": { "masteryExp": 42 },
+            "SolNode2": { "masteryExp": 21 },
+            "SolNode3": { "masteryExp": 0 },
+            "SolNodeJunction": { "missionType": "MT_JUNCTION", "masteryExp": 0 }
+        });
+        let inventory = json!({
+            "Missions": [
+                { "Tag": "SolNode1", "Completes": 4 },
+                { "Tag": "SolNode1", "Tier": 1 },
+                { "Tag": "SolNode1", "Tier": 1 },
+                { "Tag": "SolNode2", "Completes": 0 },
+                { "Tag": "SolNode3", "Completes": 2 },
+                { "Tag": "SolNodeJunction", "Tier": 1 }
+            ],
+            "PlayerSkills": {
+                "LPS_PILOTING": 12, "LPS_GUNNERY": 0,
+                "LPS_DRIFT_COMBAT": "4", "LPP_DRIFT_INTRINSICS": 30
+            }
+        });
+        let regions = completion::parse_regions(&regions).unwrap();
+        let complete = serde_json::to_value(completion::project(&inventory, Some(&regions))).unwrap();
+        assert_eq!(complete["nodes"], json!({ "done": 1, "total": 2 }));
+        assert_eq!(complete["steel_nodes"], json!({ "done": 1, "total": 2 }));
+        assert_eq!(complete["junctions"], json!({ "done": 1, "total": 1 }));
+        assert_eq!(complete["steel_junctions"], json!({ "done": 1, "total": 1 }));
+        assert_eq!(complete["railjack"], json!({ "done": 10, "total": 20 }));
+        assert_eq!(complete["drifter"], json!({ "done": 4, "total": 10 }));
+
+        let absent = serde_json::to_value(completion::project(&json!({}), Some(&regions))).unwrap();
+        assert_eq!(absent["nodes"], json!({ "done": null, "total": 2 }));
+        assert!(absent["railjack"].is_null());
+        let empty = serde_json::to_value(completion::project(&json!({"Missions": []}), Some(&regions))).unwrap();
+        assert_eq!(empty["nodes"], json!({ "done": 0, "total": 2 }));
+        let no_catalog = serde_json::to_value(completion::project(&inventory, None)).unwrap();
+        assert!(no_catalog["nodes"].is_null());
+        assert_eq!(no_catalog["drifter"], json!({ "done": 4, "total": 10 }));
+    }
+
+    #[test]
     fn equipment_details_keep_exact_variants_and_pending_schematic_rules() {
         let book = recipes::parse_recipe_export(&json!({
             "/BpNormal": {"resultType":"/Normal","ingredients":[{"ItemType":"/Ore","ItemCount":5}],"buildPrice":100},
@@ -634,6 +680,7 @@ pub async fn mastery_snapshot(
     load_acquisitions: Option<bool>,
     detail_id: Option<String>,
     load_codex: Option<bool>,
+    load_completion: Option<bool>,
 ) -> Result<Snapshot, String> {
     let objective_ids = objective_ids.unwrap_or_default();
     if objective_ids.len() > 200
@@ -650,6 +697,10 @@ pub async fn mastery_snapshot(
         return Err("Identifiant d’équipement invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
+            Ok(regions) => (regions, None),
+            Err(error) => (None, Some(error)),
+        };
         let acquisitions = (load_acquisitions == Some(true)).then(acquisition_catalog);
         let (incarnon_catalog, circuit, mut catalog_warning) = if load_circuit == Some(true) {
             let catalog = catalog();
@@ -790,6 +841,7 @@ pub async fn mastery_snapshot(
             let local = (warning.is_none() && source_time(inventory).is_some()).then_some(snapshot);
             codex::project(local)
         });
-        Ok(Snapshot { source: source_time(inventory), warning, collection, account, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
+        let completion = completion::project(snapshot, regions);
+        Ok(Snapshot { source: source_time(inventory), warning, collection, account, completion, completion_error, roadmap, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex })
     }).await.map_err(|error| error.to_string())?
 }

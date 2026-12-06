@@ -29,6 +29,14 @@
   let detailTrigger;
   let linkError = $state('');
   let linkedId = $state(null);
+  let completionOpen = $state(false);
+  const completionGroups = [
+    { title: 'Carte stellaire', rows: [
+      ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
+      ['Nœuds de la Route de l’Acier', 'steel_nodes'], ['Jonctions de la Route de l’Acier', 'steel_junctions']
+    ] },
+    { title: 'Inhérences', rows: [['Railjack', 'railjack'], ['Duviri', 'drifter']] },
+  ];
   const codexFactions = {
     grineer: 'Grineer', corpus: 'Corpus', infestation: 'Infestation', orokin: 'Orokin', sentient: 'Sentients',
     narmer: 'Narmer', themurmur: 'Les Murmures', techrot: 'Techrot', scaldra: 'Scaldra', anarchs: 'Anarques',
@@ -118,12 +126,12 @@
     } catch { pinError = 'Impossible d’enregistrer les objectifs.'; }
   }
 
-  async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded) {
+  async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded, loadCompletion = false) {
     if (busy) return;
     busy = true;
     try {
       const objectiveIds = [...pins];
-      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex' });
+      data = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadAcquisitions, detailId, loadCodex: tab === 'Codex', loadCompletion });
       acquisitionsLoaded = data.acquisitions !== null;
       materialsFor = JSON.stringify(objectiveIds);
       error = data.warning ?? '';
@@ -153,7 +161,7 @@
 
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
-  <button onclick={() => refresh(tab === 'Incarnon')} disabled={busy}>Actualiser</button>
+  <button onclick={() => refresh(tab === 'Incarnon', false, acquisitionsLoaded, completionOpen && tab === 'Collection')} disabled={busy}>Actualiser</button>
 </header>
 <div class="eras" aria-label="Vues de maîtrise">
   {#each views as name}
@@ -197,6 +205,29 @@
 {/if}
 
 {#if tab === 'Collection'}
+  <details class="acquisition-details" bind:open={completionOpen}>
+    <summary>Détail de la progression</summary>
+    {#if !data?.completion?.nodes}
+      <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Charger la carte stellaire</button>
+    {/if}
+    {#if data?.completion_error}<p class="notice" role="status">Carte stellaire · {data.completion_error}</p>{/if}
+    <div class="completion-groups">
+      {#each completionGroups as group (group.title)}
+        <table class="completion-table">
+          <caption>{group.title}</caption>
+          <thead><tr><th scope="col">Progression</th><th scope="col">Atteint / total</th></tr></thead>
+          <tbody>
+            {#each group.rows as [label, key] (key)}
+              {@const progress = data?.completion?.[key]}
+              <tr><th scope="row">{label}</th>
+                <td>{progress ? `${progress.done == null ? 'Inconnu' : count.format(progress.done)} / ${count.format(progress.total)}` : 'Indisponible'}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/each}
+    </div>
+  </details>
   {#if linkedId}<p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { linkedId = null; }}>Afficher toute la collection</button></p>{/if}
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
     <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
@@ -401,6 +432,10 @@
   .equipment-detail summary { cursor: pointer; }
   .acquisition-details { margin-block: 1rem; }
   .acquisition-details summary { cursor: pointer; margin-block-end: .6rem; }
+  .completion-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; }
+  .completion-table { inline-size: 100%; }
+  .completion-table caption { color: var(--accent); font-weight: 600; text-align: start; padding: .5rem; }
+  .completion-table th { text-align: start; }
   .mastery-table { overflow: auto; }
   .mastery-table table { min-inline-size: 46rem; }
   .pin { padding: .2rem .4rem; min-block-size: 24px; color: var(--accent); }
