@@ -142,7 +142,9 @@
       path = '';
       inventoryStatus = inventory.state === 'ready'
         ? 'Source enregistrée. Inventaire chargé.'
-        : 'Source enregistrée. En attente d’un instantané valide.';
+        : inventory.state === 'previous'
+          ? 'Source enregistrée. Dernier inventaire valide conservé.'
+          : 'Source enregistrée. En attente d’un instantané valide.';
     } catch (reason) {
       inventoryError = String(reason);
     } finally { inventoryBusy = false; }

@@ -162,6 +162,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reselecting_the_active_automatic_source_keeps_its_last_valid_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("inventory.json");
+        fs::write(&path, br#"{"MiscItems":[]}"#).unwrap();
+        let inventory = Inventory::load(&path, None).unwrap().unwrap();
+        let (replacement, warning) = prepare_source(&inventory, &path, true, true).unwrap();
+        assert!(replacement.is_none() && warning.is_none());
+
+        fs::write(&path, br#"{"MiscItems":["#).unwrap();
+        let (replacement, warning) = prepare_source(&inventory, &path, true, true).unwrap();
+        assert!(replacement.is_none() && warning.is_some());
+        assert!(inventory.revision().is_some());
+
+        let other_path = directory.path().join("missing.json");
+        let (replacement, warning) = prepare_source(&inventory, &other_path, true, false).unwrap();
+        assert!(replacement.unwrap().revision().is_none() && warning.is_some());
+        assert!(prepare_source(&inventory, &other_path, false, false).is_err());
+    }
+
+    #[test]
     fn persisted_inventory_preference_distinguishes_skip_from_legacy_automatic() {
         let nonce = UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!(
@@ -352,25 +372,40 @@ pub(crate) async fn change_inventory_source(
         }
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
-        let (inventory, warning) = match Inventory::load(&candidate, None) {
-            Ok(Some(inventory)) => (inventory, None),
-            Err(error) if proposed.is_none() => (Inventory::default(), Some(error)),
-            Err(error) => return Err(error),
-            Ok(None) => return Err("Impossible de charger cet inventaire.".into()),
-        };
+        let same_source = !library.inventory_disabled && library.inventory_override == proposed;
+        let (inventory, warning) = prepare_source(&library.inventory, &candidate, proposed.is_none(), same_source)?;
         save_preference(&settings_path(&app)?, &Preference::Path(proposed.clone()))?;
         library.inventory_override = proposed;
         library.inventory_disabled = false;
         library.inventory_configured = true;
-        if let Some(recorder) = &mut library.inventory_stats {
-            recorder.reset_source();
-            recorder.accept(&inventory);
+        if let Some(inventory) = inventory {
+            if let Some(recorder) = &mut library.inventory_stats {
+                if !same_source {
+                    recorder.reset_source();
+                }
+                recorder.accept(&inventory);
+            }
+            library.inventory = inventory;
         }
-        library.inventory = inventory;
         Ok(source(&library, warning))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn prepare_source(
+    current: &Inventory,
+    candidate: &Path,
+    automatic: bool,
+    same_source: bool,
+) -> Result<(Option<Inventory>, Option<String>), String> {
+    let previous = same_source.then(|| current.stamp_for(candidate)).flatten();
+    match Inventory::load(candidate, previous) {
+        Ok(inventory) => Ok((inventory, None)),
+        Err(error) if automatic && previous.is_some() => Ok((None, Some(error))),
+        Err(error) if automatic => Ok((Some(Inventory::default()), Some(error))),
+        Err(error) => Err(error),
+    }
 }
 
 #[tauri::command]
