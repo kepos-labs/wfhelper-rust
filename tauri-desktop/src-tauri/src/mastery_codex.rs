@@ -40,6 +40,7 @@ struct ExtraEntry<'a> {
     members: Vec<&'a str>,
     factions: Vec<(&'a str, usize)>,
     eximus_scans: Option<u64>,
+    image: Option<String>,
 }
 
 impl<'a> ExtraEntry<'a> {
@@ -55,7 +56,7 @@ fn extra_entries(catalog: &Value) -> Vec<ExtraEntry<'_>> {
         if catalog["requirements"].get(id).is_some() { continue; }
         let Some(name) = info["name"].as_str().filter(|name| !name.trim().is_empty()) else { continue };
         let group = groups.entry((name, info["scans"].as_u64())).or_insert_with(|| ExtraEntry {
-            primary: id, members: Vec::new(), factions: Vec::new(), eximus_scans: None,
+            primary: id, members: Vec::new(), factions: Vec::new(), eximus_scans: None, image: None,
         });
         group.members.push(id);
         if let Some(faction) = info["faction"].as_str() {
@@ -68,8 +69,23 @@ fn extra_entries(catalog: &Value) -> Vec<ExtraEntry<'_>> {
         if group.eximus_scans.is_none() {
             group.eximus_scans = info["eximusScans"].as_u64().filter(|count| *count > 0);
         }
+        if group.image.is_none() {
+            group.image = info["icon"].as_str().and_then(codex_image);
+        }
     }
     groups.into_values().collect()
+}
+
+fn codex_image(source: &str) -> Option<String> {
+    const BASE: &str = "https://assets.wfhelper.com/";
+    let (directory, filename) = source.strip_prefix(BASE)
+        .and_then(|path| path.split_once('/')).unwrap_or(("enemies", source));
+    if !matches!(directory, "enemies" | "icons") || filename.len() > 180
+        || filename.starts_with('.') || !filename.ends_with(".png")
+        || !filename.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\'' | b'_' | b'-' | b'.')) {
+        return None;
+    }
+    Some(format!("{BASE}{directory}/{}", filename.replace(' ', "%20").replace('\'', "%27")))
 }
 
 static EXTRA_ENTRIES: LazyLock<Vec<ExtraEntry<'static>>> = LazyLock::new(|| extra_entries(&CATALOG));
@@ -258,6 +274,7 @@ struct Entry {
     faction: Option<String>,
     required: Option<u64>,
     scans: Option<u64>,
+    image: Option<String>,
     planets: Vec<String>,
     wiki_page: Option<String>,
 }
@@ -351,6 +368,8 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
                 required: info["scans"].as_u64().filter(|required| *required > 0)
                     .or(extra_wildlife.then_some(WILDLIFE_REQUIRED_SCANS)),
                 scans,
+                image: group.and_then(|group| group.image.clone())
+                    .or_else(|| info["image"].as_str().and_then(codex_image)),
                 planets: info["planets"]
                     .as_array()
                     .into_iter()
@@ -389,6 +408,24 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_images_use_allowlisted_catalogue_paths_and_survive_grouping() {
+        let report = build(&json!({"requirements": {
+            "/Lotus/TestAlpha": {"name":"Alpha", "image":"Alpha.png", "eximusScans":3},
+            "/Lotus/TestUnsafe": {"name":"Unsafe", "image":"../Alpha.png"}
+        }, "extraInfo": {
+            "/Lotus/TestBetaA": {"name":"Beta", "icon":"https://assets.wfhelper.com.evil.example/icons/Bad.png"},
+            "/Lotus/TestBetaB": {"name":"Beta", "icon":"https://assets.wfhelper.com/icons/Good.png"}
+        }}), None);
+        let rows = serde_json::to_value(report).unwrap();
+        let portrait = |name| rows["rows"].as_array().unwrap().iter()
+            .find(|row| row["name"] == name).unwrap()["image"].as_str();
+        assert_eq!(portrait("Alpha"), Some("https://assets.wfhelper.com/enemies/Alpha.png"));
+        assert_eq!(portrait("Alpha Eximus"), portrait("Alpha"));
+        assert_eq!(portrait("Beta"), Some("https://assets.wfhelper.com/icons/Good.png"));
+        assert_eq!(portrait("Unsafe"), None);
+    }
 
     #[test]
     fn grouped_eximus_variants_use_their_own_scan_counter() {

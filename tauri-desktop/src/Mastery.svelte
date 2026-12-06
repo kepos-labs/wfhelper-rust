@@ -1236,7 +1236,9 @@
       {@const detail = data?.codex_detail?.id === selectedCodex.id ? data.codex_detail : null}
       <section class="equipment-detail" aria-labelledby="codex-entry-heading">
         <div class="roadmap-heading">
-          <h3 id="codex-entry-heading" tabindex="-1" bind:this={codexDetailHeading}>{selectedCodex.name}</h3>
+          <h3 id="codex-entry-heading" class="codex-portrait" tabindex="-1" bind:this={codexDetailHeading}>
+            <RelicImage image={selectedCodex.image} size={64} />{selectedCodex.name}
+          </h3>
           <button type="button" onclick={closeCodexDetail}>Fermer la fiche</button>
         </div>
         <p>{factionLabel(selectedCodex.faction)} · {selectedCodex.scans == null ? 'Scans inconnus' : count.format(selectedCodex.scans) + ' scans'}
@@ -1271,8 +1273,10 @@
             <tbody>
               {#each codexRows.slice(0, limit) as row (row.id)}
                 <tr><th scope="row">
-                  <button type="button" class="equipment-link" aria-pressed={codexDetailId === row.id}
-                    title={row.id} disabled={busy} onclick={event => showCodexDetail(row.id, event)}>{row.name}</button>
+                  <button type="button" class="equipment-link codex-portrait" aria-pressed={codexDetailId === row.id}
+                    title={row.id} disabled={busy} onclick={event => showCodexDetail(row.id, event)}>
+                    <RelicImage image={row.image} size={28} />{row.name}
+                  </button>
                 </th><td>{factionLabel(row.faction)}</td>
                   <td>{row.scans == null ? 'Inconnus' : count.format(row.scans)}{row.scans != null && row.required != null && row.scans >= row.required ? ' · Complet' : ''}</td>
                   <td>{row.required == null ? 'Inconnus' : count.format(row.required)}</td><td>{row.planets.join(', ') || '—'}</td></tr>
@@ -1362,6 +1366,7 @@
   .set-heading p { margin-block: .2rem 0; }
   .mastery-sets ul { padding-inline-start: 1.15rem; }
   .codex-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
+  .codex-portrait { display: inline-flex; align-items: center; gap: .55rem; text-align: start; }
   .codex-credit { color: var(--muted); }
   .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
   .equipment-detail { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
