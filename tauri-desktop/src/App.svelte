@@ -122,6 +122,36 @@
   let worldError = $state('');
   let worldTab = $state('Vue d’ensemble');
   const nativePreview = navigator.userAgent.includes('Windows');
+  const pickerFilterKey = 'wfhelper-rust:relic-picker-filters';
+  let pickerFilters = $state(null);
+  let pickerFilterBusy = $state(false);
+  let pickerFilterMessage = $state('');
+  async function applyPickerFilters(filters) {
+    if (pickerFilterBusy) return;
+    pickerFilterBusy = true;
+    try {
+      await invoke('set_relic_picker_filters', { filters });
+      pickerFilters = filters;
+      pickerFilterMessage = filters ? 'Filtres appliqués à la sélection en mission.' : 'Filtres de sélection réinitialisés.';
+      try {
+        if (filters) localStorage.setItem(pickerFilterKey, JSON.stringify(filters));
+        else localStorage.removeItem(pickerFilterKey);
+      } catch {
+        pickerFilterMessage += ' Préférences conservées pour cette session.';
+      }
+    } catch (reason) {
+      pickerFilterMessage = String(reason);
+    } finally { pickerFilterBusy = false; }
+  }
+
+  function sendPickerFilters() {
+    return applyPickerFilters({
+      query: query.trim(), vault, refinement: refinement === 'owned' ? null : refinement === 'all' ? 0 : refinement,
+      use_owned_refinement: true, pinned: selections,
+      sort, direction: sortDirection,
+    });
+  }
+
   let previewKey = $state(null);
   let previewBusy = $state(false);
   let previewError = $state('');
@@ -419,6 +449,12 @@
   }
 
   onMount(() => {
+    if (nativePreview) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(pickerFilterKey) ?? 'null');
+        if (saved) void applyPickerFilters(saved);
+      } catch {}
+    }
     let unlistenWorldLink;
     let disposed = false;
     listen('world-open-link', ({ payload: [destination, item] }) => {
@@ -539,6 +575,12 @@
         {#if nativePreview && overlayRelics.length}
           <button type="button" disabled={shortcutBusy} onclick={chooseOverlaySelection}>Envoyer à l’overlay · {Math.min(overlayRelics.length, 6)} sur {overlayRelics.length}</button>
         {/if}
+        {#if nativePreview}
+          <button type="button" disabled={pickerFilterBusy} onclick={sendPickerFilters}>Appliquer les filtres à la sélection en mission</button>
+          {#if pickerFilters}
+            <button type="button" disabled={pickerFilterBusy} onclick={() => applyPickerFilters(null)}>Effacer les filtres de sélection en mission</button>
+          {/if}
+        {/if}
         {#if layout.market && quoteBatch.length}
           <button type="button" disabled={quoteJob !== null} onclick={() => loadQuotes(quoteBatch)}>Charger les prix · {quoteBatch.length} {quoteBatch.length === 1 ? 'carte' : 'cartes'}</button>
         {/if}
@@ -546,6 +588,7 @@
           onclick={() => { editLayout = !editLayout; }}>Modifier la disposition</button>
       </div>
     </header>
+    <p role="status">{pickerFilterMessage}</p>
     {#if editLayout}
       <fieldset id="relic-layout" class="relic-layout">
         <legend>Disposition des reliques</legend>
@@ -577,7 +620,7 @@
     }}>
       <div class="search filter-field">
         <label for="relic-query">Recherche</label>
-        <input id="relic-query" type="search" bind:value={query} placeholder="Relique, récompense ou raffinement"
+        <input id="relic-query" type="search" maxlength="200" bind:value={query} placeholder="Relique, récompense ou raffinement"
           aria-describedby={refinementSearch ? 'relic-search-refinement' : undefined} oninput={() => { limit = 24; }}>
       </div>
       <label>Stock<select bind:value={ownership} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}><option value="owned">Possédées</option><option value="all">Toutes</option><option value="missing">Non possédées</option></select></label>

@@ -66,6 +66,19 @@ pub(crate) fn set_relic_picker_players(window: Window, players: u8) -> Result<()
 }
 
 #[tauri::command]
+pub(crate) fn set_relic_picker_filters(
+    window: Window,
+    filters: Option<crate::relic_picker::PickerFilters>,
+) -> Result<(), String> {
+    if window.label() != "main" || filters.as_ref().is_some_and(|filters| !filters.valid()) {
+        return Err("Filtres de sélection des reliques invalides.".into());
+    }
+    #[cfg(windows)]
+    native::set_picker_filters(&window, filters);
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn preview_live_relic_picker(window: Window, show: bool) -> Result<(), String> {
     #[cfg(windows)]
     return native::preview_picker(window, show).await;
@@ -171,6 +184,7 @@ pub(crate) mod native {
         Mutex<Option<Arc<AtomicBool>>>,
         Mutex<Option<ScanStatus>>,
         AtomicU8,
+        Mutex<Option<relic_picker::PickerFilters>>,
     );
 
     pub(super) fn set_picker_players(window: &Window, players: u8) {
@@ -184,15 +198,27 @@ pub(crate) mod native {
         window.state::<Session>().2.load(Ordering::Relaxed).max(1)
     }
 
+    pub(super) fn set_picker_filters(window: &Window, filters: Option<relic_picker::PickerFilters>) {
+        if let Ok(mut current) = window.state::<Session>().3.lock() {
+            *current = filters;
+        }
+    }
+
+    fn picker_filters(window: &Window) -> relic_picker::PickerFilters {
+        window.state::<Session>().3.lock().ok()
+            .and_then(|current| current.clone()).unwrap_or_default()
+    }
+
     pub(super) async fn preview_picker(window: Window, show: bool) -> Result<(), String> {
         let content = if show {
             let app = window.app_handle().clone();
             let players = picker_players(&window);
+            let filters = picker_filters(&window);
             Some(
                 tauri::async_runtime::spawn_blocking(move || {
                     reward_capture::prepare_catalog(&app)?;
                     relic_picker::prewarm(app.clone());
-                    relic_picker::cards(&app, None, players).map(PanelContent::Rewards)
+                    relic_picker::cards(&app, None, players, &filters).map(PanelContent::Rewards)
                 })
                 .await
                 .map_err(|error| error.to_string())??,
@@ -484,6 +510,7 @@ pub(crate) mod native {
                             window.app_handle(),
                             picker_era,
                             picker_players(&window),
+                        &picker_filters(&window),
                         ) {
                             Ok(cards) => {
                                 let expires = now + Duration::from_secs(90);
@@ -529,6 +556,7 @@ pub(crate) mod native {
                         window.app_handle(),
                         picker_era,
                         picker_players(&window),
+                        &picker_filters(&window),
                     ) {
                         if picker_cards.as_ref() != Some(&cards) {
                             picker_cards = Some(cards.clone());
