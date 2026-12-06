@@ -54,17 +54,7 @@ jobs:
             executable=$CANDIDATE_APPIMAGE
             chmod +x "$executable"
           fi
-          xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash -euo pipefail -c '
-            openbox >"$2/openbox.log" 2>&1 &
-            manager=$!
-            trap "kill $manager 2>/dev/null || true" EXIT
-            for attempt in {1..50}; do
-              if wmctrl -m >/dev/null 2>&1; then break; fi
-              sleep 0.1
-            done
-            wmctrl -m
-            /usr/bin/python3 tauri-desktop/scripts/qa-linux-world-layout.py "$1" "$2"
-          ' bash "$executable" "$RUNNER_TEMP"
+          xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- /usr/bin/python3 tauri-desktop/scripts/qa-linux-world-layout.py "$executable" "$RUNNER_TEMP"
       - name: Verify native AppImage notifications
         if: "!cancelled() && matrix.format == 'appimage' && steps.layout.outcome != 'skipped'"
         shell: bash
@@ -80,5 +70,4 @@ jobs:
             ${{ runner.temp }}/world-layout-*/candidate.log
             ${{ runner.temp }}/arbitration.*/notifications.log
             ${{ runner.temp }}/baro.*/notifications.log
-            ${{ runner.temp }}/openbox.log
           if-no-files-found: ignore
