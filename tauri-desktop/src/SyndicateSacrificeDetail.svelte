@@ -10,15 +10,22 @@
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
   import SyndicateReservations from './SyndicateReservations.svelte';
   import { recipeNodeAt, replaySacrificeRecipe } from './syndicateRecipeRefresh.js';
+  import { baroLastSeen } from './syndicateBaro.js';
 
   let { item, relicStock, inventoryRevision, stockFresh, recipeProtection, onSources, onMarket, onClose,
-    lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes } = $props();
+    lookupLoadedRelic, quoteFor, quoteBusy, quoteIssue, onLoadRelicQuotes, loadBaroHistory } = $props();
   let dialog;
   const acquisition = $state({});
   let modalClosed = false;
   let wikiError = $state('');
   const prices = $state({});
   const relicSources = $state({});
+  let parentDetail = $state.raw(null);
+  let parentHeading = $state(null);
+  let baroHistory = $state.raw(null);
+  let baroBusy = $state(false);
+  let baroError = $state('');
+  const baroDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
   let detailedSource = $state.raw(null);
   let recipeTree = $state.raw(null);
   let recipeRequest = $state.raw(null);
@@ -89,12 +96,36 @@
         if (modalClosed || acquisition[item.id] !== sources) return;
         if (response.page != null && response.page !== page) throw new Error('Page inattendue');
         sources.rows = [...(sources.rows ?? []), ...response.rows];
+        sources.parent = response.item_parent ?? sources.parent;
         sources.total = response.total ?? sources.rows.length;
         sources.next = page + 1 < (response.pages ?? 1) ? page + 1 : null;
       } while (all && sources.expanded && sources.next != null);
     } catch {
       sources.error = 'Les tables de butin sont indisponibles pour le moment.';
     } finally { sources.busy = false; }
+  }
+
+  async function openParent(parent, trigger) {
+    parentDetail = { parent, trigger };
+    if (!acquisition[parent.id]?.rows) void loadSources(parent);
+    await tick();
+    parentHeading?.focus();
+  }
+
+  async function closeParent() {
+    const trigger = parentDetail?.trigger;
+    parentDetail = null;
+    await tick();
+    if (trigger?.isConnected && dialog.open) trigger.focus();
+  }
+
+  async function showBaro() {
+    if (baroHistory?.history || baroBusy) return;
+    baroBusy = true;
+    baroError = '';
+    try { baroHistory = await loadBaroHistory(); }
+    catch { baroError = 'Historique de Baro indisponible.'; }
+    finally { baroBusy = false; }
   }
 
   function toggleSources(item, sources) {
@@ -375,7 +406,9 @@
   }
 
   function dismissNestedDetails() {
-    if (selectedComponent) {
+    if (parentDetail) {
+      void closeParent();
+    } else if (selectedComponent) {
       void backToRecipe();
     } else if (recipeVisible) {
       void toggleRecipeVisibility();
@@ -609,7 +642,20 @@
   </li>
 {/snippet}
 
-<dialog bind:this={dialog} aria-labelledby="sacrifice-detail-title" onclose={onClose} oncancel={cancelDialog}>
+{#snippet baroDetails(target)}
+  {@const seen = baroLastSeen(baroHistory, target.id)}
+  <details ontoggle={(event) => { if (event.currentTarget.open) void showBaro(); }}>
+    <summary>Historique chez Baro</summary>
+    {#if seen != null}<p>Dernière apparition enregistrée · {baroDate.format(seen)}</p>
+    {:else if baroBusy}<p role="status">Recherche dans l’historique de Baro…</p>
+    {:else if baroError || baroHistory?.historyWarning || !baroHistory?.history}
+      <p role="status">Historique de Baro indisponible.</p>
+      <button type="button" onclick={showBaro}>Réessayer</button>
+    {:else}<p>Aucune apparition de cet objet dans l’historique disponible.</p>{/if}
+  </details>
+{/snippet}
+
+<dialog bind:this={dialog} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
   <header>
     <div class="detail-title">
       <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
@@ -619,6 +665,17 @@
     <form method="dialog"><button autofocus>Fermer</button></form>
   </header>
 
+  {#if parentDetail}
+    {@const parent = parentDetail.parent}
+    <section aria-labelledby="sacrifice-parent-title">
+      <button type="button" onclick={closeParent}>Revenir à la fiche précédente</button>
+      <h2 id="sacrifice-parent-title" tabindex="-1" bind:this={parentHeading}>{parent.name}</h2>
+      {@render acquisitionList(parent, acquisition[parent.id])}
+      {@render baroDetails(parent)}
+      <button type="button" onclick={() => openWiki(parent)}>Ouvrir cet objet sur le Wiki</button>
+    </section>
+  {/if}
+  <div hidden={parentDetail !== null} inert={parentDetail !== null}>
   <dl aria-label="Quantités du sacrifice">
     <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
     <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
@@ -629,6 +686,14 @@
 
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}
+  {#if !selectedComponent}
+    {#if acquisition[item.id]?.parent}
+      <button type="button" onclick={(event) => openParent(acquisition[item.id].parent, event.currentTarget)}>
+        Objet parent · {acquisition[item.id].parent.name}
+      </button>
+    {/if}
+    {@render baroDetails(item)}
+  {/if}
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
   {#if recipeStale}
     <p role="status">Les quantités de cet arbre proviennent d’un instantané précédent.</p>
@@ -641,6 +706,12 @@
       <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
       {@render acquisitionList(node, acquisition[node.id])}
+      {#if acquisition[node.id]?.parent}
+        <button type="button" onclick={(event) => openParent(acquisition[node.id].parent, event.currentTarget)}>
+          Objet parent · {acquisition[node.id].parent.name}
+        </button>
+      {/if}
+      {@render baroDetails(node)}
       {#if node.recipe_product_id}
         <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy || recipeStale}
           onclick={() => loadRecipe(node.id, { component: selectedComponent, quantity: node.needed })}>Afficher la recette du composant</button>
@@ -720,6 +791,7 @@
     {#if acquisition[item.id]?.rows?.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
     <button type="button" onclick={() => openWiki(item)}>Ouvrir sur le Wiki</button>
   </footer>
+  </div>
   {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
 </dialog>
 

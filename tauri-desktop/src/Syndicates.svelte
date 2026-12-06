@@ -29,6 +29,17 @@
   let wikiError = $state('');
   let selectedSacrifice = $state.raw(null);
   let protectedItemId = $state(null);
+  let baroRequest;
+  function loadBaroHistory() {
+    baroRequest ??= invoke('baro_catalog', { reload: false }).then(result => {
+      if (!result.history) baroRequest = null;
+      return result;
+    }, reason => {
+      baroRequest = null;
+      throw reason;
+    });
+    return baroRequest;
+  }
   const rows = $derived((data?.rows ?? []).filter((row) =>
     (category === 'Tous' || row.kind === category) && row.name.toLowerCase().includes(query.trim().toLowerCase())));
   const visibleGroups = $derived(groups
@@ -296,7 +307,7 @@
   <SyndicateSacrificeDetail item={sacrifice.item} stockFresh={sacrifice.fresh} relicStock={data?.relicStock}
     inventoryRevision={data?.revision}
     recipeProtection={protectedItemId === sacrifice.item.id ? data?.sacrificeProtection : null}
-    {onSources} {onMarket} {lookupLoadedRelic} {quoteFor} {quoteBusy} {quoteIssue} {onLoadRelicQuotes}
+    {onSources} {onMarket} {lookupLoadedRelic} {quoteFor} {quoteBusy} {quoteIssue} {onLoadRelicQuotes} {loadBaroHistory}
     onClose={() => { selectedSacrifice = null; }} />
 {/if}
 

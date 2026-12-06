@@ -50,6 +50,19 @@ struct ItemTarget<'a> {
     name: &'a str,
 }
 
+fn sacrifice_parent(id: &str) -> Option<ItemTarget<'static>> {
+    // Pinned PEP blueprint result and WFCD component membership must lead to
+    // one exact item identity. Localized display names never participate.
+    let parent = include_str!("syndicate_wiki_parents.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(component, parent)| (component == id).then_some(parent))?;
+    Some(ItemTarget {
+        id: parent,
+        name: crate::item_catalog::name(parent),
+    })
+}
+
 #[derive(Serialize)]
 struct ItemLinks<'a> {
     inventory: Option<ItemTarget<'a>>,
@@ -192,6 +205,8 @@ struct Page<'a> {
     relic: Option<&'a BTreeMap<Refinement, Vec<RelicReward>>>,
     has_relic_sources: bool,
     item_links: Option<ItemLinks<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_parent: Option<ItemTarget<'a>>,
 }
 
 fn row_detail<'a>(row: &'a DropRow, relics: &RelicTables) -> Row<'a> {
@@ -331,6 +346,11 @@ pub(crate) async fn wiki_search(
             } else {
                 None
             },
+            item_parent: if mode == SearchMode::Item && exact == Some(true) {
+                item_id.as_deref().and_then(sacrifice_parent)
+            } else {
+                None
+            },
         })
         .map_err(|error| error.to_string())
     })
@@ -445,6 +465,25 @@ fn encoded_url(base: &str, title: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sacrifice_parent_follows_the_exact_blueprint_or_component_id() {
+        let links = [
+            ("InfTransformClawsWeaponBlade", "InfTransformClaw/InfTransformClawsWeapon"),
+            ("InfUziWeaponBarrel", "Infested/Pistols/InfUzi/InfUziWeapon"),
+        ];
+        let prefix = "/Lotus/Types/Recipes/Weapons/WeaponParts/";
+        for (part, expected_suffix) in links {
+            let component_id = format!("{prefix}{part}");
+            let blueprint_id = format!("{component_id}Blueprint");
+            let direct = sacrifice_parent(&component_id).unwrap();
+            let blueprint = sacrifice_parent(&blueprint_id).unwrap();
+            assert_eq!(direct.id, blueprint.id);
+            assert!(direct.id.ends_with(expected_suffix), "{}", direct.id);
+        }
+        assert!(sacrifice_parent("/Lotus/Unknown/InfTransformClawsWeaponBlade").is_none());
+        assert!(sacrifice_parent("Keratinos Blades Blueprint").is_none());
+    }
 
     #[test]
     fn sacrifice_wiki_resolves_the_exact_id_and_keeps_legacy_routes() {
