@@ -4,6 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
+  import { filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
 
   let { item, onSources, onMarket, onClose } = $props();
   let dialog;
@@ -20,6 +21,10 @@
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
   let recipeHeading = $state(null);
+  let hideCompleted = $state(false);
+  let hideBlueprints = $state(false);
+  const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, { hideCompleted, hideBlueprints }));
+  const recipeSummary = $derived(recipeTree && summarizeRecipeTree(recipeTree.root));
   const consumerButtons = new Map();
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
@@ -127,7 +132,7 @@
     {#if node.output != null}
       <p>Rendement · {treeAmount(node.output)} par fabrication
         {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
-        {#if node.seconds != null} · {foundryDuration(Number(node.seconds))}{/if}</p>
+        {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
     {/if}
     {#if node.children.length}
       <ul class="recipe-tree">
@@ -187,7 +192,29 @@
       {#if recipeTree.requested_is_blueprint}
         <p>Ce schéma permet de fabriquer {recipeTree.root.name}. Le sacrifice demande le schéma lui-même.</p>
       {/if}
-      <ul class="recipe-tree">{@render recipeNode(recipeTree.root, false)}</ul>
+      <div class="recipe-filters">
+        <label><input type="checkbox" bind:checked={hideCompleted} /> Masquer les branches complètes</label>
+        <label><input type="checkbox" bind:checked={hideBlueprints} /> Masquer les schémas</label>
+      </div>
+      <ul class="recipe-tree">{@render recipeNode(visibleRecipe, false)}</ul>
+      <h4>Récapitulatif de fabrication</h4>
+      <dl>
+        <div><dt>Coût total</dt><dd>{recipeSummary.credits == null ? 'Inconnu' : treeAmount(recipeSummary.credits) + ' crédits'}</dd></div>
+        <div><dt>Durée minimale estimée</dt><dd>{recipeSummary.minSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.minSeconds)}</dd></div>
+        <div><dt>Durée estimée avec branches successives</dt><dd>{recipeSummary.maxSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.maxSeconds)}</dd></div>
+      </dl>
+      {#each [['Schémas manquants', recipeSummary.blueprints], ['Ressources manquantes', recipeSummary.materials]] as [label, rows] (label)}
+        <h5>{label}</h5>
+        {#if rows.length}
+          <ul class="recipe-tree">
+            {#each rows as row (row.id)}
+              <li>{row.name} · {treeAmount(row.owned)} / {treeAmount(row.needed)}</li>
+            {/each}
+          </ul>
+        {:else}
+          <p>Aucun manque</p>
+        {/if}
+      {/each}
       {#if recipeTree.used_for?.length}
         <h4>Utilisé pour fabriquer</h4>
         <ul class="recipe-consumers">
@@ -241,6 +268,9 @@
   .recipe-tree { list-style: none; padding-inline-start: .65rem; }
   .recipe-tree li { border-inline-start: 1px solid var(--border); padding: .3rem 0 .3rem .6rem; }
   .recipe-tree p { margin: .25rem 0; color: var(--muted); }
+  .recipe-filters { display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
+  .recipe-filters label { display: inline-flex; gap: .4rem; align-items: center; min-block-size: 44px; cursor: pointer; }
+  .recipe-filters input { accent-color: var(--accent); }
   .recipe-consumers { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; list-style: none; }
   .recipe-consumers button { display: inline-flex; gap: .35rem; align-items: center; }
   [role="status"]:empty { margin: 0; }

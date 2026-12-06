@@ -810,6 +810,7 @@ struct RecipeNode {
     owned: String,
     missing: String,
     is_blueprint: bool,
+    reusable: bool,
     output: Option<String>,
     credits: Option<String>,
     seconds: Option<String>,
@@ -879,6 +880,7 @@ impl<'a> RecipeTreeBuilder<'a> {
             id: id.into(), name: metadata.name.into(), image: metadata.image,
             fallback_image: metadata.fallback_image, needed: needed.to_string(), owned: owned.to_string(),
             missing: needed.saturating_sub(owned).to_string(), is_blueprint,
+            reusable: is_blueprint && self.book.get(id).is_some_and(|recipe| recipe.reusable),
             output: None, credits: None, seconds: None, children: Vec::new(),
         };
         let Some((blueprint, recipe)) = recipe else { return Ok(node); };
