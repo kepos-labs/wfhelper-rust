@@ -45,6 +45,7 @@ pub struct Snapshot {
     relic_routes: Option<relic_routes::Report>,
     relic_error: Option<String>,
     platinum_routes: Option<Vec<PlatinumRoute>>,
+    roadmap_prices: Option<BTreeMap<String, crate::market_view::RecentQuote>>,
 }
 
 #[derive(Serialize)]
@@ -718,15 +719,23 @@ fn action_label(access: roadmap::Access) -> &'static str {
 }
 
 static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
+static RELIC_ROUTE_CATALOG: OnceLock<wfhelper_rust::relics::Catalog> = OnceLock::new();
 
 fn relic_route_catalog() -> Result<&'static wfhelper_rust::relics::Catalog, String> {
-    static CATALOG: OnceLock<wfhelper_rust::relics::Catalog> = OnceLock::new();
-    if let Some(value) = CATALOG.get() {
+    if let Some(value) = RELIC_ROUTE_CATALOG.get() {
         return Ok(value);
     }
     let data = fetch_json(crate::CATALOG)?;
     let relics = wfhelper_rust::relics::Catalog::parse(&data)?;
-    Ok(CATALOG.get_or_init(|| relics))
+    Ok(RELIC_ROUTE_CATALOG.get_or_init(|| relics))
+}
+
+fn requested_relic_catalog<'a>(
+    explicit: bool,
+    cached: Option<&'a wfhelper_rust::relics::Catalog>,
+    fetch: impl FnOnce() -> Result<&'a wfhelper_rust::relics::Catalog, String>,
+) -> Option<Result<&'a wfhelper_rust::relics::Catalog, String>> {
+    cached.map(Ok).or_else(|| explicit.then(fetch))
 }
 
 fn catalog() -> Result<&'static Value, String> {
@@ -1030,6 +1039,14 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roadmap_does_not_fetch_relic_tables_on_a_cold_cache() {
+        let no_network = || panic!("a cache lookup must not fetch relic tables");
+        assert!(requested_relic_catalog(false, None, no_network).is_none());
+        let explicit = requested_relic_catalog(true, None, || Err("fixture unavailable".into()));
+        assert_eq!(explicit.unwrap().err().as_deref(), Some("fixture unavailable"));
+    }
 
     #[test]
     fn dojo_research_badges_follow_exact_recipe_products() {
@@ -1955,6 +1972,7 @@ pub async fn mastery_snapshot(
     load_sets: Option<bool>,
     load_relic_routes: Option<bool>,
     load_platinum_routes: Option<bool>,
+    cached_roadmap: Option<bool>,
     hide_founder: Option<bool>,
     codex_detail_id: Option<String>,
 ) -> Result<Snapshot, String> {
@@ -1977,7 +1995,7 @@ pub async fn mastery_snapshot(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
-        let relic_catalog = (load_relic_routes == Some(true)).then(relic_route_catalog);
+        let relic_catalog = requested_relic_catalog(load_relic_routes == Some(true), None, relic_route_catalog);
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
             Ok(regions) => (regions, None),
             Err(error) => (None, Some(error)),
@@ -2180,8 +2198,27 @@ pub async fn mastery_snapshot(
             collection.iter().filter(|item| !item.mastered && item.owned != Some(true) && !easy.contains(item.id.as_str()))
                 .map(|item| (item.id.as_str(), item.remaining_xp)).collect::<BTreeMap<_, _>>()
         };
-        let platinum_routes = (trusted_inventory && load_platinum_routes == Some(true))
+        let cached_roadmap = cached_roadmap == Some(true);
+        let mut roadmap_prices = cached_roadmap.then(|| app.state::<crate::market_view::RewardQuotes>().recent(Instant::now()));
+        let platinum_routes = (trusted_inventory && (load_platinum_routes == Some(true)
+            || roadmap_prices.as_ref().is_some_and(|prices| !prices.is_empty())))
             .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
+        if let Some(prices) = &mut roadmap_prices {
+            if let Some(routes) = &platinum_routes {
+                let ids: BTreeSet<_> = routes.iter().flat_map(|route| {
+                    std::iter::once(route.id).chain(route.parts.iter().map(|part| part.id))
+                }).collect();
+                prices.retain(|id, _| ids.contains(id.as_str()));
+            } else {
+                prices.clear();
+            }
+        }
+        let cached_relic_catalog = if cached_roadmap {
+            RELIC_ROUTE_CATALOG.get().or(library.catalog.as_ref())
+        } else {
+            None
+        };
+        let relic_catalog = relic_catalog.or_else(|| cached_relic_catalog.map(Ok));
         let (relic_routes, relic_error) = match relic_catalog {
             Some(Ok(catalog)) if trusted_inventory => {
                 (Some(relic_routes::project(inventory, catalog, &route_targets(), library.recipes.as_ref())), None)
@@ -2191,6 +2228,6 @@ pub async fn mastery_snapshot(
             None => (None, None),
         };
         let source_revision = inventory.revision();
-        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes })
+        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices })
     }).await.map_err(|error| error.to_string())?
 }

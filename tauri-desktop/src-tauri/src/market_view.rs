@@ -20,6 +20,12 @@ const MAX_REWARD_QUOTES: usize = 1024;
 #[derive(Default)]
 pub(crate) struct RewardQuotes(Mutex<BTreeMap<String, (Instant, f64)>>);
 
+#[derive(Serialize)]
+pub(crate) struct RecentQuote {
+    price: f64,
+    ttl_ms: u64,
+}
+
 impl RewardQuotes {
     fn remember(&self, quotes: &BTreeMap<String, Option<f64>>, now: Instant) {
         let Ok(mut entries) = self.0.lock() else { return };
@@ -41,6 +47,15 @@ impl RewardQuotes {
         let entries = self.0.lock().ok()?;
         let (time, price) = entries.get(id)?;
         (now.saturating_duration_since(*time) < REWARD_QUOTE_TTL).then_some(*price)
+    }
+
+    pub(crate) fn recent(&self, now: Instant) -> BTreeMap<String, RecentQuote> {
+        self.0.lock().map(|entries| {
+            entries.iter().filter_map(|(id, (time, price))| {
+                let ttl_ms = REWARD_QUOTE_TTL.saturating_sub(now.saturating_duration_since(*time)).as_millis() as u64;
+                (ttl_ms > 0).then(|| (id.clone(), RecentQuote { price: *price, ttl_ms }))
+            }).collect()
+        }).unwrap_or_default()
     }
 }
 
@@ -497,6 +512,24 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_roadmap_quotes_keep_exact_ids_and_the_original_expiry() {
+        let quotes = RewardQuotes::default();
+        let now = Instant::now();
+        assert!(quotes.recent(now).is_empty());
+        quotes.remember(&BTreeMap::from([
+            ("/Lotus/Weapon".into(), Some(12.5)),
+            ("/Lotus/WeaponPrime".into(), Some(28.0)),
+            ("/Lotus/Unpriced".into(), None),
+        ]), now);
+        let report = quotes.recent(now + Duration::from_secs(299));
+        assert_eq!(report["/Lotus/Weapon"].price, 12.5);
+        assert_eq!(report["/Lotus/WeaponPrime"].price, 28.0);
+        assert_eq!(report["/Lotus/Weapon"].ttl_ms, 1000);
+        assert!(!report.contains_key("/Lotus/Unpriced"));
+        assert!(quotes.recent(now + REWARD_QUOTE_TTL).is_empty());
+    }
 
     #[test]
     fn market_open_resolves_exact_id_without_guessing_a_homonym() {

@@ -64,6 +64,7 @@
   let platinumCategory = $state('');
   let platinumSort = $state('efficiency');
   let platinumQuotes = $state.raw(new Map());
+  let roadmapQuoteExpiry = $state.raw(new Map());
   let roadmapRelicSnapshot = $state.raw(null);
   let roadmapPlatinumSnapshot = $state.raw(null);
   let platinumBusy = $state(false);
@@ -257,7 +258,7 @@
     if (name === 'Codex' && !data?.codex) refresh();
     if (name === 'Codex') pollCodexProfile();
     if (name === 'Incarnon') refresh(true);
-    if (name === 'Feuille de route' && roadmapMode !== 'easy') refresh(false, true);
+    if (name === 'Feuille de route') refresh();
     if (name === 'Objectifs' && pins.length) refresh(false, true);
     if (name === 'Collection' && family === setCategory && data?.incomplete_sets == null) refresh();
   }
@@ -288,8 +289,21 @@
     roadmapSort = 'recommended';
     limit = 40;
     try { localStorage.setItem(roadmapModeKey, roadmapMode); } catch {}
-    if (mode === 'relics' && !data?.relic_routes && data?.source != null) refresh(false, true);
-    if (mode === 'platinum' && !data?.platinum_routes && data?.source != null) refresh(false, true);
+    if (mode !== 'easy' && data?.source != null) refresh();
+  }
+
+  function expireRoadmapQuotes() {
+    const now = performance.now();
+    if (![...roadmapQuoteExpiry.values()].some(expiry => expiry <= now)) return;
+    const next = new Map(platinumQuotes);
+    const expiries = new Map(roadmapQuoteExpiry);
+    for (const [id, expiry] of expiries) {
+      if (expiry > now) continue;
+      expiries.delete(id);
+      next.delete(id);
+    }
+    roadmapQuoteExpiry = expiries;
+    platinumQuotes = next;
   }
 
   async function quotePlatinum(ids, reset = false) {
@@ -301,7 +315,13 @@
       if (disposed) return;
       const next = new Map(platinumQuotes);
       if (reset) for (const id of ids) next.delete(id);
-      for (const id of ids) if (Object.hasOwn(report.prices, id)) next.set(id, report.prices[id]);
+      const expiries = new Map(roadmapQuoteExpiry);
+      for (const id of ids) if (Object.hasOwn(report.prices, id)) {
+        next.set(id, report.prices[id]);
+        if (report.prices[id] > 0) expiries.set(id, performance.now() + 300_000);
+        else expiries.delete(id);
+      }
+      roadmapQuoteExpiry = expiries;
       platinumQuotes = next;
       platinumWarning = report.warning ?? '';
     } catch (reason) {
@@ -518,23 +538,39 @@
     if (completedPins.length) pinError = 'La liste est pleine. Retire un objectif pour restaurer les autres.';
   }
 
-  async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded, loadCompletion = false) {
+  async function refresh(loadCircuit = false, loadRecipes = false, loadAcquisitions = acquisitionsLoaded, loadCompletion = false, fetchRelicRoutes = false) {
     if (busy) return;
     busy = true;
     try {
       const objectiveIds = [...pins];
       const previousCompletionError = data?.completion_error;
-      const loadRelicRoutes = tab === 'Feuille de route' && roadmapMode === 'relics';
-      const loadPlatinumRoutes = tab === 'Feuille de route' && roadmapMode === 'platinum';
-      const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadGoalRequirements: tab === 'Objectifs', loadAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
-        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes });
+      const cachedRoadmap = tab === 'Feuille de route';
+      const loadRelicRoutes = cachedRoadmap && roadmapMode === 'relics' && fetchRelicRoutes;
+      const loadPlatinumRoutes = cachedRoadmap && roadmapMode === 'platinum';
+      const requestTime = performance.now();
+      const readAcquisitions = loadAcquisitions && (!cachedRoadmap || loadRecipes);
+      const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadGoalRequirements: tab === 'Objectifs', loadAcquisitions: readAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
+        loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes, cachedRoadmap });
       if (disposed) return false;
       data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
         ? { ...snapshot, completion_error: previousCompletionError } : snapshot;
       if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
       if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
-      if (loadRelicRoutes) roadmapRelicSnapshot = data.relic_routes ? { revision: data.source_revision, rows: data.relic_routes.rows } : null;
-      if (loadPlatinumRoutes) roadmapPlatinumSnapshot = data.platinum_routes ? { revision: data.source_revision, rows: data.platinum_routes } : null;
+      if (data.relic_routes) roadmapRelicSnapshot = { revision: data.source_revision, rows: data.relic_routes.rows };
+      if (data.platinum_routes) roadmapPlatinumSnapshot = { revision: data.source_revision, rows: data.platinum_routes };
+      if (cachedRoadmap) {
+        const next = new Map(platinumQuotes);
+        const expiries = new Map(roadmapQuoteExpiry);
+        for (const [id, {price, ttl_ms}] of Object.entries(data.roadmap_prices ?? {})) {
+          const expiry = requestTime + ttl_ms;
+          if (expiry <= (expiries.get(id) ?? performance.now())) continue;
+          next.set(id, price);
+          expiries.set(id, expiry);
+        }
+        roadmapQuoteExpiry = expiries;
+        platinumQuotes = next;
+        expireRoadmapQuotes();
+      }
       const autoRemoved = removeCompletedPins(data);
       if (loadCircuit) {
         incarnonRotation = {
@@ -589,7 +625,7 @@
         await tick();
         detailHeading?.focus();
       });
-    } else refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'));
+    } else refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
     if (tab === 'Codex') pollCodexProfile();
     const inventoryWatch = watchMasteryInventory({
       snapshot: () => data,
@@ -597,7 +633,7 @@
       probe: () => invoke('inventory_source'),
       refresh: () => refresh(),
     });
-    const inventoryTimer = setInterval(inventoryWatch.poll, 5000);
+    const inventoryTimer = setInterval(() => { inventoryWatch.poll(); expireRoadmapQuotes(); }, 5000);
     document.addEventListener('visibilitychange', inventoryWatch.poll);
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
     const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
@@ -946,8 +982,8 @@
   {/snippet}
   <section class="cards" aria-label="Résumé des parcours de maîtrise">
     {@render routeXp('Actions accessibles', easyXp, 'Inventaire nécessaire')}
-    {@render routeXp('Avec les reliques possédées', relicXp, 'Ouvre Reliques possédées pour calculer')}
-    {@render routeXp('Acquisitions avec une cotation', pricedXp, 'Ouvre Platine pour consulter les offres')}
+    {@render routeXp('Avec les reliques possédées', relicXp, 'Tables de reliques à charger')}
+    {@render routeXp('Acquisitions avec une cotation', pricedXp?.total ? pricedXp : null, 'Aucune offre récente en cache')}
     <article>
       <h3>Meilleur gain par platine</h3>
       {#if bestPlatinum}
@@ -956,6 +992,7 @@
       {:else}<p>Aucun gain coté pour le moment.</p>{/if}
     </article>
   </section>
+  {#if pricedXp?.total}<p role="status">Estimations fondées sur les offres de vente récentes de warframe.market, conservées cinq minutes.</p>{/if}
   <div class="eras" role="group" aria-label="Sources de progression">
     <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
     <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
@@ -992,7 +1029,7 @@
   {/snippet}
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
-      <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true)}>Recalculer</button>
+      <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true, false, false, true)}>{data?.relic_routes ? 'Recalculer' : 'Charger les tables de reliques'}</button>
     </div>
     {#if data?.relic_error}<p class="notice" role="status">{data.relic_error}</p>{/if}
     {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes reliques et tes pièces.</p>{/if}
@@ -1024,6 +1061,9 @@
       <button type="button" disabled={platinumBusy || !platinumBatch.length} onclick={() => quotePlatinum(platinumBatch)}>Coter les prochains objets</button>
     </div>
     {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes pièces aux offres publiques.</p>{/if}
+    {#if !busy && !data?.foundry_states_available && data?.source != null}
+      <button type="button" onclick={() => refresh(false, true, false)}>Charger les recettes</button>
+    {/if}
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
     {#if data?.platinum_routes}
       <p>Estimations par pièce à partir des offres de vente publiques sur warframe.market. Les prix et les quantités disponibles peuvent évoluer.</p>
