@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
@@ -12,12 +12,7 @@
   let result = $state.raw(null);
   let searchError = $state('');
   let wikiError = $state('');
-  let marketBusy = $state(false);
-  let market = $state.raw(null);
-  let marketStatus = $state('');
-  let averageBusy = $state(false);
-  let averageStatus = $state('');
-  let lastSale = $state(null);
+  const prices = $state({});
   let recipeTree = $state.raw(null);
   let recipeBusy = $state(false);
   let recipeStatus = $state('');
@@ -38,6 +33,7 @@
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
+  const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = target => invoke('wiki_search', {
@@ -49,57 +45,66 @@
     searchSources(item).then((sources) => { result = sources; }).catch(() => {
       searchError = 'Les tables de butin sont indisponibles pour le moment.';
     });
-    void loadAverage();
   });
 
-  async function openWiki() {
+  $effect(() => {
+    const id = priceTarget.id;
+    untrack(() => {
+      if (!prices[id]) void loadAverage(id);
+    });
+  });
+
+  async function openWiki(target) {
     wikiError = '';
-    try { await invoke('wiki_open_page', { page: item.name }); }
+    try { await invoke('wiki_open_page', { page: target.name }); }
     catch (reason) { wikiError = String(reason); }
   }
 
-  async function loadMarket() {
-    if (marketBusy) return;
-    marketBusy = true;
-    market = null;
-    marketStatus = '';
+  async function loadMarket(id) {
+    const price = prices[id];
+    if (!price || price.marketBusy) return;
+    price.marketBusy = true;
+    price.market = null;
+    price.marketStatus = '';
     try {
       const offers = await invoke('market_offers', {
-        key: { by: 'gameRef', value: item.id }, rank: null, subtype: null, full: false,
+        key: { by: 'gameRef', value: id }, rank: null, subtype: null, full: false,
       });
-      if (offers.item?.game_ref !== item.id) {
-        marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
+      if (offers.item?.game_ref !== id) {
+        price.marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
         return;
       }
-      market = offers.item;
+      price.market = offers.item;
       const order = bestMarketOrder(offers, 'buy');
-      marketStatus = order
+      price.marketStatus = order
         ? `Offre de vente la plus basse · ${platinum(order.platinum / order.per_trade)} par unité`
         : 'Aucune offre de vente publique pour cet objet.';
     } catch (reason) {
-      marketStatus = String(reason);
+      price.marketStatus = String(reason);
     } finally {
-      marketBusy = false;
+      price.marketBusy = false;
     }
   }
 
-  async function loadAverage() {
-    if (averageBusy) return;
-    averageBusy = true;
-    averageStatus = '';
-    lastSale = null;
+  async function loadAverage(id) {
+    prices[id] ??= {};
+    const price = prices[id];
+    if (price.averageBusy) return;
+    price.averageBusy = true;
+    price.averageStatus = '';
+    price.lastSale = null;
     try {
-      const history = await invoke('market_closed_average', { gameRef: item.id });
-      if (history.game_ref !== item.id) averageStatus = 'Correspondance exacte indisponible pour l’historique.';
-      else if (history.average == null) averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
+      const history = await invoke('market_closed_average', { gameRef: id });
+      if (history.game_ref !== id) price.averageStatus = 'Correspondance exacte indisponible pour l’historique.';
+      else if (history.average == null) price.averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
       else {
-        averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
-        lastSale = history.last_sale_ms;
+        price.averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
+        price.lastSale = history.last_sale_ms;
       }
     } catch {
-      averageStatus = 'Historique des ventes indisponible.';
+      price.averageStatus = 'Historique des ventes indisponible.';
     } finally {
-      averageBusy = false;
+      price.averageBusy = false;
     }
   }
 
@@ -203,6 +208,26 @@
     } finally { branch.busy = false; }
   }
 </script>
+
+{#snippet marketPrice(target, price)}
+  <h3>warframe.market{target.id !== item.id ? ' · ' + target.name : ''}</h3>
+  {#if price?.averageBusy}<p>Consultation de l’historique des ventes…</p>{/if}
+  <div role="status">
+    {#if price?.averageStatus}<p>{price.averageStatus}</p>{/if}
+    {#if price?.lastSale != null}<p>Dernière vente prise en compte · {date.format(price.lastSale)}</p>{/if}
+  </div>
+  <div class="detail-title">
+    <button type="button" aria-disabled={price?.averageBusy ?? false}
+      onclick={() => loadAverage(target.id)}>Actualiser l’historique des ventes</button>
+    <button type="button" aria-disabled={price?.marketBusy ?? false}
+      onclick={() => loadMarket(target.id)}>Consulter les offres publiques</button>
+    {#if price?.market}<button type="button" onclick={() => navigate(onMarket, target)}>Voir les offres dans Marché</button>{/if}
+  </div>
+  {#if price?.marketBusy}<p>Consultation des offres publiques…</p>{/if}
+  <div role="status">
+    {#if price?.marketStatus}<p>{price.marketStatus}</p>{/if}
+  </div>
+{/snippet}
 
 {#snippet acquisition(sources, error)}
   {#if error}
@@ -315,6 +340,8 @@
         {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
       {/if}
       <button type="button" onclick={() => navigate(onSources, node)}>Ouvrir les sources dans l’onglet Wiki</button>
+      <button type="button" onclick={() => openWiki(node)}>Ouvrir ce composant sur le Wiki</button>
+      {@render marketPrice(node, prices[node.id])}
     </section>
   {/if}
   {#if recipeTree}
@@ -375,24 +402,10 @@
   {/if}
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
   <p role="status">{recipeStatus}</p>
-  <h3>warframe.market</h3>
-  {#if averageBusy}<p>Consultation de l’historique des ventes…</p>{/if}
-  <div role="status">
-    {#if averageStatus}<p>{averageStatus}</p>{/if}
-    {#if lastSale != null}<p>Dernière vente prise en compte · {date.format(lastSale)}</p>{/if}
-  </div>
-  <div class="detail-title">
-    <button type="button" aria-disabled={averageBusy} onclick={loadAverage}>Actualiser l’historique des ventes</button>
-    <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les offres publiques</button>
-    {#if market}<button type="button" onclick={() => navigate(onMarket)}>Voir les offres dans Marché</button>{/if}
-  </div>
-  {#if marketBusy}<p>Consultation des offres publiques…</p>{/if}
-  <div role="status">
-    {#if marketStatus}<p>{marketStatus}</p>{/if}
-  </div>
+  {#if !selectedComponent}{@render marketPrice(priceTarget, prices[priceTarget.id])}{/if}
   <footer>
     {#if result?.rows.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
-    <button type="button" onclick={openWiki}>Ouvrir sur le Wiki</button>
+    <button type="button" onclick={() => openWiki(item)}>Ouvrir sur le Wiki</button>
   </footer>
   {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
 </dialog>
