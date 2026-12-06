@@ -19,6 +19,7 @@
   let bountyHeading = $state(null);
   let history = $state.raw([]);
   let openError = $state('');
+  let allSpawnNodes = $state(false);
   let saved = $state({ item: [], place: [], enemy: [] });
   let savedError = $state('');
   let refinement = $state('Intact');
@@ -65,7 +66,10 @@
       data = await invoke('wiki_search', {
         query: criteria.query, mode: criteria.mode, itemId: criteria.itemId, exact: criteria.exact ?? false, page, reload,
       });
-      if (criteria !== submitted) refinement = preferredRefinement;
+      if (criteria !== submitted) {
+        refinement = preferredRefinement;
+        allSpawnNodes = false;
+      }
       submitted = criteria;
       if (!data.relic?.[refinement]) refinement = refinements.find(([key]) => data.relic?.[key])?.[0] ?? 'Intact';
       if (table) table.scrollTop = 0;
@@ -79,7 +83,7 @@
 
   async function showDetail(query, mode) {
     if (busy) return;
-    const previous = { data, submitted, refinement, scroll: table?.scrollTop ?? 0 };
+    const previous = { data, submitted, refinement, allSpawnNodes, scroll: table?.scrollTop ?? 0 };
     openError = '';
     if (await search({ query, mode, exact: true }, 0, false, true)) {
       history = [...history.slice(-19), previous];
@@ -89,7 +93,7 @@
   function backToResults() {
     if (!history.length || busy) return;
     const previous = history.at(-1);
-    ({ data, submitted, refinement } = previous);
+    ({ data, submitted, refinement, allSpawnNodes } = previous);
     history = history.slice(0, -1);
     error = '';
     openError = '';
@@ -159,6 +163,29 @@
 {#if busy}<p role="status">Recherche dans les tables de butin…</p>{/if}
 {#if error}<p class="notice" role="alert">{data ? 'Résultats précédents conservés · ' : ''}{error}</p>{/if}
 {#if data}
+  {#if data.spawn_nodes?.length}
+    <details class="wiki-details" open>
+      <summary>Lieux d’apparition · {data.enemy?.name ?? submitted.query}</summary>
+      <div class="inventory-table wiki-table">
+        <table>
+          <caption class="sr-only">Nœuds du Réseau stellaire référencés pour cet ennemi</caption>
+          <thead><tr><th scope="col">Planète</th><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Niveaux</th></tr></thead>
+          <tbody>
+            {#each (allSpawnNodes ? data.spawn_nodes : data.spawn_nodes.slice(0, 12)) as row (row.id)}
+              <tr><td>{row.planet}</td><th scope="row">{row.node}</th>
+                <td>{row.mission}{row.darkSector ? ' · Secteur obscur' : ''}</td>
+                <td>{row.minLevel}–{row.maxLevel}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      {#if data.spawn_nodes.length > 12}
+        <button type="button" aria-expanded={allSpawnNodes} onclick={() => { allSpawnNodes = !allSpawnNodes; }}>
+          {allSpawnNodes ? 'Réduire la liste' : 'Afficher les ' + data.spawn_nodes.length + ' nœuds'}
+        </button>
+      {/if}
+    </details>
+  {/if}
   {#if submitted.exact}
     <section class="wiki-details" aria-labelledby="wiki-detail">
       <div class="detail-title">
