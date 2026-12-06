@@ -842,7 +842,11 @@
             </div>
             <ul>
               {#each set.parts as part (part.id)}
-                <li>{part.name} · {count.format(BigInt(part.owned))} / {count.format(BigInt(part.required))}</li>
+                <li>
+                  <button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
+                    onclick={() => showMaterialSources(part)}>{part.name}</button>
+                  · {count.format(BigInt(part.owned))} / {count.format(BigInt(part.required))}
+                </li>
               {/each}
             </ul>
             {#if equipment}
