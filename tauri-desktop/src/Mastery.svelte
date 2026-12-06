@@ -342,7 +342,10 @@
 
   function applyCodexProfile(report) {
     if (report.snapshot) {
-      codexProfile = { name: report.filename, revision: report.revision, scans: new Map(report.snapshot.scans) };
+      codexProfile = {
+        name: report.filename, revision: report.revision, scans: new Map(report.snapshot.scans),
+        fromCache: report.snapshot.source === 'wfhelper-cache', fetchedAt: report.snapshot.fetched_at,
+      };
     }
     codexWarning = report.warning ?? '';
   }
@@ -1143,9 +1146,11 @@
   <section class="codex-section" aria-labelledby="codex-heading">
     <div class="roadmap-heading"><h2 id="codex-heading" tabindex="-1" bind:this={codexHeading}>Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
     {#if codexProfile}
-      <p>Fichier suivi · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés</p>
+      <p>{codexProfile.fromCache ? 'Cache WFHelper suivi' : 'Fichier suivi'} · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés
+        {#if codexProfile.fetchedAt != null} · Synchronisé le {date.format(codexProfile.fetchedAt)}{/if}</p>
     {:else}
       <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
+      <p>Tu peux aussi suivre un export de profil ou le fichier codex-scans.json de WFHelper.</p>
     {/if}
     <div class="filters">
       <button type="button" disabled={codexImportBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>

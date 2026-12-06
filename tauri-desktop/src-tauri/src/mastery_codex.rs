@@ -11,13 +11,27 @@ static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
 fn parse_profile(content: &str) -> Result<Value, String> {
     let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|_| "Cet export ne contient pas de JSON lisible.")?;
-    let rows = profile
+    let profile_rows = profile
         .pointer("/Stats/Scans")
         .filter(|row| !row.is_null())
-        .or_else(|| profile.pointer("/Results/0/Stats/Scans"))
-        .and_then(Value::as_array)
-        .filter(|rows| rows.len() <= 10_000)
-        .ok_or("Cet export doit contenir Stats.Scans avec au plus 10 000 entrées.")?;
+        .or_else(|| profile.pointer("/Results/0/Stats/Scans"));
+    let (rows, count_key, fetched_at) = if let Some(rows) = profile_rows {
+        (rows, "scans", None)
+    } else {
+        let account_valid = profile["accountId"].as_str().is_some_and(|id| {
+            id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        });
+        if !account_valid {
+            return Err("Choisis un export Stats.Scans ou le fichier codex-scans.json de WFHelper.".into());
+        }
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis();
+        let timestamp = profile["fetchedAt"].as_u64()
+            .filter(|value| *value > 0 && u128::from(*value) <= now)
+            .ok_or("La date de synchronisation du cache Codex est invalide.")?;
+        (&profile["scans"], "count", Some(timestamp))
+    };
+    let rows = rows.as_array().filter(|rows| rows.len() <= 10_000)
+        .ok_or("Cet export doit contenir une liste de 10 000 scans maximum.")?;
     let mut scans = BTreeMap::<&str, u64>::new();
     for row in rows {
         let Some(id) = row["type"].as_str().filter(|id| {
@@ -31,7 +45,7 @@ fn parse_profile(content: &str) -> Result<Value, String> {
         }) else {
             continue;
         };
-        let Some(count) = row["scans"]
+        let Some(count) = row[count_key]
             .as_u64()
             .filter(|count| *count <= 9_007_199_254_740_991)
         else {
@@ -43,7 +57,12 @@ fn parse_profile(content: &str) -> Result<Value, String> {
     if scans.is_empty() && !rows.is_empty() {
         return Err("Aucun relevé de scan valide dans cet export.".into());
     }
-    Ok(json!({"scans": scans.into_iter().collect::<Vec<_>>()}))
+    let mut result = json!({"scans": scans.into_iter().collect::<Vec<_>>()});
+    if let Some(timestamp) = fetched_at {
+        result["source"] = json!("wfhelper-cache");
+        result["fetched_at"] = json!(timestamp);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -196,6 +215,22 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imports_the_upstream_scan_cache_with_its_real_timestamp_and_no_account_id() {
+        let cached = json!({
+            "accountId":"0123456789abcdef01234567","fetchedAt":1710000000123_i64,
+            "scans":[{"type":"/Lotus/TestAvatar","count":9},{"type":"/Lotus/ZeroAvatar","count":0}]
+        });
+        let parsed = parse_profile(&cached.to_string()).unwrap();
+        assert_eq!(parsed["scans"], json!([["/Lotus/TestAvatar",9],["/Lotus/ZeroAvatar",0]]));
+        assert_eq!(parsed["fetched_at"], 1710000000123_i64);
+        assert_eq!(parsed["source"], "wfhelper-cache");
+        assert!(!parsed.to_string().contains("0123456789abcdef"));
+        let unrelated = r#"{"scans":[],"fetchedAt":10}"#;
+        assert!(parse_profile(unrelated).is_err());
+        assert!(parse_profile(r#"{"accountId":"0123456789abcdef01234567","scans":[],"fetchedAt":99999999999999}"#).is_err());
+    }
 
     #[test]
     fn detail_uses_exact_codex_id_for_same_name_variants() {
