@@ -20,6 +20,20 @@ fn profile_scan_rows(profile: &Value) -> Option<&Value> {
         .or_else(|| profile.pointer("/Results/0/Stats/Scans"))
 }
 
+static AYATAN_TREASURES: LazyLock<BTreeMap<String, &'static str>> = LazyLock::new(|| {
+    CATALOG["extraInfo"].as_object().into_iter().flatten()
+        .filter_map(|(id, _)| {
+            let leaf = id.strip_prefix("/Lotus/Types/Items/FusionTreasures/")?;
+            leaf.starts_with("OroFusex").then(|| (leaf.to_ascii_lowercase(), id.as_str()))
+        })
+        .collect()
+});
+
+fn ayatan_treasure(lowercase_id: &str) -> Option<&'static str> {
+    let prop = lowercase_id.strip_prefix("/lotus/objects/gameplay/")?;
+    AYATAN_TREASURES.get(prop.strip_suffix("deco").unwrap_or(prop)).copied()
+}
+
 fn parse_profile(content: &str) -> Result<Value, String> {
     let profile: Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|_| "Cet export ne contient pas de JSON lisible.")?;
@@ -66,13 +80,14 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
         else {
             continue;
         };
-        let binding = &CATALOG["avatars"][id.to_ascii_lowercase()];
+        let lowercase_id = id.to_ascii_lowercase();
+        let binding = &CATALOG["avatars"][&lowercase_id];
         let canonical_id = match binding["key"].as_str() {
             Some(key) if binding["eximus"].as_bool() == Some(true) => {
                 format!("{key}{EXIMUS_SUFFIX}")
             }
             Some(key) => key.to_owned(),
-            None => id.to_owned(),
+            None => ayatan_treasure(&lowercase_id).unwrap_or(id).to_owned(),
         };
         let previous = scans.entry(canonical_id).or_default();
         *previous = (*previous).max(count);
@@ -303,6 +318,21 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ayatan_props_credit_catalogue_entries_without_double_counting() {
+        let report = parse_profile(r#"{"Stats":{"Scans":[
+            {"type":"/Lotus/Objects/Gameplay/OroFusexOrnamentADeco","scans":7},
+            {"type":"/Lotus/Types/Items/FusionTreasures/OroFusexOrnamentA","scans":4},
+            {"type":"/Lotus/Objects/Gameplay/OroFusexADeco","scans":2},
+            {"type":"/Lotus/Objects/Gameplay/OroFusexOrnamentZDeco","scans":1}
+        ]}}"#).unwrap();
+        assert_eq!(report["scans"], json!([
+            ["/Lotus/Objects/Gameplay/OroFusexOrnamentZDeco", 1],
+            ["/Lotus/Types/Items/FusionTreasures/OroFusexA", 2],
+            ["/Lotus/Types/Items/FusionTreasures/OroFusexOrnamentA", 7]
+        ]));
+    }
 
     #[test]
     fn online_codex_uses_public_profile_contract_only_and_redacts_failures() {
