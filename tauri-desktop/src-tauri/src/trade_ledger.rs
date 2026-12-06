@@ -21,6 +21,8 @@ static WRITE: Mutex<()> = Mutex::new(());
 pub(crate) struct Ledger {
     version: u32,
     pub(crate) rows: Vec<Value>,
+    #[serde(skip)]
+    pub(crate) trades: Vec<Trade>,
 }
 
 #[derive(Default, Serialize)]
@@ -32,10 +34,10 @@ pub(crate) struct ImportReport {
     pub(crate) rejected_items: usize,
 }
 
-fn normalized(trade: Trade, identity: LedgerIdentity) -> Value {
+fn normalized(trade: &Trade, identity: LedgerIdentity) -> Value {
     let items = trade
         .items
-        .into_iter()
+        .iter()
         .map(|item| {
             json!({
                 "displayName": item.display_name, "internalName": item.internal_name,
@@ -75,7 +77,7 @@ fn normalized(trade: Trade, identity: LedgerIdentity) -> Value {
     row
 }
 
-fn rows(bytes: &[u8]) -> Result<(Vec<Value>, ImportReport), String> {
+fn rows(bytes: &[u8]) -> Result<(Vec<Value>, Vec<Trade>, ImportReport), String> {
     let (history, identities) =
         trade_history::parse_ledger_json(bytes).map_err(|error| error.to_string())?;
     let report = ImportReport {
@@ -87,10 +89,11 @@ fn rows(bytes: &[u8]) -> Result<(Vec<Value>, ImportReport), String> {
     Ok((
         history
             .trades
-            .into_iter()
+            .iter()
             .zip(identities)
             .map(|(trade, id)| normalized(trade, id))
             .collect(),
+        history.trades,
         report,
     ))
 }
@@ -102,6 +105,7 @@ pub(crate) fn read(path: &Path) -> Result<Ledger, String> {
             return Ok(Ledger {
                 version: VERSION,
                 rows: Vec::new(),
+                trades: Vec::new(),
             });
         }
         Err(_) => return Err("Lecture du registre impossible.".into()),
@@ -113,12 +117,12 @@ pub(crate) fn read(path: &Path) -> Result<Ledger, String> {
     if bytes.len() as u64 > LIMIT {
         return Err("Registre trop volumineux.".into());
     }
-    let ledger: Ledger = serde_json::from_slice(&bytes).map_err(|_| "Registre illisible.")?;
+    let mut ledger: Ledger = serde_json::from_slice(&bytes).map_err(|_| "Registre illisible.")?;
     if ledger.version != VERSION {
         return Err("Version de registre non prise en charge.".into());
     }
     let row_bytes = serde_json::to_vec(&ledger.rows).map_err(|_| "Registre invalide.")?;
-    let (validated, _) = rows(&row_bytes)?;
+    let (validated, trades, _) = rows(&row_bytes)?;
     let mut ids = HashSet::new();
     let mut source_ids = HashSet::new();
     let unique = ledger.rows.iter().all(|row| {
@@ -130,6 +134,7 @@ pub(crate) fn read(path: &Path) -> Result<Ledger, String> {
     if validated != ledger.rows || !unique {
         return Err("Registre invalide.".into());
     }
+    ledger.trades = trades;
     Ok(ledger)
 }
 
@@ -143,7 +148,7 @@ fn write(path: &Path, ledger: &Ledger) -> Result<(), String> {
 }
 
 pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> {
-    let (incoming, mut report) = rows(bytes)?;
+    let (incoming, _, mut report) = rows(bytes)?;
     let _guard = WRITE
         .lock()
         .map_err(|_| "Registre temporairement indisponible.")?;
@@ -190,6 +195,27 @@ pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> 
         write(path, &ledger)?;
     }
     Ok(report)
+}
+
+pub(crate) fn export(path: &Path, ids: Vec<String>) -> Result<Vec<u8>, String> {
+    let count = ids.len();
+    let mut selected: HashSet<_> = ids.iter().map(String::as_str).collect();
+    if count == 0 || count > MAX_ROWS || selected.len() != count {
+        return Err("Sélection d’échanges invalide.".into());
+    }
+    let mut rows = Vec::with_capacity(count);
+    for mut row in read(path)?.rows {
+        if row["id"].as_str().is_some_and(|id| selected.remove(id)) {
+            if let Some(record) = row.as_object_mut() {
+                record.remove("partner");
+            }
+            rows.push(row);
+        }
+    }
+    if !selected.is_empty() {
+        return Err("Certains échanges sélectionnés sont introuvables.".into());
+    }
+    serde_json::to_vec(&rows).map_err(|_| "Export du registre impossible.".into())
 }
 
 pub(crate) fn edit(path: &Path, id: &str, patch: &Value) -> Result<Value, String> {

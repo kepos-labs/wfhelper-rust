@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { localSession } from './historySession.js';
@@ -8,7 +8,7 @@
   import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, summarizeTradeItems } from './tradeItems.js';
 
-  let { mode, data = $bindable(null) } = $props();
+  let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger') } = $props();
   const trading = $derived(mode === 'trades');
   let profile = $state(false);
   const count = new Intl.NumberFormat('fr-FR');
@@ -46,7 +46,15 @@
   let showArchive = $state(Boolean(data));
   let localPending = false;
   let localWarning = $state('');
-  const activeData = $derived(trading || showArchive ? data : localStats?.snapshot);
+  let ledgerBusy = $state(false);
+  let ledgerError = $state('');
+  let ledgerMessage = $state('');
+  let editRow = $state.raw(null);
+  let editForm = $state(null);
+  let editButton = null;
+  const tradeKinds = { Vente: 'sale', Achat: 'purchase', Échange: 'trade' };
+  const usingLedger = $derived(trading && tradeSource === 'ledger');
+  const activeData = $derived(trading ? (usingLedger ? localTrades : data) : showArchive ? data : localStats?.snapshot);
   const session = $derived(!trading && !showArchive
     ? localSession(localStats?.snapshot, localClock) : null);
   let followedFile = $state('');
@@ -80,7 +88,7 @@
   const activePage = $derived(Math.min(page, pages - 1));
   const visible = $derived(rows.slice(activePage * pageSize, (activePage + 1) * pageSize));
   const tradeTotals = $derived(trading ? summarizeTrades(rows) : null);
-  const yearComparison = $derived(trading && data?.rows.length ? compareTradeYears(data.rows) : null);
+  const yearComparison = $derived(trading && activeData?.rows.length ? compareTradeYears(activeData.rows) : null);
   const tradeItems = $derived(trading ? summarizeTradeItems(rows) : null);
   const matchingItems = $derived.by(() => {
     const term = query.trim().toLocaleLowerCase();
@@ -200,7 +208,10 @@
   }
 
   onMount(() => {
-    if (trading) return;
+    if (trading) {
+      void loadLedger();
+      return () => { unmounted = true; };
+    }
     void pollStats();
     void pollLocalStats();
     const timer = setInterval(() => {
@@ -232,6 +243,7 @@
         applyStatsSource(null);
       }
       data = result;
+      if (requestedTrades) tradeSource = 'archive';
       if (!requestedTrades) chooseStatsMode(true);
       applyPreset('all');
       query = type = resource = '';
@@ -241,13 +253,105 @@
     } finally { busy = false; }
   }
 
+  function chooseTradeSource(source) {
+    if (tradeSource === source) return;
+    tradeSource = source;
+    editRow = null;
+    applyPreset('all');
+    query = type = error = exportError = exportStatus = '';
+    if (source === 'ledger' && !localTrades) void loadLedger();
+  }
+
+  async function loadLedger() {
+    if (ledgerBusy) return;
+    ledgerBusy = true;
+    ledgerError = '';
+    try {
+      const result = await invoke('trade_ledger_snapshot');
+      if (!unmounted) localTrades = result;
+    } catch (reason) {
+      if (!unmounted) ledgerError = String(reason);
+    } finally { ledgerBusy = false; }
+  }
+
+  async function importLedger(event) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || ledgerBusy || editRow || exporting) return;
+    ledgerError = ledgerMessage = '';
+    if (file.size > 32 * 1024 * 1024) {
+      ledgerError = 'Le fichier dépasse 32 Mio.';
+      return;
+    }
+    ledgerBusy = true;
+    try {
+      const { report, snapshot } = await invoke('trade_ledger_import', { content: await file.text() });
+      if (unmounted) return;
+      localTrades = snapshot;
+      ledgerMessage = `${report.added} ajoutés · ${report.duplicates} doublons · ${report.conflicts} conflits ignorés · ${report.rejected} échanges écartés · ${report.rejected_items} objets écartés`;
+      page = 0;
+      resetFlow();
+    } catch (reason) {
+      if (!unmounted) ledgerError = String(reason);
+    } finally { ledgerBusy = false; }
+  }
+
+  async function beginTradeEdit(row, event) {
+    if (ledgerBusy || exporting) return;
+    editButton = event.currentTarget;
+    editRow = row;
+    ledgerError = ledgerMessage = '';
+    await tick();
+    editForm?.elements.type.focus();
+  }
+
+  async function finishTradeEdit() {
+    editRow = null;
+    await tick();
+    (editButton?.isConnected ? editButton : status)?.focus();
+    editButton = null;
+  }
+
+  async function saveTrade(event) {
+    event.preventDefault();
+    if (!editRow || ledgerBusy) return;
+    const input = new FormData(event.currentTarget);
+    const patch = {};
+    for (const [field, previous] of [
+      ['type', tradeKinds[editRow.kind]], ['platChange', editRow.platinum],
+      ['credits', editRow.credits], ['tradeTax', editRow.tax],
+    ]) {
+      const value = input.get(field);
+      const next = field === 'type' ? value : value === '' ? null : Number(value);
+      if (next !== (field === 'type' || previous == null ? previous : Number(previous))) patch[field] = next;
+    }
+    if (!Object.keys(patch).length) {
+      await finishTradeEdit();
+      return;
+    }
+    ledgerBusy = true;
+    ledgerError = ledgerMessage = '';
+    try {
+      const result = await invoke('trade_ledger_update', { id: editRow.id, patch });
+      if (unmounted) return;
+      localTrades = result;
+      ledgerMessage = 'Correction enregistrée.';
+      ledgerBusy = false;
+      await finishTradeEdit();
+    } catch (reason) {
+      if (!unmounted) ledgerError = String(reason);
+    } finally { ledgerBusy = false; }
+  }
+
   async function exportRows(format) {
-    if (busy || exporting || reversed || !rows.length) return;
+    if (busy || ledgerBusy || editRow || exporting || reversed || !rows.length) return;
     exporting = true;
     exportStatus = '';
     exportError = '';
     try {
-      const file = await invoke('export_history', { format, rows, basis: activeData?.basis ?? '' });
+      const file = usingLedger && format === 'trades-json'
+        ? await invoke('trade_ledger_export', { ids: rows.map(row => row.id) })
+        : await invoke('export_history', { format, rows, basis: activeData?.basis ?? '' });
       if (file) exportStatus = `Résultats exportés · ${file}`;
     } catch (reason) {
       exportError = String(reason);
@@ -261,8 +365,8 @@
   </div>
   {#if activeData && (trading || !profile)}
     <div class="history-export">
-      {#if trading}<button disabled={busy || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
-      <button disabled={busy || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>Exporter JSON…</button>
+      {#if trading}<button disabled={busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
+      <button disabled={busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>{usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}</button>
     </div>
   {/if}
 </header>
@@ -277,9 +381,62 @@
   <PersonalLoadouts />
 {:else}
 
-<label class="history-import">Importer un historique JSON
-  <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy} />
-</label>
+{#if trading}
+  <fieldset class="stats-mode">
+    <legend>Source des échanges</legend>
+    <label><input type="radio" name="trade-source" checked={usingLedger} onchange={() => chooseTradeSource('ledger')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Registre local</label>
+    <label><input type="radio" name="trade-source" checked={!usingLedger} onchange={() => chooseTradeSource('archive')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Archive en lecture seule</label>
+  </fieldset>
+{/if}
+{#if usingLedger}
+  <label class="history-import">Ajouter un fichier JSON au registre
+    <input type="file" accept=".json,application/json" onchange={importLedger} disabled={ledgerBusy || Boolean(editRow) || exporting} />
+  </label>
+  {#if !localTrades && ledgerError}
+    <button type="button" disabled={ledgerBusy} onclick={loadLedger}>Réessayer la lecture</button>
+  {:else if localTrades && !localTrades.rows.length}
+    <p>Le registre est vide. Ajoute un export d’échanges WFHelper pour commencer.</p>
+  {/if}
+  {#if editRow}
+    <form class="ledger-edit" aria-labelledby="ledger-edit-title" onsubmit={saveTrade} bind:this={editForm}>
+      <h2 id="ledger-edit-title">Corriger l’échange du {time.format(new Date(editRow.date))}</h2>
+      <p id="ledger-optional">Laisse les crédits ou la taxe vides si le montant est inconnu.</p>
+      <fieldset disabled={ledgerBusy}>
+        <legend>Montants et type</legend>
+        <div class="history-boundaries">
+          <div>
+            <label for="ledger-type">Type</label>
+            <select id="ledger-type" name="type" value={tradeKinds[editRow.kind]}>
+              {#each Object.entries(tradeKinds) as [label, value] (value)}<option {value}>{label}</option>{/each}
+            </select>
+          </div>
+          <div>
+            <label for="ledger-platinum">Platine (obligatoire)</label>
+            <input id="ledger-platinum" name="platChange" type="number" min="0" max="10000000" step="1" value={editRow.platinum} required />
+          </div>
+          <div>
+            <label for="ledger-credits">Crédits</label>
+            <input id="ledger-credits" name="credits" type="number" min="0" max="10000000000" step="1" value={editRow.credits ?? ''} aria-describedby="ledger-optional" />
+          </div>
+          <div>
+            <label for="ledger-tax">Taxe</label>
+            <input id="ledger-tax" name="tradeTax" type="number" min="0" max="10000000000" step="1" value={editRow.tax ?? ''} aria-describedby="ledger-optional" />
+          </div>
+        </div>
+      </fieldset>
+      <div class="trade-flow-controls">
+        <button type="submit" disabled={ledgerBusy}>Enregistrer la correction</button>
+        <button type="button" disabled={ledgerBusy} onclick={finishTradeEdit}>Annuler</button>
+      </div>
+    </form>
+  {/if}
+  <p role="status">{ledgerBusy ? 'Traitement du registre…' : ledgerMessage}</p>
+  {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
+{:else}
+  <label class="history-import">{trading ? 'Ouvrir une archive JSON en lecture seule' : 'Importer un historique JSON'}
+    <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy || exporting} />
+  </label>
+{/if}
 {#if !trading}
   <section class="inventory-detail stats-follow" aria-labelledby="stats-follow-title">
     <div>
@@ -522,7 +679,7 @@
       {/if}
     </details>
   {/if}
-  {#if trading && (data.duplicates || data.rejected || data.rejectedItems)}
+  {#if trading && !usingLedger && (data?.duplicates || data?.rejected || data?.rejectedItems)}
     <p>{data.duplicates} doublons · {data.rejected} transactions écartées · {data.rejectedItems} objets écartés</p>
   {/if}
   {#if rows.length}
@@ -532,6 +689,7 @@
         <thead><tr><th scope="col">Date</th>
           {#if trading}
             <th scope="col">Type</th><th scope="col">Objets</th><th scope="col">Platine</th><th scope="col">Crédits</th><th scope="col">Taxe</th>
+            {#if usingLedger}<th scope="col">Partenaire</th><th scope="col">Action</th>{/if}
           {:else}
             <th scope="col">{metric === 'delta' ? 'Variation' : 'Solde'}</th><th scope="col">Reliques ouvertes</th><th scope="col">Échanges</th><th scope="col">Jours joués</th>
           {/if}
@@ -543,6 +701,11 @@
               {#if trading}
                 <td>{row.kind}</td><td>{row.items.map(item => item.direction + ' · ' + item.name + ' ×' + display(item.quantity)).join(' / ') || '—'}</td>
                 <td>{display(row.platinum)}</td><td>{display(row.credits)}</td><td>{display(row.tax)}</td>
+                {#if usingLedger}
+                  <td>{row.partner ?? '—'}</td>
+                  <td><button type="button" disabled={ledgerBusy || Boolean(editRow) || exporting} onclick={event => beginTradeEdit(row, event)}
+                    aria-label={`Corriger l’échange du ${time.format(new Date(row.date))}`}>Corriger</button></td>
+                {/if}
               {:else}
                 <td>{row.resources.filter(entry => !resource || entry.id === resource).map(entry => entry.label + ' ' + display(entry[metric], metric === 'delta' ? signed : count)).join(' · ') || '—'}</td>
                 <td>{display(row.relics)}</td><td>{display(row.trades)}</td><td>{display(row.days)}</td>

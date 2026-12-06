@@ -115,6 +115,8 @@
   let view = $state('Tableau de bord');
   let statsHistory = $state.raw(null);
   let tradeHistory = $state.raw(null);
+  let localTradeHistory = $state.raw(null);
+  let tradeSource = $state('ledger');
   let activityHistory = $state.raw({});
   let world = $state.raw(null);
   let worldBusy = $state(false);
@@ -482,7 +484,7 @@
       </section>
     {/if}
     {#if view === 'Tableau de bord'}
-      <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry} {tradeHistory} bind:activityHistory openHistory={navigate} />
+      <Dashboard data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} {openWorld} {openFoundry} tradeHistory={tradeHistory ?? localTradeHistory} bind:activityHistory openHistory={navigate} />
     {:else if view === 'Inventaire'}
       <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
     {:else if view === 'Fonderie'}
@@ -505,7 +507,7 @@
     {:else if view === 'Statistiques'}
       <History mode="stats" bind:data={statsHistory} />
     {:else if view === 'Analyse des échanges'}
-      <History mode="trades" bind:data={tradeHistory} />
+      <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource />
     {:else if view === 'Missions'}
       <Activity missionMode bind:histories={activityHistory} />
     {:else if view === 'Analyse de partie'}

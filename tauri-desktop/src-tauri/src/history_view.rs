@@ -10,7 +10,6 @@ pub(crate) mod follow;
 #[path = "history_inventory.rs"]
 pub(crate) mod inventory;
 
-#[allow(dead_code, reason = "The ledger IPC and UI will be wired separately")]
 #[path = "trade_ledger.rs"]
 pub(crate) mod ledger;
 
@@ -97,28 +96,128 @@ pub(crate) async fn import_trades(content: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let history = trades::parse_json(content.trim_start_matches('\u{feff}').as_bytes())
             .map_err(|error| error.to_string())?;
-        let rows: Vec<_> = history.trades.into_iter().map(|trade| {
-            let kind = match trade.kind {
-                trades::TradeKind::Sale => "Vente",
-                trades::TradeKind::Purchase => "Achat",
-                trades::TradeKind::Trade => "Échange",
-            };
-            let items: Vec<_> = trade.items.into_iter().map(|item| {
-                let direction = match item.direction {
-                    trades::TradeDirection::Given => "Donné",
-                    trades::TradeDirection::Received => "Reçu",
-                    trades::TradeDirection::Unknown => "Sens inconnu",
-                };
-                json!({"name": item.display_name, "internalName": item.internal_name, "marketSlug": item.market_slug,
-                    "quantity": item.quantity.to_string(), "direction": direction})
-            }).collect();
-            json!({"date": trade.date, "kind": kind, "platinum": trade.platinum.to_string(),
-                "credits": trade.credits.map(|value| value.to_string()), "tax": trade.tax.map(|value| value.to_string()),
-                "itemsIncomplete": trade.items_incomplete, "items": items})
-        }).collect();
+        let rows = project_trades(history.trades);
         Ok(json!({"rows": rows, "duplicates": history.duplicate_trades,
             "rejected": history.rejected_trades, "rejectedItems": history.rejected_items}))
     }).await.map_err(|error| error.to_string())?
+}
+
+fn project_trades(trades: Vec<trades::Trade>) -> Vec<Value> {
+    trades.into_iter().map(|trade| {
+        let kind = match trade.kind {
+            trades::TradeKind::Sale => "Vente",
+            trades::TradeKind::Purchase => "Achat",
+            trades::TradeKind::Trade => "Échange",
+        };
+        let items: Vec<_> = trade.items.into_iter().map(|item| {
+            let direction = match item.direction {
+                trades::TradeDirection::Given => "Donné",
+                trades::TradeDirection::Received => "Reçu",
+                trades::TradeDirection::Unknown => "Sens inconnu",
+            };
+            json!({"name": item.display_name, "internalName": item.internal_name, "marketSlug": item.market_slug,
+                "quantity": item.quantity.to_string(), "direction": direction})
+        }).collect();
+        json!({"date": trade.date, "kind": kind, "platinum": trade.platinum.to_string(),
+            "credits": trade.credits.map(|value| value.to_string()), "tax": trade.tax.map(|value| value.to_string()),
+            "itemsIncomplete": trade.items_incomplete, "items": items})
+    }).collect()
+}
+
+fn ledger_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("trade-ledger.json"))
+        .map_err(|_| "Dossier du registre indisponible.".into())
+}
+
+
+fn project_ledger(path: &std::path::Path) -> Result<Value, String> {
+    let ledger = ledger::read(path)?;
+    let trades = ledger.trades;
+    let mut rows = project_trades(trades);
+    for (row, record) in rows.iter_mut().zip(ledger.rows) {
+        row["id"] = record["id"].clone();
+        row["partner"] = record["partner"].clone();
+    }
+    rows.sort_by_cached_key(|row| {
+        std::cmp::Reverse(
+            row["date"]
+                .as_str()
+                .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()),
+        )
+    });
+    Ok(json!({"rows": rows}))
+}
+
+
+#[tauri::command]
+pub(crate) async fn trade_ledger_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
+    let path = ledger_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || project_ledger(&path))
+        .await
+        .map_err(|_| "Lecture du registre interrompue.".to_owned())?
+}
+
+
+#[tauri::command]
+pub(crate) async fn trade_ledger_import(
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<Value, String> {
+    let path = ledger_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = ledger::import(&path, content.trim_start_matches('\u{feff}').as_bytes())?;
+        Ok(json!({"report": report, "snapshot": project_ledger(&path)?}))
+    })
+    .await
+    .map_err(|_| "Import du registre interrompu.".to_owned())?
+}
+
+
+#[tauri::command]
+pub(crate) async fn trade_ledger_update(
+    app: tauri::AppHandle,
+    id: String,
+    patch: Value,
+) -> Result<Value, String> {
+    let path = ledger_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ledger::edit(&path, &id, &patch)?;
+        project_ledger(&path)
+    })
+    .await
+    .map_err(|_| "Correction du registre interrompue.".to_owned())?
+}
+
+
+#[tauri::command]
+pub(crate) async fn trade_ledger_export(
+    window: tauri::WebviewWindow,
+    ids: Vec<String>,
+) -> Result<Option<String>, String> {
+    let path = ledger_path(window.app_handle())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = ledger::export(&path, ids)?;
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Exporter les échanges filtrés sans partenaire")
+            .set_file_name("wfhelper-registre-echanges.json")
+            .add_filter("Fichier JSON", &["json"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| "Destination d’export invalide.")?;
+        crate::inventory_source::write_export(&path, &bytes)?;
+        Ok(Some(
+            path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        ))
+    })
+    .await
+    .map_err(|_| "Export du registre interrompu.".to_owned())?
 }
 
 const LIMIT: usize = 32 * 1024 * 1024;
@@ -264,6 +363,33 @@ fn trades_csv(rows: &[trades::Trade]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ledger_projection_and_selected_export_keep_edits_and_stable_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("ledger.json");
+        let bytes = br#"[{"id":"a","sourceRecordId":"row-1","partner":"Synthetic",
+            "type":"sale","date":"2026-01-02T03:04:05Z","platChange":25,"items":[]},
+            {"id":"b","type":"trade","date":"2026-01-03T03:04:05Z","platChange":0,"items":[]}]"#;
+        assert_eq!(ledger::import(&path, bytes).unwrap().added, 2);
+        ledger::edit(&path, "a", &json!({"platChange":0,"credits":0,"type":"purchase"})).unwrap();
+        let snapshot = project_ledger(&path).unwrap();
+        assert_eq!(snapshot["rows"][0]["id"], "b");
+        assert_eq!(snapshot["rows"][1]["kind"], "Achat");
+        assert_eq!(snapshot["rows"][1]["credits"], "0");
+        assert_eq!(snapshot["rows"][1]["partner"], "Synthetic");
+        let exported = ledger::export(&path, vec!["a".into()]).unwrap();
+        let rows: Vec<Value> = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "a");
+        assert_eq!(rows[0]["sourceRecordId"], "row-1");
+        assert_eq!(rows[0]["platChange"], 0);
+        assert!(rows[0].get("partner").is_none());
+        let target = temp.path().join("reimported.json");
+        assert_eq!(ledger::import(&target, &exported).unwrap().added, 1);
+        assert_eq!(ledger::import(&target, &exported).unwrap().duplicates, 1);
+        assert!(ledger::export(&path, vec!["obsolete".into()]).is_err());
+    }
 
     #[test]
     fn following_stats_keeps_exact_balances_when_file_disappears_or_is_rewritten() {
