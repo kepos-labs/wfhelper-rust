@@ -470,7 +470,33 @@ async function exerciseDetachedWorld() {
       document.querySelector('[aria-label="Vues du monde"] button[aria-pressed="true"]')?.textContent.trim() === 'Arbitrages'
       && [...document.querySelectorAll('h2')].some(heading => heading.textContent.trim().includes('Arbitrages'))
     `, world));
-    console.log('Installed Windows detached the complete World view and switched to Arbitrages.');
+    const item = { id: syntheticItem, name: 'Rubedo' };
+    const bounty = {
+      syndicate: 'Syndicat test', job: 'Prime synthétique', levels: [10, 20],
+      stage: 'Étape finale', rotation: 'B', chance: 12.5, rarity: 'Uncommon',
+    };
+    const navigateFromWorld = (destination, selected) => evaluate(`
+      window.__TAURI_INTERNALS__.invoke('world_open_link', ${text({ destination, item: selected })})
+        .then(() => true, () => false)
+    `, world);
+    assert.equal(await navigateFromWorld('sources', { ...item, bounty }), true);
+    await waitFor('the exact World bounty context in the main Wiki', () => evaluate(`
+      (() => {
+        const section = document.querySelector('[aria-labelledby="wiki-bounty-source"]');
+        return section && section.textContent.includes('Prime synthétique')
+          && section.textContent.includes('10–20') && section.textContent.includes('12,5');
+      })()
+    `));
+    assert.equal(await navigateFromWorld('equipment', item), true);
+    await waitFor('the linked World item in the main Mastery collection', () => evaluate(`
+      document.querySelector('nav [aria-current=page]')?.textContent.includes('Maîtrise')
+      && [...document.querySelectorAll('main p')].some(node =>
+        node.textContent.includes('Rubedo') && node.textContent.includes('Depuis le Wiki'))
+    `));
+    assert.equal(await navigateFromWorld('export', item), false);
+    // The following tests return to the World view after checking cross-window navigation.
+    await clickView('Monde');
+    console.log('Installed Windows detached World, switched to Arbitrages and routed exact Wiki and Mastery links.');
   } finally {
     world.close();
   }
