@@ -426,7 +426,9 @@ fn wiki_destination(
     }
     let canonical = wfhelper_rust::syndicates::sacrifice_name(id).or_else(|| {
         let [name] = NAMES_BY_ID.get(id)?.as_slice() else { return None };
-        Some(*name)
+        // The lookup index uses lowercase aliases. Keep the display spelling
+        // when it is already the same canonical title.
+        Some(if name.eq_ignore_ascii_case(title) { title } else { *name })
     });
     // MediaWiki's automatic title match redirects to the article when available
     // and falls back to search for catalog labels without a dedicated page.
@@ -505,6 +507,11 @@ mod tests {
         assert_eq!(
             wiki_destination("Schéma · Keratinos - Lames", None, false, Some(blades)),
             Ok(wiki_url("Keratinos Blades Blueprint")),
+        );
+        let parent = sacrifice_parent(blades).unwrap();
+        assert_eq!(
+            wiki_destination(parent.name, None, false, Some(parent.id)),
+            Ok(wiki_url("Keratinos")),
         );
         assert_eq!(
             wiki_destination("Catalyseur Orokin", None, false, Some(gallium)),
