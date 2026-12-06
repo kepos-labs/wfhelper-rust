@@ -17,6 +17,7 @@
   const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const missing = $derived(Math.max(0, item.count - item.owned));
+  const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
 
   onMount(() => {
     dialog.showModal();
@@ -52,14 +53,14 @@
       market = offers.value.item;
       const order = bestMarketOrder(offers.value, 'buy');
       marketStatus = order
-        ? `Offre de vente la plus basse · ${amount.format(order.platinum / order.per_trade)} platines par unité`
+        ? `Offre de vente la plus basse · ${platinum(order.platinum / order.per_trade)} par unité`
         : 'Aucune offre de vente publique pour cet objet.';
     }
     if (history.status === 'rejected') averageStatus = 'Historique des ventes indisponible.';
     else if (history.value.game_ref !== item.id) averageStatus = 'Correspondance exacte indisponible pour l’historique.';
     else if (history.value.average == null) averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
     else {
-      averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${amount.format(history.value.average)} platines`;
+      averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.value.average)}`;
       lastSale = history.value.last_sale_ms;
     }
     marketBusy = false;
