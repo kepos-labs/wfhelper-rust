@@ -96,6 +96,7 @@ struct Suggestion {
     xp: Option<u64>,
     action: &'static str,
     ready: bool,
+    blueprint_credits: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -446,7 +447,7 @@ fn action_label(access: roadmap::Access) -> &'static str {
         roadmap::Access::Buildable => "Fabriquer",
         roadmap::Access::FoundryParts => "Attendre les composants",
         roadmap::Access::CraftParts => "Fabriquer les composants",
-        roadmap::Access::MarketBlueprint => "Obtenir le schéma",
+        roadmap::Access::MarketBlueprint => "Acheter le schéma au Marché du jeu",
     }
 }
 
@@ -532,6 +533,7 @@ fn foundry_suggestions(
     let mut pending = recipes::Counts::new();
     let mut pending_products = recipes::Counts::new();
     let mut access = BTreeMap::<&str, roadmap::Access>::new();
+    let mut market_blueprints = BTreeMap::<&str, Option<u64>>::new();
     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
     for order in foundry::pending_orders(inventory.snapshot()) {
         *pending.entry(order.blueprint.clone()).or_default() += 1;
@@ -585,6 +587,24 @@ fn foundry_suggestions(
             }
         }
     }
+    for (blueprint, product, credits) in market_blueprint_rows() {
+        if !masterable.contains(product) || excluded.contains(product) || access.contains_key(product)
+            || pending_products.contains_key(product) || stock.get(blueprint).copied().unwrap_or_default() > 0
+        {
+            continue;
+        }
+        let Some(recipe) = book.get(blueprint).filter(|recipe| recipe.product == product) else {
+            continue;
+        };
+        if recipe.ingredients.iter().all(|(id, needed)| stock.get(id).copied().unwrap_or_default() >= *needed) {
+            market_blueprints.entry(product).and_modify(|previous| {
+                if credits.is_some() && (previous.is_none() || credits < *previous) {
+                    *previous = credits;
+                }
+            }).or_insert(credits);
+        }
+    }
+    access.extend(market_blueprints.keys().map(|&id| (id, roadmap::Access::MarketBlueprint)));
     let mut result: Vec<_> = access
         .into_iter()
         .filter(|(id, _)| masterable.contains(id) && !excluded.contains(id))
@@ -598,8 +618,17 @@ fn foundry_suggestions(
             xp: None,
             action: action_label(access),
             ready: access == roadmap::Access::Claimable,
+            blueprint_credits: market_blueprints.get(id).copied().flatten(),
         })
         .collect()
+}
+
+fn market_blueprint_rows() -> impl Iterator<Item = (&'static str, &'static str, Option<u64>)> {
+    include_str!("item_catalog/mastery-market-blueprints.tsv").lines().filter_map(|row| {
+        let (blueprint, product_and_price) = row.split_once('\t')?;
+        let (product, credits) = product_and_price.split_once('\t')?;
+        Some((blueprint, product, credits.parse().ok()))
+    })
 }
 
 fn objective_materials(
@@ -724,6 +753,33 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roadmap_recommends_only_confirmed_market_blueprints_whose_ingredients_are_held() {
+        let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+        let boltor = "/Lotus/Weapons/Tenno/Rifle/BoltoRifle";
+        let cronus = "/Lotus/Weapons/Tenno/Melee/CronusSword/CronusLongSword";
+        let ferrite = "/Lotus/Types/Items/MiscItems/Ferrite";
+        let missing = "/Lotus/Types/Items/MiscItems/Neurode";
+        let book = recipes::parse_recipe_export(&json!({
+            "/Lotus/Types/Recipes/WarframeRecipes/RhinoBlueprint":{"resultType":rhino,"ingredients":[{"ItemType":ferrite,"ItemCount":2}]},
+            "/Lotus/Types/Recipes/Weapons/BoltorBlueprint":{"resultType":boltor,"ingredients":[{"ItemType":missing,"ItemCount":1}]},
+            "/Lotus/Types/Recipes/CronusBlueprint":{"resultType":cronus,"ingredients":[{"ItemType":ferrite,"ItemCount":2}]}
+        })).unwrap();
+        let snapshot = json!({"MiscItems":[{"ItemType":ferrite,"ItemCount":4}]});
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-roadmap-market-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let suggestions = foundry_suggestions(&inventory, &book, &[], &BTreeSet::from([rhino, boltor, cronus]));
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].id, rhino);
+        assert_eq!(suggestions[0].action, "Acheter le schéma au Marché du jeu");
+        assert_eq!(suggestions[0].blueprint_credits, Some(35000));
+        assert!(!suggestions[0].ready);
+    }
 
     #[test]
     fn roadmap_waits_for_exact_pending_components_only_if_they_cover_all_needs() {
@@ -1182,6 +1238,7 @@ pub async fn mastery_snapshot(
             xp: item.remaining_xp,
             action: item.access.map(action_label).unwrap_or("Faire progresser"),
             ready: false,
+            blueprint_credits: None,
         }).collect();
         if let Some(book) = library.recipes.as_ref() {
             roadmap.extend(foundry_suggestions(inventory, book, &tracked, &masterable));

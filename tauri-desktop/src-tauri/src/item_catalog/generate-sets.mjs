@@ -89,3 +89,15 @@ const direct = [...directMasteryTrades.keys()].sort().filter(id => !sets.has(id)
 const directData = direct.map(row => row.join('\t')).join('\n') + '\n';
 writeFileSync(new URL('./mastery-direct-trades.tsv', import.meta.url), directData);
 console.log(`mastery-direct-trades.tsv: ${direct.length} weapons and companions`);
+
+const purchasable = Object.entries(recipes).filter(([id, recipe]) =>
+  id.startsWith('/Lotus/') && roots.has(recipe.resultType) && Array.isArray(recipe.ingredients)
+  && (recipe.excludeFromMarket === false
+    || (recipe.excludeFromMarket == null && Number.isSafeInteger(recipe.creditsCost))));
+const marketBlueprintData = purchasable
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([id, recipe]) => [id, recipe.resultType,
+    Number.isSafeInteger(recipe.creditsCost) && recipe.creditsCost >= 0 ? recipe.creditsCost : '-'].join('\t'))
+  .join('\n') + '\n';
+writeFileSync(new URL('./mastery-market-blueprints.tsv', import.meta.url), marketBlueprintData);
+console.log(`mastery-market-blueprints.tsv: ${purchasable.length} exact blueprints`);

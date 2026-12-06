@@ -14,4 +14,6 @@ The app loads no image data with the index. It uses image references for visible
 
 `mastery-direct-trades.tsv` comes from the same generator. It lists exact WFCD equipment identifiers marked as tradeable with no component list or known set definition. Warframe Market quotes still require an exact item identifier in the public market catalogue.
 
+`mastery-market-blueprints.tsv` uses the pinned Public Export Plus sale metadata and exact blueprint-product IDs. Mastery suggests the in-game credit purchase when the remaining recipe ingredients are available. The listed credits cover the blueprint.
+
 `foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

@@ -857,6 +857,7 @@
   <div class="cards">
     {#each suggestions.slice(0, limit) as item (item.id)}
       <article><h3>{@render roadmapItemLink(item)}</h3><p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+        {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
         <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
       </article>
     {/each}
