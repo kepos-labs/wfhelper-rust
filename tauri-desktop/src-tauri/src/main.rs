@@ -11,6 +11,7 @@ mod item_catalog;
 mod market_view;
 mod mastery_view;
 mod mission_replay;
+mod profit_taker_replay;
 mod overlay_view;
 mod reward_capture;
 #[cfg(any(windows, test))]
@@ -691,6 +692,7 @@ fn main() {
             activity_view::poll_activity_source,
             activity_view::stop_activity_source,
             mission_replay::replay_mission_log,
+            profit_taker_replay::replay_profit_taker_log,
             mission_replay::observed_missions,
             mission_replay::archive_mission_log,
             mission_replay::follow::choose_mission_log,
