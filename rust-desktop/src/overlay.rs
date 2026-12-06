@@ -673,7 +673,7 @@ mod tests {
             let mut bounds = std::mem::zeroed();
             assert_ne!(GetClientRect(overlay.window, &mut bounds), 0);
             assert_eq!(bounds.right, 394);
-            assert_eq!(bounds.bottom, 150);
+            assert_eq!(bounds.bottom, 180);
             overlay
                 .show_preview("Aperçu", "Récompenses de relique")
                 .unwrap();
