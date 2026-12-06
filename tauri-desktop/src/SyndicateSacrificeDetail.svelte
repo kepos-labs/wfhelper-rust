@@ -20,6 +20,7 @@
   let wikiError = $state('');
   const prices = $state({});
   const relicSources = $state({});
+  const parents = $state({});
   let parentDetail = $state.raw(null);
   let parentHeading = $state(null);
   let baroHistory = $state.raw(null);
@@ -85,6 +86,7 @@
   }
 
   async function loadSources(item, all = false) {
+    void loadParent(item);
     const sources = acquisitionFor(item);
     if (sources.busy || sources.next == null) return;
     sources.busy = true;
@@ -96,13 +98,25 @@
         if (modalClosed || acquisition[item.id] !== sources) return;
         if (response.page != null && response.page !== page) throw new Error('Page inattendue');
         sources.rows = [...(sources.rows ?? []), ...response.rows];
-        sources.parent = response.item_parent ?? sources.parent;
         sources.total = response.total ?? sources.rows.length;
         sources.next = page + 1 < (response.pages ?? 1) ? page + 1 : null;
       } while (all && sources.expanded && sources.next != null);
     } catch {
       sources.error = 'Les tables de butin sont indisponibles pour le moment.';
     } finally { sources.busy = false; }
+  }
+
+  async function loadParent(item) {
+    if (item.id in parents) return;
+    parents[item.id] = null;
+    try {
+      const { item_parent } = await invoke('wiki_search', {
+        query: '', itemId: item.id, mode: 'parent', page: 0, reload: false,
+      });
+      if (!modalClosed) parents[item.id] = item_parent;
+    } catch {
+      delete parents[item.id];
+    }
   }
 
   async function openParent(parent, trigger) {
@@ -687,9 +701,9 @@
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}
   {#if !selectedComponent}
-    {#if acquisition[item.id]?.parent}
-      <button type="button" onclick={(event) => openParent(acquisition[item.id].parent, event.currentTarget)}>
-        Objet parent · {acquisition[item.id].parent.name}
+    {#if parents[item.id]}
+      <button type="button" onclick={(event) => openParent(parents[item.id], event.currentTarget)}>
+        Objet parent · {parents[item.id].name}
       </button>
     {/if}
     {@render baroDetails(item)}
@@ -706,9 +720,9 @@
       <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
       {@render acquisitionList(node, acquisition[node.id])}
-      {#if acquisition[node.id]?.parent}
-        <button type="button" onclick={(event) => openParent(acquisition[node.id].parent, event.currentTarget)}>
-          Objet parent · {acquisition[node.id].parent.name}
+      {#if parents[node.id]}
+        <button type="button" onclick={(event) => openParent(parents[node.id], event.currentTarget)}>
+          Objet parent · {parents[node.id].name}
         </button>
       {/if}
       {@render baroDetails(node)}

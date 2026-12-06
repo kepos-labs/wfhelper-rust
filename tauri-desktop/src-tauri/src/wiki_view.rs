@@ -177,6 +177,7 @@ pub(crate) enum Mode {
     Item,
     Place,
     Enemy,
+    Parent,
 }
 
 #[derive(Serialize)]
@@ -205,8 +206,6 @@ struct Page<'a> {
     relic: Option<&'a BTreeMap<Refinement, Vec<RelicReward>>>,
     has_relic_sources: bool,
     item_links: Option<ItemLinks<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    item_parent: Option<ItemTarget<'a>>,
 }
 
 fn row_detail<'a>(row: &'a DropRow, relics: &RelicTables) -> Row<'a> {
@@ -280,6 +279,18 @@ pub(crate) async fn wiki_search(
     item_id: Option<String>,
     owned_relic_sources: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
+    // This relation is bundled metadata. Return it before taking the drop
+    // catalogue lock or fetching the public tables.
+    let mode = match mode {
+        Mode::Parent => {
+            return Ok(serde_json::json!({
+                "item_parent": item_id.as_deref().and_then(sacrifice_parent),
+            }));
+        }
+        Mode::Item => SearchMode::Item,
+        Mode::Place => SearchMode::Place,
+        Mode::Enemy => SearchMode::Enemy,
+    };
     if query.trim().is_empty() || query.len() > 480 {
         return Err("Indique un objet, un lieu ou un ennemi à rechercher.".into());
     }
@@ -294,11 +305,6 @@ pub(crate) async fn wiki_search(
             state.0 = Some((catalog, relic_tables(&json)));
         }
         let (table, relics) = state.0.as_ref().ok_or("Catalogue indisponible.")?;
-        let mode = match mode {
-            Mode::Item => SearchMode::Item,
-            Mode::Place => SearchMode::Place,
-            Mode::Enemy => SearchMode::Enemy,
-        };
         let query = if mode == SearchMode::Item && exact == Some(true) {
             item_id
                 .as_deref()
@@ -343,11 +349,6 @@ pub(crate) async fn wiki_search(
             has_relic_sources,
             item_links: if mode == SearchMode::Item && exact == Some(true) {
                 item_links(&app, query)
-            } else {
-                None
-            },
-            item_parent: if mode == SearchMode::Item && exact == Some(true) {
-                item_id.as_deref().and_then(sacrifice_parent)
             } else {
                 None
             },
