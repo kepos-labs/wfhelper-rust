@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import World from './World.svelte';
+  import WorldAlerts from './WorldAlerts.svelte';
 
   let { panel } = $props();
   let data = $state.raw(null);
@@ -39,7 +40,7 @@
   }
 
   async function refresh() {
-    if (busy || panel.id === 'arbitrations') return;
+    if (busy) return;
     busy = true;
     try {
       const snapshot = await invoke('world_snapshot');
@@ -55,8 +56,9 @@
   onMount(() => {
     mounted = true;
     void readPin();
-    refresh();
-    const timer = panel.id === 'arbitrations' ? null : setInterval(refresh, 60_000);
+    const fetchesWorld = panel.id !== 'arbitrations' && panel.id !== 'fissure-alerts';
+    if (fetchesWorld) refresh();
+    const timer = fetchesWorld ? setInterval(refresh, 60_000) : null;
     return () => { mounted = false; clearInterval(timer); };
   });
 </script>
@@ -74,7 +76,12 @@
       }}>
   </div>
   {#if pinError}<p class="notice" role="status">{pinError}</p>{/if}
-  <World {data} {busy} {error} {refresh} tab={panel.tab} detached={panel} />
+  {#if panel.id === 'fissure-alerts'}
+    <header><h1>{panel.name}</h1></header>
+    <WorldAlerts controls standalone />
+  {:else}
+    <World {data} {busy} {error} {refresh} tab={panel.tab} detached={panel} />
+  {/if}
 </main>
 
 <style>

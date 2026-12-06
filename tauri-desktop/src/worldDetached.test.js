@@ -12,3 +12,9 @@ test('only the exact native window label can activate a known detached panel rou
   assert.equal(detachedWorldPanel('?world-panel=__proto__', 'world-__proto__'), null);
   assert.equal(detachedWorldPanel('', 'world-cycles'), null);
 });
+
+test('fissure alert controls have a dedicated detached window label', () => {
+  const search = '?world-panel=fissure-alerts';
+  assert.equal(detachedWorldPanel(search, 'world-fissure-alerts')?.name, 'Réglages des alertes de rotation');
+  assert.equal(detachedWorldPanel(search, 'world-fissures'), null);
+});

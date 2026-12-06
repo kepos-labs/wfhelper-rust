@@ -23,6 +23,7 @@ type Panel = (&'static str, &'static str, &'static [&'static str]);
 const PANELS: &[Panel] = &[
     ("cycles", "Cycles planétaires", &["world_snapshot"]),
     ("fissures", "Fissures", &["world_snapshot"]),
+    ("fissure-alerts", "Réglages des alertes de rotation", &[]),
     ("activities", "Activités", &["world_snapshot"]),
     ("invasions", "Invasions", &["world_snapshot"]),
     ("baro", "Baro Ki’Teer", &["world_snapshot", "baro_catalog"]),
@@ -525,6 +526,10 @@ mod tests {
         assert!(!allowed("world-tracker", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "nightwave_tracker"));
         assert!(!allowed("world-fissures", "configure_world_alerts"));
+        assert!(allowed("world-fissure-alerts", "world_window_pin"));
+        assert!(!allowed("world-fissure-alerts", "configure_world_alerts"));
+        assert!(!allowed("world-fissure-alerts", "world_snapshot"));
+        assert!(!allowed("world-fissure-alerts", "export_inventory"));
         assert!(allowed("world-invasions", "world_snapshot"));
         assert!(!allowed("world-invasions", "arbitration_reminders"));
         assert!(!allowed("world-fissures", "export_inventory"));

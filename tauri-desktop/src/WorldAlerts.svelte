@@ -6,7 +6,7 @@
   import { worldDate } from './worldDisplay.js';
   import { WORLD_ALERT_REFRESH_MS } from './worldRefresh.js';
 
-  let { data, refresh, controls, showMessages, navigateToSettings } = $props();
+  let { data, refresh, controls, showMessages, navigateToSettings, standalone = false } = $props();
   const key = 'wfhelper-rust:rotation-alerts-v1';
   let state = $state.raw(load());
   let pending = $state.raw([]);
@@ -14,7 +14,10 @@
   let announcement = $state('');
   let notificationWarning = $state('');
   let settingsControl = $state(null);
+  let settingsExpanded = $state(untrack(() => standalone));
   let messagesControl = $state(null);
+  let windowError = $state('');
+  let openingWindow = $state(false);
   let rule = $state({ tier: 'any', mission: 'any', mode: 'any', planet: 'any' });
   let previous = null;
   let now = $state(Date.now());
@@ -25,12 +28,12 @@
     { key: 'planet', label: 'Planète', any: 'Toutes les planètes', choices: PLANETS },
   ];
 
-  function load() {
+  function load(fallback = null) {
     try {
       const raw = localStorage.getItem(key);
       if (raw && raw.length <= 512 * 1024) return readWorldAlerts(JSON.parse(raw), Date.now());
     } catch {}
-    return readWorldAlerts(null, Date.now());
+    return fallback ?? readWorldAlerts(null, Date.now());
   }
 
   function save(next) {
@@ -44,12 +47,29 @@
   }
 
   function setPreferences(value) {
-    save({ ...state, settings: { ...state.settings, ...value } });
+    const latest = load(state);
+    save({ ...latest, settings: {
+      ...latest.settings, ...(typeof value === 'function' ? value(latest.settings) : value),
+    } });
   }
 
   function toggle(field, value, checked) {
-    const choices = state.settings[field];
-    setPreferences({ [field]: checked ? [...choices, value] : choices.filter(choice => choice !== value) });
+    setPreferences(settings => ({
+      [field]: checked ? [...new Set([...settings[field], value])] : settings[field].filter(choice => choice !== value),
+    }));
+  }
+
+  function syncPreferences(event) {
+    if (event.storageArea === localStorage && (event.key === key || event.key === null)) state = load();
+  }
+
+  async function openWindow() {
+    if (openingWindow) return;
+    openingWindow = true;
+    windowError = '';
+    try { await invoke('open_world_window', { panel: 'fissure-alerts' }); }
+    catch (error) { windowError = String(error); }
+    finally { openingWindow = false; }
   }
 
   function evaluate(world, current, time) {
@@ -60,13 +80,14 @@
     if (!due.length) return;
     const seen = Object.fromEntries(Object.entries(current.seen).filter(([, end]) => end > time));
     for (const entry of due) seen[entry.id] = entry.end;
-    save({ ...current, seen });
+    save({ ...load(current), seen });
     pending = [...pending, ...due].slice(-30);
     announcement = due.length === 1 ? due[0].label + ' à ' + worldDate.format(due[0].end)
       : due.length + ' nouvelles alertes de rotation.';
   }
 
   $effect(() => {
+    if (standalone) return;
     const world = data;
     const current = state;
     const time = now;
@@ -79,6 +100,7 @@
   });
   let configuration = Promise.resolve();
   $effect(() => {
+    if (standalone) return;
     const settings = JSON.parse(notificationSettings);
     // Keep rapid preference changes in order even if earlier invocations take longer.
     configuration = configuration.then(() => invoke('configure_world_alerts', { settings }))
@@ -87,7 +109,7 @@
 
   const monitoring = $derived(alertsEnabled(state.settings));
   $effect(() => {
-    if (!monitoring) return;
+    if (standalone || !monitoring) return;
     now = Date.now();
     untrack(() => refresh());
     const interval = setInterval(refresh, WORLD_ALERT_REFRESH_MS);
@@ -104,12 +126,14 @@
 
   function addRule(event) {
     event.preventDefault();
-    if (state.settings.rules.length >= MAX_RULES || state.settings.rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))) return;
-    setPreferences({ rules: [...state.settings.rules, { ...rule }] });
+    setPreferences(({ rules }) => ({
+      rules: rules.length >= MAX_RULES || rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))
+        ? rules : [...rules, { ...rule }],
+    }));
   }
 
   function removeRule(id) {
-    setPreferences({ rules: state.settings.rules.filter(row => fissureRuleKey(row) !== id) });
+    setPreferences(({ rules }) => ({ rules: rules.filter(row => fissureRuleKey(row) !== id) }));
   }
 
   function fieldLabel(field, value) {
@@ -117,12 +141,18 @@
   }
 </script>
 
+<svelte:window onstorage={syncPreferences} />
 {#if controls || (showMessages && pending.length)}
 <section class="world-alerts" aria-label="Alertes de rotation" bind:this={messagesControl} tabindex="-1">
   {#if controls}
-  <details>
+  <details bind:open={settingsExpanded}>
     <summary bind:this={settingsControl}>Alertes de rotation</summary>
-    <p>Les rappels restent visibles dans les autres onglets et déclenchent aussi une notification système.</p>
+    {#if !standalone}
+      <button type="button" disabled={openingWindow} onclick={openWindow}>Ouvrir les alertes en fenêtre</button>
+      {#if windowError}<p class="notice" role="status">{windowError}</p>{/if}
+    {/if}
+    <p>{standalone ? 'Les rappels apparaissent dans la fenêtre principale et dans les notifications système.'
+      : 'Les rappels restent visibles dans les autres onglets et déclenchent aussi une notification système.'}</p>
     <label for="rotation-minutes">Anticipation</label>
     <select id="rotation-minutes" value={state.settings.minutes}
       onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>
