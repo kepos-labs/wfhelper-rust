@@ -3,10 +3,37 @@ export const profitTakerMetrics = [
   ['leg', 'Pattes'], ['body', 'Corps'], ['pylon', 'Pylônes'],
 ];
 
+function comparable(run) {
+  return run?.timings?.exclusion === null && !run.duplicate
+    && Number.isInteger(run.squad_size) && run.squad_size >= 1 && run.squad_size <= 4;
+}
+
 export function profitTakerBaselines(rows, run) {
-  if (run.timings?.exclusion !== null) return [];
-  return rows.filter(other => other.id !== run.id && other.timings?.exclusion === null
-    && (other.squad_size ?? null) === (run.squad_size ?? null));
+  if (!comparable(run)) return [];
+  return rows.filter(other => other.id !== run.id && comparable(other) && other.squad_size === run.squad_size);
+}
+
+export function profitTakerPersonalBest(rows, run) {
+  if (!comparable(run) || !rows.some(candidate => candidate.id === run.id && comparable(candidate)
+    && candidate.squad_size === run.squad_size)) return [];
+  const others = profitTakerBaselines(rows, run);
+  return profitTakerMetrics.flatMap(([key, label]) => {
+    const measure = candidate => key === 'duration' ? candidate.duration : candidate.timings[key];
+    const current = measure(run);
+    if (!Number.isFinite(current) || current < 0) return [];
+    let rank = 1;
+    let poolSize = 1;
+    let bestOther = Infinity;
+    for (const other of others) {
+      const value = measure(other);
+      if (!Number.isFinite(value) || value < 0) continue;
+      poolSize++;
+      if (value < current) rank++;
+      bestOther = Math.min(bestOther, value);
+    }
+    const change = Number.isFinite(bestOther) && bestOther > 0 ? (current - bestOther) / bestOther : null;
+    return [{ label, current, rank, poolSize, reference: rank === 1 ? 'Partie suivante' : 'Meilleure partie', change }];
+  });
 }
 
 export function profitTakerComparison(run, reference) {
