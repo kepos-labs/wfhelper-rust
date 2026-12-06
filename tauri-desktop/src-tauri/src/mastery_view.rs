@@ -120,6 +120,20 @@ struct Suggestion {
     ready: bool,
     blueprint_credits: Option<u64>,
     foundry_state: Option<&'static str>,
+    #[serde(skip)]
+    access: roadmap::Access,
+}
+
+fn order_suggestions(suggestions: &mut [Suggestion], remaining: &BTreeMap<&str, Option<u64>>) {
+    let remaining_xp = |item: &Suggestion| {
+        item.xp.or_else(|| remaining.get(item.id.as_str()).copied().flatten())
+    };
+    suggestions.sort_by(|a, b| {
+        a.access.cmp(&b.access)
+            .then_with(|| remaining_xp(b).cmp(&remaining_xp(a)))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 }
 
 #[derive(Serialize)]
@@ -643,18 +657,15 @@ fn foundry_suggestions(
         }
     }
     access.extend(market_blueprints.keys().map(|&id| (id, roadmap::Access::MarketBlueprint)));
-    let mut result: Vec<_> = access
+    access
         .into_iter()
         .filter(|(id, _)| masterable.contains(id) && !excluded.contains(id))
-        .collect();
-    result.sort_by_key(|(id, access)| (*access, item_name(id)));
-    result
-        .into_iter()
         .map(|(id, access)| Suggestion {
             id: id.into(),
             name: item_name(id).into(),
             xp: None,
             action: action_label(access),
+            access,
             ready: access == roadmap::Access::Claimable,
             blueprint_credits: market_blueprints.get(id).copied().flatten(),
             foundry_state: match access {
@@ -851,6 +862,36 @@ mod tests {
         assert_eq!(equipment_status(braton).mastery_required, Some(8));
         assert_eq!(equipment_status(hek).mastery_required, Some(12));
         assert_eq!(equipment_status("/Lotus/Unknown/RhinoPrime"), EquipmentStatus::default());
+    }
+
+    #[test]
+    fn recommended_roadmap_orders_fabrication_by_xp_within_each_access_state() {
+        let suggestion = |id: &str, name: &str, access, xp| Suggestion {
+            id: id.into(),
+            name: name.into(),
+            xp,
+            action: action_label(access),
+            ready: access == roadmap::Access::Claimable,
+            blueprint_credits: None,
+            foundry_state: None,
+            access,
+        };
+        let mut suggestions = [
+            suggestion("/built-weapon", "Arme", roadmap::Access::Buildable, None),
+            suggestion("/sold-frame", "Warframe du Marché", roadmap::Access::MarketBlueprint, Some(6000)),
+            suggestion("/unknown", "Ancien équipement", roadmap::Access::Buildable, None),
+            suggestion("/owned", "Équipement possédé", roadmap::Access::Owned, Some(100)),
+            suggestion("/built-frame", "Warframe en Fonderie", roadmap::Access::Buildable, None),
+        ];
+        let remaining = BTreeMap::from([
+            ("/built-frame", Some(6000)),
+            ("/built-weapon", Some(3000)),
+        ]);
+        order_suggestions(&mut suggestions, &remaining);
+        assert_eq!(
+            suggestions.each_ref().map(|item| item.id.as_str()),
+            ["/owned", "/built-frame", "/built-weapon", "/unknown", "/sold-frame"]
+        );
     }
 
     #[test]
@@ -1370,6 +1411,7 @@ pub async fn mastery_snapshot(
             name: item_name(item.item_type).into(),
             xp: item.remaining_xp,
             action: item.access.map(action_label).unwrap_or("Faire progresser"),
+            access: item.access.unwrap_or(roadmap::Access::Owned),
             ready: false,
             blueprint_credits: None,
             foundry_state: None,
@@ -1378,8 +1420,9 @@ pub async fn mastery_snapshot(
         if let Some(book) = library.recipes.as_ref().filter(|_| foundry_states_available) {
             roadmap.extend(foundry_suggestions(inventory, book, &tracked, &masterable));
         }
+        let remaining: BTreeMap<_, _> = collection.iter().map(|item| (item.id.as_str(), item.remaining_xp)).collect();
+        order_suggestions(&mut roadmap, &remaining);
         if let Some(account) = account.as_mut().filter(|_| source_time(inventory).is_some() && warning.is_none()) {
-            let remaining: BTreeMap<_, _> = collection.iter().map(|item| (item.id.as_str(), item.remaining_xp)).collect();
             let xp = |item: &Suggestion| item.xp.or(remaining.get(item.id.as_str()).copied().flatten()).unwrap_or_default();
             account.banked_rank = projected_mastery_rank(account.rank, account.total_xp, 0);
             account.easy_rank = projected_mastery_rank(account.rank, account.total_xp, roadmap.iter().map(xp).sum());
