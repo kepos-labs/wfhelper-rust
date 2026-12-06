@@ -7,6 +7,8 @@ from collections import deque
 
 import pyatspi
 
+BUTTON_ROLES = {"push button", "toggle button"}
+
 
 def descendants(root):
     pending = deque([root])
@@ -30,7 +32,9 @@ def find(root, description, predicate, timeout=30):
                 return node
         time.sleep(0.25)
     visible = [(role, name) for _, role, name in descendants(root) if name]
-    raise RuntimeError(f"Timed out waiting for {description}; accessible content: {visible[:45]}")
+    relevant = [(role, name) for role, name in visible if role in BUTTON_ROLES
+                or any(word in name.casefold() for word in ("arbiters", "forma", "neutre", "adhésion", "recherche"))]
+    raise RuntimeError(f"Timed out waiting for {description}; relevant controls: {relevant[:80]}; content: {visible[:35]}")
 
 
 def click(node, name):
@@ -47,7 +51,7 @@ def click(node, name):
 
 
 def button(window, name):
-    node = find(window, f"button {name!r}", lambda role, label: role in {"push button", "toggle button"} and label == name)
+    node = find(window, f"button {name!r}", lambda role, label: role in BUTTON_ROLES and label == name)
     click(node, name)
 
 
@@ -70,14 +74,24 @@ def includes_content(window, text):
 
 
 def syndicate_rank_flow(window):
-    query = find(
-        window, "Syndicate search field",
-        lambda role, name: role in {"entry", "text", "search box"} and name == "Recherche",
+    wiki = find(
+        window, "Arbiters of Hexis Wiki control",
+        lambda role, name: role in BUTTON_ROLES and name == "Wiki · Arbiters of Hexis",
     )
-    click(query, "Recherche")
-    subprocess.run(["xdotool", "type", "Arbiters"], check=True, timeout=5)
-    visible_content(window, "Arbiters of Hexis")
-    button(window, "Rang 1")
+    # Use the nearest ancestor with rank controls. WebKitGTK can expose the
+    # syndicate card as an article or a generic container.
+    card = wiki.parent
+    while card is not None and card != window:
+        targets = [node for node, role, name in descendants(card)
+                   if role in BUTTON_ROLES and name == "Rang 1"]
+        if targets:
+            if len(targets) != 1:
+                raise RuntimeError("The Arbiters card does not provide a unique rank 1 control")
+            click(targets[0], "Arbiters rank 1")
+            break
+        card = card.parent
+    else:
+        raise RuntimeError("No Arbiters rank 1 control in the accessible card")
     includes_content(window, "Rang 0 · Neutre")
     includes_content(window, "Adhésion comprise")
     includes_content(window, "90 000 crédits · 10 000 manquant(s)")
