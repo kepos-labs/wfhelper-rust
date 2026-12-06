@@ -2,8 +2,8 @@
   import { invoke } from '@tauri-apps/api/core';
 
   let previewRequest = Promise.resolve();
-  function setNativePreview(payload) {
-    const request = previewRequest.then(() => invoke('overlay_riven_preview', { payload }));
+  function setNativePreview(payload, comparison = null) {
+    const request = previewRequest.then(() => invoke('overlay_riven_preview', { payload, comparison }));
     previewRequest = request.catch(() => {});
     return request;
   }
@@ -33,6 +33,12 @@
   let previewRank = $state(null);
   const nativePreview = navigator.userAgent.includes('Windows');
   let overlayRow = $state.raw(null);
+  let overlayCandidate = $state.raw(null);
+  let candidateIndex = $state(-1);
+  const candidates = $derived(selected?.weapon ? (snapshot?.rows ?? []).filter((row) =>
+    row !== selected && row.filter === 'unveiled' && row.weapon === selected.weapon && row.attributes.length
+  ) : []);
+  const candidate = $derived(candidates[candidateIndex] ?? null);
   let overlayBusy = $state(false);
   let overlayError = $state('');
   let overlayGeneration = 0;
@@ -75,6 +81,7 @@
   function select(row) {
     selected = row;
     previewRank = null;
+    candidateIndex = -1;
     offerGeneration += 1;
     offers = null;
     offerError = '';
@@ -108,24 +115,32 @@
     return signed.format(value) + (attribute.unit === 'percent' ? ' %' : '');
   }
 
+  function overlayPayload(row) {
+    return row && {
+      name: row.name, rank: row.rank, rerolls: row.rerolls, grade: row.grade,
+      attributes: row.attributes.map((attribute) => ({
+        label: attribute.label, positive: attribute.positive, grade: attribute.grade,
+        value: attribute.value == null ? null : displayValue(attribute),
+      })),
+    };
+  }
+
   async function toggleOverlay() {
     const previous = overlayRow;
+    const previousCandidate = overlayCandidate;
     const row = previous ? null : selected;
+    const compareTo = row ? candidate : null;
     const generation = ++overlayGeneration;
     overlayRow = row;
+    overlayCandidate = compareTo;
     overlayBusy = true;
     overlayError = '';
     try {
-      await setNativePreview(row && {
-        name: row.name, rank: row.rank, rerolls: row.rerolls, grade: row.grade,
-        attributes: row.attributes.map((attribute) => ({
-          label: attribute.label, positive: attribute.positive, grade: attribute.grade,
-          value: attribute.value == null ? null : displayValue(attribute),
-        })),
-      });
+      await setNativePreview(overlayPayload(row), overlayPayload(compareTo));
     } catch (reason) {
       if (generation === overlayGeneration) {
         overlayRow = previous;
+        overlayCandidate = previousCandidate;
         overlayError = String(reason);
       }
     } finally {
@@ -137,6 +152,7 @@
     if (!overlayRow) return;
     ++overlayGeneration;
     overlayRow = null;
+    overlayCandidate = null;
     overlayBusy = false;
     void setNativePreview(null).catch(() => {});
   }
@@ -160,7 +176,7 @@
   onMount(() => { refresh(); });
   onDestroy(dismissStaleOverlay);
   $effect(() => {
-    if (overlayRow && (overlayRow !== selected || !shown.includes(selected))) {
+    if (overlayRow && (overlayRow !== selected || overlayCandidate !== candidate || !shown.includes(selected))) {
       dismissStaleOverlay();
     }
   });
@@ -248,8 +264,19 @@
     {#if selected.attributes.length}
       <h3>Attributs</h3>
       {#if nativePreview && selected.filter === 'unveiled'}
+        {#if candidates.length}
+          <div class="riven-rank-preview">
+            <label for="riven-overlay-candidate">Jet à comparer</label>
+            <select id="riven-overlay-candidate" bind:value={candidateIndex}>
+              <option value={-1}>Aucun · aperçu du jet seul</option>
+              {#each candidates as row, index (row)}
+                <option value={index}>Exemplaire {index + 1} · Rang {row.rank ?? 'inconnu'} · {row.grade ?? 'Sans note'} · {row.rerolls ?? '—'} relance(s)</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
         <button type="button" aria-pressed={overlayRow === selected}
-          onclick={toggleOverlay} disabled={overlayBusy}>Aperçu du jet en overlay</button>
+          onclick={toggleOverlay} disabled={overlayBusy}>{candidate ? 'Comparer les jets en overlay' : 'Aperçu du jet en overlay'}</button>
       {/if}
       {#if overlayError}<p class="notice" role="status">{overlayError}</p>{/if}
       {#if !snapshot?.values_ready}

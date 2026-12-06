@@ -402,6 +402,22 @@ struct RivenPreviewAttribute {
 }
 
 fn riven_preview_text(roll: RivenPreview) -> Result<(String, String), String> {
+    riven_roll_text(roll, "Jet actuel")
+}
+
+fn riven_comparison_text(
+    reference: RivenPreview,
+    candidate: RivenPreview,
+) -> Result<(String, String, String), String> {
+    if reference.name != candidate.name {
+        return Err("Les deux jets doivent correspondre à la même arme.".into());
+    }
+    let (title, left) = riven_roll_text(reference, "Jet de référence")?;
+    let (_, right) = riven_roll_text(candidate, "Jet comparé")?;
+    Ok((title, left, right))
+}
+
+fn riven_roll_text(roll: RivenPreview, heading: &str) -> Result<(String, String), String> {
     let valid_line = |value: &str, max| {
         !value.trim().is_empty()
             && value.encode_utf16().count() <= max
@@ -437,8 +453,8 @@ fn riven_preview_text(roll: RivenPreview) -> Result<(String, String), String> {
 
     let mut lines = vec![
         match roll.grade {
-            Some(grade) => format!("Jet actuel · Note {grade}"),
-            None => "Jet actuel · Sans note".into(),
+            Some(grade) => format!("{heading} · Note {grade}"),
+            None => format!("{heading} · Sans note"),
         },
         format!(
             "{} · {}",
@@ -471,21 +487,40 @@ fn riven_preview_text(roll: RivenPreview) -> Result<(String, String), String> {
 pub(crate) async fn overlay_riven_preview(
     window: tauri::Window,
     payload: Option<RivenPreview>,
+    comparison: Option<RivenPreview>,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("L’aperçu Riven est réservé à la fenêtre principale.".into());
     }
-    let content = payload
-        .map(|roll| riven_preview_text(roll).map(|(title, body)| PanelContent::Text(title, body)))
-        .transpose()?;
+    let content = match (payload, comparison) {
+        (Some(reference), Some(candidate)) => {
+            let (title, left, right) = riven_comparison_text(reference, candidate)?;
+            Some(PreviewContent::Comparison(title, left, right))
+        }
+        (Some(roll), None) => {
+            let (title, body) = riven_preview_text(roll)?;
+            Some(PreviewContent::Panel(PanelContent::Text(title, body)))
+        }
+        (None, None) => None,
+        (None, Some(_)) => return Err("Sélectionne un jet de référence.".into()),
+    };
     show_scoped_preview(window, content, &RIVEN_PREVIEW).await
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub(crate) async fn overlay_riven_preview(payload: Option<RivenPreview>) -> Result<(), String> {
-    if let Some(roll) = payload {
-        riven_preview_text(roll)?;
+pub(crate) async fn overlay_riven_preview(
+    payload: Option<RivenPreview>,
+    comparison: Option<RivenPreview>,
+) -> Result<(), String> {
+    match (payload, comparison) {
+        (Some(reference), Some(candidate)) => {
+            riven_comparison_text(reference, candidate)?;
+        }
+        (Some(roll), None) => {
+            riven_preview_text(roll)?;
+        }
+        _ => {}
     }
     Err("L’aperçu natif est disponible sous Windows.".into())
 }
@@ -494,6 +529,12 @@ pub(crate) async fn overlay_riven_preview(payload: Option<RivenPreview>) -> Resu
 pub(crate) enum PanelContent {
     Text(String, String),
     Rewards(wfhelper_rust::overlay::RewardCards),
+}
+
+#[cfg(windows)]
+enum PreviewContent {
+    Panel(PanelContent),
+    Comparison(String, String, String),
 }
 
 #[cfg(windows)]
@@ -510,13 +551,13 @@ pub(crate) async fn show_native_preview(
     window: tauri::Window,
     content: Option<PanelContent>,
 ) -> Result<(), String> {
-    show_scoped_preview(window, content, &PREVIEW).await
+    show_scoped_preview(window, content.map(PreviewContent::Panel), &PREVIEW).await
 }
 
 #[cfg(windows)]
 async fn show_scoped_preview(
     window: tauri::Window,
-    content: Option<PanelContent>,
+    content: Option<PreviewContent>,
     slot: &'static std::thread::LocalKey<PreviewSlot>,
 ) -> Result<(), String> {
     use wfhelper_rust::overlay::Overlay;
@@ -542,8 +583,15 @@ async fn show_scoped_preview(
                 let preview = preview.as_mut().unwrap();
                 preview.set_layout(layout);
                 match content {
-                    PanelContent::Text(title, body) => preview.show_preview(&title, &body),
-                    PanelContent::Rewards(cards) => preview.show_reward_preview(cards),
+                    PreviewContent::Panel(PanelContent::Text(title, body)) => {
+                        preview.show_preview(&title, &body)
+                    }
+                    PreviewContent::Comparison(title, left, right) => {
+                        preview.show_comparison_preview(&title, &left, &right)
+                    }
+                    PreviewContent::Panel(PanelContent::Rewards(cards)) => {
+                        preview.show_reward_preview(cards)
+                    }
                 }
                 .map_err(|error| error.to_string())
             });
@@ -566,6 +614,28 @@ pub(crate) async fn overlay_preview(show: bool, rows: Vec<Fissure>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn riven_comparison_keeps_both_rolls_in_distinct_ordered_columns() {
+        let roll = |grade, value| {
+            serde_json::from_value(serde_json::json!({
+                "name": "Kuva Bramma", "rank": 0, "rerolls": 12, "grade": grade,
+                "attributes": [{"label": "Dégâts aux Grineer", "positive": false, "value": value}]
+            }))
+            .unwrap()
+        };
+        let (title, left, right) =
+            riven_comparison_text(roll("A+", "×0,7"), roll("B-", "×0,5")).unwrap();
+        assert_eq!(title, "Riven · Kuva Bramma");
+        assert_eq!(
+            left,
+            "Jet de référence · Note A+\nRang 0 · 12 relances\nMalus · Dégâts aux Grineer\n×0,7"
+        );
+        assert_eq!(
+            right,
+            "Jet comparé · Note B-\nRang 0 · 12 relances\nMalus · Dégâts aux Grineer\n×0,5"
+        );
+    }
 
     #[test]
     fn riven_preview_keeps_grade_sign_units_and_unknown_values() {
