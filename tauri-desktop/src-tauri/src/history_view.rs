@@ -13,6 +13,9 @@ pub(crate) mod inventory;
 #[path = "trade_ledger.rs"]
 pub(crate) mod ledger;
 
+#[path = "history_trades.rs"]
+mod daily_trades;
+
 fn parse_stats(content: &str) -> Result<Value, String> {
     let value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|error| error.to_string())?;
@@ -37,6 +40,9 @@ fn project_stats(history: stats::StatsHistory) -> Value {
 #[tauri::command]
 pub(crate) async fn local_inventory_stats(app: tauri::AppHandle, seen: Option<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let trade_result = ledger_path(&app).and_then(|path| daily_trades::live_counts(&path));
         let state = app.state::<Mutex<crate::Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let source_warning = crate::refresh_inventory(&mut library).err();
@@ -44,14 +50,23 @@ pub(crate) async fn local_inventory_stats(app: tauri::AppHandle, seen: Option<St
         let recorder = library.inventory_stats.as_mut()
             .ok_or("Dossier d’historique indisponible.")?;
         recorder.load()?;
-        let revision = recorder.revision().unwrap_or_default();
-        let snapshot = (Some(revision.as_str()) != seen.as_deref())
-            .then(|| project_stats(recorder.history()));
+        let mut revision = DefaultHasher::new();
+        recorder.revision().hash(&mut revision);
+        trade_result.as_ref().ok().hash(&mut revision);
+        let revision = revision.finish().to_string();
+        let snapshot = (Some(revision.as_str()) != seen.as_deref()).then(|| {
+            let mut history = recorder.history();
+            if let Ok(counts) = &trade_result {
+                daily_trades::merge(&mut history, counts.clone());
+            }
+            project_stats(history)
+        });
         Ok(json!({
             "snapshot": snapshot,
             "revision": revision,
             "recording": recording,
             "warning": recorder.warning.as_ref().or(source_warning.as_ref()),
+            "tradeWarning": trade_result.err(),
         }))
     }).await.map_err(|error| error.to_string())?
 }
