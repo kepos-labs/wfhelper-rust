@@ -460,6 +460,17 @@ mod tests {
         assert_eq!(available["/Equipment"], 2);
     }
 
+    #[test]
+    fn syndicate_sacrifices_preserve_reusable_deimos_blueprints_without_a_cached_catalogue() {
+        let arioli = "/Lotus/Types/Recipes/DeimosRecipes/Pets/InfestedPredatorMutagenCBlueprint";
+        let zarim = "/Lotus/Types/Recipes/DeimosRecipes/Pets/InfestedCritterMutagenCBlueprint";
+        let keratinos = "/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBladeBlueprint";
+        let held = [arioli, zarim, keratinos].map(|id| json!({"ItemType": id}));
+        let snapshot = json!({"Recipes": held, "PendingRecipes": held});
+        let stock = sacrifice_stock(&snapshot, true, |id| syndicate_reusable_blueprint(None, id));
+        assert_eq!((stock[arioli], stock[zarim], stock[keratinos]), (1, 1, 0));
+    }
+
 
     #[test]
     fn activity_resets_use_live_windows_and_distinguish_the_two_archimedeas() {
@@ -589,6 +600,22 @@ pub(crate) fn sacrifice_stock<'a>(
     stock
 }
 
+pub(crate) fn syndicate_reusable_blueprint(
+    book: Option<&wfhelper_rust::recipes::RecipeBook>,
+    id: &str,
+) -> bool {
+    if let Some(recipe) = book.and_then(|book| book.get(id)) {
+        return recipe.reusable;
+    }
+    // Both Deimos sacrifices have consumeOnUse=false in the Public Export's
+    // ExportRecipes. Preserve them even before Foundry has cached the recipes.
+    matches!(
+        id,
+        "/Lotus/Types/Recipes/DeimosRecipes/Pets/InfestedPredatorMutagenCBlueprint"
+            | "/Lotus/Types/Recipes/DeimosRecipes/Pets/InfestedCritterMutagenCBlueprint"
+    )
+}
+
 #[tauri::command]
 pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<bool>, sacrifice_id: Option<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -603,7 +630,7 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
         let source = source_time(inventory).ok_or("Inventaire local indisponible")?;
         let report = syndicates::report(inventory.snapshot())?;
         let stock = sacrifice_stock(inventory.snapshot(), exclude_pending, |id| {
-            library.recipes.as_ref().and_then(|book| book.get(id)).is_some_and(|recipe| recipe.reusable)
+            syndicate_reusable_blueprint(library.recipes.as_ref(), id)
         });
         let protection = sacrifice_id.as_deref().filter(|id| {
             warning.is_none() && report.rows.iter().flat_map(|row| &row.steps)

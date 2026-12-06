@@ -1015,7 +1015,7 @@ fn syndicate_recipe_stock(
     exclude_pending: bool,
 ) -> recipes::Counts {
     crate::world_view::sacrifice_stock(snapshot, exclude_pending, |id| {
-        book.get(id).is_some_and(|recipe| recipe.reusable)
+        crate::world_view::syndicate_reusable_blueprint(Some(book), id)
     })
     .into_iter()
     .map(|(id, count)| (id.to_owned(), count))
