@@ -200,6 +200,22 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode == "mastery-offline-prices":
+    button(window, "Maîtrise")
+    button(window, "Feuille de route")
+    button(window, "Platine")
+    quote = includes_content(window, "17,5 platines · Pièces manquantes")
+    card = quote
+    while card is not None and card != window:
+        labels = [label for _, _, label in descendants(card) if label]
+        if any(label == "Rhino Prime" for label in labels):
+            assert any("17,5 platines par pièce" in label for label in labels), labels
+            assert not any("Ensemble complet ·" in label for label in labels), labels
+            print("Verified the exact 17.5 platinum quote for Rhino Prime on the installed package.")
+            sys.exit(0)
+        card = card.parent
+    raise RuntimeError("The exact missing-part quote is not in the Rhino Prime card.")
+
 if mode in {"upgrade-before", "upgrade-after"}:
     if mode == "upgrade-before":
         button(window, "Continuer sans inventaire")

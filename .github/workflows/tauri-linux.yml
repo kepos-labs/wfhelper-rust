@@ -299,6 +299,10 @@ jobs:
                   "EvolutionProgress": [
                       {"ItemType": "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol", "Rank": 3},
                   ],
+                  "Recipes": [
+                      {"ItemType": f"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrime{part}Blueprint", "ItemCount": 1}
+                      for part in ("", "Chassis", "Systems")
+                  ],
               }, file)
           PY
 
@@ -316,7 +320,7 @@ jobs:
           chmod +x "$test_root/bin/xdg-open"
 
           for executable in /usr/bin/wfhelper-tauri "$image"; do
-            for mode in with-inventory without-inventory aleca-inventory; do
+            for mode in with-inventory without-inventory aleca-inventory mastery-offline-prices; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
@@ -331,6 +335,27 @@ jobs:
                     --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>" >/dev/null
                   if [[ $mode == with-inventory ]]; then set -- "$@" "$fixture"; fi
                   if [[ $mode == aleca-inventory ]]; then set -- "$@" "$aleca_fixture"; fi
+                  if [[ $mode == mastery-offline-prices ]]; then
+                    set -- "$@" "$fixture"
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                    cache="$XDG_CACHE_HOME/lab.kepos.wfhelper"
+                    mkdir -p "$cache"
+                    /usr/bin/python3 -c "
+          import json, sys, time
+          now = time.time_ns() // 1_000_000
+          def price(value, timestamp):
+              return {"median": value, "timestamp": timestamp, "status": "ok",
+                      "priceBasis": "closed-volume-average-48h-v1"}
+          with open(sys.argv[1], "x") as output:
+              json.dump({"version": 1, "generated_at": now, "checked_at": now, "etag": None,
+                         "prices": {
+                             "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint": price(17.5, now),
+                             "/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint": price(1, now),
+                             "/Lotus/Powersuits/Rhino/RhinoPrime": price(1, now - 49 * 60 * 60 * 1000),
+                         }}, output)
+          " "$cache/market-public-prices-v1.json"
+                  fi
                   app=
                   start_package() {
                     # The AppImage launcher forks AppRun. Own a session for both processes.
@@ -355,6 +380,12 @@ jobs:
                   trap '\''if [[ -n $app ]]; then stop_package; fi'\'' EXIT
                   start_package "$@"
                   /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  if [[ $mode == mastery-offline-prices ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  fi
                   if [[ $mode == with-inventory ]]; then
                     stop_package
                     wait_for_package_window_to_close
