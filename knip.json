@@ -21,7 +21,7 @@
     "scripts/**/*.js",
     "scripts/**/*.mjs"
   ],
-  "project": ["**/*.{ts,js,mjs,cjs,svelte}"],
+  "project": ["**/*.{ts,js,mjs,cjs,svelte}", "!tauri-desktop/**"],
   "ignoreBinaries": ["powershell", "wrangler"],
   "ignoreDependencies": ["cloudflare", "esbuild", "ms", "svelte-eslint-parser", "tailwindcss"],
   "ignore": ["backend/worker/worker-configuration.d.ts", "backend/worker/scripts/**", "scripts/dev/**"]
