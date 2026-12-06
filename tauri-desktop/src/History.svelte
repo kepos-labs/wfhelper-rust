@@ -47,6 +47,7 @@
   let showArchive = $state(Boolean(data));
   let localPending = false;
   let localWarning = $state('');
+  const localTradeHelp = 'Échanges de provenance « live » enregistrés dans le registre local. Les imports RGPD n’alimentent pas ce compteur.';
   let ledgerBusy = $state(false);
   let ledgerError = $state('');
   let ledgerMessage = $state('');
@@ -533,11 +534,9 @@
   <details class="session-summary" open>
     <summary>Résumé du jour · relevés locaux</summary>
     {#if session}
-      <p>Variations enregistrées aujourd’hui entre les relevés d’inventaire acceptés. Les soldes correspondent au dernier relevé connu de chaque ressource.</p>
-      {#if localStats.recording === false || localWarning}
-        <p>Derniers relevés valides conservés.</p>
-      {/if}
       {#if session.resources.length}
+        <p>Variations entre les relevés d’inventaire acceptés. Les soldes correspondent au dernier relevé connu de chaque ressource.</p>
+        {#if localStats.recording === false || localWarning}<p>Derniers relevés valides conservés.</p>{/if}
         <div class="inventory-table">
           <table>
             <thead><tr><th scope="col">Ressource</th><th scope="col">Variation</th><th scope="col">Dernier solde connu</th></tr></thead>
@@ -550,9 +549,12 @@
         </div>
       {/if}
       {#if session.relics != null}<p>Reliques ouvertes (estimation) · {display(session.relics)}</p>{/if}
+      {#if session.trades != null}<p>Échanges du registre · {display(session.trades)}</p>{/if}
     {:else}
-      <p>Aucun relevé d’inventaire accepté aujourd’hui.</p>
+      <p>Aucun relevé local aujourd’hui.</p>
     {/if}
+    <p>{localTradeHelp}</p>
+    {#if localStats.tradeWarning}<p role="status">{localStats.tradeWarning}</p>{/if}
   </details>
 {/if}
 

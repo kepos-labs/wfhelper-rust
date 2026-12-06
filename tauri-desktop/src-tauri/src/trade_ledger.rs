@@ -14,6 +14,12 @@ use wfhelper_rust::trade_history::{self, LedgerIdentity, Trade, TradeDirection, 
 const VERSION: u32 = 1;
 const LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 200_000;
+static REVISION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) fn revision() -> usize {
+    REVISION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 static WRITE: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize, Serialize)]
@@ -144,7 +150,9 @@ fn write(path: &Path, ledger: &Ledger) -> Result<(), String> {
     {
         return Err("Registre trop volumineux.".into());
     }
-    write_json_atomically(path, ledger).map_err(|_| "Enregistrement du registre impossible.".into())
+    write_json_atomically(path, ledger).map_err(|_| "Enregistrement du registre impossible.")?;
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+    Ok(())
 }
 
 pub(crate) fn import(path: &Path, bytes: &[u8]) -> Result<ImportReport, String> {
