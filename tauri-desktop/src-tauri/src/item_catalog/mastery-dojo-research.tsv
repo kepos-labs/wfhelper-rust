@@ -1,107 +1,107 @@
-/Lotus/Powersuits/Archwing/DemolitionJetPack/DemolitionJetPack	15000
-/Lotus/Powersuits/Archwing/StealthJetPack/StealthJetPack	15000
-/Lotus/Powersuits/Archwing/SupportJetPack/SupportJetPack	15000
-/Lotus/Powersuits/Banshee/Banshee	35000
-/Lotus/Powersuits/Dagath/Dagath	15000
-/Lotus/Powersuits/MonkeyKing/MonkeyKing	35000
-/Lotus/Powersuits/Nezha/Nezha	35000
-/Lotus/Powersuits/Tengu/Tengu	35000
-/Lotus/Powersuits/Volt/Volt	35000
-/Lotus/Types/Sentinels/SentinelPowersuits/GubberPowerSuit	50000
-/Lotus/Types/Sentinels/SentinelPowersuits/MeleePetPowerSuit	15000
-/Lotus/Weapons/ClanTech/Bio/AcidDartPistol	15000
-/Lotus/Weapons/ClanTech/Bio/BioWeapon	15000
-/Lotus/Weapons/ClanTech/Chemical/FlameThrower	15000
-/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith	20000
-/Lotus/Weapons/ClanTech/Chemical/RocketLauncher	15000
-/Lotus/Weapons/ClanTech/Energy/CrpHeavyRifle	15000
-/Lotus/Weapons/ClanTech/Energy/CrpLaserPistol	15000
-/Lotus/Weapons/ClanTech/Energy/CrpLaserRifle	15000
-/Lotus/Weapons/ClanTech/Energy/ElectroProd	15000
-/Lotus/Weapons/ClanTech/Energy/EnergyRifle	15000
-/Lotus/Weapons/ClanTech/Energy/Railgun	15000
-/Lotus/Weapons/Corpus/Bow/Longbow/CrpBow	50000
-/Lotus/Weapons/Corpus/LongGuns/ChainLightningGun/ChainLightningRifle	50000
-/Lotus/Weapons/Corpus/LongGuns/CrpBFG/CrpBFG	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpFreezeRay/CrpFreezeRayRifle	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpSentAmlgSniper/CrpSentAmlgSniper	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpSentExperimentRifle/CrpSentExperimentRifle	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpShockRifle/CrpShockRifle	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpShotgun/CrpShotgun	15000
-/Lotus/Weapons/Corpus/LongGuns/CrpSplitLaser/CrpSplitLaser	15000
-/Lotus/Weapons/Corpus/LongGuns/Spears/Railgun/CorpusRailgun	15000
-/Lotus/Weapons/Corpus/Melee/CrpVenusHatchet/CrpVenusHatchet	15000
-/Lotus/Weapons/Corpus/Melee/Glaive/CrpGlaive/CrpGlaive	15000
-/Lotus/Weapons/Corpus/Melee/Polearm/CorpusPolearm01/CorpusPolearmWeapon	15000
-/Lotus/Weapons/Corpus/Pistols/CorpusMinigun/DualCorpusMinigun	15000
-/Lotus/Weapons/Corpus/Pistols/CrpChargeGun/CrpChargeGun	15000
-/Lotus/Weapons/Corpus/Pistols/CrpElectroMag/CrpElectroMag	50000
-/Lotus/Weapons/Corpus/Pistols/CrpSentAmalgPistol/CrpSentAmalgPistol	15000
-/Lotus/Weapons/Corpus/Pistols/CrpSentExperimentPistol/CrpSentExperimentPistol	15000
-/Lotus/Weapons/Corpus/Pistols/SniperPistol/CrpScopeGun	15000
-/Lotus/Weapons/Grineer/LongGuns/GrineerLeverActionRifle/GLARifle	15000
-/Lotus/Weapons/Grineer/LongGuns/GrnFlameSpear/GrnFlameSpear	15000
-/Lotus/Weapons/Grineer/LongGuns/GrnGorgSniperRifle/GrnGorgSniperRifle	15000
-/Lotus/Weapons/Grineer/LongGuns/LaserAimRifle/LaserAimRifle	15000
-/Lotus/Weapons/Grineer/Melee/GrineerHalberd/GrnHalberd	15000
-/Lotus/Weapons/Grineer/Melee/GrineerJetPoweredPolearm/GrineerJetPolearm	15000
-/Lotus/Weapons/Grineer/Melee/GrineerTylAxeAndBoar/RegorAxeShield	15000
-/Lotus/Weapons/Grineer/Melee/GrnEgyptSwd/DualGrnEgyptSwdWeapon	15000
-/Lotus/Weapons/Grineer/Melee/GrnGhoulSaw/GrnGhoulSawPlayer	15000
-/Lotus/Weapons/Grineer/Melee/GrnKusarigama/GrnKusarigamaWeapon	15000
-/Lotus/Weapons/Grineer/Melee/GrnTrident/GrnTridentWeapon	15000
-/Lotus/Weapons/Grineer/Pistols/GrineerLeverActionPistol/GLAPistol	15000
-/Lotus/Weapons/Grineer/Pistols/GrineerMicrowavegun/GrnMicrowavePistol	15000
-/Lotus/Weapons/Grineer/Pistols/GrnKohmPistol/GrnKohmPistol	15000
-/Lotus/Weapons/Infested/LongGuns/InfArmCannon/InfArmCannon	50000
-/Lotus/Weapons/Infested/LongGuns/InfCrpShockSwarm/InfCrpShockSwarmRifle	50000
-/Lotus/Weapons/Infested/LongGuns/InfWFAccompanyingPri/InfestedBurstRifle	15000
-/Lotus/Weapons/Infested/LongGuns/InfestedRifle	50000
-/Lotus/Weapons/Infested/LongGuns/QuantaFullyInfested/InfQuantaRifle	50000
-/Lotus/Weapons/Infested/LongGuns/Tentacluster/InfestedShotgun	15000
-/Lotus/Weapons/Infested/Melee/Glaives/PunctureGlaive/PunctureGlaiveWeapon	50000
-/Lotus/Weapons/Infested/Melee/InfEmbolistScythe/InfestedScythe	50000
-/Lotus/Weapons/Infested/Melee/Staff/InfStaff/InfStaff	50000
-/Lotus/Weapons/Infested/Melee/Swords/Mios/Mios	50000
-/Lotus/Weapons/Infested/Melee/Whip/InfestedWhip/InfestedWhipWeapon	50000
-/Lotus/Weapons/Infested/Pistols/InfBeamPistol/InfBeamPistol	50000
-/Lotus/Weapons/Infested/Pistols/InfProximityStars/InfProximityStars	15000
-/Lotus/Weapons/Infested/Pistols/InfVomitGun/InfVomitGunWep	15000
-/Lotus/Weapons/Infested/Pistols/InfestedPistol	50000
-/Lotus/Weapons/Sentients/SentJointedScythe/SentJointedScytheWeapon	15000
-/Lotus/Weapons/Tenno/Archwing/Melee/GrnArchHand/GrnArchHandWeapon	15000
-/Lotus/Weapons/Tenno/Archwing/Primary/Railgun/ArchRailgun	15000
-/Lotus/Weapons/Tenno/Archwing/Primary/RepurposedGrineerAntiAircraftGun/ArchGRNAAGun	15000
-/Lotus/Weapons/Tenno/Archwing/Primary/RocketArtillery/ArchRocketCrossbow	15000
-/Lotus/Weapons/Tenno/Archwing/Primary/TnShieldframeArchGun/TnShieldFrameArchGun	15000
-/Lotus/Weapons/Tenno/Bows/AsymetricalBow/AsymetricalBow	15000
-/Lotus/Weapons/Tenno/LongGuns/TnBardRifle/TnBardRifle	15000
-/Lotus/Weapons/Tenno/LongGuns/TnPriestSpear/TnPriestSpearGun	15000
-/Lotus/Weapons/Tenno/LongGuns/TnRevolverRifle/TnRevolverRifleGun	15000
-/Lotus/Weapons/Tenno/LongGuns/TnSMG/TnSMGWeapon	15000
-/Lotus/Weapons/Tenno/LongGuns/TnoLeverAction/TnoLeverActionRifle	15000
-/Lotus/Weapons/Tenno/LongGuns/TnoPrmryXbow/TnoPrmryXbowWeapon	15000
-/Lotus/Weapons/Tenno/Melee/Axe/DualInfestedAxesWeapon	50000
-/Lotus/Weapons/Tenno/Melee/Claws/TennoClaws	15000
-/Lotus/Weapons/Tenno/Melee/Nunchaku/TnoNunchaku/TnoNunchaku	15000
-/Lotus/Weapons/Tenno/Melee/PersianMachete/DjinnMachete	15000
-/Lotus/Weapons/Tenno/Melee/Polearms/FlowerPowerPolearm/FlowerPowerPolearmWep	15000
-/Lotus/Weapons/Tenno/Melee/Polearms/TnGuandaoPolearm/TnGuandaoPolearmWeapon	15000
-/Lotus/Weapons/Tenno/Melee/Polearms/TnHalberdPolearm/TnHalberdPolearmWeapon	15000
-/Lotus/Weapons/Tenno/Melee/Scythe/ParisScythe/ParisScythe	15000
-/Lotus/Weapons/Tenno/Melee/Soma/SomaDualKamas	15000
-/Lotus/Weapons/Tenno/Melee/Swords/CutlassAndPoignard/CutlassPoignardSwords	15000
-/Lotus/Weapons/Tenno/Melee/Swords/DarkSword/DarkSwordDaggerHybridWeapon	15000
-/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/Katana	15000
-/Lotus/Weapons/Tenno/Melee/Swords/StalkerMios/StalkerMios	15000
-/Lotus/Weapons/Tenno/Melee/Swords/TennoSai/TennoSais	15000
-/Lotus/Weapons/Tenno/Melee/Swords/ThreeLeaf/ThreeLeaf	15000
-/Lotus/Weapons/Tenno/Melee/Swords/TnChiselKanabo/TnChiselKanabo	15000
-/Lotus/Weapons/Tenno/Melee/Swords/TnDagathBladeWhip/TnDagathBladeWhip	15000
-/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/MeleeContestWinnerOne/TennoSwordShield	15000
-/Lotus/Weapons/Tenno/Melee/Warfan/WarfanWeapon	15000
-/Lotus/Weapons/Tenno/Pistols/SawnOffShotgun/TennoHandShotgun	15000
-/Lotus/Weapons/Tenno/Pistols/TennoUzi/TennoUzi	15000
-/Lotus/Weapons/Tenno/Pistols/TnGuandoPistol/TnGuandoPistolGun	15000
-/Lotus/Weapons/Tenno/ThrowingWeapons/StickyBomb/StickyBombs	15000
-/Lotus/Weapons/Tenno/ThrowingWeapons/U18ThrowingKnives/U18throwingknives	15000
+/Lotus/Powersuits/Archwing/DemolitionJetPack/DemolitionJetPack	15000	/Lotus/Types/Recipes/ArchwingRecipes/DemolitionArchwing/DemolitionArchwingBlueprint
+/Lotus/Powersuits/Archwing/StealthJetPack/StealthJetPack	15000	/Lotus/Types/Recipes/ArchwingRecipes/StealthArchwing/StealthArchwingBlueprint
+/Lotus/Powersuits/Archwing/SupportJetPack/SupportJetPack	15000	/Lotus/Types/Recipes/ArchwingRecipes/SupportArchwing/SupportArchwingBlueprint
+/Lotus/Powersuits/Banshee/Banshee	35000	/Lotus/Types/Recipes/WarframeRecipes/BansheeBlueprint
+/Lotus/Powersuits/Dagath/Dagath	15000	/Lotus/Types/Recipes/WarframeRecipes/DagathBlueprint
+/Lotus/Powersuits/MonkeyKing/MonkeyKing	35000	/Lotus/Types/Recipes/WarframeRecipes/WukongBlueprint
+/Lotus/Powersuits/Nezha/Nezha	35000	/Lotus/Types/Recipes/WarframeRecipes/NezhaBlueprint
+/Lotus/Powersuits/Tengu/Tengu	35000	/Lotus/Types/Recipes/WarframeRecipes/TenguBlueprint
+/Lotus/Powersuits/Volt/Volt	35000	/Lotus/Types/Recipes/WarframeRecipes/VOLTBlueprint
+/Lotus/Types/Sentinels/SentinelPowersuits/GubberPowerSuit	50000	/Lotus/Weapons/ClanTech/Bio/InfestedSentinelWeaponBlueprint
+/Lotus/Types/Sentinels/SentinelPowersuits/MeleePetPowerSuit	15000	/Lotus/Weapons/ClanTech/Energy/HeliosSentinelBlueprint
+/Lotus/Weapons/ClanTech/Bio/AcidDartPistol	15000	/Lotus/Weapons/ClanTech/Bio/AcidDartPistolBlueprint
+/Lotus/Weapons/ClanTech/Bio/BioWeapon	15000	/Lotus/Weapons/ClanTech/Bio/BioWeaponBlueprint
+/Lotus/Weapons/ClanTech/Chemical/FlameThrower	15000	/Lotus/Weapons/ClanTech/Chemical/FlameThrowerBlueprint
+/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith	20000	/Lotus/Weapons/ClanTech/Chemical/FlamethrowerWraithBlueprint
+/Lotus/Weapons/ClanTech/Chemical/RocketLauncher	15000	/Lotus/Weapons/ClanTech/Chemical/RocketLauncherBlueprint
+/Lotus/Weapons/ClanTech/Energy/CrpHeavyRifle	15000	/Lotus/Weapons/ClanTech/Energy/CrpHeavyRifleBlueprint
+/Lotus/Weapons/ClanTech/Energy/CrpLaserPistol	15000	/Lotus/Weapons/ClanTech/Energy/LaserPistolBlueprint
+/Lotus/Weapons/ClanTech/Energy/CrpLaserRifle	15000	/Lotus/Weapons/ClanTech/Energy/LaserRifleBlueprint
+/Lotus/Weapons/ClanTech/Energy/ElectroProd	15000	/Lotus/Weapons/ClanTech/Energy/ElectroProdBlueprint
+/Lotus/Weapons/ClanTech/Energy/EnergyRifle	15000	/Lotus/Weapons/ClanTech/Energy/EnergyRifleBlueprint
+/Lotus/Weapons/ClanTech/Energy/Railgun	15000	/Lotus/Weapons/ClanTech/Energy/RailgunBlueprint
+/Lotus/Weapons/Corpus/Bow/Longbow/CrpBow	50000	/Lotus/Weapons/ClanTech/Energy/CrpBowBlueprint
+/Lotus/Weapons/Corpus/LongGuns/ChainLightningGun/ChainLightningRifle	50000	/Lotus/Weapons/ClanTech/Energy/ChainLightningRifleBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpBFG/CrpBFG	15000	/Lotus/Weapons/ClanTech/Energy/CrpBFGBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpFreezeRay/CrpFreezeRayRifle	15000	/Lotus/Weapons/ClanTech/Energy/CrpFreezeRayRifleBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpSentAmlgSniper/CrpSentAmlgSniper	15000	/Lotus/Types/Recipes/Weapons/CrpSentAmlgSniperBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpSentExperimentRifle/CrpSentExperimentRifle	15000	/Lotus/Types/Recipes/Weapons/CrpSentExperimentRifleBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpShockRifle/CrpShockRifle	15000	/Lotus/Weapons/ClanTech/Energy/CrpShockRifleBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpShotgun/CrpShotgun	15000	/Lotus/Weapons/ClanTech/Energy/CrpShotgunBlueprint
+/Lotus/Weapons/Corpus/LongGuns/CrpSplitLaser/CrpSplitLaser	15000	/Lotus/Weapons/ClanTech/Energy/CrpSplitLaserBlueprint
+/Lotus/Weapons/Corpus/LongGuns/Spears/Railgun/CorpusRailgun	15000	/Lotus/Types/Recipes/Weapons/CorpusRailgunBlueprint
+/Lotus/Weapons/Corpus/Melee/CrpVenusHatchet/CrpVenusHatchet	15000	/Lotus/Types/Recipes/Weapons/CrpVenusHatchetBlueprint
+/Lotus/Weapons/Corpus/Melee/Glaive/CrpGlaive/CrpGlaive	15000	/Lotus/Weapons/ClanTech/Energy/CrpGlaiveBlueprint
+/Lotus/Weapons/Corpus/Melee/Polearm/CorpusPolearm01/CorpusPolearmWeapon	15000	/Lotus/Weapons/ClanTech/Energy/CorpusPolearmWeaponBlueprint
+/Lotus/Weapons/Corpus/Pistols/CorpusMinigun/DualCorpusMinigun	15000	/Lotus/Types/Recipes/Weapons/DualCorpusMinigunBlueprint
+/Lotus/Weapons/Corpus/Pistols/CrpChargeGun/CrpChargeGun	15000	/Lotus/Types/Recipes/Weapons/CrpChargeGunBlueprint
+/Lotus/Weapons/Corpus/Pistols/CrpElectroMag/CrpElectroMag	50000	/Lotus/Weapons/ClanTech/Energy/CrpElectroMagBlueprint
+/Lotus/Weapons/Corpus/Pistols/CrpSentAmalgPistol/CrpSentAmalgPistol	15000	/Lotus/Types/Recipes/Weapons/CrpSentAmalgPistolBlueprint
+/Lotus/Weapons/Corpus/Pistols/CrpSentExperimentPistol/CrpSentExperimentPistol	15000	/Lotus/Types/Recipes/Weapons/CrpSentExperimentPistolBlueprint
+/Lotus/Weapons/Corpus/Pistols/SniperPistol/CrpScopeGun	15000	/Lotus/Weapons/ClanTech/Energy/CrpScopeGunBlueprint
+/Lotus/Weapons/Grineer/LongGuns/GrineerLeverActionRifle/GLARifle	15000	/Lotus/Weapons/ClanTech/Chemical/GLARifleBlueprint
+/Lotus/Weapons/Grineer/LongGuns/GrnFlameSpear/GrnFlameSpear	15000	/Lotus/Weapons/ClanTech/Chemical/GrnFlameSpearBlueprint
+/Lotus/Weapons/Grineer/LongGuns/GrnGorgSniperRifle/GrnGorgSniperRifle	15000	/Lotus/Weapons/ClanTech/Chemical/GrnGorgSniperRifleBlueprint
+/Lotus/Weapons/Grineer/LongGuns/LaserAimRifle/LaserAimRifle	15000	/Lotus/Weapons/ClanTech/Chemical/GrnLaserAimRifleBlueprint
+/Lotus/Weapons/Grineer/Melee/GrineerHalberd/GrnHalberd	15000	/Lotus/Weapons/ClanTech/Chemical/GrnHalberdBlueprint
+/Lotus/Weapons/Grineer/Melee/GrineerJetPoweredPolearm/GrineerJetPolearm	15000	/Lotus/Types/Recipes/Weapons/GrineerJetPolearmBlueprint
+/Lotus/Weapons/Grineer/Melee/GrineerTylAxeAndBoar/RegorAxeShield	15000	/Lotus/Weapons/ClanTech/Chemical/RegorAxeShieldBlueprint
+/Lotus/Weapons/Grineer/Melee/GrnEgyptSwd/DualGrnEgyptSwdWeapon	15000	/Lotus/Weapons/ClanTech/Chemical/DualGrnEgyptSwdBlueprint
+/Lotus/Weapons/Grineer/Melee/GrnGhoulSaw/GrnGhoulSawPlayer	15000	/Lotus/Types/Recipes/Weapons/GrnGhoulSawBlueprint
+/Lotus/Weapons/Grineer/Melee/GrnKusarigama/GrnKusarigamaWeapon	15000	/Lotus/Weapons/ClanTech/Chemical/GrnKusarigamaWeaponBlueprint
+/Lotus/Weapons/Grineer/Melee/GrnTrident/GrnTridentWeapon	15000	/Lotus/Weapons/ClanTech/Chemical/GrnTridentWeaponBlueprint
+/Lotus/Weapons/Grineer/Pistols/GrineerLeverActionPistol/GLAPistol	15000	/Lotus/Weapons/ClanTech/Chemical/GLAPistolBlueprint
+/Lotus/Weapons/Grineer/Pistols/GrineerMicrowavegun/GrnMicrowavePistol	15000	/Lotus/Weapons/ClanTech/Chemical/GrnMicrowavePistolBlueprint
+/Lotus/Weapons/Grineer/Pistols/GrnKohmPistol/GrnKohmPistol	15000	/Lotus/Weapons/ClanTech/Chemical/GrnKohmPistolBlueprint
+/Lotus/Weapons/Infested/LongGuns/InfArmCannon/InfArmCannon	50000	/Lotus/Weapons/ClanTech/Bio/InfArmCannonBlueprint
+/Lotus/Weapons/Infested/LongGuns/InfCrpShockSwarm/InfCrpShockSwarmRifle	50000	/Lotus/Weapons/ClanTech/Bio/InfCrpShockSwarmRifleBlueprint
+/Lotus/Weapons/Infested/LongGuns/InfWFAccompanyingPri/InfestedBurstRifle	15000	/Lotus/Weapons/ClanTech/Bio/InfestedBurstRifleBlueprint
+/Lotus/Weapons/Infested/LongGuns/InfestedRifle	50000	/Lotus/Weapons/ClanTech/Bio/InfestedRifleBioWeaponBlueprint
+/Lotus/Weapons/Infested/LongGuns/QuantaFullyInfested/InfQuantaRifle	50000	/Lotus/Weapons/ClanTech/Bio/InfQuantaRifleBlueprint
+/Lotus/Weapons/Infested/LongGuns/Tentacluster/InfestedShotgun	15000	/Lotus/Types/Recipes/Weapons/InfestedShotgunBlueprint
+/Lotus/Weapons/Infested/Melee/Glaives/PunctureGlaive/PunctureGlaiveWeapon	50000	/Lotus/Weapons/ClanTech/Bio/PunctureGlaiveWeaponBlueprint
+/Lotus/Weapons/Infested/Melee/InfEmbolistScythe/InfestedScythe	50000	/Lotus/Weapons/ClanTech/Bio/EmbolistScytheBlueprint
+/Lotus/Weapons/Infested/Melee/Staff/InfStaff/InfStaff	50000	/Lotus/Weapons/ClanTech/Bio/InfStaffWeaponBlueprint
+/Lotus/Weapons/Infested/Melee/Swords/Mios/Mios	50000	/Lotus/Weapons/ClanTech/Bio/MiosBlueprint
+/Lotus/Weapons/Infested/Melee/Whip/InfestedWhip/InfestedWhipWeapon	50000	/Lotus/Weapons/ClanTech/Bio/InfestedWhipWeaponBlueprint
+/Lotus/Weapons/Infested/Pistols/InfBeamPistol/InfBeamPistol	50000	/Lotus/Types/Recipes/Weapons/InfBeamPistolBlueprint
+/Lotus/Weapons/Infested/Pistols/InfProximityStars/InfProximityStars	15000	/Lotus/Weapons/ClanTech/Bio/InfProximityStarsBlueprint
+/Lotus/Weapons/Infested/Pistols/InfVomitGun/InfVomitGunWep	15000	/Lotus/Weapons/ClanTech/Bio/InfVomitPistolBlueprint
+/Lotus/Weapons/Infested/Pistols/InfestedPistol	50000	/Lotus/Weapons/ClanTech/Bio/InfestedPistolBioWeaponBlueprint
+/Lotus/Weapons/Sentients/SentJointedScythe/SentJointedScytheWeapon	15000	/Lotus/Types/Recipes/Weapons/NewWar/SentJointedScytheBlueprint
+/Lotus/Weapons/Tenno/Archwing/Melee/GrnArchHand/GrnArchHandWeapon	15000	/Lotus/Weapons/ClanTech/Chemical/GrnArchHandBlueprint
+/Lotus/Weapons/Tenno/Archwing/Primary/Railgun/ArchRailgun	15000	/Lotus/Types/Recipes/Weapons/ArchRailgunBlueprint
+/Lotus/Weapons/Tenno/Archwing/Primary/RepurposedGrineerAntiAircraftGun/ArchGRNAAGun	15000	/Lotus/Weapons/ClanTech/Chemical/ArchGrnAAGunBlueprint
+/Lotus/Weapons/Tenno/Archwing/Primary/RocketArtillery/ArchRocketCrossbow	15000	/Lotus/Types/Recipes/Weapons/ArchRocketCrossbowBlueprint
+/Lotus/Weapons/Tenno/Archwing/Primary/TnShieldframeArchGun/TnShieldFrameArchGun	15000	/Lotus/Types/Recipes/Weapons/TnShieldFrameArchGunBlueprint
+/Lotus/Weapons/Tenno/Bows/AsymetricalBow/AsymetricalBow	15000	/Lotus/Types/Recipes/Weapons/AsymetricalBowBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnBardRifle/TnBardRifle	15000	/Lotus/Types/Recipes/Weapons/TnBardRifleBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnPriestSpear/TnPriestSpearGun	15000	/Lotus/Types/Recipes/Weapons/TnPriestSpeargunBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnRevolverRifle/TnRevolverRifleGun	15000	/Lotus/Types/Recipes/Weapons/TnRevolverRifleBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnSMG/TnSMGWeapon	15000	/Lotus/Types/Recipes/Weapons/TnSMGWeaponBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnoLeverAction/TnoLeverActionRifle	15000	/Lotus/Types/Recipes/Weapons/TennoLeverActionRifleBlueprint
+/Lotus/Weapons/Tenno/LongGuns/TnoPrmryXbow/TnoPrmryXbowWeapon	15000	/Lotus/Types/Recipes/Weapons/TnoPrmryXbowBlueprint
+/Lotus/Weapons/Tenno/Melee/Axe/DualInfestedAxesWeapon	50000	/Lotus/Weapons/ClanTech/Bio/InfestedDualAxesBioWeaponBlueprint
+/Lotus/Weapons/Tenno/Melee/Claws/TennoClaws	15000	/Lotus/Types/Recipes/Weapons/TennoClawsBlueprint
+/Lotus/Weapons/Tenno/Melee/Nunchaku/TnoNunchaku/TnoNunchaku	15000	/Lotus/Types/Recipes/Weapons/TnoNunchakuBlueprint
+/Lotus/Weapons/Tenno/Melee/PersianMachete/DjinnMachete	15000	/Lotus/Types/Recipes/Weapons/DjinnMacheteBlueprint
+/Lotus/Weapons/Tenno/Melee/Polearms/FlowerPowerPolearm/FlowerPowerPolearmWep	15000	/Lotus/Types/Recipes/Weapons/FlowerPowerPolearmBlueprint
+/Lotus/Weapons/Tenno/Melee/Polearms/TnGuandaoPolearm/TnGuandaoPolearmWeapon	15000	/Lotus/Types/Recipes/Weapons/TnGuandaoPolearmBlueprint
+/Lotus/Weapons/Tenno/Melee/Polearms/TnHalberdPolearm/TnHalberdPolearmWeapon	15000	/Lotus/Types/Recipes/Weapons/TnHalberdPolearmWeaponBlueprint
+/Lotus/Weapons/Tenno/Melee/Scythe/ParisScythe/ParisScythe	15000	/Lotus/Types/Recipes/Weapons/ParisScytheBlueprint
+/Lotus/Weapons/Tenno/Melee/Soma/SomaDualKamas	15000	/Lotus/Types/Recipes/Weapons/DualRazaBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/CutlassAndPoignard/CutlassPoignardSwords	15000	/Lotus/Types/Recipes/Weapons/CutlassPoignardBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/DarkSword/DarkSwordDaggerHybridWeapon	15000	/Lotus/Types/Recipes/Weapons/DarkSwordDaggerHybridBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/Katana	15000	/Lotus/Types/Recipes/Weapons/KatanaBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/StalkerMios/StalkerMios	15000	/Lotus/Types/Recipes/Weapons/StalkerMiosBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/TennoSai/TennoSais	15000	/Lotus/Types/Recipes/Weapons/TennoSaisBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/ThreeLeaf/ThreeLeaf	15000	/Lotus/Types/Recipes/Weapons/ThreeLeafBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/TnChiselKanabo/TnChiselKanabo	15000	/Lotus/Types/Recipes/Weapons/TnChiselKanaboBlueprint
+/Lotus/Weapons/Tenno/Melee/Swords/TnDagathBladeWhip/TnDagathBladeWhip	15000	/Lotus/Types/Recipes/Weapons/WeaponParts/TnDagathBladeWhipBlueprint
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/MeleeContestWinnerOne/TennoSwordShield	15000	/Lotus/Types/Recipes/Weapons/TennoSwordShieldBlueprint
+/Lotus/Weapons/Tenno/Melee/Warfan/WarfanWeapon	15000	/Lotus/Types/Recipes/Weapons/WarfanBlueprint
+/Lotus/Weapons/Tenno/Pistols/SawnOffShotgun/TennoHandShotgun	15000	/Lotus/Types/Recipes/Weapons/TennoHandShotgunBlueprint
+/Lotus/Weapons/Tenno/Pistols/TennoUzi/TennoUzi	15000	/Lotus/Types/Recipes/Weapons/TennoUziBlueprint
+/Lotus/Weapons/Tenno/Pistols/TnGuandoPistol/TnGuandoPistolGun	15000	/Lotus/Types/Recipes/Weapons/TnGuandaoPistolBlueprint
+/Lotus/Weapons/Tenno/ThrowingWeapons/StickyBomb/StickyBombs	15000	/Lotus/Types/Recipes/Weapons/TaserStarBlueprint
+/Lotus/Weapons/Tenno/ThrowingWeapons/U18ThrowingKnives/U18throwingknives	15000	/Lotus/Types/Recipes/Weapons/U18ThrowingKnivesBlueprint

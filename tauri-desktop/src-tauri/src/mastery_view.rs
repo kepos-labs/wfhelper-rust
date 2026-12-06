@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Mutex, OnceLock},
-    time::UNIX_EPOCH,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use tauri::Manager;
 use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, recipes, world};
@@ -297,6 +297,26 @@ struct AcquisitionCatalog {
     by_product: BTreeMap<String, AcquisitionSources>,
 }
 
+impl AcquisitionCatalog {
+    fn offers(
+        &self,
+        inventory: &wfhelper_rust::Inventory,
+        excluded: &BTreeSet<&str>,
+        included: impl Fn(&str) -> bool,
+    ) -> Vec<Acquisition> {
+        let held: BTreeSet<_> = inventory.rows.iter()
+            .filter(|(group, _, count)| group == "Recipes" && *count > 0)
+            .filter_map(|(_, blueprint, _)| self.by_blueprint.get(blueprint).map(String::as_str))
+            .collect();
+        self.by_product.iter()
+            .filter(|(id, _)| included(id) && !excluded.contains(id.as_str()) && !held.contains(id.as_str()))
+            .map(|(id, sources)| Acquisition {
+                id: id.clone(), name: item_name(id).into(), sources: sources.clone(),
+            })
+            .collect()
+    }
+}
+
 fn acquisition_sources<'a>(
     recipes: &'a Value,
     dojo: &Value,
@@ -344,9 +364,31 @@ fn acquisition_sources<'a>(
 
 fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
     static CATALOG: OnceLock<AcquisitionCatalog> = OnceLock::new();
+    static LAST_FAILURE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
     if let Some(catalog) = CATALOG.get() {
         return Ok(catalog);
     }
+    let mut last_failure = LAST_FAILURE.lock().map_err(|error| error.to_string())?;
+    if let Some(catalog) = CATALOG.get() {
+        return Ok(catalog);
+    }
+    if let Some((_, error)) = last_failure.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60)) {
+        return Err(error.clone());
+    }
+    let loaded = fetch_acquisition_catalog();
+    match loaded {
+        Ok(catalog) => {
+            *last_failure = None;
+            Ok(CATALOG.get_or_init(|| catalog))
+        }
+        Err(error) => {
+            *last_failure = Some((Instant::now(), error.clone()));
+            Err(error)
+        }
+    }
+}
+
+fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
     let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))?;
     let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
     let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
@@ -366,10 +408,53 @@ fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
                 .then(|| (blueprint.clone(), id.to_owned()))
         })
         .collect();
-    Ok(CATALOG.get_or_init(|| AcquisitionCatalog {
+    Ok(AcquisitionCatalog {
         by_blueprint,
         by_product,
-    }))
+    })
+}
+
+fn bundled_acquisition_catalog() -> &'static AcquisitionCatalog {
+    static CATALOG: OnceLock<AcquisitionCatalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let masterable: BTreeSet<_> = masterable_ids().collect();
+        let mut by_product = BTreeMap::<String, AcquisitionSources>::new();
+        let mut by_blueprint = BTreeMap::new();
+        for (blueprint, product, credits) in market_blueprint_rows() {
+            if !masterable.contains(product) {
+                continue;
+            }
+            by_blueprint.insert(blueprint.to_owned(), product.to_owned());
+            let sources = by_product.entry(product.to_owned()).or_default();
+            sources.market = true;
+            if let Some(price) = credits {
+                sources.market_credits = Some(sources.market_credits.map_or(price, |old| old.min(price)));
+            }
+        }
+        for row in include_str!("item_catalog/mastery-dojo-research.tsv").lines() {
+            let mut fields = row.split('\t');
+            let Some((product, credits)) = fields.next().zip(fields.next()) else {
+                continue;
+            };
+            if !masterable.contains(product) {
+                continue;
+            }
+            let sources = by_product.entry(product.to_owned()).or_default();
+            sources.dojo = true;
+            sources.dojo_credits = credits.parse().ok();
+            by_blueprint.extend(fields.map(|blueprint| (blueprint.to_owned(), product.to_owned())));
+        }
+        AcquisitionCatalog { by_blueprint, by_product }
+    })
+}
+
+fn select_acquisition_catalog(
+    live: Result<&'static AcquisitionCatalog, String>,
+) -> (&'static AcquisitionCatalog, Option<String>) {
+    match live {
+        Ok(catalog) => (catalog, None),
+        Err(error) => (bundled_acquisition_catalog(), Some(format!("Sources d’acquisition embarquées · {error}"))),
+    }
 }
 
 #[derive(Serialize)]
@@ -1589,6 +1674,29 @@ mod tests {
     }
 
     #[test]
+    fn bundled_acquisition_preserves_exact_sources_and_owned_blueprint_links() {
+        let (fallback, notice) = select_acquisition_catalog(Err("hors ligne".to_owned()));
+        assert!(notice.unwrap().contains("Sources d’acquisition embarquées"));
+        let mag = "/Lotus/Powersuits/Mag/Mag";
+        let dera = "/Lotus/Weapons/ClanTech/Energy/EnergyRifle";
+        let ash_prime = "/Lotus/Powersuits/Ninja/AshPrime";
+        let mag_blueprint = "/Lotus/Types/Recipes/WarframeRecipes/MagBlueprint";
+        let dera_blueprint = "/Lotus/Weapons/ClanTech/Energy/EnergyRifleBlueprint";
+        assert_eq!(fallback.by_product[mag].market_credits, Some(25000));
+        assert!(!fallback.by_product[mag].dojo);
+        assert_eq!(fallback.by_product[dera].dojo_credits, Some(15000));
+        assert!(!fallback.by_product[dera].market);
+        assert!(!fallback.by_product.contains_key(ash_prime));
+        assert_eq!(fallback.by_blueprint[mag_blueprint], mag);
+        assert_eq!(fallback.by_blueprint[dera_blueprint], dera);
+        let mut inventory = wfhelper_rust::Inventory::default();
+        inventory.rows.push(("Recipes".into(), dera_blueprint.into(), 1));
+        inventory.rows.push(("Recipes".into(), mag_blueprint.into(), 0));
+        let offers = fallback.offers(&inventory, &BTreeSet::new(), |id| id == mag || id == dera);
+        assert_eq!(offers.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), [mag]);
+    }
+
+    #[test]
     fn pinned_recipe_goals_deduplicate_and_share_stock_without_counting_pending_builds() {
         let book = recipes::parse_recipe_export(&json!({
             "/BpA": {"resultType": "/A", "buildPrice": 15, "ingredients": [{"ItemType": "/Ore", "ItemCount": 2}]},
@@ -1686,7 +1794,7 @@ pub async fn mastery_snapshot(
             Ok(regions) => (regions, None),
             Err(error) => (None, Some(error)),
         };
-        let acquisitions = (load_acquisitions == Some(true)).then(acquisition_catalog);
+        let acquisitions = (load_acquisitions == Some(true)).then(|| select_acquisition_catalog(acquisition_catalog()));
         let (incarnon_catalog, circuit, mut catalog_warning) = if load_circuit == Some(true) {
             let catalog = catalog();
             let circuit = fetch_json(world::PC_ENDPOINT).and_then(|payload| {
@@ -1696,6 +1804,12 @@ pub async fn mastery_snapshot(
             let warning = [catalog.as_ref().err(), circuit.as_ref().err()].into_iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ");
             (catalog.ok(), circuit.unwrap_or_default(), (!warning.is_empty()).then_some(warning))
         } else { (INCARNON_CATALOG.get(), Vec::new(), None) };
+        if let Some((_, Some(warning))) = &acquisitions {
+            catalog_warning = Some(match catalog_warning {
+                Some(previous) => format!("{previous} · {warning}"),
+                None => warning.clone(),
+            });
+        }
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err()
@@ -1806,7 +1920,7 @@ pub async fn mastery_snapshot(
             let stock = (source_time(inventory).is_some() && warning.is_none())
                 .then(|| crate::foundry_view::craft_inventory(inventory));
             let recipes = library.recipes.as_ref().map(|book| equipment_recipes(&id, book, stock.as_ref()));
-            let sources = acquisitions.as_ref().and_then(|result| result.as_ref().ok())
+            let sources = acquisitions.as_ref().map(|(catalog, _)| catalog)
                 .and_then(|catalog| catalog.by_product.get(&id)).cloned();
             let owned = stock.as_ref().and_then(|(stock, _)| {
                 stock.get(&id).copied().or_else(|| (equipment.owned == Some(false)).then_some(0))
@@ -1816,31 +1930,12 @@ pub async fn mastery_snapshot(
                 recipes: recipes.unwrap_or_default(), sources,
             })
         });
-        let acquisitions = acquisitions.and_then(|catalog| {
-            let result = catalog.map(|catalog| {
-                let excluded: BTreeSet<_> = collection.iter()
-                    .filter(|item| item.owned == Some(true) || item.mastered)
-                    .map(|item| item.id.as_str())
-                    .chain(roadmap.iter().map(|item| item.id.as_str())).collect();
-                let held: BTreeSet<_> = inventory.rows.iter()
-                    .filter(|(group, _, count)| group == "Recipes" && *count > 0)
-                    .filter_map(|(_, blueprint, _)| catalog.by_blueprint.get(blueprint).map(String::as_str))
-                    .collect();
-                catalog.by_product.iter().filter(|(id, _)| included(id) && !excluded.contains(id.as_str()) && !held.contains(id.as_str()))
-                    .map(|(id, sources)| Acquisition {
-                        id: id.clone(), name: item_name(id).into(), sources: sources.clone(),
-                    }).collect()
-            });
-            match result {
-                Ok(items) => Some(items),
-                Err(error) => {
-                    catalog_warning = Some(match catalog_warning.take() {
-                        Some(previous) => format!("{previous} · {error}"),
-                        None => error,
-                    });
-                    None
-                }
-            }
+        let acquisitions = acquisitions.map(|(catalog, _)| {
+            let excluded = collection.iter()
+                .filter(|item| item.owned == Some(true) || item.mastered)
+                .map(|item| item.id.as_str())
+                .chain(roadmap.iter().map(|item| item.id.as_str())).collect();
+            catalog.offers(inventory, &excluded, included)
         });
         let hard: Vec<_> = circuit.iter().map(String::as_str).collect();
         let known_incarnons = incarnon_catalog.unwrap_or(&OFFLINE_INCARNON_CATALOG);

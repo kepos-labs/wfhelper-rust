@@ -105,15 +105,20 @@ console.log(`mastery-market-blueprints.tsv: ${purchasable.length} exact blueprin
 const masterable = new Set(readFileSync(new URL('../wfcd-masterable-1.1276.6.txt', import.meta.url), 'utf8')
   .split(/\r?\n/u));
 const dojoByItem = new Map();
+const dojoBlueprints = new Map();
 for (const [blueprint, research] of Object.entries(pepJson('ExportDojoRecipes.json').research)) {
   const id = recipes[blueprint]?.resultType;
   if (!masterable.has(id)) continue;
+  const blueprints = dojoBlueprints.get(id) ?? [];
+  blueprints.push(blueprint);
+  dojoBlueprints.set(id, blueprints);
   const price = research.replicatePrice;
   const previous = dojoByItem.get(id);
   if (Number.isSafeInteger(price) && price >= 0) dojoByItem.set(id, typeof previous === 'number' ? Math.min(previous, price) : price);
   else if (!dojoByItem.has(id)) dojoByItem.set(id, '-');
 }
-const dojoRows = [...dojoByItem.keys()].sort().map(id => [id, dojoByItem.get(id)].join('\t')).join('\n') + '\n';
+const dojoRows = [...dojoByItem.keys()].sort().map(id =>
+  [id, dojoByItem.get(id), ...dojoBlueprints.get(id).sort()].join('\t')).join('\n') + '\n';
 writeFileSync(new URL('./mastery-dojo-research.tsv', import.meta.url), dojoRows);
 console.log(`mastery-dojo-research.tsv: ${dojoByItem.size} equipment records`);
 const masteryEquipment = new Map();
