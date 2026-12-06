@@ -3,10 +3,14 @@ export const MAX_TASKS = 30;
 export const MAX_TASK_NAME = 60;
 export const MAX_TASK_TARGET = 99;
 
+function clockPeriod(period) {
+  return period === 'daily' || period === 'weekly';
+}
+
 function customTask(name, period, target) {
   const trimmed = typeof name === 'string' ? name.trim() : '';
   if (!trimmed || trimmed.length > MAX_TASK_NAME ||
-      (period !== 'daily' && period !== 'weekly') ||
+      !clockPeriod(period) ||
       !Number.isInteger(target) || target < 1 || target > MAX_TASK_TARGET) return null;
   return { name: trimmed, period, target };
 }
@@ -43,6 +47,9 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
   }
   const visibilityIds = new Set([...ids, ...SECTIONS]);
   const hidden = [...new Set((Array.isArray(raw?.hidden) ? raw.hidden : []).filter(id => visibilityIds.has(id)))];
+  const periods = Object.fromEntries(builtInIds
+    .filter(id => clockPeriod(raw?.periods?.[id]))
+    .map(id => [id, raw.periods[id]]));
   const savedProgress = raw?.progress ?? legacyProgress;
   for (const id of Object.keys(savedProgress ?? {}).filter(id =>
     NIGHTWAVE_ID.test(id) && savedProgress[id]?.end > now).slice(0, 100)) ids.add(id);
@@ -50,9 +57,9 @@ export function restoreTracker(raw, builtInIds, legacyProgress = {}, now = Date.
     const entry = savedProgress?.[id];
     return Number.isSafeInteger(entry?.end) && entry.end > 0 &&
       Number.isInteger(entry.count) && entry.count >= 0 && entry.count <= MAX_TASK_TARGET
-      ? [[id, { end: entry.end, count: entry.count }]] : [];
+      ? [[id, { end: entry.end, count: entry.count, ...(clockPeriod(entry.period) ? { period: entry.period } : {}) }]] : [];
   }));
-  return { tasks, sequence, progress, hidden };
+  return { tasks, sequence, progress, hidden, periods };
 }
 
 export function addTask(state, name, period, target) {
@@ -76,6 +83,36 @@ export function matchesTrackerStatus(status, count, target) {
   return count !== null && (status === 'completed' ? count >= target : count < target);
 }
 
+export function trackerTask(state, task) {
+  const period = state.periods[task.id];
+  return clockPeriod(task.period) && period && period !== task.period ? { ...task, period, basePeriod: task.period } : task;
+}
+
+export function setTrackerPeriod(state, task, period) {
+  if (!clockPeriod(task.period) || !clockPeriod(period) || trackerTask(state, task).period === period) return state;
+  const custom = state.tasks.find(row => row.id === task.id);
+  if (custom) {
+    const entry = state.progress[task.id];
+    const progress = entry && !entry.period
+      ? { ...state.progress, [task.id]: { ...entry, period: custom.period } } : state.progress;
+    return { ...state, progress, tasks: state.tasks.map(row => row.id === task.id ? { ...row, period } : row) };
+  }
+  const periods = { ...state.periods };
+  if (period === task.period) delete periods[task.id];
+  else periods[task.id] = period;
+  return { ...state, periods };
+}
+
+export function setTrackerTarget(state, id, target) {
+  const task = state.tasks.find(row => row.id === id);
+  if (!task || !customTask(task.name, task.period, target) || task.target === target) return state;
+  return { ...state, tasks: state.tasks.map(row => row.id === id ? { ...row, target } : row) };
+}
+
+export function resetTrackerCustomization(state) {
+  return { ...state, hidden: [], periods: {} };
+}
+
 export function periodEnd(period, now, liveEnd) {
   if (period === 'live') return Number.isFinite(liveEnd) && liveEnd > now ? liveEnd : null;
   const utcDay = Math.floor(now / DAY) * DAY;
@@ -88,13 +125,13 @@ export function progressAt(state, task, now, liveEnd) {
   const end = periodEnd(task.period, now, liveEnd);
   if (end === null) return null;
   const entry = state[task.id];
-  if (entry?.end !== end || !Number.isInteger(entry.count)) return 0;
+  if (entry?.end !== end || (entry.period ?? task.basePeriod ?? task.period) !== task.period || !Number.isInteger(entry.count)) return 0;
   return Math.max(0, Math.min(task.target, entry.count));
 }
 
 export function evidenceAt(rows, task, now, liveEnd) {
   const evidence = rows?.[task.id];
-  if (!evidence || evidence.end <= now || evidence.end !== periodEnd(task.period, now, liveEnd)) return null;
+  if (!evidence || task.basePeriod || evidence.end <= now || evidence.end !== periodEnd(task.period, now, liveEnd)) return null;
   return { ...evidence, count: Math.min(task.target, evidence.count) };
 }
 
@@ -103,6 +140,7 @@ export function updateProgress(state, task, now, liveEnd, delta) {
   if (count === null) return state;
   return {
     ...state,
-    [task.id]: { end: periodEnd(task.period, now, liveEnd), count: Math.max(0, Math.min(task.target, count + delta)) },
+    [task.id]: { end: periodEnd(task.period, now, liveEnd), count: Math.max(0, Math.min(task.target, count + delta)),
+      ...(clockPeriod(task.period) ? { period: task.period } : {}) },
   };
 }

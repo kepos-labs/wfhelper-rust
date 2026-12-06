@@ -1,6 +1,6 @@
 <script>
   import { addTask, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveTasks, periodEnd, progressAt,
-    removeTask, restoreTracker, updateProgress } from './worldTracker.js';
+    removeTask, resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
 
@@ -32,7 +32,8 @@
       task('coda', 'Armes Coda', 'live'), task('tenet', 'Armes Principe', 'live'),
     ] },
   ];
-  const builtInIds = groups.flatMap(group => group.tasks.map(task => task.id));
+  const builtIn = groups.flatMap(group => group.tasks);
+  const builtInIds = builtIn.map(task => task.id);
   const sections = [
     ...groups.map(group => ({ id: 'section:' + (group.period ?? 'vendors'), name: group.name, group })),
     { id: 'section:nightwave', name: 'Ondes nocturnes' },
@@ -46,7 +47,8 @@
   let status = $state('all');
   let search = $state('');
   const acts = $derived(nightwaveTasks(activities?.nightwave, now));
-  const visibleWeek = $derived(rowsFor(groups[1], weekTasks, false));
+  const visibleWeek = $derived(rowsFor(groups[1], weekTasks.map(row => trackerTask(tracker, row))
+    .filter(row => row.period !== 'daily'), false));
   const visibleActs = $derived(acts.filter(act => matchesRow(act, progressAt(tracker.progress, act, now, act.end))));
   const actPoints = $derived(acts.reduce((sum, act) =>
     sum + (progressAt(tracker.progress, act, now, act.end) === 1 ? act.points ?? 0 : 0), 0));
@@ -76,10 +78,15 @@
   }
 
   function syncStorage(event) {
-    if (event.storageArea === localStorage && (event.key === storageKey || event.key === null)) tracker = load();
+    if (!storageWarning && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) tracker = load();
+  }
+
+  function syncBeforeEdit() {
+    if (!storageWarning) tracker = load();
   }
 
   function setVisible(id, visible) {
+    syncBeforeEdit();
     const hidden = tracker.hidden.filter(entry => entry !== id);
     if (!visible) hidden.push(id);
     save({ ...tracker, hidden });
@@ -91,7 +98,8 @@
   }
 
   function tasksFor(group) {
-    return [...group.tasks, ...tracker.tasks.filter(task => task.period === group.period)];
+    return [...builtIn, ...tracker.tasks].map(task => trackerTask(tracker, task)).filter(row =>
+      row.period === 'live' ? group.tasks.some(task => task.id === row.id) : row.period === group.period);
   }
 
   function rowsFor(group, rows = tasksFor(group), filter = true) {
@@ -113,6 +121,13 @@
   }
 
   function change(task, delta) {
+    syncBeforeEdit();
+    const base = builtIn.find(row => row.id === task.id);
+    if (base) task = trackerTask(tracker, base);
+    else if (task.id.startsWith('user-')) {
+      task = tracker.tasks.find(row => row.id === task.id);
+      if (!task) return;
+    }
     const currentTime = Date.now();
     const end = task.end ?? liveData(task.id)?.end;
     const manual = progressAt(tracker.progress, task, currentTime, end);
@@ -137,6 +152,7 @@
     const form = event.currentTarget;
     const fields = new FormData(form);
     const name = fields.get('name');
+    syncBeforeEdit();
     const next = addTask(tracker, name, fields.get('period'), Number(fields.get('target')));
     if (next === tracker) {
       if (!name?.trim()) {
@@ -155,9 +171,27 @@
   }
 
   function deleteTask(row) {
+    syncBeforeEdit();
     save(removeTask(tracker, row.id));
     formMessage = 'Tâche retirée · ' + row.name;
     nameInput?.focus();
+  }
+
+  function changePeriod(row, period) {
+    syncBeforeEdit();
+    const task = builtIn.find(task => task.id === row.id) ?? tracker.tasks.find(task => task.id === row.id);
+    if (task) save(setTrackerPeriod(tracker, task, period));
+  }
+
+  function changeTarget(row, input) {
+    syncBeforeEdit();
+    save(setTrackerTarget(tracker, row.id, input.valueAsNumber));
+    input.value = tracker.tasks.find(task => task.id === row.id)?.target ?? row.target;
+  }
+
+  function resetCustomization() {
+    syncBeforeEdit();
+    save(resetTrackerCustomization(tracker));
   }
 </script>
 
@@ -223,7 +257,8 @@
 </div>
 <details class="tracker-customize">
   <summary>Personnaliser le suivi</summary>
-  <button type="button" disabled={!tracker.hidden.length} onclick={() => save({ ...tracker, hidden: [] })}>Rétablir la visibilité par défaut</button>
+  <button type="button" disabled={!tracker.hidden.length && !Object.keys(tracker.periods).length}
+    onclick={resetCustomization}>Rétablir la visibilité et les fréquences par défaut</button>
   <div class="tracker-fields">
     {#each sections as section (section.id)}
       <fieldset>
@@ -235,10 +270,23 @@
         </div>
         {#if section.group}
           {#each tasksFor(section.group) as row (row.id)}
-            <div>
+            <div class="tracker-custom-row">
               <input id={'visibility-' + row.id} type="checkbox" checked={isVisible(row.id)}
                 onchange={(event) => setVisible(row.id, event.currentTarget.checked)}>
               <label for={'visibility-' + row.id}>{row.name}</label>
+              {#if row.period === 'daily' || row.period === 'weekly'}
+                <label for={'period-' + row.id} class="tracker-field-label">Fréquence de {row.name}</label>
+                <select id={'period-' + row.id} value={row.period}
+                  onchange={(event) => changePeriod(row, event.currentTarget.value)}>
+                  <option value="daily">Quotidienne</option>
+                  <option value="weekly">Hebdomadaire</option>
+                </select>
+              {/if}
+              {#if row.id.startsWith('user-')}
+                <label for={'target-' + row.id} class="tracker-field-label">Objectif de {row.name}</label>
+                <input id={'target-' + row.id} type="number" min="1" max={MAX_TASK_TARGET} value={row.target}
+                  onchange={(event) => changeTarget(row, event.currentTarget)}>
+              {/if}
             </div>
           {/each}
         {/if}
@@ -359,6 +407,9 @@
   .tracker-customize .tracker-fields { align-items: start; margin-block-start: .55rem; }
   .tracker-customize button { margin-block-start: .5rem; }
   .tracker-customize fieldset { border: 1px solid var(--border); border-radius: .4rem; margin: 0; }
+  .tracker-custom-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .35rem; }
+  .tracker-custom-row input[type='number'] { inline-size: 4.5rem; }
+  .tracker-field-label { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; }
   .tracker-remove { margin-inline-start: auto; }
   .tracker-list { list-style: none; padding: 0; display: grid; gap: .45rem; }
   .tracker-list > li { background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; padding: .6rem .8rem; }

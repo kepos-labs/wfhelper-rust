@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addTask, evidenceAt, matchesTrackerStatus, nightwaveTasks, periodEnd, progressAt, removeTask,
-  restoreTracker, updateProgress } from './worldTracker.js';
+  resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
 
@@ -111,4 +111,43 @@ test('completed and pending filters follow the actual Monday boundary while hidd
   }
   assert.equal(matchesTrackerStatus('pending', null, 1), false);
   assert.equal(matchesTrackerStatus('completed', null, 1), false);
+});
+
+test('changing frequency isolates daily and weekly progress even when both end at the same Monday', () => {
+  const end = instant('2026-12-07T00:00:00Z');
+  const now = end - 1;
+  const task = { id: 'netracells', period: 'weekly', target: 5 };
+  const rows = { netracells: { end, count: 4 } };
+  const initial = restoreTracker({ hidden: [task.id], progress: { netracells: { end, count: 3 } } }, [task.id]);
+  const daily = setTrackerPeriod(initial, task, 'daily');
+  const reopened = restoreTracker(JSON.parse(JSON.stringify(daily)), [task.id]);
+  const dailyTask = trackerTask(reopened, task);
+  assert.equal(dailyTask.period, 'daily');
+  assert.equal(progressAt(reopened.progress, dailyTask, now), 0);
+  assert.equal(evidenceAt(rows, dailyTask, now), null);
+  assert.deepEqual(reopened.hidden, [task.id]);
+  const defaults = resetTrackerCustomization(reopened);
+  assert.deepEqual(defaults.hidden, []);
+  assert.equal(trackerTask(defaults, task).period, 'weekly');
+  assert.equal(progressAt(defaults.progress, task, now), 3);
+  assert.equal(progressAt(defaults.progress, task, end), 0);
+  assert.equal(evidenceAt(rows, task, now).count, 4);
+  assert.equal(setTrackerPeriod(defaults, { ...task, period: 'live' }, 'daily'), defaults);
+});
+
+test('only custom targets can be edited, preserving the recorded count and retaining current custom settings on reset', () => {
+  const now = instant('2026-12-04T13:00:00Z');
+  let state = addTask(restoreTracker(null, []), 'Mon objectif', 'daily', 5);
+  const [task] = state.tasks;
+  state = { ...state, progress: updateProgress(state.progress, task, now, null, 3) };
+  state = setTrackerTarget(state, task.id, 2);
+  assert.equal(progressAt(state.progress, state.tasks[0], now), 2);
+  state = setTrackerTarget(state, task.id, 8);
+  assert.equal(progressAt(state.progress, state.tasks[0], now), 3);
+  assert.equal(setTrackerTarget(state, 'netracells', 2), state);
+  assert.equal(setTrackerTarget(state, task.id, 0), state);
+  state = setTrackerPeriod(state, state.tasks[0], 'weekly');
+  state = restoreTracker(JSON.parse(JSON.stringify(resetTrackerCustomization(state))), []);
+  assert.deepEqual(state.tasks[0], { ...task, period: 'weekly', target: 8 });
+  assert.equal(progressAt(state.progress, state.tasks[0], now), 0);
 });
