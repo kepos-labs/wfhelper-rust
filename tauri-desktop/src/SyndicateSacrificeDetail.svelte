@@ -21,6 +21,11 @@
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
   let recipeHeading = $state(null);
+  let selectedComponent = $state.raw(null);
+  let componentHeading = $state(null);
+  let componentResult = $state.raw(null);
+  let componentError = $state('');
+  let componentTrigger;
   let hideCompleted = $state(false);
   let hideBlueprints = $state(false);
   const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, { hideCompleted, hideBlueprints }));
@@ -31,12 +36,13 @@
   const missing = $derived(Math.max(0, item.count - item.owned));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
+  const searchSources = target => invoke('wiki_search', {
+    query: target.name, itemId: target.id, mode: 'item', exact: true, page: 0, reload: false,
+  });
 
   onMount(() => {
     dialog.showModal();
-    invoke('wiki_search', {
-      query: item.name, itemId: item.id, mode: 'item', exact: true, page: 0, reload: false,
-    }).then((sources) => { result = sources; }).catch(() => {
+    searchSources(item).then((sources) => { result = sources; }).catch(() => {
       searchError = 'Les tables de butin sont indisponibles pour le moment.';
     });
   });
@@ -79,9 +85,31 @@
     marketBusy = false;
   }
 
-  function navigate(action) {
+  function navigate(action, target = item) {
     dialog.close();
-    action({ id: item.id, name: item.name });
+    action({ id: target.id, name: target.name });
+  }
+
+  async function inspectComponent(node, trigger) {
+    const request = { node };
+    selectedComponent = request;
+    componentTrigger = trigger;
+    componentResult = null;
+    componentError = '';
+    await tick();
+    componentHeading?.focus();
+    try {
+      const sources = await searchSources(node);
+      if (selectedComponent === request) componentResult = sources;
+    } catch {
+      if (selectedComponent === request) componentError = 'Les tables de butin sont indisponibles pour le moment.';
+    }
+  }
+
+  async function backToRecipe() {
+    selectedComponent = null;
+    await tick();
+    (componentTrigger?.isConnected ? componentTrigger : recipeHeading)?.focus();
   }
 
   async function loadRecipe(id = item.id) {
@@ -121,11 +149,42 @@
   }
 </script>
 
+{#snippet acquisition(sources, error)}
+  {#if error}
+    <p role="alert">{error}</p>
+  {:else if !sources}
+    <p role="status">Recherche des sources…</p>
+  {:else if !sources.rows.length}
+    <p>Aucune source trouvée dans les tables de butin.</p>
+  {:else}
+    <ul class="sources">
+      {#each sources.rows as row}
+        <li>
+          <strong>{row.place}</strong>
+          <span>{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
+          {#if row.standing != null}
+            <span>{amount.format(row.standing)} points de réputation</span>
+          {:else if row.chance != null}
+            <span>{amount.format(row.chance)} %</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
 {#snippet recipeNode(node, showName = true)}
   <li>
     <div class="detail-title">
       <RelicImage image={node.image} fallback={node.fallback_image} size={24} />
-      {#if showName}<strong>{node.name}</strong>{/if}
+      {#if showName}
+        {#if !node.children.length}
+          <button type="button" aria-label={node.name + ' · sources d’acquisition'}
+            onclick={(event) => inspectComponent(node, event.currentTarget)}>{node.name}</button>
+        {:else}
+          <strong>{node.name}</strong>
+        {/if}
+      {/if}
       {#if node.is_blueprint}<span>Schéma</span>{/if}
       <span>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</span>
     </div>
@@ -161,30 +220,20 @@
   </dl>
 
   <h3>Sources d’acquisition</h3>
-  {#if searchError}
-    <p role="alert">{searchError}</p>
-  {:else if !result}
-    <p role="status">Recherche des sources…</p>
-  {:else if !result.rows.length}
-    <p>Aucune source trouvée dans les tables de butin.</p>
-  {:else}
-    <ul class="sources">
-      {#each result.rows as row}
-        <li>
-          <strong>{row.place}</strong>
-          <span>{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
-          {#if row.standing != null}
-            <span>{amount.format(row.standing)} points de réputation</span>
-          {:else if row.chance != null}
-            <span>{amount.format(row.chance)} %</span>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
+  {@render acquisition(result, searchError)}
   <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
+  {#if selectedComponent}
+    {@const node = selectedComponent.node}
+    <section aria-labelledby="sacrifice-component-title">
+      <button type="button" onclick={backToRecipe}>Revenir à l’arbre de fabrication</button>
+      <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
+      <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
+      {@render acquisition(componentResult, componentError)}
+      <button type="button" onclick={() => navigate(onSources, node)}>Ouvrir les sources dans l’onglet Wiki</button>
+    </section>
+  {/if}
   {#if recipeTree}
-    <section aria-labelledby="sacrifice-recipe-title">
+    <section aria-labelledby="sacrifice-recipe-title" hidden={selectedComponent !== null}>
       {#if recipeHistory.length}
         <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
       {/if}
