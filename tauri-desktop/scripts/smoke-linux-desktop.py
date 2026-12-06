@@ -299,6 +299,20 @@ if mode == "world-notification":
     button(window, "Syndicats")
     sys.exit(0)
 
+if mode == "world-baro-wiki":
+    button(window, "Monde")
+    button(window, "Ouvrir Monde en fenêtre")
+    detached = find(desktop, "detached World window",
+                    lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust · Monde")
+    button(detached, "Baro")
+    button(detached, "Voir les sources de Rubedo")
+    visible_content(window, "Wiki")
+    field = find(window, "Wiki item search field",
+                 lambda role, name: name == "Nom" and role in {"entry", "text", "search box"})
+    assert field.queryText().getText(0, -1) == "Rubedo"
+    print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
+    sys.exit(0)
+
 if mode == "without-inventory":
     button(window, "Continuer sans inventaire")
     verify_sidebar_modes(window)

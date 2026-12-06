@@ -114,7 +114,12 @@ if __name__ == "__main__":
                 "expiry": (now + datetime.timedelta(minutes=8)).isoformat(),
                 "character": "Baro Ki'Teer",
                 "location": location,
-                "inventory": [],
+                "inventory": [{
+                    "uniqueName": "/Lotus/Types/Items/MiscItems/Rubedo",
+                    "item": "Rubedo",
+                    "ducats": 65,
+                    "credits": 42000,
+                }],
             },
         }
         (directory / "proxy-port").write_text(str(server.server_port), encoding="ascii")

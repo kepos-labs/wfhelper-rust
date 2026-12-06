@@ -258,6 +258,7 @@ jobs:
           PY
           test "$(grep -Fc 'member=Notify' "$log")" -eq 1
           echo 'The installed app delivered one World reminder to the Linux notification service.'
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki
           BASH
 
       - name: Exercise packaged World, Syndicates and Mastery
