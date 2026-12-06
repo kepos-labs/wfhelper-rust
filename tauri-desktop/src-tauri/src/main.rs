@@ -668,6 +668,7 @@ fn main() {
             riven_view::riven_snapshot,
             settings_about::about_open_link,
             settings_about::about_versions,
+            settings_about::about_check_update,
             riven_view::riven_market_offers,
             wiki_view::wiki_search,
             wiki_view::wiki_open_page,

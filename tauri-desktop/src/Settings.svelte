@@ -37,6 +37,9 @@
   let textScaleError = $state('');
   let versions = $state(null);
   let aboutError = $state('');
+  let updateBusy = $state(false);
+  let updateStatus = $state('');
+  let updateError = $state('');
   const credits = [
     ['project', 'Code source de WFHelper Rust', 'Kêpos Labs · GitHub'],
     ['upstream', 'Projet d’origine', 'WFHelper v2.1.1 · GitHub'],
@@ -88,6 +91,25 @@
     aboutError = '';
     try { await invoke('about_open_link', { key }); }
     catch (reason) { aboutError = String(reason); }
+  }
+
+  async function checkUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    updateError = '';
+    updateStatus = 'Vérification des versions publiées…';
+    try {
+      const { installed, status, release } = await invoke('about_check_update');
+      updateStatus = {
+        available: () => `${release.prerelease ? 'Préversion' : 'Version'} ${release.version} disponible. Version installée ${installed}.`,
+        current: () => `Aucune version plus récente pour cette plateforme. Version installée ${installed}.`,
+        noCompatibleRelease: () => 'Aucun paquet publié pour cette plateforme.',
+        unsupportedPlatform: () => 'La vérification n’est pas disponible pour cette plateforme.',
+      }[status]();
+    } catch (reason) {
+      updateStatus = '';
+      updateError = String(reason);
+    } finally { updateBusy = false; }
   }
 
   async function changeSource(value) {
@@ -289,6 +311,12 @@
     {/if}
     <dt>Licence du projet</dt><dd>MIT · © 2026 WFHelper</dd>
   </dl>
+  <div class="source-actions">
+    <button type="button" disabled={updateBusy} onclick={checkUpdate}>Vérifier les mises à jour</button>
+    <button type="button" onclick={() => openAboutLink('releases')}>Voir les versions sur GitHub</button>
+  </div>
+  <p role="status">{updateStatus}</p>
+  {#if updateError}<p class="notice" role="alert">{updateError}</p>{/if}
   <h3>Sources et crédits</h3>
   <dl>
     {#each credits as [key, role, label] (key)}
