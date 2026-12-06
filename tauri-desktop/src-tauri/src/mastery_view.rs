@@ -429,27 +429,6 @@ fn relic_route_catalog() -> Result<&'static wfhelper_rust::relics::Catalog, Stri
     Ok(CATALOG.get_or_init(|| relics))
 }
 
-fn seed_native_incarnons(entries: &mut serde_json::Map<String, Value>) {
-    // WFCD Items 1.1276.6 marks these exact weapon rows with the Incarnon tag.
-    // Public Export Plus supplies their recipes and images but omits the tag.
-    const NATIVE: [(&str, &str, &str); 8] = [
-        ("/Lotus/Weapons/Tenno/Zariman/LongGuns/PumpShotgun/ZarimanPumpShotgun", "Felarx", "LongGuns"),
-        ("/Lotus/Weapons/Tenno/Zariman/LongGuns/SemiAutoRifle/ZarimanSemiAutoRifle", "Phenmor", "LongGuns"),
-        ("/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol", "Laetum", "Pistols"),
-        ("/Lotus/Weapons/Thanotech/EntratiWristGun/EntratiWristGunWeapon", "Onos", "Pistols"),
-        ("/Lotus/Weapons/Tenno/Zariman/Melee/Dagger/ZarimanDaggerWeapon", "Innodem", "Melee"),
-        ("/Lotus/Weapons/Tenno/Zariman/Melee/Tonfas/ZarimanTonfaWeapon", "Praedos", "Melee"),
-        ("/Lotus/Weapons/Thanotech/EntFistIncarnon/EntFistIncarnon", "Ruvox", "Melee"),
-        ("/Lotus/Weapons/Tenno/Zariman/Melee/HeavyScythe/ZarimanHeavyScythe/ZarimanHeavyScytheWeapon", "Thalys", "Melee"),
-    ];
-    for (id, name, category) in NATIVE {
-        let entry = entries.entry(id).or_insert_with(|| json!({
-            "name": name, "productCategory": category,
-        }));
-        entry["incarnon"] = Value::Bool(true);
-    }
-}
-
 fn catalog() -> Result<&'static Value, String> {
     if let Some(value) = INCARNON_CATALOG.get() {
         return Ok(value);
@@ -457,7 +436,7 @@ fn catalog() -> Result<&'static Value, String> {
     let names: HashMap<String, String> =
         serde_json::from_str(include_str!("../../../src/data/itemNames/en.json"))
             .map_err(|error| error.to_string())?;
-    let mut entries = serde_json::Map::new();
+    let mut entries = offline_incarnon_entries();
     for (export, accept) in [
         ("ExportWeapons", false),
         ("ExportResources", true),
@@ -468,25 +447,42 @@ fn catalog() -> Result<&'static Value, String> {
             if accept && !id.contains("/IncarnonAdapters/") {
                 continue;
             }
-            let raw = row["name"].as_str().unwrap_or(id);
-            let name = names.get(raw).map(String::as_str).unwrap_or(raw);
+            let bundled = entries.get(id);
+            let name = row["name"].as_str().filter(|name| !name.is_empty()).and_then(|raw| {
+                names.get(raw).map(String::as_str).or_else(|| (!raw.starts_with('/')).then_some(raw))
+            }).or_else(|| bundled.and_then(|entry| entry["name"].as_str())).unwrap_or(id);
+            let category = row["productCategory"].as_str()
+                .or_else(|| bundled.and_then(|entry| entry["productCategory"].as_str()));
+            let product = row["resultType"].as_str()
+                .or_else(|| bundled.and_then(|entry| entry["buildsProduct"].as_str()));
+            let native = bundled.is_some_and(|entry| entry["incarnon"] == true)
+                || row["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == "Incarnon"));
             entries.insert(id.clone(), json!({
                 "name": name,
-                "productCategory": row["productCategory"],
-                "buildsProduct": row["resultType"],
-                "incarnon": row["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == "Incarnon"))
+                "productCategory": category,
+                "buildsProduct": product,
+                "incarnon": native
             }));
         }
     }
-    seed_native_incarnons(&mut entries);
     Ok(INCARNON_CATALOG.get_or_init(|| Value::Object(entries)))
 }
 
-static OFFLINE_INCARNON_CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-    let mut entries = serde_json::Map::new();
-    seed_native_incarnons(&mut entries);
-    Value::Object(entries)
-});
+fn offline_incarnon_entries() -> serde_json::Map<String, Value> {
+    include_str!("item_catalog/mastery-incarnons.tsv").lines().filter_map(|line| {
+        let mut fields = line.split('\t');
+        let (id, name, category, product, native) = (
+            fields.next()?, fields.next()?, fields.next()?, fields.next()?, fields.next()?,
+        );
+        Some((id.into(), json!({
+            "name": name, "productCategory": category,
+            "buildsProduct": (!product.is_empty()).then_some(product), "incarnon": native == "1",
+        })))
+    }).collect()
+}
+
+static OFFLINE_INCARNON_CATALOG: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(|| Value::Object(offline_incarnon_entries()));
 
 fn foundry_suggestions(
     inventory: &wfhelper_rust::Inventory,
@@ -743,14 +739,8 @@ mod tests {
     }
 
     #[test]
-    fn native_incarnons_are_seeded_without_inventory_or_export_tags() {
-        let mut entries = serde_json::Map::new();
-        entries.insert(
-            "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol".into(),
-            json!({"name":"Laetum","productCategory":"Pistols","incarnon":false}),
-        );
-        seed_native_incarnons(&mut entries);
-        let rows = incarnon::project(&Value::Null, Some(&Value::Object(entries)), &[]);
+    fn native_incarnons_are_bundled_without_inventory_or_network() {
+        let rows = incarnon::project(&Value::Null, Some(&OFFLINE_INCARNON_CATALOG), &[]);
         let mut names: Vec<_> = rows.iter()
             .filter(|item| item.kind == incarnon::IncarnonKind::Native)
             .map(|item| item.name.as_str())
@@ -760,6 +750,28 @@ mod tests {
         let laetum = rows.iter().find(|item| item.name == "Laetum").unwrap();
         assert_eq!(laetum.slot, Some(incarnon::IncarnonSlot::Secondary));
         assert!(!laetum.unlocked && !laetum.ownership_known);
+    }
+
+    #[test]
+    fn offline_incarnons_join_inventory_adapters_variants_and_native_blueprints() {
+        let rows = incarnon::project(&json!({
+            "LongGuns":[
+                {"ItemType":"/Lotus/Weapons/Tenno/Rifle/BratonPrime","Features":512},
+                {"ItemType":"/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith"},
+            ],
+            "Pistols":[], "Melee":[],
+            "MiscItems":[{"ItemType":"/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ToridIncarnonUnlocker","ItemCount":2}],
+            "EvolutionProgress":[{"ItemType":"/Lotus/Weapons/Tenno/Rifle/BratonPrime","Rank":3}],
+            "Recipes":[{"ItemType":"/Lotus/Types/Recipes/Weapons/Evolving/ZarimanHeavyPistolBlueprint","ItemCount":1}],
+        }), Some(&OFFLINE_INCARNON_CATALOG), &[]);
+        assert_eq!(rows.iter().filter(|row| row.name == "Braton").count(), 1);
+        assert!(rows.iter().find(|row| row.name == "Braton").is_some_and(|row|
+            row.unlocked && row.weapon_owned && row.evolution == Some(4) && row.circuit_weeks.is_none()));
+        assert!(rows.iter().find(|row| row.name == "Torid").is_some_and(|row|
+            row.adapter_count == 2 && row.ownership_known && !row.weapon_owned));
+        assert!(rows.iter().find(|row| row.name == "Laetum").is_some_and(|row|
+            row.blueprint_owned && !row.unlocked));
+        assert!(!rows.iter().any(|row| row.name.ends_with("Unlocker") || row.name == "BratonPrime"));
     }
 
     #[test]

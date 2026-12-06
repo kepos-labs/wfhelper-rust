@@ -1,0 +1,803 @@
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterAntigenA	VIROX ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterAntigenB	DESUS ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterAntigenC	PLAGEN ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterAntigenD	POXI ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterMutagenA	ADRA MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterMutagenB	ELSA MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterMutagenC	ZARIM MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedCritterMutagenD	PHIJAR MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorAntigenA	ELASMUN ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorAntigenB	IRANON ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorAntigenC	IBEXAN ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorAntigenD	TETHRON ANTIGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorMutagenA	LEPTOSAM MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorMutagenB	CHITEN MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorMutagenC	ARIOLI MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/InfestedPredatorMutagenD	MONACHOD MUTAGEN	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MeleeMoaPetEngine	Lehan Core	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MeleeMoaPetPayload	Tyli Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetEngineArcotek	Alcrom Core	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetEngineKrisys	Krisys Core	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetEngineThricore	Drex Core	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadLambeo	Lambeo Moa	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadMelee	Nychus Moa	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadOloro	Oloro Moa	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetHeadPara	Para Moa	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetLegA	Drimper Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetLegB	Tian Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetLegC	Jonsin Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetLegD	Gauth Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetLegMelee	Hona Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadAegron	Aegron Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadCryoxion	Trux Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadDarta	Harpen Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadHextra	Hextra Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadMunitron	Munit Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadTazron	Phazor Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/MoaPetPayloadThermocor	Atheca Gyro	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartBodyA	Adlet Core	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartBodyB	Garmr Core	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartBodyC	Raiju Core	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadA	Dorma Hound	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadB	Bhaira Hound	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadC	Hec Hound	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartLegsA	Cela Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartLegsB	Urga Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartLegsC	Zubb Bracket	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartTailA	Wanz Stabilizer	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartTailB	Hinta Stabilizer	Pistols		0
+/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartTailC	Frak Stabilizer	Pistols		0
+/Lotus/Types/Friendly/PlayerControllable/Weapons/DuviriDualSwordsWeapon	Sun & Moon	Melee		0
+/Lotus/Types/Items/Deimos/WoundedInfestedCritterCommonRewardItem	Sly Vulpaphyla	Pistols		0
+/Lotus/Types/Items/Deimos/WoundedInfestedCritterRareRewardItem	Panzer Vulpaphyla	Pistols		0
+/Lotus/Types/Items/Deimos/WoundedInfestedCritterUncommonRewardItem	Crescent Vulpaphyla	Pistols		0
+/Lotus/Types/Items/Deimos/WoundedInfestedPredatorCommonRewardItem	Vizier Predasite	Pistols		0
+/Lotus/Types/Items/Deimos/WoundedInfestedPredatorRareRewardItem	Medjay Predasite	Pistols		0
+/Lotus/Types/Items/Deimos/WoundedInfestedPredatorUncommonRewardItem	Pharaoh Predasite	Pistols		0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/AckAndBruntIncarnonUnlocker	Ack & Brunt Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/AnkuIncarnonUnlocker	Anku Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/BoIncarnonUnlocker	Bo Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/CeramicDaggerIncarnonUnlocker	Ceramic Dagger Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/DestrezaIncarnonUnlocker	Destreza Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/DualIchorIncarnonUnlocker	Dual Ichor Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/FuraxIncarnonUnlocker	Furax Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/HateIncarnonUnlocker	Hate Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/MagistarIncarnonUnlocker	Magistar Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/NamiSoloIncarnonUnlocker	Nami Solo Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/ObexIncarnonUnlocker	Obex Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/OkinaIncarnonUnlocker	Okina Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/SibearIncarnonUnlocker	Sibear Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Melee/SkanaIncarnonUnlocker	Skana Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BoarIncarnonUnlocker	Boar Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BoltorIncarnonUnlocker	Boltor Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BratonIncarnonUnlocker	Braton Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BurstonIncarnonUnlocker	Burston Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/DeraIncarnonUnlocker	Dera Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/DreadIncarnonUnlocker	Dread Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/GorgonIncarnonUnlocker	Gorgon Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/LatronIncarnonUnlocker	Latron Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/MiterIncarnonUnlocker	Miter Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ParisIncarnonUnlocker	Paris Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/SomaIncarnonUnlocker	Soma Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/StrunIncarnonUnlocker	Strun Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/SybarisIncarnonUnlocker	Sybaris Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ToridIncarnonUnlocker	Torid Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/VectisIncarnonUnlocker	Vectis Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/AngstrumIncarnonUnlocker	Angstrum Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/AtomosIncarnonUnlocker	Atomos Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/BallisticaIncarnonUnlocker	Ballistica Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/BroncoIncarnonUnlocker	Bronco Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/CestraIncarnonUnlocker	Cestra Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/DespairIncarnonUnlocker	Despair Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/DualToxocystIncarnonUnlocker	Dual Toxocyst Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/FurisIncarnonUnlocker	Furis Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/GammacorIncarnonUnlocker	Gammacor Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/KunaiIncarnonUnlocker	Kunai Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/LatoIncarnonUnlocker	Lato Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/LexIncarnonUnlocker	Lex Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/SicarusIncarnonUnlocker	Sicarus Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/StugIncarnonUnlocker	Stug Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/VastoIncarnonUnlocker	Vasto Incarnon Genesis			0
+/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/ZylokIncarnonUnlocker	Zylok Incarnon Genesis			0
+/Lotus/Types/Recipes/Weapons/EntFistIncarnonBlueprint			/Lotus/Weapons/Thanotech/EntFistIncarnon/EntFistIncarnon	0
+/Lotus/Types/Recipes/Weapons/EntratiWristGunBlueprint			/Lotus/Weapons/Thanotech/EntratiWristGun/EntratiWristGunWeapon	0
+/Lotus/Types/Recipes/Weapons/Evolving/ZarimanDaggerWeaponBlueprint			/Lotus/Weapons/Tenno/Zariman/Melee/Dagger/ZarimanDaggerWeapon	0
+/Lotus/Types/Recipes/Weapons/Evolving/ZarimanHeavyPistolBlueprint			/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol	0
+/Lotus/Types/Recipes/Weapons/Evolving/ZarimanPumpShotgunBlueprint			/Lotus/Weapons/Tenno/Zariman/LongGuns/PumpShotgun/ZarimanPumpShotgun	0
+/Lotus/Types/Recipes/Weapons/Evolving/ZarimanSemiAutoRifleBlueprint			/Lotus/Weapons/Tenno/Zariman/LongGuns/SemiAutoRifle/ZarimanSemiAutoRifle	0
+/Lotus/Types/Recipes/Weapons/Evolving/ZarimanTonfaWeaponBlueprint			/Lotus/Weapons/Tenno/Zariman/Melee/Tonfas/ZarimanTonfaWeapon	0
+/Lotus/Types/Recipes/Weapons/ZarimanHeavyScytheIncarnonBlueprint			/Lotus/Weapons/Tenno/Zariman/Melee/HeavyScythe/ZarimanHeavyScythe/ZarimanHeavyScytheWeapon	0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusADeck	Flatbelly	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusAEngine	Arc Twelve	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusAFront	Wingnut	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusA/HoverboardCorpusAJet	Step Tens	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusB/HoverboardCorpusBDeck	Needlenose	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusB/HoverboardCorpusBEngine	Hothead	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusB/HoverboardCorpusBFront	Dink-A-Donk	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusB/HoverboardCorpusBJet	Fatboys	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusC/HoverboardCorpusCDeck	Runway	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusC/HoverboardCorpusCEngine	Highbrow	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusC/HoverboardCorpusCFront	Two-Sloops	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardCorpusC/HoverboardCorpusCJet	Thugs	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBDeck	Feverspine	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBEngine	Gristlebuck	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBFront	Nodulite	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBJet	Steeba	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisADeck	Bad Baby	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisAEngine	Coldfusor	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisAFront	Beaky	Pistols		0
+/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardSolarisA/HoverboardSolarisAJet	Twin Kavats	Pistols		0
+/Lotus/Weapons/Archon/Melee/DualDaggers/ArchonDualDaggersPlayerWep	Nepheri	Melee		0
+/Lotus/Weapons/Archon/Melee/Trident/ArchonTridentPlayerWep	Korumm	Melee		0
+/Lotus/Weapons/Archon/Melee/Whip/ArchonWhipPlayerWep	Verdilac	Melee		0
+/Lotus/Weapons/Cephalon/Melee/Hammer/CephHammerWeapon	Heliocor	Melee		0
+/Lotus/Weapons/Cephalon/Primary/CephPrimary/CephPrimary	Simulor	LongGuns		0
+/Lotus/Weapons/ClanTech/Bio/AcidDartPistol	Acrid	Pistols		0
+/Lotus/Weapons/ClanTech/Bio/BioWeapon	Torid	LongGuns		0
+/Lotus/Weapons/ClanTech/Chemical/FlameThrower	Ignis	LongGuns		0
+/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith	Ignis Wraith	LongGuns		0
+/Lotus/Weapons/ClanTech/Chemical/RocketLauncher	Ogris	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/CrpHeavyRifle	Supra	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/CrpLaserPistol	Spectra	Pistols		0
+/Lotus/Weapons/ClanTech/Energy/CrpLaserRifle	Flux Rifle	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/DeraVandal	Dera Vandal	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/ElectroProd	Prova	Melee		0
+/Lotus/Weapons/ClanTech/Energy/EnergyRifle	Dera	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/Railgun	Lanka	LongGuns		0
+/Lotus/Weapons/ClanTech/Energy/VandalElectroProd	Prova Vandal	Melee		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBEArcaPlasmor/CrpBEArcaPlasmor	Tenet Arca Plasmor	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBEFerrox/CrpBEFerrox	Tenet Ferrox	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBEFluxRifle/CrpBEFluxRifle	Tenet Flux Rifle	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBEGlaxion/CrpBEGlaxion	Tenet Glaxion	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBEQuanta/CrpBEQuanta	Tenet Quanta	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Primary/CrpBETetra/CrpBETetra	Tenet Tetra	LongGuns		0
+/Lotus/Weapons/Corpus/BoardExec/Secondary/CrpBECycron/CrpBECycron	Tenet Cycron	Pistols		0
+/Lotus/Weapons/Corpus/BoardExec/Secondary/CrpBEDetron/CrpBEDetron	Tenet Detron	Pistols		0
+/Lotus/Weapons/Corpus/BoardExec/Secondary/CrpBEPlinx/CrpBEPlinxWeapon	Tenet Plinx	Pistols		0
+/Lotus/Weapons/Corpus/Bow/Longbow/CrpBow	Lenz	LongGuns		0
+/Lotus/Weapons/Corpus/Bow/Longbow/PrismaLenz/PrismaLenzWeapon	Prisma Lenz	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/ChainLightningGun/ChainLightningRifle	Amprex	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CorpusUMP/CorpusUMP	Tetra	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CorpusUMP/PrismaCorpusUMP	Prisma Tetra	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpArSniper/CrpArSniperRifle	Ambassador	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpBFG/CrpBFG	Opticor	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpBFG/Vandal/VandalCrpBFG	Opticor Vandal	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpBriefcaseLauncher/CrpBriefcaseLauncher	Tenet Envoy	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpFreezeRay/CrpFreezeRayRifle	Glaxion	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpFreezeRay/Vandal/CrpFreezeRayVandalRifle	Glaxion Vandal	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpRubanRifle/CrpRubanRifle	Stahlta	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpSentAmlgSniper/CrpSentAmlgSniper	Komorex	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpSentExperimentRifle/CrpSentExperimentRifle	Battacor	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpShapeBlast/CrpShapeBlastShotgun	Exergis	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpShockRifle/CrpShockRifle	Quanta	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpShockRifle/QuantaVandal	Quanta Vandal	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpShotgun/CrpShotgun	Arca Plasmor	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/CrpSplitLaser/CrpSplitLaser	Convectrix	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/GrenadeLauncher/CarminePenta	Carmine Penta	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/GrenadeLauncher/GrenadeLauncher	Penta	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/Machinegun/SupraVandal	Supra Vandal	LongGuns		0
+/Lotus/Weapons/Corpus/LongGuns/Spears/Railgun/CorpusRailgun	Ferrox	LongGuns		0
+/Lotus/Weapons/Corpus/Melee/CrpBriefcase2HKatana/CrpBriefcase2HKatana	Tenet Livia	Melee		0
+/Lotus/Weapons/Corpus/Melee/CrpBriefcaseScythe/CrpBriefcaseScythe	Tenet Grigori	Melee		0
+/Lotus/Weapons/Corpus/Melee/CrpTonfa/CrpPrismaTonfa	Prisma Ohma	Melee		0
+/Lotus/Weapons/Corpus/Melee/CrpTonfa/CrpTonfa	Ohma	Melee		0
+/Lotus/Weapons/Corpus/Melee/CrpVenusHatchet/CrpVenusHatchet	Kreska	Melee		0
+/Lotus/Weapons/Corpus/Melee/Glaive/CrpGhostCatcherGlaive/CrpGhostCatcherGlaive	Xoris	Melee		0
+/Lotus/Weapons/Corpus/Melee/Glaive/CrpGlaive/CrpGlaive	Falcor	Melee		0
+/Lotus/Weapons/Corpus/Melee/Gunblade/CrpGunBlade/CrpGunbladeWeapon	Stropha	Melee		0
+/Lotus/Weapons/Corpus/Melee/Hammer/CorpusHammerWeapon	Arca Titron	Melee		0
+/Lotus/Weapons/Corpus/Melee/KickAndPunch/KickPunchWeapon	Obex	Melee		0
+/Lotus/Weapons/Corpus/Melee/KickAndPunch/PrismaObex	Prisma Obex	Melee		0
+/Lotus/Weapons/Corpus/Melee/Polearm/CorpusPolearm01/CorpusPolearmWeapon	Serro	Melee		0
+/Lotus/Weapons/Corpus/Melee/ShieldAndSword/CrpHammerShield/CrpHammerShield	Tenet Agendus	Melee		0
+/Lotus/Weapons/Corpus/Melee/Whip/CorpusWhipWeapon	Lecta	Melee		0
+/Lotus/Weapons/Corpus/Melee/Whips/CrpShockGrip/CrpShockGripWhipWeapon	Galvacord	Melee		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartA	Cantic Prism	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartB	Lega Prism	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Barrel/CorpAmpSet1BarrelPartC	Klamora Prism	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Chassis/CorpAmpSet1ChassisPartA	Exard Scaffold	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Chassis/CorpAmpSet1ChassisPartB	Dissic Scaffold	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Chassis/CorpAmpSet1ChassisPartC	Propa Scaffold	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Grip/CorpAmpSet1GripPartA	Suo Brace	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Grip/CorpAmpSet1GripPartB	Plaga Brace	Pistols		0
+/Lotus/Weapons/Corpus/OperatorAmplifiers/Set1/Grip/CorpAmpSet1GripPartC	Certus Brace	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CorpusHandShotgun/CorpusHandCannon	Detron	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CorpusMinigun/CorpusMinigun	Cestra	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CorpusMinigun/DualCorpusMinigun	Dual Cestra	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CorpusModularPistol/Vandal/CrpLaserPistolVandal	Spectra Vandal	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpAirPistol/CrpAirPistolArray	Sonicor	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpBriefcaseAkimbo/CrpBriefcaseAkimboPistol	Tenet Diplos	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpChargeGun/CrpChargeGun	Cycron	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpElectroMag/CrpElectroMag	Staticor	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpHandRL/CorpusHandRocketLauncher	Angstrum	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpHandRL/PrismaAngstrum	Prisma Angstrum	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpIgniterPistol/CrpIgniterPistol	Tenet Spirex	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpSentAmalgPistol/CrpSentAmalgPistol	Cyanex	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpSentExperimentPistol/CrpSentExperimentPistol	Ocucor	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/CrpSonificBlastor/CrpBlastorWeapon	Plinx	Pistols		0
+/Lotus/Weapons/Corpus/Pistols/SniperPistol/CrpScopeGun	Arca Scisco	Pistols		0
+/Lotus/Weapons/Grineer/Bows/GrnBow/GrnBowWeapon	Kuva Bramma	LongGuns		0
+/Lotus/Weapons/Grineer/GrineerPistol/GrineerAkimboPistol	Twin Gremlins	Pistols		0
+/Lotus/Weapons/Grineer/GrineerPistol/GrineerLightPistol	Viper	Pistols		0
+/Lotus/Weapons/Grineer/GrineerPistol/GrnHeavyPistol	Kraken	Pistols		0
+/Lotus/Weapons/Grineer/GrineerPistol/GrnScopedPistolPlayer	Seer	Pistols		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Drakgoon/KuvaDrakgoon	Kuva Drakgoon	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Hek/KuvaHekWeapon	Kuva Hek	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Hind/KuvaHind	Kuva Hind	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Karak/KuvaKarak	Kuva Karak	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Kohm/KuvaKohm	Kuva Kohm	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Ogris/KuvaOgris	Kuva Ogris	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Quartakk/KuvaQuartakk	Kuva Quartakk	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Sobek/KuvaSobek	Kuva Sobek	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Tonkor/KuvaTonkor	Kuva Tonkor	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Zarr/KuvaZarr	Kuva Zarr	LongGuns		0
+/Lotus/Weapons/Grineer/KuvaLich/Melee/Ghoulsaw/KuvaGhoulSaw	Kuva Ghoulsaw	Melee		0
+/Lotus/Weapons/Grineer/KuvaLich/Secondaries/Brakk/KuvaBrakk	Kuva Brakk	Pistols		0
+/Lotus/Weapons/Grineer/KuvaLich/Secondaries/Kraken/KuvaKraken	Kuva Kraken	Pistols		0
+/Lotus/Weapons/Grineer/KuvaLich/Secondaries/Nukor/KuvaNukor	Kuva Nukor	Pistols		0
+/Lotus/Weapons/Grineer/KuvaLich/Secondaries/Seer/KuvaSeer	Kuva Seer	Pistols		0
+/Lotus/Weapons/Grineer/KuvaLich/Secondaries/Stubba/KuvaStubba	Kuva Twin Stubbas	Pistols		0
+/Lotus/Weapons/Grineer/LongGuns/BurstRifle/GrnBurstRifle	Hind	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerAssaultRifle/GrnAssaultRifle	Grakata	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerAssaultRifle/TwinGrakatas	Twin Grakatas	Pistols		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerFlakCannon/FlakCannon	Drakgoon	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerLeverActionRifle/GLARifle	Grinlok	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerLeverActionRifle/PrismaGrinlokWeapon	Prisma Grinlok	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerM16Homage/GrineerM16Rifle	Karak	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerM16Homage/KarakWraith	Karak Wraith	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerSawbladeGun/SawBladeGun	Miter	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerSniperRifle/GrnSniperRifle	Vulkar	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrineerSniperRifle/VulkarWraith	Vulkar Wraith	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnCannon/GrnCannonWeapon	Zarr	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnFlameSpear/GrnFlameSpear	Javlok	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnFourBarrelRifle/GrnFourBarrelRifleWeapon	Quartakk	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnGorgSniperRifle/GrnGorgSniperRifle	Buzlok	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnGrenadeLauncher/GrnGrenadeLauncher	Tonkor	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnHarpoonGun/GrnHarpoonGun	Harpak	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnKuvaLichRifle/GrnKuvaLichRifleWeapon	Kuva Chakkhurr	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnOrokinRifle/GrnOrokinRifleWeapon	Gotva Prime	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/GrnSpark/GrnSparkRifle	Kohm	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/LaserAimRifle/LaserAimRifle	Argonak	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/VoidTraderGorgon/VTGorgon	Prisma Gorgon	LongGuns		0
+/Lotus/Weapons/Grineer/LongGuns/WraithGorgon/WraithGorgon	Gorgon Wraith	LongGuns		0
+/Lotus/Weapons/Grineer/Melee/GrineerClaws/GrnClaws	Ripkas	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerCombatKnife/GrineerCombatKnife	Sheev	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerHalberd/GrnHalberd	Kesheg	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerJetPoweredPolearm/GrineerJetPolearm	Jat Kittag	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerMachetteAndCleaver/DualCleaverWeapon	Dual Cleavers	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerMachetteAndCleaver/Machete	Machete	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerMachetteAndCleaver/PrismaDualCleavers	Prisma Dual Cleavers	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerMachetteAndCleaver/PrismaMachete	Prisma Machete	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerMachetteAndCleaver/WraithMacheteWeapon	Machete Wraith	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerTylAxeAndBoar/RegorAxeShield	Ack & Brunt	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrineerWhip/GrineerWhip	Atterax	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnBoomerang/GrnBoomerang	Halikar	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnBoomerang/HalikarWraithWeapon	Halikar Wraith	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnDualFireAxe/GrnDualFireAxe	Twin Basolk	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnEgyptSwd/DualGrnEgyptSwdWeapon	Twin Krohkur	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnEgyptSwd/GrnEgyptSwdWeapon	Krohkur	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnGhoulSaw/GrnGhoulSawPlayer	Ghoulsaw	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnKusarigama/GrnKusarigamaWeapon	Jat Kusar	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnKuvaLichScythe/GrnKuvaLichScytheWeapon	Kuva Shildeg	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnQueenSceptre/GrnQueenSceptreWeapon	Broken Scepter	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnSharbola/GrnSharbolaWeapon	Slaytra	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnSparring/GrnSpiderSparring/GrnSpiderSparring	Korrudo	Melee		0
+/Lotus/Weapons/Grineer/Melee/GrnTrident/GrnTridentWeapon	Sydon	Melee		0
+/Lotus/Weapons/Grineer/Melee/GunBlade/GrnGunBlade/GrnGunblade	Vastilok	Melee		0
+/Lotus/Weapons/Grineer/Melee/Scythe/GrnDrillScythe/GrnDrillScythe	Galariak Prime	Melee		0
+/Lotus/Weapons/Grineer/Melee/Tonfa/GrnChainSawTonfa/GrnChainSawTonfaWeapon	Tonkkatt	Melee		0
+/Lotus/Weapons/Grineer/Pistols/GrineerBulbousSMG/Prisma/PrismaTwinGremlinsWeapon	Prisma Twin Gremlins	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrineerCrossbow/GrineerGooGun	Stug	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrineerHandShotgun/GrineerHandCannon	Brakk	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrineerLeverActionPistol/GLAPistol	Marelok	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrineerMicrowavegun/GrnMicrowavePistol	Nukor	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnAmphisPistol/GrnAmphisPistol	Quatz	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnDWUniques/GrnTwinKohmaks	Twin Kohmak	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnKohmPistol/GrnKohmPistol	Kohmak	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnOrokinPistol/GrnOrokinPistol	Sagek Prime	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnQueenGuardDualPistol/GrnQueenGuardDualPistols	Twin Rogga	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnTorpedoPistol/GrnTorpedoPistol	Kulstar	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/GrnUzi/GrnUziWeapon	Stubba	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/HeatGun/GrnHeatGun	Atomos	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/WraithSingleViper/WraithSingleViper	Viper Wraith	Pistols		0
+/Lotus/Weapons/Grineer/Pistols/WraithTwinVipers/WraithTwinVipers	Twin Vipers Wraith	Pistols		0
+/Lotus/Weapons/Grineer/ThrowingWeapons/GrnVorStickyBomb/GrnVorStickyBomb	Aegrit	Pistols		0
+/Lotus/Weapons/Infested/Bow/InfCernosBow/InfCernos	Mutalist Cernos	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/LongGuns/1999InfShotgun/1999InfShotgunWeapon	Coda Bassocyst	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaBubonico/CodaBubonicoCannon	Coda Bubonico	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaHema	Coda Hema	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaSporothrix	Coda Sporothrix	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/LongGuns/CodaSynapse	Coda Synapse	LongGuns		0
+/Lotus/Weapons/Infested/InfestedLich/Melee/CodaCaustacyst/CodaCaustacyst	Coda Caustacyst	Melee		0
+/Lotus/Weapons/Infested/InfestedLich/Melee/CodaHirudo	Coda Hirudo	Melee		0
+/Lotus/Weapons/Infested/InfestedLich/Melee/CodaMire	Coda Mire	Melee		0
+/Lotus/Weapons/Infested/InfestedLich/Melee/CodaPathocyst/CodaPathocyst	Coda Pathocyst	Melee		0
+/Lotus/Weapons/Infested/InfestedLich/Melee/InfestedHammer/InfLichHammerWeapon	Coda Motovore	Melee		0
+/Lotus/Weapons/Infested/InfestedLich/Pistols/1999InfSporePistol/1999InfSporePistolWeapon	Dual Coda Torxica	Pistols		0
+/Lotus/Weapons/Infested/InfestedLich/Pistols/CodaCatabolyst	Coda Catabolyst	Pistols		0
+/Lotus/Weapons/Infested/InfestedLich/Pistols/CodaPox	Coda Pox	Pistols		0
+/Lotus/Weapons/Infested/InfestedLich/Pistols/CodaTysis	Coda Tysis	Pistols		0
+/Lotus/Weapons/Infested/LongGuns/InfArmCannon/InfArmCannon	Bubonico	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/InfCrpShockSwarm/InfCrpShockSwarmRifle	Mutalist Quanta	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/InfSniperRifle/InfSniperRifle	Sporothrix	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/InfWFAccompanyingPri/InfestedBurstRifle	Hema	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/InfestedRifle	Synapse	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/QuantaFullyInfested/InfQuantaRifle	Paracyst	LongGuns		0
+/Lotus/Weapons/Infested/LongGuns/Tentacluster/InfestedShotgun	Phage	LongGuns		0
+/Lotus/Weapons/Infested/Melee/Glaives/PunctureGlaive/PunctureGlaiveWeapon	Cerata	Melee		0
+/Lotus/Weapons/Infested/Melee/InfBoomerang/InfBoomerangWeapon	Pathocyst	Melee		0
+/Lotus/Weapons/Infested/Melee/InfEmbolistScythe/InfestedScythe	Caustacyst	Melee		0
+/Lotus/Weapons/Infested/Melee/InfTransformClaw/InfTransformClawsWeapon	Keratinos	Melee		0
+/Lotus/Weapons/Infested/Melee/InfWFAccompanyingSparring/InfestedKogake	Hirudo	Melee		0
+/Lotus/Weapons/Infested/Melee/InfWarfan/InfWarfanWeapon	Arum Spinosa	Melee		0
+/Lotus/Weapons/Infested/Melee/Nunchaku/InfNunchuck/InfNunchuck	Pulmonars	Melee		0
+/Lotus/Weapons/Infested/Melee/Staff/InfStaff/InfStaff	Pupacyst	Melee		0
+/Lotus/Weapons/Infested/Melee/Swords/Mios/Mios	Mios	Melee		0
+/Lotus/Weapons/Infested/Melee/Swords/Mire/MireSword	Mire	Melee		0
+/Lotus/Weapons/Infested/Melee/TipedoStaff/InfTipedoStaff	Lesion	Melee		0
+/Lotus/Weapons/Infested/Melee/Whip/InfestedWhip/InfestedWhipWeapon	Scoliac	Melee		0
+/Lotus/Weapons/Infested/Pistols/InfBeamPistol/InfBeamPistol	Catabolyst	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelBeam/InfModularBarrelBeamPart	Vermisplicer	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelEgg/InfModularBarrelEggPart	Sporelacer	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Clips/InfClipBig/InfModularClipBigCritStatPart	Macro Thymoid	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Clips/InfClipBig/InfModularClipBigPart	Macro Arcroid	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Clips/InfSmallClip/InfModularClipSmallCritStatPart	Arcroid	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Clips/InfSmallClip/InfModularClipSmallPart	Thymoid	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Handles/InfPrimaryHandle/InfModularPrimaryHandlePart	Palmaris	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfKitGun/Handles/InfSecondaryHandle/InfModularSecondaryHandlePart	Ulnaris	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfProximityStars/InfProximityStars	Pox	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfUzi/InfUziWeapon	Zymos	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfVomitGun/InfVomitGunWep	Dual Toxocyst	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfestedDartPistol/InfestedDartPistol	Tysis	Pistols		0
+/Lotus/Weapons/Infested/Pistols/InfestedPistol	Embolist	Pistols		0
+/Lotus/Weapons/Lasria/AK47/TC2024AK47Weapon	AX-52	LongGuns		0
+/Lotus/Weapons/Lasria/LasGooAK/LasGooAKPlayerWeapon	EFV-5 Jupiter	LongGuns		0
+/Lotus/Weapons/Lasria/LasGooPistol/LasGooPistolPlayerWeapon	EFV-8 Mars	Pistols		0
+/Lotus/Weapons/Lasria/LasGooSickle/LasGooSicklePlayerWeapon	Dual Viciss	Melee		0
+/Lotus/Weapons/Lasria/LasGrenadeLauncher/LasrianNoxPlayerWeapon	Purgator 1	LongGuns		0
+/Lotus/Weapons/Lasria/LasSilencedPistol/LasSilencedPistolWeapon	Vesper 77	Pistols		0
+/Lotus/Weapons/MK1Series/MK1Bo	MK1-Bo	Melee		0
+/Lotus/Weapons/MK1Series/MK1Furax	MK1-Furax	Melee		0
+/Lotus/Weapons/MK1Series/MK1Furis	MK1-Furis	Pistols		0
+/Lotus/Weapons/MK1Series/MK1Kunai	MK1-Kunai	Pistols		0
+/Lotus/Weapons/MK1Series/MK1Paris	MK1-Paris	LongGuns		0
+/Lotus/Weapons/MK1Series/MK1Strun	MK1-Strun	LongGuns		0
+/Lotus/Weapons/Operator/Melee/DrifterTazer/DrifterTazerPlayerWep	Rumblejack	Melee		0
+/Lotus/Weapons/Orokin/BallasSword/BallasSwordWeapon	Paracesis	Melee		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageI	Ruhang	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageICritI	Vargeet Ruhang	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageICritII	Vargeet II Ruhang	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageII	Ruhang II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageIICritI	Vargeet Ruhang II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageIIStatusI	Ekwana Ruhang II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageIStatusI	Ekwana Ruhang	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceDamageIStatusII	Ekwana II Ruhang	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedI	Jai	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedICritI	Vargeet Jai	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedICritII	Vargeet II Jai	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedII	Jai II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedIICritI	Vargeet Jai II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedIIStatusI	Ekwana Jai II	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedIStatusI	Ekwana Jai	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Balance/BalanceSpeedIStatusII	Ekwana II Jai	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleFive	Jayap	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleFour	Seekalla	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleOne	Peye	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleSix	Kroostra	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleThree	Kwath	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Handle/HandleTwo	Laka	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipFive	Dehtat	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipFour	Cyath	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipOne	Balla	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipSix	Kronsh	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipThree	Mewan	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/PvPVariantTipTwo	Ooltha	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipFive	Dehtat	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipFour	Cyath	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne	Balla	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipSix	Kronsh	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipThree	Mewan	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipTwo	Ooltha	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee02/Handle/HandleNine	Korb	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee02/Handle/HandleTen	Shtung	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipEleven	Dokrahm	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipNine	Sepfahn	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMelee02/Tip/TipTen	Rabvee	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Handles/InfestedHandleOne	Plague Akwin	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Handles/InfestedHandleTwo	Plague Bokwin	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/InfestedTipOne	Plague Kripath	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/InfestedTipTwo	Plague Keewar	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/PvPVariantInfestedTipOne	Plague Kripath	Pistols		0
+/Lotus/Weapons/Ostron/Melee/ModularMeleeInfested/Tips/PvPVariantInfestedTipTwo	Plague Keewar	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingBarrel	Mote Prism	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingChassis	Mote Scaffold	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/SentAmpTrainingGrip	Mote Brace	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartA	Raplak Prism	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartB	Shwaak Prism	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartC	Granmu Prism	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Chassis/SentAmpSet1ChassisPartA	Pencha Scaffold	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Chassis/SentAmpSet1ChassisPartB	Shraksun Scaffold	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Chassis/SentAmpSet1ChassisPartC	Klebrik Scaffold	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Grip/SentAmpSet1GripPartA	Clapkra Brace	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Grip/SentAmpSet1GripPartB	Juttni Brace	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Grip/SentAmpSet1GripPartC	Lohrin Brace	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set2/Barrel/SentAmpSet2BarrelPartA	Rahn Prism	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set2/Chassis/SentAmpSet2ChassisPartA	Phahd Scaffold	Pistols		0
+/Lotus/Weapons/Sentients/OperatorAmplifiers/Set2/Grip/SentAmpSet2GripPartA	Anspatha Brace	Pistols		0
+/Lotus/Weapons/Sentients/SentJointedScythe/SentJointedScytheWeapon	Venato	Melee		0
+/Lotus/Weapons/Sentients/SentOctaMiniGun/SentOctaMiniGun	Haalvu	LongGuns		0
+/Lotus/Weapons/Sentients/SentRifleNewWar/SentRifleNewWarGun	Basmu	LongGuns		0
+/Lotus/Weapons/Sentients/Shedu/SheduHeavyWeapon	Shedu	LongGuns		0
+/Lotus/Weapons/SolarisUnited/Primary/SUModularPrimarySet1/Handles/SUModularPrimaryHandleAPart	Brash	Pistols		0
+/Lotus/Weapons/SolarisUnited/Primary/SUModularPrimarySet1/Handles/SUModularPrimaryHandleBPart	Shrewd	Pistols		0
+/Lotus/Weapons/SolarisUnited/Primary/SUModularPrimarySet1/Handles/SUModularPrimaryHandleCPart	Steadyslam	Pistols		0
+/Lotus/Weapons/SolarisUnited/Primary/SUModularPrimarySet1/Handles/SUModularPrimaryHandleDPart	Tremor	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelAPart	Catchmoon	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelBPart	Tombfinger	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelCPart	Rattleguts	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelDPart	Gaze	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCapIClipPart	Deepbreath	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCapIIClipPart	Bellows	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritICapIClipPart	Bashrack	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritICapIIClipPart	Stitch	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritIICapIClipPart	Splat	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritIIReloadIClipPart	Killstream	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritIReloadIClipPart	Slapneedle	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularCritIReloadIIClipPart	Zipneedle	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularReloadIClipPart	Slap	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularReloadIIClipPart	Zip	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatICapIClipPart	Sparkfire	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatICapIIClipPart	Thunderdrum	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatIICapIClipPart	Ramflare	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatIIReloadIClipPart	Flutterfire	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatIReloadIClipPart	Swiftfire	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Clip/SUModularStatIReloadIIClipPart	Zipfire	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Handle/SUModularSecondaryHandleAPart	Ramble	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Handle/SUModularSecondaryHandleBPart	Lovetap	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Handle/SUModularSecondaryHandleCPart	Haymaker	Pistols		0
+/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Handle/SUModularSecondaryHandleDPart	Gibber	Pistols		0
+/Lotus/Weapons/Syndicates/ArbitersOfHexis/LongGuns/AHBoltor	Telos Boltor	LongGuns		0
+/Lotus/Weapons/Syndicates/ArbitersOfHexis/Melee/AHBoltace	Telos Boltace	Melee		0
+/Lotus/Weapons/Syndicates/ArbitersOfHexis/Pistols/AHAkbolto	Telos Akbolto	Pistols		0
+/Lotus/Weapons/Syndicates/CephalonSuda/LongGuns/CSSimulor	Synoid Simulor	LongGuns		0
+/Lotus/Weapons/Syndicates/CephalonSuda/Melee/CSHeliocor	Synoid Heliocor	Melee		0
+/Lotus/Weapons/Syndicates/CephalonSuda/Pistols/CSDroidArray	Gammacor	Pistols		0
+/Lotus/Weapons/Syndicates/CephalonSuda/Pistols/CSSynoidGammacor	Synoid Gammacor	Pistols		0
+/Lotus/Weapons/Syndicates/NewLoka/LongGuns/NLTigris	Sancti Tigris	LongGuns		0
+/Lotus/Weapons/Syndicates/NewLoka/Melee/NLMagistar	Sancti Magistar	Melee		0
+/Lotus/Weapons/Syndicates/NewLoka/Pistols/NLCastanas	Sancti Castanas	Pistols		0
+/Lotus/Weapons/Syndicates/PerrinSequence/LongGuns/PSPenta	Secura Penta	LongGuns		0
+/Lotus/Weapons/Syndicates/PerrinSequence/Melee/PSLecta	Secura Lecta	Melee		0
+/Lotus/Weapons/Syndicates/PerrinSequence/Pistols/PSDualCestra	Secura Dual Cestra	Pistols		0
+/Lotus/Weapons/Syndicates/RedVeil/Bows/RVCernos	Rakta Cernos	LongGuns		0
+/Lotus/Weapons/Syndicates/RedVeil/Melee/RVDarkDagger	Rakta Dark Dagger	Melee		0
+/Lotus/Weapons/Syndicates/RedVeil/Pistols/RVBallistica	Rakta Ballistica	Pistols		0
+/Lotus/Weapons/Syndicates/SteelMeridian/LongGuns/SMHek	Vaykor Hek	LongGuns		0
+/Lotus/Weapons/Syndicates/SteelMeridian/Melee/SMSydon	Vaykor Sydon	Melee		0
+/Lotus/Weapons/Syndicates/SteelMeridian/Pistols/SMMarelok	Vaykor Marelok	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkLexPistols	Aklex	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkLexPrimePistols	Aklex Prime	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkimboAutoPistols	Afuris	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkimboBolto	Akbolto	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkimboPistol	Aklato	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkimboShotGun	Akbronco	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/AkimboViperPistols	Twin Vipers	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/DualMagnus	Akmagnus	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/DualMagnusPrime	Akmagnus Prime	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/DualVastos	Akvasto	Pistols		0
+/Lotus/Weapons/Tenno/Akimbo/PrimeAkimboShotGun	Akbronco Prime	Pistols		0
+/Lotus/Weapons/Tenno/Archwing/Melee/ExaltedArchScythe/ExaltedAWScytheWeapon	Corufell	Melee		0
+/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon	Vinquibus (Melee)	Melee		0
+/Lotus/Weapons/Tenno/Bayonet/TnBayonetRifleWeapon	Vinquibus	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/AntlerBow/AntlerBow	Cernos	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/AsymetricalBow/AsymetricalBow	Daikyu	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/DaxDuviriAsymetricalBow/DaxDuviriAsymmetricalLongBowPlayerWeapon	Cinta	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/DuelistBow/DuelistBow	Nunchasa	Primary		0
+/Lotus/Weapons/Tenno/Bows/HuntingBow	Paris	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/Omicrus/OmicrusPlayerWep	Nataruk	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/PrimeCernos/PrimeCernos	Cernos Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/PrimeDaikyu/PrimeDaikyuBow	Daikyu Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/PrimeDerelictCernos/DerelictCernos	Proboscis Cernos	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/PrimeHuntingBow	Paris Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/StalkerBow	Dread	LongGuns		0
+/Lotus/Weapons/Tenno/Bows/TnChoirBow/TnChoirBow	Evensong	LongGuns		0
+/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire	Grimoire	Pistols		0
+/Lotus/Weapons/Tenno/Grimoire/TnGrimoire	Grimoire	Pistols		0
+/Lotus/Weapons/Tenno/LongGuns/DexTheThird/DexTheThird	Dex Sybaris	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/DoubleBarrelShotgun/TennoDoubleBarrelShotgun	Tigris	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/DrakeRifle/DrakeRifle	Tiberon	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/FiveShotSniper/FiveShotSniper	Rubico	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/GarudaCrossbow/GarudaCrossbow	Nagantaka	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/Gunbrella/ShrineMaidenGunbrellaWeapon	Higasa	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/GyreRifle/GyreRifleWeapon	Alternox	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/LoginPrimary/SundialRifle	Zenith	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/Miter/TnoMiter	Panthera	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PaxDuviricusShotgun/PaxDuviricusShotgun	Rauta	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeAcceltra/PrimeAcceltraWeapon	Acceltra Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeAfentis/PrimeAfentisWeapon	Afentis Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeAlternox/PrimeAlternoxWeapon	Alternox Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeAstilla/AstillaPrimeWeapon	Astilla Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeBaza/PrimeBazaGun	Baza Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeBoltor/PrimeBoltor	Boltor Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeBurston/PrimeBurston	Burston Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeCedo/PrimeCedoWeapon	Cedo Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeCorinth/PrimeCorinth	Corinth Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeFulmin/PrimeFulmin	Fulmin Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeLightningGun/PrimeLightningGun	Vadarya Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeNagantaka/PrimeNagantakaWeapon	Nagantaka Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimePanthera/PrimePanthera	Panthera Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimePerigale/PrimePerigaleSniper	Perigale Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimePhantasma/PhantasmaPrimeShotgun	Phantasma Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeScourge/PrimeScourgeWeapon	Scourge Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeSoma/PrimeSomaRifle	Soma Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeSteflos/PrimeSteflosShotgun	Steflos Prime	Primary		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeStradavar/PrimeStradavarGun	Stradavar Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeStrun/PrimeStrunWeapon	Strun Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeSybaris/PrimeSybarisRifle	Sybaris Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeTenora/TenoraPrimeWeapon	Tenora Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeTiberon/PrimeTiberonRifle	Tiberon Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeTigris/PrimeTigris	Tigris Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeTrumna/PrimeTrumnaWeapon	Trumna Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeVectis/PrimeVectisRifle	Vectis Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/PrimeZhuge/PrimeZhugeCrossbow	Zhuge Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/RepeatingCrossbow/RepeatingCrossbow	Zhuge	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/RevenantShotgun/RevenantShotgun	Phantasma	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/RubicoPrime/RubicoPrimeWeapon	Rubico Prime	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/SapientPrimary/SapientPrimaryWeapon	Acceltra	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TennoTommyGun/TennoTommyGunRifle	Stradavar	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnAlchemistShotgun/TnAlchemistShotgun	Cedo	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnBardRifle/TnBardRifle	Tenora	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnBeltFedRifle/TnBeltFedRifleWeapon	Reconifex	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnGlassShotgun/TnGlassShotgunGun	Astilla	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnHeavyShotgun/TnHeavyShotgunGun	Corinth	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnHopliteSpear/TnHopliteSpearGunWeapon	Afentis	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnInkRifle/TnInkRifleWeapon	Enkaus	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnModQuestRifle/TnModQuestRifleWeapon	Thornbak	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnPriestSpear/TnPriestSpearGun	Scourge	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnQuadSniper/TnQuadSniper	Perigale	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnRailjackRifle/RailjackRifleGun	Quellor	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnRevolverRifle/TnRevolverRifleGun	Veldt	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnRifleErsatz/TnRifleErsatzWeapon	Aeolak	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnSMG/TnSMGWeapon	Baza	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnWispRifle/TnWispRifle	Fulmin	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnoLeverAction/TnoLeverActionRifle	Sybaris	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnoLotusPodShotgun/TnoLotusPodShotgun	Steflos	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/TnoPrmryXbow/TnoPrmryXbowWeapon	Attica	LongGuns		0
+/Lotus/Weapons/Tenno/LongGuns/WraithLatron/WraithLatron	Latron Wraith	LongGuns		0
+/Lotus/Weapons/Tenno/Melee/Axe/AxeWeapon	Scindo	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/DualAxeWeapon	Dual Zoren	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/DualInfestedAxesWeapon	Dual Ichor	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/PrimeScindo/PrimeScindoWeapon	Scindo Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/PrimeVorunaAxeWeapon	Sarofang Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/PrimeZoren/PrimeZorenAxeWeapon	Dual Zoren Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Axe/WolfFrameAxeWeapon	Sarofang	Melee		0
+/Lotus/Weapons/Tenno/Melee/BrassKnuckles/BrassKnuckles	Kogake	Melee		0
+/Lotus/Weapons/Tenno/Melee/Claws/TennoClaws	Venka	Melee		0
+/Lotus/Weapons/Tenno/Melee/CronusSword/CronusLongSword	Cronus	Melee		0
+/Lotus/Weapons/Tenno/Melee/CronusSword/PrimeCronusLongSword	Dakra Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Dagger/CeramicDagger	Ceramic Dagger	Melee		0
+/Lotus/Weapons/Tenno/Melee/Dagger/Dagger	Heat Dagger	Melee		0
+/Lotus/Weapons/Tenno/Melee/Dagger/DarkDagger	Dark Dagger	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualDagger/DualDagger	Fang	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualDagger/DualEtherDagger	Ether Daggers	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualDagger/FangPrimeDagger	Fang Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualKamas/DualKamas	Dual Kamas	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualKamas/SingleKama	Kama	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualShortSword/DualEtherSword	Dual Ether	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualShortSword/DualHeatSwords	Dual Heat Swords	Melee		0
+/Lotus/Weapons/Tenno/Melee/DualShortSword/DualShortSword	Dual Skana	Melee		0
+/Lotus/Weapons/Tenno/Melee/Fist/Fist	Furax	Melee		0
+/Lotus/Weapons/Tenno/Melee/Fist/FuraxWraith	Furax Wraith	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gauntlet/BrawlerKnuckles/BrawlerKnuckles	Tekko	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gauntlet/Gauntlet	Ankyros	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gauntlet/PrimeAnkyros/PrimeAnkyros	Ankyros Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Glaives/Boomerang/BoomerangWeapon	Kestrel	Melee		0
+/Lotus/Weapons/Tenno/Melee/Glaives/LightGlaive/LightGlaiveWeapon	Glaive	Melee		0
+/Lotus/Weapons/Tenno/Melee/Glaives/PrimeGlaive/PrimeGlaiveWeapon	Glaive Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Glaives/PrimeKestrel/PrimeKestrel	Kestrel Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Glaives/TeshinGlaive/TnTeshinGlaiveWep	Orvius	Melee		0
+/Lotus/Weapons/Tenno/Melee/GreatSword/GreatSword	Gram	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gunblade/GunbladeAutomatic/TnoGunbladeAutomatic	Sarpa	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gunblade/RedeemerPrime/RedeemerPrimeWep	Redeemer Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Gunblade/TnoGunblade	Redeemer	Melee		0
+/Lotus/Weapons/Tenno/Melee/Hammer/DaxDuviriHammer/DaxDuviriHammerWeapon	Sampotes	Melee		0
+/Lotus/Weapons/Tenno/Melee/Hammer/GlassHammer/GlassHammer	Volnus	Melee		0
+/Lotus/Weapons/Tenno/Melee/Hammer/HammerWeapon	Fragor	Melee		0
+/Lotus/Weapons/Tenno/Melee/Hammer/IceHammer/IceHammer	Sibear	Melee		0
+/Lotus/Weapons/Tenno/Melee/Hammer/ThrowingHammer	Wolf Sledge	Melee		0
+/Lotus/Weapons/Tenno/Melee/HeavyScythe/DuviriScythe/DuviriHeavyScytheWeapon	Hespar	Melee		0
+/Lotus/Weapons/Tenno/Melee/HeavyScythe/TnOrionSiriusScythe/TnOrionScytheWeapon	Wrath	Melee		0
+/Lotus/Weapons/Tenno/Melee/HeavyScythe/TnOrionSiriusScythe/TnSiriusScytheWeapon	Pride	Melee		0
+/Lotus/Weapons/Tenno/Melee/LongSword/EtherSword	Ether Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/LongSword/LongSword	Skana	Melee		0
+/Lotus/Weapons/Tenno/Melee/LongSword/SkanaPrime	Skana Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Maces/PaladinMace/PaladinMaceWeapon	Magistar	Melee		0
+/Lotus/Weapons/Tenno/Melee/Nunchaku/Nunchaku/Nunchaku	Ninkondi	Melee		0
+/Lotus/Weapons/Tenno/Melee/Nunchaku/TnoNunchaku/TnoNunchaku	Shaku	Melee		0
+/Lotus/Weapons/Tenno/Melee/PersianMachete/DjinnMachete	Gazal Machete	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/DaxDuviriPolearm/DaxDuviriPolearmWeapon	Edun	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/FlowerPowerPolearm/FlowerPowerPolearmWep	Tonbo	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/Naginata/ShrineMaidenNaginataWeapon	Amanata	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/PolearmWeapon	Orthos	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/PrimeGuandao/PrimeGuandaoWeapon	Guandao Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/PrimePolearmWeapon	Orthos Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/TnGuandaoPolearm/TnGuandaoPolearmWeapon	Guandao	Melee		0
+/Lotus/Weapons/Tenno/Melee/Polearms/TnHalberdPolearm/TnHalberdPolearmWeapon	Cassowar	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeDualKamas/PrimeDualKamas	Dual Kamas Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeFragor/PrimeFragor	Fragor Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeKogake/KogakePrimeKnuckles	Kogake Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeNinkondi/PrimeNikondi	Ninkondi Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeSilvaAegis/PrimeSilvaAegis	Silva & Aegis Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeTekko/PrimeTekko	Tekko Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeVenKa/PrimeVenkaClaws	Venka Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/PrimeVolnus/VolnusPrimeWeapon	Volnus Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/EtherScytheWeapon	Ether Reaper	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/ParisScythe/ParisScythe	Anku	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/PrimeVento/PrimeVentoScythe	Venato Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/ReaperWeapon	Reaper Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/StalkerScytheWeapon	Hate	Melee		0
+/Lotus/Weapons/Tenno/Melee/Scythe/TnChoirScythe/TnChoirScythe	Harmony	Melee		0
+/Lotus/Weapons/Tenno/Melee/Soma/SomaDualKamas	Dual Raza	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/GrnStaff	Amphis	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/MonkSpade/TnoMonkStaff	Tipedo	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/PrimeBo/PrimeBoWeapon	Bo Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/SingleStaff	Cadus	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/Staff	Bo	Melee		0
+/Lotus/Weapons/Tenno/Melee/Staff/TipedoPrime/TipedoPrimeWeapon	Tipedo Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/SunDialAxe/SundialAxeWeapon	Zenistar	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/CrpBigSlash/CrpBigSlash	Tenet Exec	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/CutlassAndPoignard/CutlassPoignardSwords	Nami Skyla	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/CutlassAndPoignard/TennoCutlass	Nami Solo	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/DarkSword/DarkLongSword	Dark Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/DarkSword/DarkSwordDaggerHybridWeapon	Dark Split-Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/DaxDuviriKatana/DaxDuviriKatanaWeapon	Syam	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/DaxDuviriTwoHandedKatana/DaxDuviriTwoHandedKatanaWeapon	Azothane	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/DexTheSecond/DexTheSecond	Dex Dakra	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/GreatSword/TennoGreatSword	Galatine	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/HeatSword/HeatLongSword	Heat Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/JawSword/JawLongSword	Jaw Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/Dex2023Nikana/Dex2023Nikana	Dex Nikana	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/Katana	Nikana	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/KatanaAndWakizashi/LowKatana	Dragon Nikana	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/KrisDagger/KrisDagger	Karyst	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/NWIIIOrokinSword/NWOrokinSword	Vitrica	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PRapier/DestrezaPrime	Destreza Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PangolinSword/PangolinLongSword	Pangolin Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PlasmaSword/PlasmaLongSword	Plasma Sword	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeDualKeres/PrimeDualKeresWeapon	Dual Keres Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeGalatine/PrimeGalatine	Galatine Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeGram/PrimeGram	Gram Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeKaryst/PrimeKrisDagger	Karyst Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeKatana/PrimeNikana	Nikana Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeMasseter/PrimeMasseter	Masseter Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeNamiSkyla/PrimeNamiSkyla	Nami Skyla Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeOkina/PrimeOkina	Okina Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimePangolinSword/PrimePangolinSword	Pangolin Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeTatsu/PrimeTatsuWeapon	Tatsu Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/PrimeWar/PrimeWarWeapon	War Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/QuillSword/QuillDualSwords	Dual Keres	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/StalkerMios/OperationsLacera	Ceti Lacera	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/StalkerMios/StalkerMios	Lacera	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/StalkerTwo/StalkerTwoGreatSword	War	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/StalkerTwo/StalkerTwoSmallSword	Broken War	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TennoSai/TennoSais	Okina	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/ThreeLeaf/ThreeLeaf	Endura	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TnChiselKanabo/TnChiselKanabo	Masseter	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TnDagathBladeWhip/TnDagathBladeWhip	Dorrclave	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TnRailjackGreatKatana/TnRailJackGreatKatanaWeapon	Pennant	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TnTwoHandedKatana/TnTwoHandedKatana	Tatsu	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/TnoRapier/TnoRapier	Destreza	Melee		0
+/Lotus/Weapons/Tenno/Melee/Swords/UmbraKatana/UmbraKatana	Skiajati	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/DaxDuviriMaceShieldWeapon	Argo & Vel	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/MeleeContestWinnerOne/TennoSwordShield	Silva & Aegis	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/MortiforShieldAndSword/MortiforShieldAndSword	Tak & Lug	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/PacifistShieldAndSword/PacifistShieldSword	Cobra & Crane	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/PrimeCobraAndCrane/PrimeCobraAndCraneWeapon	Cobra & Crane Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/SwordsAndBoards/SundialSwordBoard/SundialBoardSword	Sigma & Octantis	Melee		0
+/Lotus/Weapons/Tenno/Melee/Tonfa/Boltonfa/Boltonfa	Boltace	Melee		0
+/Lotus/Weapons/Tenno/Melee/Tonfa/TonfaContestWinner/TennoTonfa	Kronen	Melee		0
+/Lotus/Weapons/Tenno/Melee/Tonfa/TonfaContestWinnerPrime/TonfaContestWinnerPrimeWeapon	Kronen Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Warfan/PrimeGunsen/PrimeGunsenWeapon	Gunsen Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Warfan/PrimeQuassus/PrimeQuassusWeapon	Quassus Prime	Melee		0
+/Lotus/Weapons/Tenno/Melee/Warfan/TnBrokenFrameWarfan/TnBrokenFrameWarfanWeapon	Quassus	Melee		0
+/Lotus/Weapons/Tenno/Melee/Warfan/TnMoonWarfan/MoonWarfanWeapon	Vericres	Melee		0
+/Lotus/Weapons/Tenno/Melee/Warfan/WarfanWeapon	Gunsen	Melee		0
+/Lotus/Weapons/Tenno/Melee/Whips/SpiderWhip/SpiderWhipWeapon	Spinnerex	Melee		0
+/Lotus/Weapons/Tenno/Pistol/AutoPistol	Furis	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/BroncoPrime	Bronco Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/BurstPistol	Sicarus	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/CrossBow	Bolto	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/HandShotGun	Bronco	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/HeavyPistol	Lex	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/LatoPrime	Lato Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/LatoVandal	Lato Vandal	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/Pistol	Lato	Pistols		0
+/Lotus/Weapons/Tenno/Pistol/RevolverPistol	Vasto	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/1999EntHybridPistolWeapon/1999EntHybridPistolWeapon	Riot-848	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/AllNew1hSG/AllNew1hSG	Euphona Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/AutomaticHandCrossbow/AutoCrossBow	Ballistica	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/ConclaveLeverPistol/ConclaveLeverPistol	Zylok	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/DexFuris/DexFuris	Dex Furis	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/DuelistPistols/DuelistPistols	Aksondol	Secondary		0
+/Lotus/Weapons/Tenno/Pistols/HarlequinGun/HarlequinPistols	Akzani	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/Magnum/Magnum	Magnus	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAfuris/PrimeAFurisWeapon	Afuris Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAkarius/PrimeAkariusWeapon	Akarius Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAkbolto/PrimeAkBoltoWeapon	Akbolto Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAkjagara/AkJagaraPrime	Akjagara Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAksomati/PrimeAksomati	Aksomati Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAkstiletto/PrimeAkstiletto	Akstiletto Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeAthodai/PrimeAthodaiPistolWeapon	Athodai Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeBallistica/PrimeBallistica	Ballistica Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeEpitaph/PrimeEpitaphSidearmWeapon	Epitaph Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeHystrix/PrimeHystrixWeapon	Hystrix Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeKnell/PrimeKnellWeapon	Knell Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeKompressa/PrimeKompressa	Kompressa Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeLex/PrimeLex	Lex Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeMagnus/PrimeMagnusWeapon	Magnus Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimePandero/PanderoPrimeWeapon	Pandero Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimePyrana/PrimePyranaPistol	Pyrana Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeSicarus/PrimeSicarusPistol	Sicarus Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeVasto/AkPrimeVasto/AkPrimeVastoPistol	Akvasto Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeVasto/PrimeVastoPistol	Vasto Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeVelox/PrimeVeloxPistol	Velox Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeZakti/PrimeZaktiPistol	Zakti Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/PrimeZylok/ZylokPrimePistol	Zylok Prime	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/QuillDartgun/QuillDartGunWeapon	Hystrix	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/SapientPistol/SapientPistol	Akarius	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/SawnOffShotgun/TennoHandShotgun	Pyrana	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/SomaSidearm/AkimboSomaPistols	Aksomati	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/SundialGun/SundialPistol	Azima	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TennoUzi/TennoUzi	Akstiletto	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TigrisRedeemerSetPistol/TnoBladedPistols	Akjagara	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnBardPistol/TnBardPistolGun	Pandero	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnGuandoPistol/TnGuandoPistolGun	Zakti	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnJetTurbine/TnJetTurbinePistolWeapon	Athodai	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnOdaliskSmg/TnOdaliskSmgPistol	Velox	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnPriestPistolScope/TnPriestPistolWeapon	Knell	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnWraitheSidearm/TnWraitheSidearmWeapon	Epitaph	Pistols		0
+/Lotus/Weapons/Tenno/Pistols/TnYareliPistol/TnYareliPistolWeapon	Kompressa	Pistols		0
+/Lotus/Weapons/Tenno/Rifle/BoltoRifle	Boltor	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/BratonPrime	Braton Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/BurstRifle	Burston	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/HeavyRifle	Gorgon	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/LatronPrime	Latron Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/Rifle	Braton	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/SemiAutoRifle	Latron	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/SniperRifle	Snipetron	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/StartingRifle	MK1-Braton	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/TennoAR	Soma	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/TennoSniperRifle	Vectis	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/VIPRifle	Braton Vandal	LongGuns		0
+/Lotus/Weapons/Tenno/Rifle/VandalSniperRifle	Snipetron Vandal	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/DoubleBarrelShotgun	Sobek	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/FullAutoShotgun	Boar	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/PrimeBoar	Boar Prime	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/QuadShotgun	Hek	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/Shotgun	Strun	LongGuns		0
+/Lotus/Weapons/Tenno/Shotgun/ShotgunVandal	Strun Wraith	LongGuns		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/GlassKunai/GlassKunaiWeapon	Fusilai	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/Kunai	Kunai	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/LiDagger/LiDagger	Spira	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/PrimeLiDagger/PrimeLiDagger	Spira Prime	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/PrimeThrowingStar/PrimeHikou	Hikou Prime	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/StalkerKunai	Despair	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/StickyBomb/StickyBombs	Castanas	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/TennoStars	Hikou	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/TnChoirframeKunai/TnChoirframeKunai	Cantare	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/TnOraxiaFlechette/TnOraxiaFlechette	Scyotid	Pistols		0
+/Lotus/Weapons/Tenno/ThrowingWeapons/U18ThrowingKnives/U18throwingknives	Talons	Pistols		0
+/Lotus/Weapons/Tenno/Zariman/LongGuns/PumpShotgun/ZarimanPumpShotgun	Felarx	LongGuns		1
+/Lotus/Weapons/Tenno/Zariman/LongGuns/SemiAutoRifle/ZarimanSemiAutoRifle	Phenmor	LongGuns		1
+/Lotus/Weapons/Tenno/Zariman/Melee/Dagger/ZarimanDaggerWeapon	Innodem	Melee		1
+/Lotus/Weapons/Tenno/Zariman/Melee/HeavyScythe/ZarimanHeavyScythe/ZarimanHeavyScytheWeapon	Thalys	Melee		1
+/Lotus/Weapons/Tenno/Zariman/Melee/Tonfas/ZarimanTonfaWeapon	Praedos	Melee		1
+/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol	Laetum	Pistols		1
+/Lotus/Weapons/Thanotech/EntFistIncarnon/EntFistIncarnon	Ruvox	Melee		1
+/Lotus/Weapons/Thanotech/EntSphereHammer/EntSphereHammer	Ekhein	Melee		0
+/Lotus/Weapons/Thanotech/EntratiWristGun/EntratiWristGunWeapon	Onos	Pistols		1
+/Lotus/Weapons/Thanotech/ThanoPistol/ThanotechPistol	Sepulcrum	Pistols		0
+/Lotus/Weapons/Thanotech/ThanoRifle/ThanotechRifle	Trumna	LongGuns		0
+/Lotus/Weapons/VoidTrader/PrismaGrakata	Prisma Grakata	LongGuns		0
+/Lotus/Weapons/VoidTrader/PrismaSkana	Prisma Skana	Melee		0
+/Lotus/Weapons/VoidTrader/VTDetron	Mara Detron	Pistols		0

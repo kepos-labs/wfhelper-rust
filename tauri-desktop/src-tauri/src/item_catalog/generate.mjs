@@ -69,3 +69,39 @@ const projected = [...entries]
 const output = projected.join('\n') + '\n';
 writeFileSync(new URL('./projection.tsv', import.meta.url), output);
 console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);
+
+// Keep the names in English for the shared Incarnon family keys and Circuit rotation.
+// Other inventory weapons still need a known ID so the tracker can confirm a family is missing.
+const incarnonEntries = new Map();
+const natives = new Set();
+const inventoryWeaponSlots = new Set(['LongGuns', 'Pistols', 'Melee']);
+for (const category of ['Primary', 'Secondary', 'Melee']) {
+  for (const item of json(wfcdRoot, `data/json/${category}.json`)) {
+    if (!validId(item.uniqueName)) continue;
+    if (item.tags?.includes('Incarnon')) natives.add(item.uniqueName);
+    incarnonEntries.set(item.uniqueName, [cleanName(item.name), category, '']);
+  }
+}
+for (const [id, item] of Object.entries(json(pepRoot, 'ExportWeapons.json'))) {
+  if (!validId(id)) continue;
+  if (!inventoryWeaponSlots.has(item.productCategory)) {
+    if (!natives.has(id)) incarnonEntries.delete(id);
+    continue;
+  }
+  const [name, category] = incarnonEntries.get(id) ?? [];
+  incarnonEntries.set(id, [cleanName(english[item.name] ?? name ?? item.name), item.productCategory ?? category ?? '', '']);
+}
+for (const [id, item] of Object.entries(json(pepRoot, 'ExportResources.json'))) {
+  if (validId(id) && id.includes('/IncarnonAdapters/')) {
+    incarnonEntries.set(id, [cleanName(english[item.name]), '', '']);
+  }
+}
+for (const [id, item] of Object.entries(json(pepRoot, 'ExportRecipes.json'))) {
+  if (validId(id) && natives.has(item.resultType)) incarnonEntries.set(id, ['', '', item.resultType]);
+}
+const incarnonRows = [...incarnonEntries]
+  .filter(([, [name, , product]]) => name || product)
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([id, fields]) => [id, ...fields, natives.has(id) ? '1' : '0'].join('\t'));
+writeFileSync(new URL('./mastery-incarnons.tsv', import.meta.url), incarnonRows.join('\n') + '\n');
+console.log(`${incarnonRows.length} Incarnon lookup records`);

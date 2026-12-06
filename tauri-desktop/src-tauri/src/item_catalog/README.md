@@ -6,6 +6,8 @@ Run `node generate.mjs <unpacked PEP package directory> <unpacked WFCD package d
 
 The app loads no image data with the index. It uses image references for visible inventory and foundry entries, with the WFCD image as a fallback.
 
+`mastery-incarnons.tsv` comes from the same generator and package versions. Its exact weapon, adapter and recipe identifiers let Mastery resolve Incarnon ownership, evolutions and native blueprints even when public feeds are unavailable. The Circuit rotation still requires a current world-state response.
+
 `prime-sets.json` lists Prime equipment sets whose parts can be matched to the published WFCD component table. The Public Export Plus recipe link resolves crafted Warframe components back to their tradable blueprints. Ordinary resources used for fabrication do not form part of a trade set. Regenerate with `node generate-sets.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.
 
 `mastery-sets.json` adds non-Prime sets with verified tradeable parts from the same package pair and the explicit exceptions from WFHelper 2.1.1’s `src/lib/inventory/fullSetOverrides.ts`. The generator emits both files from those inputs. The Mastery collection also uses a separate count for unranked, unlevelled equipment components.
