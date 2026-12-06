@@ -1,9 +1,9 @@
-use super::{Parser, MAX_BYTES, MAX_RUNS};
+use super::{archive_path, archive_rows, ArchiveImport, Parser, MAX_BYTES, MAX_RUNS};
 use serde_json::{json, Value};
 use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri_plugin_dialog::DialogExt;
@@ -79,6 +79,7 @@ pub(super) struct Source {
     offset: u64,
     parser: Parser,
     revision: u32,
+    archived_revision: Option<u32>,
 }
 
 impl Source {
@@ -90,6 +91,7 @@ impl Source {
             offset: 0,
             parser: Parser::default(),
             revision,
+            archived_revision: None,
         };
         source.refresh()?;
         Ok(source)
@@ -157,6 +159,15 @@ impl Source {
         Ok(changed)
     }
 
+    fn archive(&mut self, path: &Path) -> Result<Option<ArchiveImport>, String> {
+        if self.archived_revision == Some(self.revision) {
+            return Ok(None);
+        }
+        let report = archive_rows(path, self.parser.snapshot())?;
+        self.archived_revision = Some(self.revision);
+        Ok(Some(report))
+    }
+
     pub(super) fn report(&self, seen: Option<u32>, warning: Option<String>) -> Value {
         let snapshot = (seen != Some(self.revision))
             .then(|| json!({"rows": self.parser.snapshot().collect::<Vec<_>>()}));
@@ -211,13 +222,18 @@ pub(crate) async fn choose_mission_log(
 }
 
 #[tauri::command]
-pub(crate) async fn poll_mission_log(seen: Option<u32>) -> Result<Option<Value>, String> {
+pub(crate) async fn poll_mission_log(
+    app: tauri::AppHandle,
+    seen: Option<u32>,
+    auto_archive: Option<bool>,
+) -> Result<Option<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut state = FOLLOW.lock().map_err(|_| LOCK_ERROR)?;
         let Follow { source, revision } = &mut *state;
         let Some(source) = source else {
             return Ok(None);
         };
+        let archive_selected = auto_archive == Some(true) && seen == Some(source.revision);
         let warning = match source.refresh() {
             Ok(true) => {
                 *revision = revision.wrapping_add(1);
@@ -227,7 +243,16 @@ pub(crate) async fn poll_mission_log(seen: Option<u32>) -> Result<Option<Value>,
             Ok(false) => None,
             Err(error) => Some(error),
         };
-        Ok(Some(source.report(seen, warning)))
+        let can_archive = archive_selected && warning.is_none();
+        let mut report = source.report(seen, warning);
+        if can_archive {
+            match archive_path(&app).and_then(|path| source.archive(&path)) {
+                Ok(Some(imported)) => report["archive_import"] = json!(imported),
+                Ok(None) => (),
+                Err(error) => report["archive_error"] = json!(error),
+            }
+        }
+        Ok(Some(report))
     })
     .await
     .map_err(|_| LOCK_ERROR.to_owned())?
@@ -286,6 +311,31 @@ mod tests {
         append(&path, END.as_bytes());
         assert!(!source.refresh().unwrap());
         assert_eq!(rows(&source).as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn automatic_archive_retries_without_adding_incomplete_or_duplicate_missions() {
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("EE.log");
+        let archive = temp.path().join("missions.json");
+        fs::write(&log, format!("{HEADER}{START}{}", END.trim_end())).unwrap();
+        let mut source = Source::open(log.clone(), 1).unwrap();
+        assert_eq!(source.archive(&archive).unwrap().unwrap().added, 0);
+        assert!(!archive.exists());
+
+        append(&log, b"\n");
+        assert!(source.refresh().unwrap());
+        source.revision += 1;
+        fs::write(&archive, "invalid archive").unwrap();
+        assert!(source.archive(&archive).is_err());
+        assert_eq!(fs::read_to_string(&archive).unwrap(), "invalid archive");
+        fs::remove_file(&archive).unwrap();
+        assert_eq!(source.archive(&archive).unwrap().unwrap().added, 1);
+        assert!(source.archive(&archive).unwrap().is_none());
+
+        let mut reopened = Source::open(log, 3).unwrap();
+        let report = reopened.archive(&archive).unwrap().unwrap();
+        assert_eq!((report.added, report.duplicates), (0, 1));
     }
 
     #[test]

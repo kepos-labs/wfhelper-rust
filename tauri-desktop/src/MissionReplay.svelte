@@ -20,9 +20,11 @@
   let error = $state('');
   let page = $state(0);
   let followed = $state('');
+  let autoArchive = $state(false);
+  let followArchiveStatus = $state('');
   let warning = $state('');
   let seen = null;
-  let pendingPoll = false;
+  let pendingPoll = $state(false);
   let revision = 0;
   let destroyed = false;
   const pageSize = 30;
@@ -47,8 +49,16 @@
     pendingPoll = true;
     const request = revision;
     try {
-      const report = await invoke('poll_mission_log', { seen });
-      if (!destroyed && request === revision) applyFollow(report);
+      const report = await invoke('poll_mission_log', { seen, autoArchive });
+      if (destroyed || request !== revision) return;
+      applyFollow(report);
+      if (!autoArchive) return;
+      if (report?.archive_error) followArchiveStatus = report.archive_error;
+      if (report?.archive_import) {
+        const { added, duplicates, undated } = report.archive_import;
+        followArchiveStatus = `${added} ajoutées · ${duplicates} déjà présentes · ${undated} fins sans date ignorées`;
+        if (archived) await refreshArchive();
+      }
     } catch (reason) {
       if (!destroyed && request === revision) warning = String(reason);
     } finally { pendingPoll = false; }
@@ -68,10 +78,11 @@
     try {
       if (stop) {
         await invoke('stop_mission_log');
+        autoArchive = false;
         applyFollow(null);
       } else {
         const report = await invoke('choose_mission_log');
-        if (report && !destroyed) { page = 0; applyFollow(report); }
+        if (report && !destroyed) { autoArchive = false; page = 0; applyFollow(report); }
       }
     } catch (reason) { error = String(reason); }
     finally { busy = false; }
@@ -106,6 +117,7 @@
       const selected = await invoke('replay_mission_log');
       if (selected) {
         await invoke('stop_mission_log');
+        autoArchive = false;
         applyFollow(null);
         replay = selected;
         page = 0;
@@ -140,7 +152,12 @@
       {#if followed}<button type="button" disabled={busy || archiveBusy} onclick={() => changeFollow(true)}>Arrêter le suivi du journal</button>{/if}
     </div>
   </div>
-  {#if followed}<p>Suivi local · {followed} · Actualisation toutes les quatre secondes dans cet onglet</p>{/if}
+  {#if followed}
+    <p>Suivi local · {followed} · Actualisation toutes les quatre secondes dans cet onglet</p>
+    <label><input type="checkbox" bind:checked={autoArchive} disabled={busy || pendingPoll}
+      onchange={() => { followArchiveStatus = ''; }}> Archiver les fins datées du journal suivi</label>
+    {#if autoArchive}<p role="status">{followArchiveStatus}</p>{/if}
+  {/if}
   <p class="notice" role="status">{warning}</p>
   {#if busy}<p role="status">Lecture du journal…</p>{/if}
   {#if error}<p class="notice" role="alert">{error}</p>{/if}

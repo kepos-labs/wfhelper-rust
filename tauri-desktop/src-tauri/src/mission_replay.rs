@@ -343,7 +343,13 @@ fn archive_log(path: &Path, log: &[u8]) -> Result<ArchiveImport, String> {
         .iter()
         .rposition(|&byte| byte == b'\n')
         .map_or(&[][..], |index| &log[..=index]);
-    let rows = parse(complete)?;
+    archive_rows(path, parse(complete)?.iter())
+}
+
+fn archive_rows<'a>(
+    path: &Path,
+    rows: impl Iterator<Item = &'a Session>,
+) -> Result<ArchiveImport, String> {
     let _guard = ARCHIVE_WRITE
         .lock()
         .map_err(|_| "Historique temporairement indisponible.")?;
@@ -354,7 +360,7 @@ fn archive_log(path: &Path, log: &[u8]) -> Result<ArchiveImport, String> {
         undated: 0,
     };
     let mut enriched = false;
-    for row in rows.into_iter().filter(|row| row.outcome == "committed") {
+    for row in rows.filter(|row| row.outcome == "committed") {
         let (Some(started_at), Some(ended_at), Some(journal_epoch)) =
             (row.started_at, row.ended_at, row.journal_epoch)
         else {
@@ -365,8 +371,8 @@ fn archive_log(path: &Path, log: &[u8]) -> Result<ArchiveImport, String> {
             ended_at,
             started_at,
             journal_epoch,
-            kind: row.kind,
-            node: row.node,
+            kind: row.kind.clone(),
+            node: row.node.clone(),
         };
         if let Some(existing) = archive.missions.get(&observed) {
             report.duplicates += 1;
