@@ -512,7 +512,7 @@ mod tests {
     }
 }
 
-fn sacrifice_stock<'a>(
+pub(crate) fn sacrifice_stock<'a>(
     snapshot: &'a Value,
     exclude_pending: bool,
     reusable: impl Fn(&str) -> bool,

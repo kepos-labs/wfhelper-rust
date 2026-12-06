@@ -4,6 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
+  import { excludeFoundryClaims } from './syndicateSettings.js';
   import { filterExpandedRecipeChildren, filterRecipeTree, summarizeRecipeTree } from './syndicateRecipeTree.js';
   import SyndicateRecipeViewport from './SyndicateRecipeViewport.svelte';
 
@@ -40,6 +41,9 @@
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = target => invoke('wiki_search', {
     query: target.name, itemId: target.id, mode: 'item', exact: true, page: 0, reload: false,
+  });
+  const searchRecipe = (id, quantity) => invoke('item_recipe_tree', {
+    itemId: id, quantity, excludePending: excludeFoundryClaims(),
   });
 
   onMount(() => {
@@ -156,7 +160,7 @@
     };
     setStatus('');
     try {
-      const next = await invoke('item_recipe_tree', { itemId: id, quantity });
+      const next = await searchRecipe(id, quantity);
       if (component && selectedComponent !== component) return;
       if (!next) {
         setStatus('Aucune recette exacte trouvée dans le catalogue.');
@@ -258,7 +262,7 @@
     recipeBranches[key] = { open: false, busy: true, children: null, status: '', unavailable: false };
     const branch = recipeBranches[key];
     try {
-      const recipe = await invoke('item_recipe_tree', { itemId: node.id, quantity: node.missing });
+      const recipe = await searchRecipe(node.id, node.missing);
       if (!recipe?.root.children.length || ancestors.includes(recipe.root.id)) {
         branch.status = 'Aucune recette supplémentaire pour ce composant.';
         branch.unavailable = true;

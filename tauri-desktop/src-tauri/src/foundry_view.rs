@@ -409,6 +409,38 @@ mod tests {
     }
 
     #[test]
+    fn syndicate_recipe_ownership_uses_the_same_stock_and_foundry_preference_as_rank_costs() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Lotus/FinalBp": {"resultType": "/Lotus/Final", "ingredients": [
+                {"ItemType": "/Lotus/Gear", "ItemCount": 2},
+                {"ItemType": "/Lotus/Resource", "ItemCount": 3},
+                {"ItemType": "/Lotus/ReusableBp"}
+            ]},
+            "/Lotus/ReusableBp": {"resultType": "/Lotus/Reusable", "consumeOnUse": false, "ingredients": []}
+        })).unwrap();
+        let inventory = json!({
+            "Recipes": [
+                {"ItemType": "/Lotus/FinalBp", "ItemCount": 1},
+                {"ItemType": "/Lotus/ReusableBp", "ItemCount": 1},
+                {"ItemType": "/Lotus/Resource", "ItemCount": 1}
+            ],
+            "MiscItems": [{"ItemType": "/Lotus/Resource", "ItemCount": 2}],
+            "SpecialItems": [{"ItemType": "/Lotus/Gear", "ItemCount": 99}],
+            "PendingRecipes": [{"ItemType": "/Lotus/FinalBp"}, {"ItemType": "/Lotus/ReusableBp"}]
+        });
+        for (exclude, blueprint_owned) in [(true, "0"), (false, "1")] {
+            let stock = syndicate_recipe_stock(&inventory, &book, exclude);
+            let tree = contextual_recipe_tree(&book, &stock, &recipes::Counts::new(), "/Lotus/Final", 1)
+                .unwrap().unwrap();
+            let owned = |id| tree.root.children.iter().find(|child| child.id == id).unwrap().owned.as_str();
+            assert_eq!(owned("/Lotus/FinalBp"), blueprint_owned);
+            assert_eq!(owned("/Lotus/ReusableBp"), "1");
+            assert_eq!(owned("/Lotus/Resource"), "3");
+            assert_eq!(owned("/Lotus/Gear"), "1");
+        }
+    }
+
+    #[test]
     fn cumulative_duration_counts_each_run_and_keeps_unknown_or_overflow_distinct() {
         let book = recipes::parse_recipe_export(&json!({
             "/Final": {"resultType": "/Item", "buildTime": 120, "ingredients": []},
@@ -933,6 +965,7 @@ pub(crate) async fn item_recipe_tree(
     app: tauri::AppHandle,
     item_id: String,
     quantity: Option<String>,
+    exclude_pending: Option<bool>,
 ) -> Result<Option<ItemRecipeTree>, String> {
     if item_id.len() > 768 || !item_id.starts_with("/Lotus/") || item_id.chars().any(char::is_control) {
         return Err("Identifiant de recette invalide.".into());
@@ -956,7 +989,23 @@ pub(crate) async fn item_recipe_tree(
         }
         let _ = refresh_inventory(library);
         let book = library.recipes.as_ref().ok_or("Catalogue de recettes indisponible.")?;
-        let (stock, pending) = craft_inventory(&library.inventory);
+        let (stock, pending) = match exclude_pending {
+            Some(exclude) => (syndicate_recipe_stock(library.inventory.snapshot(), book, exclude), recipes::Counts::new()),
+            None => craft_inventory(&library.inventory),
+        };
         contextual_recipe_tree(book, &stock, &pending, &item_id, quantity)
     }).await
+}
+
+fn syndicate_recipe_stock(
+    snapshot: &serde_json::Value,
+    book: &recipes::RecipeBook,
+    exclude_pending: bool,
+) -> recipes::Counts {
+    crate::world_view::sacrifice_stock(snapshot, exclude_pending, |id| {
+        book.get(id).is_some_and(|recipe| recipe.reusable)
+    })
+    .into_iter()
+    .map(|(id, count)| (id.to_owned(), count))
+    .collect()
 }
