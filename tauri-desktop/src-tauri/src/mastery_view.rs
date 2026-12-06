@@ -530,11 +530,14 @@ fn foundry_suggestions(
         *value = (*value).max(*count);
     }
     let mut pending = recipes::Counts::new();
+    let mut pending_products = recipes::Counts::new();
     let mut access = BTreeMap::<&str, roadmap::Access>::new();
     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
     for order in foundry::pending_orders(inventory.snapshot()) {
         *pending.entry(order.blueprint.clone()).or_default() += 1;
         if let Some(recipe) = book.get(&order.blueprint) {
+            let products = pending_products.entry(recipe.product.clone()).or_default();
+            *products = products.saturating_add(recipe.output);
             let candidate = match order.status(now) {
                 foundry::DeadlineStatus::Ready => roadmap::Access::Claimable,
                 foundry::DeadlineStatus::Building => roadmap::Access::Building,
@@ -550,8 +553,22 @@ fn foundry_suggestions(
         if access.contains_key(recipe.product.as_str())
             || excluded.contains(recipe.product.as_str())
             || !masterable.contains(recipe.product.as_str())
-            || stock.get(blueprint).copied().unwrap_or(0) == 0
         {
+            continue;
+        }
+        let held = stock.get(blueprint).copied().unwrap_or_default();
+        let reserved = pending.get(blueprint).copied().unwrap_or_default();
+        if held == 0 || (!recipe.reusable && held <= reserved) {
+            continue;
+        }
+        let mut waiting = false;
+        let covered = recipe.ingredients.iter().all(|(id, needed)| {
+            let missing = needed.saturating_sub(stock.get(id).copied().unwrap_or_default());
+            waiting |= missing > 0;
+            pending_products.get(id).copied().unwrap_or_default() >= missing
+        });
+        if covered && waiting {
+            access.insert(&recipe.product, roadmap::Access::FoundryParts);
             continue;
         }
         let goals = recipes::Counts::from([(blueprint.clone(), 1)]);
@@ -707,6 +724,31 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roadmap_waits_for_exact_pending_components_only_if_they_cover_all_needs() {
+        let book = recipes::parse_recipe_export(&json!({
+            "/Lotus/CompleteBp":{"resultType":"/Lotus/Complete","ingredients":[{"ItemType":"/Lotus/Part","ItemCount":2}]},
+            "/Lotus/ShortBp":{"resultType":"/Lotus/Short","ingredients":[{"ItemType":"/Lotus/Part","ItemCount":3}]},
+            "/Lotus/OtherBp":{"resultType":"/Lotus/Other","ingredients":[{"ItemType":"/Lotus/OtherPart","ItemCount":1}]},
+            "/Lotus/PartBp":{"resultType":"/Lotus/Part","num":2,"ingredients":[]}
+        })).unwrap();
+        let snapshot = json!({
+            "Recipes":[{"ItemType":"/Lotus/CompleteBp","ItemCount":1},{"ItemType":"/Lotus/ShortBp","ItemCount":1},{"ItemType":"/Lotus/OtherBp","ItemCount":1}],
+            "PendingRecipes":[{"ItemType":"/Lotus/PartBp","CompletionDate":"2090-10-10T00:00:00Z"}]
+        });
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-roadmap-pending-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::write(&path, snapshot.to_string()).unwrap();
+        let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let suggestions = foundry_suggestions(&inventory, &book, &[], &BTreeSet::from(["/Lotus/Complete", "/Lotus/Short", "/Lotus/Other"]));
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].id, "/Lotus/Complete");
+        assert_eq!(suggestions[0].action, "Attendre les composants");
+        assert!(!suggestions[0].ready);
+    }
 
     #[test]
     fn objective_readiness_reserves_ready_goals_from_shared_stock_in_pin_order() {
