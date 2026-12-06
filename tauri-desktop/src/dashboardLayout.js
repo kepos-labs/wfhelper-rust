@@ -34,12 +34,17 @@ function knownIds(value) {
 
 function normalizeDashboardLayout(layout) {
   const hidden = knownIds(layout?.hidden);
+  const spans = Object.fromEntries(ids.map(id => {
+    const span = layout?.spans?.[id];
+    return [id, dashboardSpans(id).includes(span) ? span : id === 'arbitration' ? 'full' : 1];
+  }));
   return {
     order: [...new Set([...knownIds(layout?.order), ...ids])],
     hidden: hidden.length < ids.length ? hidden : [],
-    spans: Object.fromEntries(ids.map(id => {
-      const span = layout?.spans?.[id];
-      return [id, dashboardSpans(id).includes(span) ? span : id === 'arbitration' ? 'full' : 1];
+    spans,
+    columns: Object.fromEntries(ids.flatMap(id => {
+      const column = layout?.columns?.[id];
+      return spans[id] === 1 && (column === 0 || column === 1) ? [[id, column]] : [];
     })),
   };
 }
@@ -62,7 +67,15 @@ export function updateDashboardLayout(layout, id, action) {
     return hidden.length < layout.order.length ? { ...layout, hidden } : layout;
   }
   if (dashboardSpans(id).includes(action)) {
-    return { ...layout, spans: { ...layout.spans, [id]: action } };
+    const columns = { ...layout.columns };
+    if (action !== 1) delete columns[id];
+    return { ...layout, columns, spans: { ...layout.spans, [id]: action } };
+  }
+  if (layout.spans[id] === 1 && ['auto', 'left', 'right'].includes(action)) {
+    const columns = { ...layout.columns };
+    if (action === 'auto') delete columns[id];
+    else columns[id] = action === 'left' ? 0 : 1;
+    return { ...layout, columns };
   }
   const offset = action === 'up' ? -1 : action === 'down' ? 1 : 0;
   const target = index + offset;
@@ -70,4 +83,33 @@ export function updateDashboardLayout(layout, id, action) {
   const order = layout.order.slice();
   [order[index], order[target]] = [order[target], order[index]];
   return { ...layout, order };
+}
+
+// In the large layout a wide widget ends the current run. Unassigned widgets
+// follow their nearest assigned predecessor, or the first assignment if leading.
+export function planDashboardColumns(layout) {
+  const groups = [];
+  let run = [];
+  function flush() {
+    if (!run.length) return;
+    const columns = [[], []];
+    let column = run.map(id => layout.columns[id]).find(value => value !== undefined);
+    const split = Math.ceil(run.length / 2);
+    run.forEach((id, index) => {
+      if (layout.columns[id] !== undefined) column = layout.columns[id];
+      columns[column ?? (index < split ? 0 : 1)].push(id);
+    });
+    groups.push({ id: run[0], columns });
+    run = [];
+  }
+  for (const id of layout.order) {
+    if (layout.hidden.includes(id)) continue;
+    if (layout.spans[id] === 1) run.push(id);
+    else {
+      flush();
+      groups.push({ id, full: true });
+    }
+  }
+  flush();
+  return groups;
 }
