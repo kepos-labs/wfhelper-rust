@@ -430,24 +430,44 @@ fn inventory_estimates(
 pub(crate) struct InventoryEstimates {
     items: BTreeMap<String, InventoryEstimate>,
     warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stocks: Option<Vec<InventoryMarketStock>>,
+}
+
+#[derive(Serialize)]
+struct InventoryMarketStock {
+    id: String,
+    quantity: String,
 }
 
 #[tauri::command]
 pub(crate) async fn inventory_market_values(
     app: tauri::AppHandle,
     refresh: bool,
+    include_stock: Option<bool>,
 ) -> Result<InventoryEstimates, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ids = {
+        let (stock, inventory_warning) = {
             let state = app.state::<Mutex<crate::Library>>();
-            let library = state.lock().map_err(|error| error.to_string())?;
-            library.inventory.rows.iter()
+            let mut library = state.lock().map_err(|error| error.to_string())?;
+            let warning = if include_stock == Some(true) {
+                crate::refresh_inventory(&mut library).err()
+                    .map(|error| format!("Inventaire local indisponible · {error}"))
+            } else {
+                None
+            };
+            let stock = crate::inventory_stacks(&library.inventory)
                 .filter(|(_, _, amount)| *amount > 0)
-                .map(|(_, id, _)| id.clone())
-                .collect::<BTreeSet<_>>()
+                .map(|(_, id, amount)| (id.to_owned(), amount))
+                .collect::<Vec<_>>();
+            (stock, warning)
         };
-        if ids.is_empty() {
-            return Ok(InventoryEstimates::default());
+        if stock.is_empty() {
+            return Ok(InventoryEstimates {
+                stocks: include_stock.filter(|enabled| *enabled).map(|_| Vec::new()),
+                warning: inventory_warning,
+                ..InventoryEstimates::default()
+            });
         }
         let catalog_warning = if refresh {
             // One shared catalogue and one shared price snapshot, even after a warm restart.
@@ -462,7 +482,13 @@ pub(crate) async fn inventory_market_values(
         let (quotes, warning) = roadmap_prices(&app);
         let state = app.state::<Mutex<CatalogCache>>();
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
-        Ok(InventoryEstimates { items: inventory_estimates(ids, &quotes, catalog.as_deref()), warning: catalog_warning.or(warning) })
+        let ids = stock.iter().map(|(id, _)| id.clone()).collect::<BTreeSet<_>>();
+        let items = inventory_estimates(ids, &quotes, catalog.as_deref());
+        let stocks = (include_stock == Some(true)).then(|| stock.into_iter()
+            .filter(|(id, _)| items.contains_key(id))
+            .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
+            .collect());
+        Ok(InventoryEstimates { items, stocks, warning: inventory_warning.or(catalog_warning).or(warning) })
     }).await.map_err(|error| error.to_string())?
 }
 

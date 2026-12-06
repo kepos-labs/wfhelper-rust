@@ -588,29 +588,33 @@ mod tests {
     }
 }
 
-fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
+fn inventory_stacks(inventory: &Inventory) -> impl Iterator<Item = (&str, &str, u64)> {
     let mut built = std::collections::HashMap::new();
     for build in &inventory.modular_builds {
         *built.entry((build.category.as_str(), build.chassis.as_str())).or_insert(0_u64) += 1;
     }
-    inventory
-        .rows
-        .iter()
-        .filter_map(|(category, id, quantity)| {
-            let built_count = built.get(&(category.as_str(), id.as_str())).copied().unwrap_or(0);
-            if built_count > 0 && *quantity <= built_count {
-                return None;
-            }
+    inventory.rows.iter().filter_map(move |(category, id, quantity)| {
+        let built_count = built.get(&(category.as_str(), id.as_str())).copied().unwrap_or(0);
+        if built_count > 0 && *quantity <= built_count {
+            return None;
+        }
+        Some((category.as_str(), id.as_str(), quantity - built_count))
+    })
+}
+
+fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
+    inventory_stacks(inventory)
+        .map(|(category, id, quantity)| {
             let metadata = item_catalog::presentation(id);
-            Some(InventoryRow {
-                id: id.clone(),
-                category: category.clone(),
+            InventoryRow {
+                id: id.to_owned(),
+                category: category.to_owned(),
                 name: metadata.name.to_owned(),
-                quantity: (quantity - built_count).to_string(),
+                quantity: quantity.to_string(),
                 image: metadata.image,
                 fallback_image: metadata.fallback_image,
                 build: None,
-            })
+            }
         })
         .chain(inventory.modular_builds.iter().map(|build| {
             let base = item_catalog::presentation(&build.chassis);
@@ -640,6 +644,27 @@ fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
             }
         }))
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn inventory_stacks_keep_only_unassembled_modular_copies() {
+    let chassis = "/Lotus/Kitgun/Chassis";
+    let mut inventory = Inventory::default();
+    inventory.rows.push(("Pistols".into(), chassis.into(), 3));
+    inventory.rows.push(("LongGuns".into(), chassis.into(), u64::MAX));
+    inventory.modular_builds.push(wfhelper_rust::ModularBuild {
+        key: "qa-assembled".into(), category: "Pistols".into(), chassis: chassis.into(),
+        kind: "Kitgun", parts: Vec::new(),
+    });
+
+    assert_eq!(inventory_stacks(&inventory).collect::<Vec<_>>(), [
+        ("Pistols", chassis, 2), ("LongGuns", chassis, u64::MAX),
+    ]);
+    let visible = inventory_display_rows(&inventory);
+    assert_eq!(visible.len(), 3);
+    assert_eq!(visible.iter().filter(|row| row.build.is_some()).count(), 1);
+    assert_eq!(visible[0].quantity, "2");
 }
 
 #[tauri::command]
