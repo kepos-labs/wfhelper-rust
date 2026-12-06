@@ -202,6 +202,29 @@ async function exerciseMasteryCollectionFilters() {
   `);
   await click('main button', 'Collection');
   await waitFor('the installed Collection filters', filters);
+  const chooseStatus = value => evaluate(`
+    (() => {
+      const status = document.querySelector('#mastery-status');
+      if (!status || ![...status.options].some(option => option.value === ${text(value)})) return false;
+      status.value = ${text(value)};
+      status.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `);
+  await waitFor('the installed missing equipment filter', () => chooseStatus('missing'));
+  await waitFor('no missing status without a verified mastery history', () =>
+    hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
+  const currentStock = JSON.parse(stock(27, 8));
+  await writeSnapshot(JSON.stringify({ ...currentStock,
+    XPInfo: [{ ItemType: '/Lotus/Powersuits/Rhino/Rhino', XP: 900000 }],
+  }));
+  await waitFor('confirmed missing rows after the mastery history arrives', () => evaluate(`
+    [...document.querySelectorAll('table[aria-label="Collection de maîtrise"] tbody tr')]
+      .some(row => row.cells[2]?.textContent.startsWith('Manquant'))
+  `));
+  await writeSnapshot(JSON.stringify(currentStock));
+  await waitFor('the restored unknown mastery history', () =>
+    hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
   await waitFor('the Warframes category and mastered status', () => evaluate(`
     (() => {
       const category = document.querySelector('#mastery-category');

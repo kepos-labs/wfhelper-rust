@@ -1,6 +1,16 @@
 export function collectionStatus(row) {
   if (row.mastered) return 'mastered';
-  return row.owned === true || (row.credited ?? 0) > 0 ? 'progress' : 'untracked';
+  return row.owned != null || (row.credited ?? 0) > 0 ? 'progress' : 'untracked';
+}
+
+export function matchesCollectionStatus(row, filter, historyAvailable) {
+  if (filter === 'all') return true;
+  if (!row) return false;
+  const status = collectionStatus(row);
+  if (filter === 'history') return row.owned === false;
+  if (filter === 'owned') return row.owned === true && !row.mastered;
+  if (filter === 'missing') return historyAvailable && status === 'untracked';
+  return status === filter;
 }
 
 export const foundryCollectionLabels = {

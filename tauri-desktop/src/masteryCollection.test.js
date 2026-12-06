@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { collectionStatus, collectionQuoteBatch, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
+import { collectionStatus, matchesCollectionStatus, collectionQuoteBatch, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection } from './masteryCollection.js';
 
 test('historical progress, unranked ownership and unknown evidence remain distinct', () => {
   const rows = [
@@ -11,10 +11,10 @@ test('historical progress, unranked ownership and unknown evidence remain distin
     { category: 'Warframes', mastered: false, owned: null, credited: null },
     { category: 'Mêlée', mastered: false, owned: null, credited: null },
   ];
-  deepEqual(rows.map(collectionStatus), ['mastered', 'progress', 'progress', 'untracked', 'untracked', 'untracked']);
+  deepEqual(rows.map(collectionStatus), ['mastered', 'progress', 'progress', 'progress', 'untracked', 'untracked']);
   const summary = summarizeCollection(rows, true);
-  deepEqual(summary.overall, { total: 6, mastered: 1, progress: 2, untracked: 3 });
-  deepEqual(summary.groups.get('Warframes'), { total: 5, mastered: 1, progress: 2, untracked: 2 });
+  deepEqual(summary.overall, { total: 6, mastered: 1, progress: 3, untracked: 2 });
+  deepEqual(summary.groups.get('Warframes'), { total: 5, mastered: 1, progress: 3, untracked: 1 });
   deepEqual(summary.groups.get('Mêlée'), { total: 1, mastered: 0, progress: 0, untracked: 1 });
 });
 
@@ -63,4 +63,17 @@ test('Platine sorts exact confirmed prices and never re-requests a failed quote 
   deepEqual(collectionQuoteBatch([...rows, ...rows], quotes), ['/Lotus/D']);
   deepEqual(collectionQuoteBatch(rows, quotes, true), ['/Lotus/A', '/Lotus/B', '/Lotus/C', '/Lotus/D']);
   deepEqual(collectionQuoteBatch(Array.from({ length: 20 }, (_, i) => ({ id: '/Lotus/' + i })), new Map()).length, 16);
+});
+
+test('missing mastery requires a valid history and excludes sold or already mastered gear', () => {
+  const missing = { owned: null, mastered: false, credited: null };
+  const sold = { owned: false, mastered: false, credited: 0 };
+  const mastered = { owned: false, mastered: true, credited: 30 };
+  equal(matchesCollectionStatus(missing, 'missing', false), false);
+  equal(matchesCollectionStatus(missing, 'missing', true), true);
+  equal(matchesCollectionStatus(undefined, 'missing', true), false);
+  equal(matchesCollectionStatus(sold, 'missing', true), false);
+  equal(matchesCollectionStatus(sold, 'progress', true), true);
+  equal(matchesCollectionStatus(mastered, 'missing', true), false);
+  equal(matchesCollectionStatus(mastered, 'history', true), true);
 });

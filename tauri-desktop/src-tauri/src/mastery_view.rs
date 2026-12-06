@@ -27,6 +27,7 @@ pub struct Snapshot {
     source_revision: Option<String>,
     warning: Option<String>,
     collection: Vec<Equipment>,
+    mastery_history_available: bool,
     account: Option<Account>,
     completion: completion::AccountCompletion,
     completion_error: Option<String>,
@@ -2095,11 +2096,11 @@ pub async fn mastery_snapshot(
             dojo_research: crate::inventory_sets::dojo_research(item.item_type),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
+        let mastery_history_available = source_time(inventory).is_some() && warning.is_none() && has_mastery_history(snapshot);
         if source_time(inventory).is_some() {
-            let history_available = warning.is_none() && has_mastery_history(snapshot);
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
                 let status = mastery_equipment_status(id);
-                let (maximum, remaining_xp) = untracked_mastery_xp(status, history_available);
+                let (maximum, remaining_xp) = untracked_mastery_xp(status, mastery_history_available);
                 Equipment {
                     name: mastery_item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
@@ -2244,6 +2245,6 @@ pub async fn mastery_snapshot(
             None => (None, None),
         };
         let source_revision = inventory.revision();
-        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })
+        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, mastery_history_available, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })
     }).await.map_err(|error| error.to_string())?
 }

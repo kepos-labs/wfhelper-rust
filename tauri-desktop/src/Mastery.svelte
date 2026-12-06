@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
-  import { collectionStatus, collectionQuoteBatch, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection, validCollectionPrice } from './masteryCollection.js';
+  import { matchesCollectionStatus, collectionQuoteBatch, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection, validCollectionPrice } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
@@ -16,7 +16,7 @@
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
   const viewKey = 'wfhelper.mastery.view';
   const collectionFiltersKey = 'wfhelper.mastery.collection.filters';
-  const collectionStatuses = ['all', 'mastered', 'progress', 'owned', 'history', 'untracked', 'subsumed', 'not-subsumed', 'shards'];
+  const collectionStatuses = ['all', 'mastered', 'progress', 'missing', 'owned', 'history', 'untracked', 'subsumed', 'not-subsumed', 'shards'];
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const breakdownKey = 'wfhelper.mastery.breakdown';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
@@ -139,10 +139,7 @@
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     matchesEquipmentAvailability(row, primeFilter, vaultFilter) &&
     matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
-    (match(row.name) || match(row.id)) && (filter === 'all' ||
-      (filter === 'mastered' && row.mastered) || (filter === 'owned' && row.owned && !row.mastered) ||
-      (filter === 'history' && row.owned === false) || (filter === 'untracked' && collectionStatus(row) === 'untracked') ||
-      (filter === 'progress' && collectionStatus(row) === 'progress') ||
+    (match(row.name) || match(row.id)) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
       (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes));
   const setCategory = 'incomplete-sets';
@@ -153,11 +150,8 @@
       (!pinnedOnly || pins.includes(set.id)) &&
       matchesEquipmentAvailability(set, primeFilter, vaultFilter) &&
       matchesFoundryState(foundryStateById.get(set.id), effectiveFoundryFilter, data?.foundry_states_available) &&
-      (filter === 'all' || (filter === 'mastered' && equipment?.mastered) ||
-        (filter === 'owned' && equipment?.owned && !equipment.mastered) ||
-        (filter === 'history' && equipment?.owned === false) ||
-        (filter === 'progress' && equipment && collectionStatus(equipment) === 'progress') ||
-        (filter === 'untracked' && (!equipment || collectionStatus(equipment) === 'untracked')));
+      (matchesCollectionStatus(equipment, filter, data?.mastery_history_available === true) ||
+        (filter === 'untracked' && !equipment));
   }), sort, collectionById, platinumQuotes));
   const collectionQuotes = $derived(family === setCategory ? incompleteSets : collection);
   const nextCollectionQuotes = $derived(collectionQuoteBatch(collectionQuotes, platinumQuotes));
@@ -753,7 +747,7 @@
     }}>
       <option value="all">Tous</option>
       {#if tab === 'Collection'}
-        <option value="mastered">Maîtrisés</option><option value="progress">En cours</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
+        <option value="missing">Manquants</option><option value="mastered">Maîtrisés</option><option value="progress">En cours</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
         {#if family !== setCategory}
           <option value="subsumed">Absorbés par le Helminth</option><option value="not-subsumed">À absorber par le Helminth</option>
           <option value="shards">Avec éclats d’Archonte</option>
@@ -924,6 +918,9 @@
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
     <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
   {/if}
+  {#if filter === 'missing' && !data?.mastery_history_available && !busy}
+    <p class="notice" role="status">Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.</p>
+  {/if}
   {#if family === setCategory}
     {#if data?.source}
       <p>{count.format(incompleteSets.length)} ensembles incomplets</p>
@@ -971,7 +968,7 @@
           <tr><th scope="row"><button class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
             <button type="button" class="equipment-link" aria-pressed={detailId === row.id} aria-disabled={busy}
               onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
-            <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : 'Non suivi'}
+            <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : data?.mastery_history_available ? 'Manquant' : 'Non suivi'}
               {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
               {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
               {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
@@ -986,7 +983,7 @@
       </tbody>
     </table>
   </div>
-  {#if data && !collection.length}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
+  {#if data && !collection.length && !(filter === 'missing' && !data.mastery_history_available)}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
   {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
   {/if}
 {:else if tab === 'Feuille de route'}
