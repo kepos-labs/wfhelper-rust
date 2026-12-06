@@ -268,9 +268,12 @@ enum Refresh {
     Unchanged,
 }
 
-fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refresh, (i64, String)> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
+type SnapshotResponse = ureq::http::Response<ureq::Body>;
+
+fn snapshot_config(timeout: Duration, proxy: Option<ureq::Proxy>) -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .proxy(proxy)
         .http_status_as_error(false)
         .max_redirects(0)
         .tls_config(
@@ -279,22 +282,28 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
-        .build();
+        .build()
+}
+
+fn request_snapshot(
+    agent: &ureq::Agent,
+    url: &str,
+    tag: Option<&str>,
+) -> Result<Option<SnapshotResponse>, (i64, String)> {
     let client = concat!("WFHelper-Rust/", env!("CARGO_PKG_VERSION"));
-    let agent = ureq::Agent::new_with_config(config);
     let mut request = agent
-        .get(URL)
+        .get(url)
         .header("Accept", "application/json")
         .header("User-Agent", client)
         .header("x-wfhelper-client", client);
     if let Some(tag) = tag {
         request = request.header("If-None-Match", tag);
     }
-    let mut response = request
+    let response = request
         .call()
         .map_err(|_| (MIN_RETRY_MS, "Snapshot de prix indisponible.".into()))?;
     match response.status().as_u16() {
-        304 if tag.is_some() => return Ok(Refresh::Unchanged),
+        304 if tag.is_some() => return Ok(None),
         429 => {
             let retry = response
                 .headers()
@@ -307,6 +316,17 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         200 => {}
         _ => return Err((MIN_RETRY_MS, "Snapshot de prix indisponible.".into())),
     }
+    Ok(Some(response))
+}
+
+fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refresh, (i64, String)> {
+    let agent = ureq::Agent::new_with_config(snapshot_config(
+        Duration::from_secs(8),
+        ureq::Proxy::try_from_env(),
+    ));
+    let Some(mut response) = request_snapshot(&agent, URL, tag)? else {
+        return Ok(Refresh::Unchanged);
+    };
     let etag = response
         .headers()
         .get("ETag")

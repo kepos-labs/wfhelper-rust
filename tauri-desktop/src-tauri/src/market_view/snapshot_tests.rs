@@ -1,4 +1,5 @@
 use super::*;
+use std::{io::BufRead, net::TcpListener, thread, time::Instant};
 
 const NOW: i64 = 1_796_583_900_000;
 
@@ -47,6 +48,62 @@ fn rejects_stale_and_wrong_basis_quotes_and_keeps_exact_ids() {
     assert!(quote_view(&quotes, NOW + PRICE_TTL_MS).is_empty());
 }
 
+fn local_rate_limit(retry_after: &str) -> (i64, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn({
+        let retry_after = retry_after.to_string();
+        move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("Local snapshot test connection failed: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            socket
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let headers = std::io::BufReader::new(&mut socket)
+                .lines()
+                .map(|line| line.unwrap())
+                .take_while(|line| !line.is_empty())
+                .take(32)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                headers[0],
+                "GET /v1/snapshot?client=closed-average-v3 HTTP/1.1"
+            );
+            assert!(headers
+                .iter()
+                .any(|header| header.eq_ignore_ascii_case("if-none-match: \"wf-test\"")));
+            write!(socket, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {retry_after}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    let config = snapshot_config(Duration::from_secs(3), None);
+    let agent = ureq::Agent::new_with_config(config);
+    let response = request_snapshot(
+        &agent,
+        &format!("http://{address}/v1/snapshot?client=closed-average-v3"),
+        Some("\"wf-test\""),
+    );
+    server.join().unwrap();
+    response
+        .err()
+        .expect("HTTP 429 must become a typed retry failure")
+}
+
 #[test]
 fn rate_limit_and_bad_updates_preserve_fresh_prior_quote() {
     let entry = PriceEntry {
@@ -67,7 +124,11 @@ fn rate_limit_and_bad_updates_preserve_fresh_prior_quote() {
         ..SnapshotCache::default()
     };
     let attempt = NOW + REFRESH_MS;
-    state.fail(attempt, 120_000, "Limite du serveur".into());
+    let (retry_ms, warning) = local_rate_limit("120");
+    assert_eq!(retry_ms, 120_000);
+    assert!(warning.contains("limite les requêtes"));
+    state.fail(attempt, retry_ms, warning.clone());
+    assert_eq!(state.current(attempt).1, Some(warning));
     assert!(!state.can_refresh(attempt + 119_999));
     assert!(state.can_refresh(attempt + 120_000));
     assert_eq!(state.current(attempt).0["/Lotus/Keep"].price, Some(11.0));
@@ -78,6 +139,11 @@ fn rate_limit_and_bad_updates_preserve_fresh_prior_quote() {
         state.current(attempt + 120_000).0["/Lotus/Keep"].price,
         Some(11.0)
     );
+}
+
+#[test]
+fn retry_after_with_invalid_value_uses_the_minimum_wait() {
+    assert_eq!(local_rate_limit("not-a-delay").0, MIN_RETRY_MS);
 }
 
 #[test]
