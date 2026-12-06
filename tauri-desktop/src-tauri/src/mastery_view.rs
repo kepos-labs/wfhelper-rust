@@ -481,7 +481,7 @@ fn offline_incarnon_entries() -> serde_json::Map<String, Value> {
     }).collect()
 }
 
-static OFFLINE_INCARNON_CATALOG: std::sync::LazyLock<Value> =
+pub(super) static OFFLINE_INCARNON_CATALOG: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| Value::Object(offline_incarnon_entries()));
 
 fn foundry_suggestions(

@@ -1,7 +1,8 @@
-use super::{rows, text};
+use super::{baro, rows, text};
+use crate::{item_catalog, mastery_view::{MASTERABLE_IDS, OFFLINE_INCARNON_CATALOG}};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use wfhelper_rust::incarnon::CIRCUIT_ROTATION;
+use wfhelper_rust::incarnon::{self, IncarnonKind, CIRCUIT_ROTATION};
 
 // Same weekly groups as the normal Circuit in WFHelper 2.1.1.
 const NORMAL: [[&str; 3]; 11] = [
@@ -18,12 +19,55 @@ const NORMAL: [[&str; 3]; 11] = [
     ["Garuda", "Baruuk", "Hildryn"],
 ];
 
-pub(super) fn plan(payload: &Value) -> Value {
+pub(super) fn plan(payload: &Value, snapshot: Option<&Value>) -> Value {
     let source = &payload["duviriCycle"]["choices"];
-    json!({
-        "normal": forecast(&NORMAL, &choices(source, "normal", "EXC_NORMAL")),
-        "steel": forecast(&CIRCUIT_ROTATION, &choices(source, "hard", "EXC_HARD")),
-    })
+    let mut normal = forecast(&NORMAL, &choices(source, "normal", "EXC_NORMAL"));
+    let mut steel = forecast(&CIRCUIT_ROTATION, &choices(source, "hard", "EXC_HARD"));
+    let stock = baro::stock(snapshot);
+    let visible_normal = rows(&normal["current"]).filter_map(text);
+    normal["rewards"] = Value::Array(visible_normal.map(|name| {
+        let search = key(name);
+        let mut matches = MASTERABLE_IDS.lines().filter(|id|
+            id.starts_with("/Lotus/Powersuits/") && key(item_catalog::name(id)) == search);
+        let id = matches.next().filter(|_| matches.next().is_none());
+        let meta = id.map(item_catalog::presentation);
+        json!({
+            "name": name, "id": id, "masterable": id.is_some(),
+            "image": meta.as_ref().and_then(|item| item.image.as_deref()),
+            "fallbackImage": meta.as_ref().and_then(|item| item.fallback_image.as_deref()),
+            "owned": id.and_then(|id| {
+                let held = stock.owns(id);
+                held.filter(|&owned| owned || snapshot.is_some_and(|value| value["Suits"].is_array()))
+            }),
+        })
+    }).collect());
+
+    let snapshot = snapshot.unwrap_or(&Value::Null);
+    let catalog = &*OFFLINE_INCARNON_CATALOG;
+    let current = rows(&steel["current"]).filter_map(text).collect::<Vec<_>>();
+    let projected = if current.is_empty() { Vec::new() } else { incarnon::project(snapshot, Some(catalog), &current) };
+    let complete = ["MiscItems", "LongGuns", "Pistols", "Melee"].iter()
+        .all(|column| snapshot[*column].is_array());
+    steel["rewards"] = Value::Array(current.into_iter().map(|name| {
+        let search = key(name);
+        let state = projected.iter().find(|row| row.kind == IncarnonKind::Genesis && key(&row.name) == search);
+        let id = catalog.as_object().and_then(|items| items.iter().find_map(|(id, entry)| {
+            let base = text(&entry["name"])?.strip_suffix(" Incarnon Genesis")?;
+            (key(base) == search).then_some(id.as_str())
+        }));
+        let meta = id.map(item_catalog::presentation);
+        let owned = state.and_then(|row| {
+            if row.unlocked || row.adapter_count > 0 { Some(true) }
+            else if complete && row.ownership_known { Some(false) }
+            else { None }
+        });
+        json!({
+            "name": name, "id": id, "masterable": false, "owned": owned,
+            "image": meta.as_ref().and_then(|item| item.image.as_deref()),
+            "fallbackImage": meta.as_ref().and_then(|item| item.fallback_image.as_deref()),
+        })
+    }).collect());
+    json!({ "normal": normal, "steel": steel })
 }
 
 fn choices<'a>(value: &'a Value, category: &str, category_key: &str) -> Vec<&'a str> {
@@ -67,13 +111,25 @@ mod tests {
             {"category":"normal","choices":["Garuda","Hildryn","Baruuk"]},
             {"categoryKey":"EXC_HARD","choices":["Atomos","Miter","DualToxocyst","Torid","DualIchor"]}
         ]}});
-        let result = plan(&data);
+        let result = plan(&data, None);
         assert_eq!(
             result["normal"]["weeks"][1],
             json!(["Excalibur", "Trinity", "Ember"])
         );
         assert_eq!(result["steel"]["current"][1], "Dual Toxocyst");
         assert_eq!(result["steel"]["weeks"][1][0], "Ack & Brunt");
+        let choices = &result["steel"]["rewards"];
+        assert!(choices[0]["owned"].is_null());
+        let snapshot = json!({
+            "LongGuns": [], "Pistols": [], "Melee": [],
+            "MiscItems": [{"ItemType":"/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ToridIncarnonUnlocker","ItemCount":1}],
+        });
+        let result = plan(&data, Some(&snapshot));
+        let torid = rows(&result["steel"]["rewards"]).find(|reward| reward["name"] == "Torid").unwrap();
+        assert_eq!(torid["owned"], true);
+        let atomos = rows(&result["steel"]["rewards"]).find(|reward| reward["name"] == "Atomos").unwrap();
+        assert_eq!(atomos["owned"], false);
+        assert!(result["normal"]["rewards"][0]["id"].is_string());
         let partial = forecast(&CIRCUIT_ROTATION, &["Torid", "Atomos", "Miter"]);
         assert_eq!(partial["current"], json!(["Torid", "Atomos", "Miter"]));
         assert!(partial["weeks"].as_array().unwrap().is_empty());

@@ -130,19 +130,23 @@ pub async fn world_snapshot(app: tauri::AppHandle) -> Result<Value, String> {
             let inventory = baro::live(&payload["voidTrader"]["inventory"]);
             json!({"name": baro.character, "location": baro.location, "start": baro.start_ms, "end": baro.end_ms, "inventory": inventory})
         });
-        let stock = if currently_available(&payload["vaultTrader"], now) {
-            let library = app.state::<Mutex<Library>>();
-            library.lock().ok().map_or_else(|| baro::stock(None), |library| {
+        let library = app.state::<Mutex<Library>>();
+        let (stock, circuit_calendar) = library.lock().ok().map_or_else(
+            || (baro::stock(None), circuit_calendar::plan(&payload, None)),
+            |mut library| {
+                let usable = refresh_inventory(&mut library).is_ok();
                 let inventory = &library.inventory;
-                baro::stock(source_time(inventory).map(|_| inventory.snapshot()))
-            })
-        } else {
-            baro::stock(None)
-        };
+                let snapshot = source_time(inventory).filter(|_| usable).map(|_| inventory.snapshot());
+                let stock = baro::stock(snapshot.filter(|_| currently_available(&payload["vaultTrader"], now)));
+                (stock, circuit_calendar::plan(&payload, snapshot))
+            },
+        );
+        let mut current_activities = activities(&payload, now, &stock);
+        current_activities["circuitCalendar"] = circuit_calendar;
         Ok(json!({
             "source": state.source_timestamp_ms, "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
-            "activities": activities(&payload, now, &stock),
+            "activities": current_activities,
         }))
     }).await.map_err(|error| error.to_string())?
 }
@@ -360,7 +364,6 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
         "alerts": alerts, "events": events, "invasions": invasions, "bounties": bounties,
         "nightwave": nightwave,
         "vendors": vendors::snapshot(payload, now, stock),
-        "circuitCalendar": circuit_calendar::plan(payload),
         "nightwaveSeason": {
             "number": payload["nightwave"]["season"].as_u64(),
             "start": time(&payload["nightwave"]["activation"]),

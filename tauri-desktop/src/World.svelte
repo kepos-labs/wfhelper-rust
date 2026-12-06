@@ -314,7 +314,7 @@
           {:else if id === 'resets'}{@render resetBlock()}
           {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} />
           {:else if id === 'resurgence'}<PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
-          {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
+          {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} {onEquipment} {onSources} />
           {:else if id === 'fissures'}{@render fissureBlock()}
           {:else if id === 'activities'}{@render activityBlock()}
           {:else if id === 'nightwave'}<NightwaveShop />
@@ -339,7 +339,7 @@
 {:else if tab === 'Résurgence Prime'}
   <PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
 {:else if tab === 'Circuit'}
-  <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
+  <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} {onEquipment} {onSources} />
 {:else if tab === 'Fissures'}
   {@render fissureBlock()}
 {:else if tab === 'Activités'}
