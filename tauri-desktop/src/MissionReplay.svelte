@@ -1,9 +1,10 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
+  import { missionRewardSource } from './missionRewardSummary.js';
   import { matchMissionRewards } from './missionMatches.js';
 
-  let { rewardReports = [] } = $props();
+  let { rewardReports = [], onRewardSources = null } = $props();
 
   let replay = $state.raw(null);
   let archived = $state.raw(null);
@@ -140,7 +141,13 @@
                 <td>{row.ended === null ? '—' : `${format.format(row.ended)} s`}</td><td>{outcome[row.outcome]}</td>
                 <td>{#if report}
                   <details><summary>{format.format(BigInt(report.credits))} crédits · {format.format(BigInt(report.endo))} endo</summary>
-                    {#if report.items.length}<ul>{#each report.items as item (item.key)}<li>{format.format(BigInt(item.quantity))} × {item.name}</li>{/each}</ul>{/if}
+                    {#if report.items.length}<ul>{#each report.items as item (item.key)}
+                      {@const destination = onRewardSources && missionRewardSource(item)}
+                      <li>{format.format(BigInt(item.quantity))} × {item.name}
+                        {#if destination}<button type="button" aria-label={`Voir les sources de ${item.name}`}
+                          onclick={() => onRewardSources(destination)}>Voir les sources</button>{/if}
+                      </li>
+                    {/each}</ul>{/if}
                     <p>Relevé associé par type et heure de fin.</p>
                   </details>
                 {:else}—{/if}</td>

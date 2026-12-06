@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { missionHistoryOverview, rewardSummary, withReward } from './missionRewardSummary.js';
+import { missionHistoryOverview, missionRewardSource, rewardSummary, withReward } from './missionRewardSummary.js';
 
 const ferrite = '/Lotus/Items/Ferrite';
 const item = (key, name, quantity) => ({ key, name, quantity });
@@ -33,4 +33,15 @@ test('mission overview uses the local day of each grouped report and keeps lates
     latest: rows[2], records: 3, today: 0n,
   });
   assert.deepEqual(missionHistoryOverview([], '2026-12-06'), { latest: null, records: 0, today: 0n });
+});
+
+test('reward links use exact Lotus identifiers, never a lookalike or name fallback', () => {
+  const first = { key: '/Lotus/Items/FirstReward', name: 'Même nom' };
+  const second = { key: '/Lotus/Items/SecondReward', name: 'Même nom' };
+  assert.deepEqual(missionRewardSource(first), { id: first.key, name: first.name });
+  assert.deepEqual(missionRewardSource(second), { id: second.key, name: second.name });
+  for (const key of ['/Other/Items/FirstReward', '/Lotus', '/Lotus/Foo\nBar', '/Lotus/Foo?text']) {
+    assert.equal(missionRewardSource({ ...first, key }), null);
+  }
+  assert.equal(missionRewardSource({ ...first, name: '' }), null);
 });
