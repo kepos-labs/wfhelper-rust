@@ -344,7 +344,9 @@ if mode == "world-baro-wiki":
     button(detached, "Voir les sources de Rubedo")
     visible_content(window, "Wiki")
     visible_content(window, "Rubedo")
-    includes_content(window, "Baro CI Rubedo")
+    find(window, "the Rubedo drop source",
+         lambda role, name: role in BUTTON_ROLES and name == "Détail de Baro CI Rubedo (Earth)")
+    includes_content(window, "1 résultat · Rubedo")
     assert not any(name and "Baro CI Rubico" in name for _, _, name in descendants(window))
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
