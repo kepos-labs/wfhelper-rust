@@ -45,6 +45,14 @@ fn name(item: &str) -> String {
         .to_lowercase()
 }
 
+pub(super) fn reward_catalogue(pool: &[&str]) -> BTreeMap<String, Value> {
+    pool.iter().filter_map(|reward| {
+        let id = crate::wiki_view::exact_item_id(reward)?;
+        let item = crate::item_catalog::presentation(id);
+        Some((name(reward), json!({"id":id,"image":item.image,"fallbackImage":item.fallback_image})))
+    }).collect()
+}
+
 pub(super) fn verified_stages(job: &Value, pool: &[&str]) -> Option<Value> {
     let key = table_key(job)?;
     let table = TABLES.get(&key)?.as_array()?;
@@ -82,6 +90,15 @@ pub(super) fn verified_stages(job: &Value, pool: &[&str]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reward_cards_resolve_quantities_without_guessing_an_ambiguous_mod() {
+        let catalogue = reward_catalogue(&["2X Morphics", "Pressure Point", "1,500 Credits Cache"]);
+        assert_eq!(catalogue["2x morphics"]["id"], "/Lotus/Types/Items/MiscItems/Morphic");
+        assert!(catalogue["2x morphics"]["image"].is_string());
+        assert!(catalogue.get("pressure point").is_none());
+        assert!(catalogue.get("1,500 credits cache").is_none());
+    }
     #[test]
     fn exact_deck_and_level_match_preserves_distinct_stage_chances() {
         let mut job = json!({

@@ -74,6 +74,10 @@ fn exact_alias<'a>(query: &str, index: &[ItemAlias<'a>]) -> Option<(&'a str, Opt
     Some((first.id, parent))
 }
 
+pub(crate) fn exact_item_id(query: &str) -> Option<&'static str> {
+    exact_alias(query, &ITEM_NAMES).map(|(id, _)| id)
+}
+
 fn item_links(app: &tauri::AppHandle, query: &str) -> Option<ItemLinks<'static>> {
     let (id, parent) = exact_alias(query, &ITEM_NAMES)?;
     let state = app.state::<Mutex<crate::Library>>();

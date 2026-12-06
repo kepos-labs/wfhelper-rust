@@ -344,7 +344,7 @@
           {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
           {:else if id === 'nightwave'}<NightwaveShop />
           {:else if id === 'baro'}<Baro visit={data?.baro} {now} />
-          {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} />
+          {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} {onSources} />
           {/if}
         {/if}
       </section>
@@ -373,7 +373,7 @@
 {:else if tab === 'Invasions'}
   <WorldInvasions invasions={activities?.invasions} />
 {:else if tab === 'Mises à prix'}
-  <WorldBounties bounties={activities?.bounties} {now} />
+  <WorldBounties bounties={activities?.bounties} {now} {onSources} />
 {:else if tab === 'Réinitialisations'}
   {@render resetBlock()}
 {/if}

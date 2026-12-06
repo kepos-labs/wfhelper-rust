@@ -279,15 +279,21 @@ fn activities(payload: &Value, now: i64, stock: &baro::Stock) -> Value {
                     let stages = bounty_stages::verified_stages(job, &pool);
                     Some(json!({
                         "name": text(&job["type"]).or_else(|| text(&job["typeKey"]))?,
+                        "id": text(&job["id"]),
+                        "detail": text(&job["challengeDesc"]),
                         "levels": job["enemyLevels"].as_array(),
                         "start": time(&job["activation"]),
                         "end": time(&job["expiry"]).or_else(|| time(&row["expiry"])),
                         "rewards": pool,
+                        "rewardCatalogue": bounty_stages::reward_catalogue(&pool),
                         "stages": stages,
                     }))
                 })
                 .collect();
-            (!jobs.is_empty()).then(|| json!({"name": name, "jobs": jobs}))
+            (!jobs.is_empty()).then(|| json!({
+                "name": name, "id": text(&row["syndicateKey"]).unwrap_or(name),
+                "end": time(&row["expiry"]), "jobs": jobs,
+            }))
         })
         .collect();
     let nightwave: Vec<_> = rows(&payload["nightwave"]["activeChallenges"])
