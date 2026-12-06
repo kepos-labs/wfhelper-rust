@@ -415,6 +415,37 @@ async function exerciseInventoryAndWorkspace() {
   } finally {
     cycles.close();
   }
+  await exerciseDetachedAlertSettings();
+}
+
+async function exerciseDetachedAlertSettings() {
+  await clickView('Monde');
+  await click('summary', 'Alertes de rotation');
+  await click('.world-alerts button', 'Ouvrir les alertes en fenêtre');
+  const alerts = await connectToPage('the detached rotation alert settings', url =>
+    url.searchParams.get('world-panel') === 'fissure-alerts');
+  const value = connection => evaluate('document.querySelector("#rotation-minutes")?.value', connection);
+  const setValue = (connection, minutes) => evaluate(`
+    (() => {
+      const control = document.querySelector('#rotation-minutes');
+      control.value = ${text(minutes)};
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `, connection);
+  try {
+    await waitFor('the standalone alert controls', () => value(alerts));
+    const original = await value(socket);
+    assert.ok(original, 'Expected the main rotation alert control.');
+    const changed = original === '5' ? '10' : '5';
+    await setValue(alerts, changed);
+    await waitFor('the main alert settings to follow the detached window', async () => await value(socket) === changed);
+    await setValue(socket, original);
+    await waitFor('the detached alert settings to follow the main window', async () => await value(alerts) === original);
+    console.log('Installed Windows rotation alert settings synchronized between the main and detached windows.');
+  } finally {
+    alerts.close();
+  }
 }
 
 async function exerciseWorldNotifications() {
