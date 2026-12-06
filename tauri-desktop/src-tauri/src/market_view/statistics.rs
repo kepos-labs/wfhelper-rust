@@ -60,6 +60,8 @@ struct HistoryPoint {
     time: i64,
     rank: Option<u16>,
     median: f64,
+    moving_average: Option<f64>,
+    average_price: Option<f64>,
     volume: Option<f64>,
 }
 
@@ -89,6 +91,8 @@ pub(super) fn closed_history(payload: &Value, now: i64) -> Result<ClosedHistory,
                     time,
                     rank,
                     median: number(&row["median"]).filter(|price| *price > 0.0)?,
+                    moving_average: number(&row["moving_avg"]).filter(|price| *price >= 0.0),
+                    average_price: number(&row["avg_price"]).filter(|price| *price >= 0.0),
                     volume: number(&row["volume"]).filter(|volume| *volume >= 0.0),
                 })
             })() else {
@@ -194,8 +198,8 @@ mod tests {
             "statistics_live": {"48hours": [{"datetime":"2026-12-06T09:00:00Z","median":999}]},
             "statistics_closed": {
                 "48hours": [
-                    {"datetime":"2026-12-06T09:00:00Z","median":40,"mod_rank":10,"volume":3},
-                    {"datetime":"2026-12-06T08:00:00Z","median":"12","mod_rank":0,"volume":2},
+                    {"datetime":"2026-12-06T09:00:00Z","median":40,"mod_rank":10,"volume":3,"moving_avg":"39.25","avg_price":44},
+                    {"datetime":"2026-12-06T08:00:00Z","median":"12","mod_rank":0,"volume":2,"moving_avg":-1,"avg_price":"NaN"},
                     {"datetime":"2026-12-06T09:00:00Z","median":18,"mod_rank":0,"order_type":"sell"},
                     {"datetime":"2026-12-06T09:00:00Z","median":80,"mod_rank":0,"order_type":"buy"},
                     {"datetime":"2026-12-06T11:00:00Z","median":500},
@@ -219,6 +223,10 @@ mod tests {
             ]
         );
         assert_eq!(history.days_90[0].median, 23.0);
+        assert_eq!(history.hours_48[0].moving_average, None);
+        assert_eq!(history.hours_48[0].average_price, None);
+        assert_eq!(history.hours_48[2].moving_average, Some(39.25));
+        assert_eq!(history.hours_48[2].average_price, Some(44.0));
         assert_eq!(history.days_90[0].rank, Some(10));
         assert!(
             closed_history(&json!({"payload":{"statistics_closed":{"48hours":[]}}}), 0).is_err()
