@@ -48,6 +48,7 @@ jobs:
           cargo test --locked --manifest-path ../rust-desktop/Cargo.toml --lib
           npm run build
           cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          cargo check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Build Debian and AppImage packages
         run: npm run tauri build -- --ci --no-sign -- --locked
       - uses: actions/upload-artifact@v4

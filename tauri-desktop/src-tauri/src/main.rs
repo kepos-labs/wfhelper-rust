@@ -16,7 +16,6 @@ mod mission_replay;
 mod profit_taker_replay;
 mod overlay_view;
 mod reward_capture;
-#[cfg(any(windows, test))]
 mod relic_picker;
 mod reward_live;
 mod reward_ocr;

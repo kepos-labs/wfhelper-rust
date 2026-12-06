@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 #[cfg(any(windows, test))]
 use wfhelper_rust::relics;
+#[cfg(any(windows, test))]
 use wfhelper_rust::relics::Reward;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -140,6 +141,7 @@ pub(crate) fn reward_prices(
 ) -> BTreeMap<String, f64> {
     crate::market_view::bulk_reward_prices(ids)
 }
+#[cfg(any(windows, test))]
 fn expected(
     rewards: &[Reward],
     players: u8,
