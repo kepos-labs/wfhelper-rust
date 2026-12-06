@@ -14,8 +14,9 @@
     DEFAULT_WORLD_LAYOUT, MAX_WORLD_PRESET_NAME, normalizeWorldLayout, normalizeWorldPresets,
     saveWorldPreset, updateWorldLayout, WORLD_LAYOUT_PRESETS, WORLD_MODULES,
   } from './worldLayout.js';
+  import { WORLD_DETACHED_PANELS } from './worldDetached.js';
 
-  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble') } = $props();
+  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
   let layout = $state.raw(readLayout());
@@ -25,6 +26,9 @@
   let overwritePreset = $state(false);
   let previousLayout = $state.raw(null);
   let layoutStatus = $state('');
+  let windowStatus = $state('');
+  let windowBusy = $state(false);
+  const currentPanel = $derived(Object.keys(WORLD_DETACHED_PANELS).find(id => WORLD_DETACHED_PANELS[id].tab === tab));
   const overview = $derived(tab === 'Vue d’ensemble');
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
@@ -37,7 +41,7 @@
     row.end > now && (!mode || mode === row.mode) && (!era || era === row.tier)));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
-  const trackerVisible = $derived(tab === 'Cycles' || tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
+  const trackerVisible = $derived((tab === 'Cycles' && !detached) || tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
   let evidence = $state.raw(null);
   let evidenceWarning = $state('');
   let nightwaveProgress = $state.raw(null);
@@ -205,6 +209,14 @@
     await tick();
     trackerTab?.focus();
   }
+  async function openWindow(id) {
+    if (windowBusy) return;
+    windowBusy = true;
+    windowStatus = '';
+    try { await invoke('open_world_window', { panel: id }); }
+    catch (reason) { windowStatus = String(reason); }
+    finally { windowBusy = false; }
+  }
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 1000);
     return () => clearInterval(timer);
@@ -212,9 +224,14 @@
 </script>
 
 <header>
-  <div><h1>Monde</h1><p>{data?.source ? 'WFCD · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
-  <button onclick={refresh} disabled={busy}>Actualiser</button>
+  <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? 'WFCD · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
+  <div class="world-actions">
+    {#if detached?.id !== 'arbitrations'}<button type="button" onclick={refresh} disabled={busy}>Actualiser</button>{/if}
+    {#if !detached && currentPanel}<button type="button" disabled={windowBusy} onclick={() => openWindow(currentPanel)}>Ouvrir en fenêtre</button>{/if}
+  </div>
 </header>
+{#if windowStatus}<p role="status">{windowStatus}</p>{/if}
+{#if !detached}
 <WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
   {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
@@ -225,6 +242,7 @@
     {/if}
   {/each}
 </div>
+{/if}
 {#if tab === 'Arbitrages'}
   <Arbitrations {now} />
 {:else}
@@ -283,7 +301,13 @@
         {#if id === 'week'}
           {@render weekBlock()}
         {:else}
-          {#if !['baro', 'nightwave'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
+          <div class="world-actions panel-heading">
+            {#if !['baro', 'nightwave'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
+            {#if Object.hasOwn(WORLD_DETACHED_PANELS, id)}
+              <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
+                onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
+            {/if}
+          </div>
           {#if id === 'cycles'}{@render cycleBlock()}
           {:else if id === 'resets'}{@render resetBlock()}
           {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} />
@@ -299,7 +323,7 @@
     {/each}
   </div>
 {:else if tab === 'Cycles'}
-  {@render weekBlock()}
+  {#if !detached}{@render weekBlock()}{/if}
   {@render cycleBlock()}
 {:else if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
@@ -421,7 +445,9 @@
   .layout-row > button[aria-pressed='true'] { color: var(--accent); }
   .world-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .85rem; align-items: start; }
   .world-panel { min-inline-size: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; }
-  .world-panel > h2 { margin-block: 0 .55rem; }
+  .world-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+  .panel-heading { justify-content: space-between; }
+  .panel-heading > h2 { margin-block: 0 .55rem; }
   .world-panel.wide { grid-column: 1 / -1; }
   progress { inline-size: 100%; accent-color: var(--accent); }
   ul { padding-inline-start: 1.2rem; }

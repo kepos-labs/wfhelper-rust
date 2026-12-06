@@ -20,6 +20,7 @@ mod riven_view;
 mod settings_about;
 mod wiki_view;
 mod world_view;
+mod world_windows;
 
 use serde::Serialize;
 use item_catalog::name as item_name;
@@ -627,6 +628,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                let app = tauri::Manager::app_handle(window).clone();
+                tauri::async_runtime::spawn_blocking(move || world_windows::close_world_windows(&app));
+            }
             #[cfg(windows)]
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 reward_live::native::stop(window);
@@ -648,7 +653,7 @@ fn main() {
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(world_windows::scope(tauri::generate_handler![
             relic_snapshot,
             inventory_snapshot,
             inventory_source::inventory_source,
@@ -703,6 +708,7 @@ fn main() {
             reward_live::reward_live_status,
             reward_live::set_reward_live,
             world_view::world_snapshot,
+            world_windows::open_world_window,
             world_view::tracking::world_tracker_evidence,
             world_view::nightwave_offerings,
             world_view::vendors::adversary::adversary_vendor_snapshot,
@@ -711,7 +717,7 @@ fn main() {
             arbitration_reminders::arbitration_reminders,
             world_view::baro_catalog,
             world_view::syndicate_snapshot
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("démarrage de WFHelper Rust");
 }

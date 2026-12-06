@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { detachedWorldPanel, WORLD_DETACHED_PANELS } from './worldDetached.js';
+
+test('only the exact native window label can activate a known detached panel route', () => {
+  for (const [id, panel] of Object.entries(WORLD_DETACHED_PANELS)) {
+    assert.deepEqual(detachedWorldPanel('?world-panel=' + id, 'world-' + id), { id, ...panel });
+    assert.equal(detachedWorldPanel('?world-panel=' + id, 'main'), null);
+    assert.equal(detachedWorldPanel('?world-panel=' + id + '&world-panel=' + id, 'world-' + id), null);
+  }
+  assert.equal(detachedWorldPanel('?world-panel=unknown', 'world-unknown'), null);
+  assert.equal(detachedWorldPanel('?world-panel=__proto__', 'world-__proto__'), null);
+  assert.equal(detachedWorldPanel('', 'world-cycles'), null);
+});
