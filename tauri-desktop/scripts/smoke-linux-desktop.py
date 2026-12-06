@@ -1,0 +1,77 @@
+"""Exercise the installed Linux WebKitGTK application through AT-SPI."""
+
+import sys
+import time
+from collections import deque
+
+import pyatspi
+
+
+def descendants(root):
+    pending = deque([root])
+    while pending:
+        node = pending.popleft()
+        try:
+            label = node.name
+            if not label and "Text" in node.get_interfaces():
+                label = node.queryText().getText(0, -1)
+            yield node, node.getRoleName(), label
+            pending.extend(node.getChildAtIndex(i) for i in range(node.childCount))
+        except (AttributeError, RuntimeError, NotImplementedError):
+            continue
+
+
+def find(root, description, predicate, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for node, role, name in descendants(root):
+            if predicate(role, name):
+                return node
+        time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def button(window, name):
+    node = find(window, f"button {name!r}", lambda role, label: role in {"push button", "toggle button"} and label == name)
+    action = node.queryAction()
+    if not action.doAction(0):
+        raise RuntimeError(f"Could not activate {name!r}")
+
+
+def heading(window, text):
+    return find(window, f"heading {text!r}", lambda role, name: role == "heading" and name == text)
+
+
+desktop = pyatspi.Registry.getDesktop(0)
+window = find(
+    desktop, "WFHelper Rust window",
+    lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
+)
+mode = sys.argv[1]
+if mode == "without-inventory":
+    button(window, "Continuer sans inventaire")
+
+button(window, "Syndicats")
+heading(window, "Syndicats")
+if mode == "with-inventory":
+    heading(window, "Ostron")
+    heading(window, "Entrati")
+elif mode == "without-inventory":
+    find(window, "no-inventory guidance",
+         lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
+else:
+    raise RuntimeError(f"Unknown smoke mode: {mode}")
+
+button(window, "Monde")
+heading(window, "Monde")
+button(window, "Cycles")
+find(window, "cycle window action",
+     lambda role, name: role == "push button" and name == "Ouvrir en fenêtre")
+
+button(window, "Maîtrise")
+button(window, "Incarnon")
+heading(window, "Armes Incarnon")
+button(window, "Armes Incarnon natives")
+find(window, "Laetum in the native catalogue",
+     lambda role, name: role in {"push button", "toggle button"} and name == "Laetum")
+print(f"Verified Syndicates, World and Mastery in the installed app ({mode}).")
