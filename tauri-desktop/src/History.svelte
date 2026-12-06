@@ -438,6 +438,9 @@
         {/each}
       </div>
       <p>Les compteurs couvrent tous les relevés de la période, même si le tableau est filtré par ressource.</p>
+      {#if !showArchive && activityRows.some(row => row.relics != null)}
+        <p>Le nombre de reliques ouvertes est estimé à partir des baisses du stock total entre deux relevés.</p>
+      {/if}
       {#if resource}
         <button type="button" onclick={() => { resource = ''; page = 0; }}>Voir tous les relevés</button>
       {/if}

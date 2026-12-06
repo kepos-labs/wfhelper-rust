@@ -9,6 +9,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 use wfhelper_rust::{
+    relics,
     stats::{DailyStats, DayBasis, ResourceDay, StatsHistory},
     Inventory,
 };
@@ -44,6 +45,8 @@ const MATERIALS: &[(&str, &str)] = &[
 struct Day {
     latest: u128,
     values: BTreeMap<String, Reading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relics_opened: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -60,6 +63,7 @@ pub(crate) struct Recorder {
     observed_day: Option<NaiveDate>,
     observed: BTreeMap<String, u64>,
     observed_account: Option<String>,
+    observed_relics: Option<u64>,
     pub(crate) warning: Option<String>,
 }
 
@@ -71,6 +75,7 @@ impl Recorder {
             observed_day: None,
             observed: BTreeMap::new(),
             observed_account: None,
+            observed_relics: None,
             warning: None,
         }
     }
@@ -79,6 +84,7 @@ impl Recorder {
         self.observed.clear();
         self.observed_day = None;
         self.observed_account = None;
+        self.observed_relics = None;
     }
 
     pub(crate) fn accept(&mut self, inventory: &Inventory) {
@@ -99,7 +105,12 @@ impl Recorder {
             return;
         }
         self.warning = self
-            .record(now.date_naive(), revision.as_nanos(), inventory.snapshot())
+            .record(
+                now.date_naive(),
+                revision.as_nanos(),
+                inventory.snapshot(),
+                relic_total(inventory),
+            )
             .err();
     }
 
@@ -108,6 +119,7 @@ impl Recorder {
         date: NaiveDate,
         revision: u128,
         snapshot: &Value,
+        relic_total: Option<u64>,
     ) -> Result<bool, String> {
         self.load()?;
         let days = self.days.as_ref().expect("historique chargé");
@@ -142,7 +154,16 @@ impl Recorder {
                 },
             );
         }
-        if day.values.is_empty() {
+        let previous_relics = if same_observation {
+            self.observed_relics
+        } else {
+            None
+        };
+        if let Some(total) = relic_total {
+            let used = previous_relics.map_or(0, |previous| previous.saturating_sub(total));
+            day.relics_opened = Some(day.relics_opened.unwrap_or_default().saturating_add(used));
+        }
+        if day.values.is_empty() && day.relics_opened.is_none() {
             return Ok(false);
         }
         day.latest = revision;
@@ -156,6 +177,7 @@ impl Recorder {
         self.observed = observed;
         self.observed_day = Some(date);
         self.observed_account = account;
+        self.observed_relics = relic_total.or(previous_relics);
         Ok(true)
     }
 
@@ -188,7 +210,7 @@ impl Recorder {
             .flatten()
             .map(|(date, day)| DailyStats {
                 date: date.clone(),
-                relics_opened: None,
+                relics_opened: day.relics_opened,
                 days_played: 1,
                 daily_trades: None,
                 resources: day
@@ -216,6 +238,15 @@ impl Recorder {
         let (day, reading) = self.days.as_ref()?.last_key_value()?;
         Some(format!("{day}:{}", reading.latest))
     }
+}
+
+fn relic_total(inventory: &Inventory) -> Option<u64> {
+    // The usual relic collection must be observed explicitly. The accepted
+    // projection can also contain copies mirrored in MiscItems or Recipes.
+    inventory.snapshot()["LevelKeys"].as_array()?;
+    relics::owned(&inventory.rows)
+        .into_iter()
+        .try_fold(0_u64, |total, (_, count)| total.checked_add(count))
 }
 
 fn account_marker(snapshot: &Value) -> Option<&str> {
@@ -285,7 +316,77 @@ fn save(path: &Path, days: &Days) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use serde_json::json;
+
+    #[test]
+    fn relic_depletion_uses_observed_totals_and_retains_them_across_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("inventory.json");
+        let path = directory.path().join("stats.json");
+        let now = Local.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).unwrap();
+        let observe = |recorder: &mut Recorder, offset, account: char, keys: Option<Value>| {
+            let mut snapshot = json!({"MiscItems":[], "AccountId":account.to_string().repeat(24)});
+            if let Some(keys) = keys {
+                snapshot["LevelKeys"] = keys;
+            }
+            fs::write(&source, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            let time = now + chrono::Duration::days(1) + chrono::Duration::seconds(offset);
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&source)
+                .unwrap()
+                .set_modified(time.into())
+                .unwrap();
+            let accepted = Inventory::load(&source, None).unwrap().unwrap();
+            recorder.accept_at(&accepted, time);
+        };
+        let relic = "/Lotus/Types/Game/Projections/T1VoidProjectionABronze";
+        let vault = "/Lotus/Types/Game/Projections/T4VanguardVaultABronze";
+        let keys = |count, vault_count| {
+            Some(json!([
+                {"ItemType":relic,"ItemCount":count},
+                {"ItemType":vault,"ItemCount":vault_count},
+                {"ItemType":"/Lotus/Types/Keys/DojoKey","ItemCount":100}
+            ]))
+        };
+        let counter =
+            |recorder: &Recorder| recorder.history().entries.last().unwrap().relics_opened;
+        let mut recorder = Recorder::new(path.clone());
+        observe(&mut recorder, 0, 'a', None);
+        assert_eq!(counter(&recorder), None);
+        observe(&mut recorder, 1, 'a', keys(8, 2));
+        assert_eq!(counter(&recorder), Some(0));
+        fs::write(
+            &source,
+            serde_json::to_vec(&json!({
+                "LevelKeys":[{"ItemType":relic,"ItemCount":"unknown"}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(Inventory::load(&source, None).is_err());
+        observe(&mut recorder, 2, 'a', keys(6, 2));
+        observe(&mut recorder, 3, 'a', None);
+        observe(&mut recorder, 4, 'a', keys(10, 0));
+        observe(&mut recorder, 5, 'a', keys(9, 0));
+        observe(&mut recorder, 5, 'a', keys(1, 0));
+        assert_eq!(counter(&recorder), Some(3));
+        observe(&mut recorder, 6, 'a', Some(json!([])));
+        assert_eq!(counter(&recorder), Some(12));
+        observe(&mut recorder, 7, 'a', keys(7, 0));
+        observe(&mut recorder, 8, 'b', keys(3, 0));
+        recorder.reset_source();
+        observe(&mut recorder, 9, 'b', keys(2, 0));
+        assert_eq!(counter(&recorder), Some(12));
+        let mut restarted = Recorder::new(path);
+        observe(&mut restarted, 10, 'b', keys(5, 0));
+        observe(&mut restarted, 11, 'b', keys(4, 0));
+        assert_eq!(counter(&restarted), Some(13));
+        observe(&mut restarted, 86_411, 'b', keys(2, 0));
+        assert_eq!(counter(&restarted), Some(0));
+        assert_eq!(restarted.history().entries[0].relics_opened, Some(13));
+    }
 
     #[test]
     fn persists_nonzero_decreases_and_reanchors_after_restart_or_source_switch() {
@@ -295,27 +396,29 @@ mod tests {
         let mut recorder = Recorder::new(path.clone());
         let credit = |amount| json!({"RegularCredits":amount});
         let delta = |recorder: &Recorder| recorder.history().entries[0].resources["credits"].delta;
-        recorder.record(today, 1, &credit(100)).unwrap();
-        recorder.record(today, 2, &credit(125)).unwrap();
-        recorder.record(today, 3, &json!({"MiscItems":[]})).unwrap();
-        recorder.record(today, 4, &credit(110)).unwrap();
+        recorder.record(today, 1, &credit(100), None).unwrap();
+        recorder.record(today, 2, &credit(125), None).unwrap();
+        recorder
+            .record(today, 3, &json!({"MiscItems":[]}), None)
+            .unwrap();
+        recorder.record(today, 4, &credit(110), None).unwrap();
         assert_eq!(delta(&recorder), 10);
-        assert!(!recorder.record(today, 4, &credit(0)).unwrap());
+        assert!(!recorder.record(today, 4, &credit(0), None).unwrap());
         assert_eq!(delta(&recorder), 10);
 
         let mut restarted = Recorder::new(path);
-        restarted.record(today, 2, &credit(70)).unwrap();
+        restarted.record(today, 2, &credit(70), None).unwrap();
         assert_eq!(delta(&restarted), 10);
-        restarted.record(today, 5, &credit(150)).unwrap();
+        restarted.record(today, 5, &credit(150), None).unwrap();
         assert_eq!(delta(&restarted), 10);
-        restarted.record(today, 6, &credit(155)).unwrap();
+        restarted.record(today, 6, &credit(155), None).unwrap();
         assert_eq!(delta(&restarted), 15);
         restarted.reset_source();
-        restarted.record(today, 7, &credit(1_000)).unwrap();
-        restarted.record(today, 8, &credit(900)).unwrap();
+        restarted.record(today, 7, &credit(1_000), None).unwrap();
+        restarted.record(today, 8, &credit(900), None).unwrap();
         assert_eq!(delta(&restarted), -85);
         restarted
-            .record(today.succ_opt().unwrap(), 9, &credit(800))
+            .record(today.succ_opt().unwrap(), 9, &credit(800), None)
             .unwrap();
         let history = restarted.history();
         assert_eq!(history.entries.len(), 2);
@@ -334,15 +437,18 @@ mod tests {
                 &json!({"MiscItems":[
                     {"ItemType":"/Lotus/Types/Items/MiscItems/PrimeBucks","ItemCount":10}
                 ]}),
+                None,
             )
             .unwrap();
         recorder
-            .record(day, 2, &json!({"RegularCredits":0}))
+            .record(day, 2, &json!({"RegularCredits":0}), None)
             .unwrap();
         let history = recorder.history();
         assert_eq!(history.entries[0].resources["ducats"].balance, Some(10));
         assert_eq!(history.entries[0].resources["credits"].balance, Some(0));
-        recorder.record(day, 3, &json!({"MiscItems":[]})).unwrap();
+        recorder
+            .record(day, 3, &json!({"MiscItems":[]}), None)
+            .unwrap();
         assert_eq!(recorder.history().entries[0].resources["ducats"].delta, -10);
     }
 
@@ -355,13 +461,19 @@ mod tests {
         let first = "a".repeat(24);
         let second = "b".repeat(24);
         recorder
-            .record(day, 1, &json!({"RegularCredits":100,"AccountId":first}))
+            .record(
+                day,
+                1,
+                &json!({"RegularCredits":100,"AccountId":first}),
+                None,
+            )
             .unwrap();
         recorder
             .record(
                 day,
                 2,
                 &json!({"RegularCredits":200,"AccountId":{"$oid":second}}),
+                None,
             )
             .unwrap();
         recorder
@@ -369,6 +481,7 @@ mod tests {
                 day,
                 3,
                 &json!({"RegularCredits":203,"AccountId":{"$oid":second}}),
+                None,
             )
             .unwrap();
         assert_eq!(recorder.history().entries[0].resources["credits"].delta, 3);
