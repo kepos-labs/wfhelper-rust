@@ -220,6 +220,46 @@ async function exerciseMasteryCollectionFilters() {
   console.log('Installed Windows Mastery preserved Collection category and status.');
 }
 
+async function exerciseMasteryNestedObjective() {
+  await writeSnapshot(stock(27, 9, 4, 1));
+  await clickView('Maîtrise');
+  await click('main button', 'Collection');
+  await waitFor('the installed Keratinos Collection control', () => evaluate(`
+    (() => {
+      const category = document.querySelector('#mastery-category');
+      const status = document.querySelector('#mastery-status');
+      const search = document.querySelector('main input[type="search"]');
+      if (!category || category.disabled || !status || !search) return false;
+      category.value = '';
+      category.dispatchEvent(new Event('change', { bubbles: true }));
+      status.value = 'all';
+      status.dispatchEvent(new Event('change', { bubbles: true }));
+      search.value = 'Keratinos';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `));
+  await click('main button[aria-label="Épingler Keratinos"]', '☆');
+  await click('main button', 'Objectifs');
+  await waitFor('the scoped Keratinos objective and its nested Gallium deficit', () => evaluate(`
+    (() => {
+      const card = [...document.querySelectorAll('main .objective-list > li')]
+        .find(node => node.querySelector('strong button')?.textContent.trim() === 'Keratinos');
+      const section = [...(card?.querySelectorAll('details') ?? [])]
+        .find(node => node.querySelector('summary')?.textContent.trim() === 'Besoins restants, sous-recettes comprises');
+      const gallium = section?.querySelector('button[aria-label="Sources · Gallium"]');
+      if (!gallium || gallium.closest('dt').nextElementSibling?.textContent.trim() !== '7 à obtenir') return false;
+      section.open = true;
+      return true;
+    })()
+  `));
+  await click('main button[aria-label="Retirer Keratinos"]', 'Retirer');
+  await waitFor('the removed synthetic Mastery objective', () =>
+    evaluate('!document.querySelector(\'main button[aria-label="Retirer Keratinos"]\')'));
+  console.log('Installed Windows Mastery assigned the nested Gallium deficit to the Keratinos objective.');
+  return stock(27, 9, 4, 1);
+}
+
 async function seedSyndicateRecipes() {
   const directory = join(appdata, 'WFHelper Rust');
   await mkdir(directory, { recursive: true });
@@ -345,7 +385,8 @@ async function exerciseInventoryAndWorkspace() {
   await clickWizard('Fermer');
   console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
   await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
-  const lastSnapshot = await exerciseSyndicateRecipe();
+  await exerciseSyndicateRecipe();
+  const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
