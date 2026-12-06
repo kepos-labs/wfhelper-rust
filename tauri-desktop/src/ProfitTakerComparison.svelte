@@ -1,15 +1,42 @@
 <script>
-  import { profitTakerBaselines, profitTakerComparison } from './profitTakerComparison.js';
+  import { profitTakerBaselines, profitTakerComparison, profitTakerPersonalBest } from './profitTakerComparison.js';
 
   let { run, rows, duration } = $props();
   const id = $props.id();
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' });
   const difference = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
+  const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 });
   let baselineId = $state('');
+  const ranks = $derived(profitTakerPersonalBest(rows, run).filter(rank => rank.poolSize > 1));
   const choices = $derived(profitTakerBaselines(rows, run));
   const baseline = $derived(choices.find(row => row.id === baselineId));
   const comparison = $derived(profitTakerComparison(run, baseline));
 </script>
+
+{#if ranks.length}
+  <details class="profit-taker-comparison">
+    <summary>Records personnels · {ranks[0].rank} / {ranks[0].poolSize} au total</summary>
+    <p>{run.squad_size} joueur(s) relevé(s) par partie. Classement dans l’historique chargé.</p>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
+    <div class="profit-taker-table" role="region" aria-label="Classements des chronos personnels" tabindex="0">
+      <table>
+        <caption class="sr-only">Classements des chronos personnels</caption>
+        <thead><tr><th scope="col">Mesure</th><th scope="col">Cette partie</th><th scope="col">Rang</th><th scope="col">Écart relatif</th></tr></thead>
+        <tbody>
+          {#each ranks as rank (rank.label)}
+            <tr>
+              <th scope="row">{rank.label}</th><td>{duration(rank.current)}</td>
+              <td>{rank.rank} / {rank.poolSize}{#if rank.rank === 1} · Record{/if}</td>
+              <td>{rank.change === null ? '—' : `${percent.format(rank.change)} · ${rank.reference}`}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </details>
+{:else if run.timings?.exclusion === null && run.squad_size == null}
+  <p>Le nombre de joueurs relevés est inconnu. Cette partie n’a pas de référence de comparaison.</p>
+{/if}
 
 {#if choices.length}
   <div class="profit-taker-comparison">
@@ -20,7 +47,7 @@
         <option value={choice.id}>{date.format(choice.date)} · {duration(choice.duration)}</option>
       {/each}
     </select>
-    <p>{run.squad_size ? `${run.squad_size} joueur(s) relevé(s) dans chaque partie.` : 'Taille d’équipe inconnue pour ces parties.'}</p>
+    <p>{run.squad_size} joueur(s) relevé(s) dans chaque partie.</p>
     {#if comparison.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
       <div class="profit-taker-table" role="region" aria-label="Écarts des chronos de Profit-Taker" tabindex="0">
