@@ -21,11 +21,9 @@
   let recipeStatus = $state('');
   let recipeHistory = $state.raw([]);
   let recipeHeading = $state(null);
-  let selectedComponent = $state.raw(null);
+  let selectedComponent = $state(null);
   let componentHeading = $state(null);
-  let componentResult = $state.raw(null);
-  let componentError = $state('');
-  let componentTrigger;
+  let componentRecipeButton = $state(null);
   let hideCompleted = $state(false);
   let hideBlueprints = $state(false);
   const visibleRecipe = $derived(recipeTree && filterRecipeTree(recipeTree.root, { hideCompleted, hideBlueprints }));
@@ -91,45 +89,48 @@
   }
 
   async function inspectComponent(node, trigger) {
-    const request = { node };
-    selectedComponent = request;
-    componentTrigger = trigger;
-    componentResult = null;
-    componentError = '';
+    selectedComponent = { node, trigger, result: null, error: '', recipeStatus: '' };
+    const request = selectedComponent;
     await tick();
     componentHeading?.focus();
     try {
-      const sources = await searchSources(node);
-      if (selectedComponent === request) componentResult = sources;
+      request.result = await searchSources(node);
     } catch {
-      if (selectedComponent === request) componentError = 'Les tables de butin sont indisponibles pour le moment.';
+      request.error = 'Les tables de butin sont indisponibles pour le moment.';
     }
   }
 
   async function backToRecipe() {
+    const trigger = selectedComponent?.trigger;
     selectedComponent = null;
     await tick();
-    (componentTrigger?.isConnected ? componentTrigger : recipeHeading)?.focus();
+    (trigger?.isConnected ? trigger : recipeHeading)?.focus();
   }
 
-  async function loadRecipe(id = item.id) {
+  async function loadRecipe(id = item.id, component = null) {
     if (recipeBusy) return;
     recipeBusy = true;
-    recipeStatus = '';
+    const setStatus = (message) => {
+      if (component) component.recipeStatus = message;
+      else recipeStatus = message;
+    };
+    setStatus('');
     try {
-      const next = await invoke('item_recipe_tree', { itemId: id });
+      const next = await invoke('item_recipe_tree', { itemId: id, quantity: component?.node.needed ?? null });
+      if (component && selectedComponent !== component) return;
       if (!next) {
-        recipeStatus = 'Aucune recette exacte trouvée dans le catalogue.';
+        setStatus('Aucune recette exacte trouvée dans le catalogue.');
         return;
       }
       if (recipeTree) {
-        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id }];
+        recipeHistory = [...recipeHistory.slice(-11), { tree: recipeTree, consumer: id, component }];
       }
+      selectedComponent = null;
       recipeTree = next;
       await tick();
       recipeHeading?.focus();
     } catch (reason) {
-      recipeStatus = String(reason);
+      setStatus(String(reason));
     } finally { recipeBusy = false; }
   }
 
@@ -138,9 +139,10 @@
     if (!previous || recipeBusy) return;
     recipeHistory = recipeHistory.slice(0, -1);
     recipeTree = previous.tree;
+    selectedComponent = previous.component;
     recipeStatus = '';
     await tick();
-    (consumerButtons.get(previous.consumer) ?? recipeHeading)?.focus();
+    (previous.component ? componentRecipeButton : consumerButtons.get(previous.consumer) ?? recipeHeading)?.focus();
   }
 
   function rememberConsumer(button, id) {
@@ -228,7 +230,10 @@
       <button type="button" onclick={backToRecipe}>Revenir à l’arbre de fabrication</button>
       <h4 id="sacrifice-component-title" tabindex="-1" bind:this={componentHeading}>{node.name}</h4>
       <p>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</p>
-      {@render acquisition(componentResult, componentError)}
+      {@render acquisition(selectedComponent.result, selectedComponent.error)}
+      <button type="button" bind:this={componentRecipeButton} aria-disabled={recipeBusy}
+        onclick={() => loadRecipe(node.id, selectedComponent)}>Afficher la recette du composant</button>
+      {#if selectedComponent.recipeStatus}<p role="status">{selectedComponent.recipeStatus}</p>{/if}
       <button type="button" onclick={() => navigate(onSources, node)}>Ouvrir les sources dans l’onglet Wiki</button>
     </section>
   {/if}

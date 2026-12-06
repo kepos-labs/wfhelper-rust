@@ -375,8 +375,8 @@ mod tests {
             ("/Lotus/FinalBp".into(), 1), ("/Lotus/PartBp".into(), 1), ("/Lotus/Ore".into(), 2),
         ]);
         let pending = recipes::Counts::from([("/Lotus/FinalBp".into(), 1), ("/Lotus/PartBp".into(), 1)]);
-        let from_product = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Final").unwrap().unwrap();
-        let from_blueprint = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/FinalBp").unwrap().unwrap();
+        let from_product = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Final", 1).unwrap().unwrap();
+        let from_blueprint = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/FinalBp", 1).unwrap().unwrap();
         assert!(!from_product.requested_is_blueprint);
         assert!(from_blueprint.requested_is_blueprint);
         assert_eq!(
@@ -394,8 +394,11 @@ mod tests {
         let cycle = part.children.iter().find(|child| child.id == "/Lotus/Final").unwrap();
         assert!(cycle.children.is_empty());
         assert!(root.children[2].children.is_empty());
-        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Ambiguous").unwrap().is_none());
-        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/final").unwrap().is_none());
+        let expanded = contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Part", 3).unwrap().unwrap();
+        assert_eq!(expanded.root.needed, "3");
+        assert!(expanded.root.children.iter().any(|child| child.id == "/Lotus/Ore" && child.needed == "4"));
+        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/Ambiguous", 1).unwrap().is_none());
+        assert!(contextual_recipe_tree(&book, &stock, &pending, "/Lotus/final", 1).unwrap().is_none());
     }
 
     #[test]
@@ -833,6 +836,7 @@ fn contextual_recipe_tree(
     stock: &recipes::Counts,
     pending: &recipes::Counts,
     id: &str,
+    quantity: u64,
 ) -> Result<Option<ItemRecipeTree>, String> {
     let mut by_product = BTreeMap::new();
     for (blueprint, recipe) in book {
@@ -859,7 +863,7 @@ fn contextual_recipe_tree(
     let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
     Ok(Some(ItemRecipeTree {
         requested_is_blueprint: exact.is_some(),
-        root: tree.node(product, 1, Some(recipe), false, &mut Vec::new())?,
+        root: tree.node(product, quantity, Some(recipe), false, &mut Vec::new())?,
         used_for,
     }))
 }
@@ -911,10 +915,16 @@ impl<'a> RecipeTreeBuilder<'a> {
 }
 
 #[tauri::command]
-pub(crate) async fn item_recipe_tree(app: tauri::AppHandle, item_id: String) -> Result<Option<ItemRecipeTree>, String> {
+pub(crate) async fn item_recipe_tree(
+    app: tauri::AppHandle,
+    item_id: String,
+    quantity: Option<String>,
+) -> Result<Option<ItemRecipeTree>, String> {
     if item_id.len() > 768 || !item_id.starts_with("/Lotus/") || item_id.chars().any(char::is_control) {
         return Err("Identifiant de recette invalide.".into());
     }
+    let quantity = quantity.as_deref().unwrap_or("1").parse::<u64>()
+        .ok().filter(|value| *value > 0).ok_or("Quantité de recette invalide.")?;
     let catalogue_needed = with_library(app.clone(), |library| {
         catalog(library)?;
         Ok(library.recipes.is_none())
@@ -933,6 +943,6 @@ pub(crate) async fn item_recipe_tree(app: tauri::AppHandle, item_id: String) -> 
         let _ = refresh_inventory(library);
         let book = library.recipes.as_ref().ok_or("Catalogue de recettes indisponible.")?;
         let (stock, pending) = craft_inventory(&library.inventory);
-        contextual_recipe_tree(book, &stock, &pending, &item_id)
+        contextual_recipe_tree(book, &stock, &pending, &item_id, quantity)
     }).await
 }
