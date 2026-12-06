@@ -108,7 +108,7 @@
   let world = $state.raw(null);
   let worldBusy = $state(false);
   let worldError = $state('');
-  let worldTab = $state('Cycles');
+  let worldTab = $state('Vue d’ensemble');
   const nativePreview = navigator.userAgent.includes('Windows');
   let previewKey = $state(null);
   let previewBusy = $state(false);

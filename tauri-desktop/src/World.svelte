@@ -10,8 +10,15 @@
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
   import { worldDate as date, remaining } from './worldDisplay.js';
+  import { DEFAULT_WORLD_LAYOUT, normalizeWorldLayout, updateWorldLayout, WORLD_MODULES } from './worldLayout.js';
 
-  let { data, busy, error, refresh, tab = $bindable('Cycles') } = $props();
+  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble') } = $props();
+  const layoutKey = 'wfhelper-rust:world-overview-layout';
+  let layout = $state.raw(readLayout());
+  let previousLayout = $state.raw(null);
+  let layoutStatus = $state('');
+  const overview = $derived(tab === 'Vue d’ensemble');
+  const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
   const modes = ['Normale', 'Route de l’Acier', 'Tempête du Néant', 'Tempête · Route de l’Acier'];
   let now = $state(Date.now());
@@ -22,14 +29,14 @@
     row.end > now && (!mode || mode === row.mode) && (!era || era === row.tier)));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
-  const trackerVisible = $derived(tab === 'Cycles' || tab === 'Quotidien / Hebdo');
+  const trackerVisible = $derived(tab === 'Cycles' || tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
   let evidence = $state.raw(null);
   let evidenceWarning = $state('');
   let nightwaveProgress = $state.raw(null);
   let nightwaveWarning = $state('');
   let rotations = $state.raw(null);
   $effect(() => {
-    if (tab !== 'Vendeurs' && tab !== 'Quotidien / Hebdo') return;
+    if (tab !== 'Vendeurs' && tab !== 'Quotidien / Hebdo' && !(overview && modules.includes('vendors'))) return;
     let active = true;
     let pending = false;
     async function refreshRotations() {
@@ -107,6 +114,41 @@
     return () => { active = false; clearInterval(timer); };
   });
   let trackerTab = $state(null);
+  let editor = $state(null);
+  function readLayout() {
+    try { return normalizeWorldLayout(JSON.parse(localStorage.getItem(layoutKey) ?? 'null')); }
+    catch { return DEFAULT_WORLD_LAYOUT; }
+  }
+
+  function setLayout(next, message, remember = true) {
+    if (next === layout) return;
+    if (remember) previousLayout = layout;
+    layout = next;
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(next));
+      layoutStatus = message;
+    } catch { layoutStatus = 'Disposition conservée pour cette session.'; }
+  }
+
+  async function editLayout(id, action) {
+    const next = updateWorldLayout(layout, id, action);
+    const moved = action === 'up' || action === 'down';
+    setLayout(next, moved
+      ? WORLD_MODULES[id] + ' · position ' + (next.order.indexOf(id) + 1)
+      : 'Disposition enregistrée.');
+    if (moved) {
+      await tick();
+      const row = editor?.querySelector('[data-module="' + id + '"]');
+      (row?.querySelector('[data-move="' + action + '"]:enabled') ?? row?.querySelector('[data-move]:enabled'))?.focus();
+    }
+  }
+
+  function undoLayout() {
+    const prior = previousLayout;
+    if (!prior) return;
+    setLayout(prior, 'Dernière modification annulée.', false);
+    previousLayout = null;
+  }
   async function openTracker() {
     tab = 'Quotidien / Hebdo';
     await tick();
@@ -124,7 +166,7 @@
 </header>
 <WorldAlerts {data} {now} {refresh} />
 <div class="eras" aria-label="Vues du monde">
-  {#each ['Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
+  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Activités', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
     {#if label === 'Quotidien / Hebdo'}
       <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
     {:else}
@@ -137,10 +179,54 @@
 {:else}
 {#if error}<p class="notice" role="status">{data ? 'Dernier relevé conservé · ' : ''}{error}</p>{/if}
 {#if busy && !data}<p role="status">Chargement du monde…</p>{/if}
-{#if tab === 'Cycles'}
-  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {openTracker} />
-{/if}
-{#if tab === 'Baro'}
+{#if overview}
+  <details class="layout-options" bind:this={editor}>
+    <summary>Disposition</summary>
+    <div class="layout-controls">
+      <button type="button" disabled={!previousLayout} onclick={undoLayout}>Annuler le dernier changement</button>
+      <button type="button" onclick={() => setLayout(DEFAULT_WORLD_LAYOUT, 'Disposition réinitialisée.')}>Rétablir la disposition</button>
+    </div>
+    <fieldset>
+      <legend>Blocs de la vue d’ensemble</legend>
+      {#each layout.order as id, index (id)}
+        <div class="layout-row" data-module={id}>
+          <label><input type="checkbox" checked={!layout.hidden.includes(id)}
+            disabled={modules.length === 1 && modules[0] === id}
+            onchange={() => editLayout(id, 'hide')}>{WORLD_MODULES[id]}</label>
+          <button type="button" data-move="up" aria-label={'Monter ' + WORLD_MODULES[id]} disabled={index === 0} onclick={() => editLayout(id, 'up')}>↑</button>
+          <button type="button" data-move="down" aria-label={'Descendre ' + WORLD_MODULES[id]} disabled={index === layout.order.length - 1} onclick={() => editLayout(id, 'down')}>↓</button>
+          <button type="button" aria-label={'Pleine largeur · ' + WORLD_MODULES[id]}
+            aria-pressed={layout.wide.includes(id)} onclick={() => editLayout(id, 'width')}>Pleine largeur</button>
+        </div>
+      {/each}
+    </fieldset>
+    <p role="status">{layoutStatus}</p>
+  </details>
+  <div class="world-overview">
+    {#each modules as id (id)}
+      <section class="world-panel" class:wide={layout.wide.includes(id)} aria-label={WORLD_MODULES[id]}>
+        {#if id === 'week'}
+          {@render weekBlock()}
+        {:else}
+          {#if !['baro', 'nightwave'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
+          {#if id === 'cycles'}{@render cycleBlock()}
+          {:else if id === 'resets'}{@render resetBlock()}
+          {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} />
+          {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
+          {:else if id === 'fissures'}{@render fissureBlock()}
+          {:else if id === 'activities'}{@render activityBlock()}
+          {:else if id === 'nightwave'}<NightwaveShop />
+          {:else if id === 'baro'}<Baro visit={data?.baro} {now} />
+          {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} />
+          {/if}
+        {/if}
+      </section>
+    {/each}
+  </div>
+{:else if tab === 'Cycles'}
+  {@render weekBlock()}
+  {@render cycleBlock()}
+{:else if tab === 'Baro'}
   <Baro visit={data?.baro} {now} />
 {:else if tab === 'Quotidien / Hebdo'}
   <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} />
@@ -150,8 +236,23 @@
   <WorldVendors vendors={activities?.vendors} {rotations} {now} />
 {:else if tab === 'Circuit'}
   <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} />
-{:else if data}
-  {#if tab === 'Cycles'}
+{:else if tab === 'Fissures'}
+  {@render fissureBlock()}
+{:else if tab === 'Activités'}
+  {@render activityBlock()}
+{:else if tab === 'Mises à prix'}
+  <WorldBounties bounties={activities?.bounties} {now} />
+{:else if tab === 'Réinitialisations'}
+  {@render resetBlock()}
+{/if}
+{/if}
+
+{#snippet weekBlock()}
+  <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {openTracker} />
+{/snippet}
+
+{#snippet cycleBlock()}
+  {#if data}
     <div class="cards">
       {#each data.cycles as cycle (cycle.name)}
         <article><h2>{cycle.name}</h2><p>{cycle.end > now ? cycle.phase + ' · ' : ''}{remaining(cycle.end, now)}</p></article>
@@ -159,11 +260,15 @@
       {#if activities?.circuitNormal?.length}
         <article><h2>Circuit · Normal</h2><p>{activities.circuitNormal.join(' · ')}</p></article>
       {/if}
-      {#if data.circuit.length}
+      {#if data.circuit?.length}
         <article><h2>Circuit · Route de l’Acier</h2><p>{data.circuit.join(' · ')}</p></article>
       {/if}
     </div>
-  {:else if tab === 'Fissures'}
+  {/if}
+{/snippet}
+
+{#snippet fissureBlock()}
+  {#if data}
     <div class="filters">
       <label>Mode<select bind:value={mode}><option value="">Tous</option>{#each modes as label}<option value={label}>{label}</option>{/each}</select></label>
       <label>Ère<select bind:value={era}><option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}</select></label>
@@ -174,7 +279,10 @@
         <article><h2>{fissure.node}</h2><p>{fissure.tier} · {fissure.mission} · {fissure.mode}</p><p>{remaining(fissure.end, now)}</p></article>
       {/each}
     </div>
-  {:else if tab === 'Activités'}
+  {/if}
+{/snippet}
+
+{#snippet activityBlock()}
     {#if activities}
       {#if activities.events.length || activities.alerts.length || activities.invasions.length || activities.nightwave.length}
         {#each [['Événements et alertes', [...activities.events, ...activities.alerts]], ['Invasions', activities.invasions], ['Ondes nocturnes', activities.nightwave]] as [heading, rows]}
@@ -203,9 +311,10 @@
         {/each}
       {:else}<p>Aucune activité renseignée dans le relevé.</p>{/if}
     {/if}
-  {:else if tab === 'Mises à prix'}
-    <WorldBounties bounties={activities?.bounties} {now} />
-  {:else if tab === 'Réinitialisations'}
+{/snippet}
+
+{#snippet resetBlock()}
+  {#if data}
     <div class="cards">
       {#each activities?.resets ?? [] as reset}
         <article>
@@ -223,13 +332,21 @@
       {/if}
     </div>
   {/if}
-{/if}
-{/if}
+{/snippet}
 
 <style>
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
+  .layout-options { margin-block: .75rem; }
+  .layout-options summary { cursor: pointer; }
+  .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
+  .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
+  .layout-row > button[aria-pressed='true'] { color: var(--accent); }
+  .world-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .85rem; align-items: start; }
+  .world-panel { min-inline-size: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; }
+  .world-panel > h2 { margin-block: 0 .55rem; }
+  .world-panel.wide { grid-column: 1 / -1; }
   progress { inline-size: 100%; accent-color: var(--accent); }
   ul { padding-inline-start: 1.2rem; }
 </style>
