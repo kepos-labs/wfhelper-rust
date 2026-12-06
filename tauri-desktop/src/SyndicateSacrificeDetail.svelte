@@ -15,6 +15,7 @@
   let marketBusy = $state(false);
   let market = $state.raw(null);
   let marketStatus = $state('');
+  let averageBusy = $state(false);
   let averageStatus = $state('');
   let lastSale = $state(null);
   let recipeTree = $state.raw(null);
@@ -44,6 +45,7 @@
     searchSources(item).then((sources) => { result = sources; }).catch(() => {
       searchError = 'Les tables de butin sont indisponibles pour le moment.';
     });
+    void loadAverage();
   });
 
   async function openWiki() {
@@ -57,31 +59,44 @@
     marketBusy = true;
     market = null;
     marketStatus = '';
-    averageStatus = '';
-    lastSale = null;
-    const [offers, history] = await Promise.allSettled([
-      invoke('market_offers', {
+    try {
+      const offers = await invoke('market_offers', {
         key: { by: 'gameRef', value: item.id }, rank: null, subtype: null, full: false,
-      }),
-      invoke('market_closed_average', { gameRef: item.id }),
-    ]);
-    if (offers.status === 'rejected') marketStatus = String(offers.reason);
-    else if (offers.value.item?.game_ref !== item.id) marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
-    else {
-      market = offers.value.item;
-      const order = bestMarketOrder(offers.value, 'buy');
+      });
+      if (offers.item?.game_ref !== item.id) {
+        marketStatus = 'Correspondance exacte indisponible sur warframe.market.';
+        return;
+      }
+      market = offers.item;
+      const order = bestMarketOrder(offers, 'buy');
       marketStatus = order
         ? `Offre de vente la plus basse · ${platinum(order.platinum / order.per_trade)} par unité`
         : 'Aucune offre de vente publique pour cet objet.';
+    } catch (reason) {
+      marketStatus = String(reason);
+    } finally {
+      marketBusy = false;
     }
-    if (history.status === 'rejected') averageStatus = 'Historique des ventes indisponible.';
-    else if (history.value.game_ref !== item.id) averageStatus = 'Correspondance exacte indisponible pour l’historique.';
-    else if (history.value.average == null) averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
-    else {
-      averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.value.average)}`;
-      lastSale = history.value.last_sale_ms;
+  }
+
+  async function loadAverage() {
+    if (averageBusy) return;
+    averageBusy = true;
+    averageStatus = '';
+    lastSale = null;
+    try {
+      const history = await invoke('market_closed_average', { gameRef: item.id });
+      if (history.game_ref !== item.id) averageStatus = 'Correspondance exacte indisponible pour l’historique.';
+      else if (history.average == null) averageStatus = 'Aucune vente conclue exploitable sur les dernières 48 h.';
+      else {
+        averageStatus = `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
+        lastSale = history.last_sale_ms;
+      }
+    } catch {
+      averageStatus = 'Historique des ventes indisponible.';
+    } finally {
+      averageBusy = false;
     }
-    marketBusy = false;
   }
 
   function navigate(action, target = item) {
@@ -291,15 +306,19 @@
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
   <p role="status">{recipeStatus}</p>
   <h3>warframe.market</h3>
+  {#if averageBusy}<p>Consultation de l’historique des ventes…</p>{/if}
+  <div role="status">
+    {#if averageStatus}<p>{averageStatus}</p>{/if}
+    {#if lastSale != null}<p>Dernière vente prise en compte · {date.format(lastSale)}</p>{/if}
+  </div>
   <div class="detail-title">
-    <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les prix publics</button>
+    <button type="button" aria-disabled={averageBusy} onclick={loadAverage}>Actualiser l’historique des ventes</button>
+    <button type="button" aria-disabled={marketBusy} onclick={loadMarket}>Consulter les offres publiques</button>
     {#if market}<button type="button" onclick={() => navigate(onMarket)}>Voir les offres dans Marché</button>{/if}
   </div>
   {#if marketBusy}<p>Consultation des offres publiques…</p>{/if}
   <div role="status">
     {#if marketStatus}<p>{marketStatus}</p>{/if}
-    {#if averageStatus}<p>{averageStatus}</p>{/if}
-    {#if lastSale != null}<p>Dernière vente prise en compte · {date.format(lastSale)}</p>{/if}
   </div>
   <footer>
     {#if result?.rows.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
