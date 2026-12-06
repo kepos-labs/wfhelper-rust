@@ -91,7 +91,7 @@ def panel_present(window, name):
     # The named section may be exposed as a region, or as an unnamed heading
     # with a static-text child. A control in the editor is not panel evidence.
     for node, role, text in nodes(window):
-        if role in {"region", "section", "landmark", "heading"}:
+        if role in {"region", "section", "landmark", "heading", "document frame", "article"}:
             if text.strip() == name:
                 return True
             if role == "heading" and any(child != node and label.strip() == name for child, _, label in nodes(node)):
