@@ -173,6 +173,13 @@ jobs:
           }
           node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
+          $env:WFHELPER_SMOKE_TRADE_IMPORT = 'true'
+          try {
+            node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows trade import validation failed.' }
+          } finally {
+            Remove-Item Env:WFHELPER_SMOKE_TRADE_IMPORT -ErrorAction SilentlyContinue
+          }
           # Confine the synthetic World and Codex responses to the disposable runner.
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
             throw 'The Windows World fixture requires a disposable GitHub-hosted runner.'

@@ -888,9 +888,61 @@ async function exerciseOfflineMasteryPrices() {
   }
 }
 
+async function exerciseTradeImport() {
+  const ledger = join(roaming, applicationId, 'trade-ledger.json');
+  const csv = 'Date,Type,Item,Platinum\n2025-03-04T18:30:00Z,Sale,Ash Prime Chassis,45\n'
+    + '2025-03-04T18:30:00Z,Sale,Ash Prime Chassis,45\nbad,Sale,Forma,5\n';
+  async function submitFile() {
+    await waitFor('the CSV file input to accept a trade export', () => evaluate(`
+      (() => {
+        const field = document.querySelector('.history-import input[type=file][accept*=".csv"]');
+        if (!field || field.disabled) return false;
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([${text(csv)}], 'synthetic.csv', {type: 'text/csv'}));
+        field.files = transfer.files;
+        field.dispatchEvent(new Event('change', {bubbles: true}));
+        return true;
+      })()
+    `));
+  }
+  await assert.rejects(readFile(ledger), {code: 'ENOENT'}, 'The disposable profile must start without a ledger.');
+  try {
+    await openInstalledApp();
+    await clickView('Analyse des échanges');
+    await submitFile();
+    await waitFor('the CSV preview counts', () => evaluate(`
+      document.querySelector('form[aria-labelledby="ledger-preview-title"]')?.textContent.includes('2 à ajouter · 0 doublons · 0 conflits à ignorer · 1 échanges écartés')
+    `));
+    await assert.rejects(readFile(ledger), {code: 'ENOENT'}, 'Preview must not write the ledger.');
+    await click('form button', 'Confirmer l’ajout au registre');
+    await waitFor('the successful import counts', () => evaluate(`
+      document.querySelector('main')?.textContent.includes('2 ajoutés · 0 doublons · 0 conflits ignorés · 1 échanges écartés')
+    `));
+    const committed = await readFile(ledger);
+    const { rows } = JSON.parse(committed);
+    assert.equal(rows.length, 2);
+    assert.notEqual(rows[0].sourceRecordId, rows[1].sourceRecordId);
+    await closeInstalledApp();
+    await openInstalledApp();
+    await clickView('Analyse des échanges');
+    await submitFile();
+    await waitFor('the replay preview after a normal restart', () => evaluate(`
+      document.querySelector('form[aria-labelledby="ledger-preview-title"]')?.textContent.includes('0 à ajouter · 2 doublons · 0 conflits à ignorer · 1 échanges écartés')
+    `));
+    assert.deepEqual(await readFile(ledger), committed, 'Reviewing the replay changed the saved registry.');
+    console.log('Installed Windows CSV preview, explicit confirmation and deduplication after restart passed.');
+  } finally {
+    await closeInstalledApp();
+    await rm(ledger, {force: true});
+  }
+}
+
+
 try {
   if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
     await exerciseOfflineMasteryPrices();
+  } else if (process.env.WFHELPER_SMOKE_TRADE_IMPORT === 'true') {
+    await exerciseTradeImport();
   } else if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
     await exerciseWorldNotifications();
     await exerciseOnlineCodex();
