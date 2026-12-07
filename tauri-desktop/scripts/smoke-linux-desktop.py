@@ -234,8 +234,12 @@ if mode in {"mission-archive", "mission-archive-restart"}:
         # The key subcommand consumes subsequent arguments as keys. Send the
         # location shortcut and literal path as separate commands.
         subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+l"], check=True, timeout=5)
-        location = find(chooser, "the native file location entry",
+        location_layer = find(chooser, "the native file location layer",
+                              lambda _, name: name == "Location Layer", timeout=5)
+        location = find(location_layer, "the native file location entry",
                         lambda role, _: role in {"text", "entry"}, timeout=5)
+        if not location.queryComponent().grabFocus():
+            raise RuntimeError("Could not focus the native mission file location entry.")
         if not location.queryEditableText().setTextContents(str(journal)):
             raise RuntimeError("Could not set the mission file path in the native chooser.")
         if location.queryText().getText(0, -1) != str(journal):
