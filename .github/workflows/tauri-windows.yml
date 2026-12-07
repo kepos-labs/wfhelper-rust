@@ -139,6 +139,8 @@ jobs:
           )
           $configDir = Join-Path $env:APPDATA 'lab.kepos.wfhelper'
           $preference = Join-Path $configDir 'inventory-source.json'
+          $ledger = Join-Path $configDir 'trade-ledger.json'
+          $ledgerFixture = (Resolve-Path 'scripts/fixtures/upgrade-trade-ledger.json').Path
           foreach ($baseline in $publicInstallers) {
             $version = $baseline.Version
             $asset = "WFHelper-Rust-$version-windows-x64-setup.exe"
@@ -153,6 +155,8 @@ jobs:
             New-Item -ItemType Directory -Force -Path $configDir | Out-Null
             '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
             $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
+            Copy-Item -LiteralPath $ledgerFixture -Destination $ledger
+            $ledgerHash = (Get-FileHash -LiteralPath $ledger).Hash
 
             Install-Setup $upgradeSetup "upgrade from $version"
             if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
@@ -161,7 +165,20 @@ jobs:
             if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
               throw "The upgrade from $version changed the saved inventory preference."
             }
-            Write-Host "NSIS replaced public $version with the candidate and preserved the inventory preference."
+            if (!(Test-Path -LiteralPath $ledger) -or (Get-FileHash -LiteralPath $ledger).Hash -ne $ledgerHash) {
+              throw "The upgrade from $version changed the saved trade ledger."
+            }
+            Write-Host "NSIS replaced public $version with the candidate and preserved the inventory preference and trade ledger."
+            $env:WFHELPER_SMOKE_UPGRADE_LEDGER = 'true'
+            try {
+              node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+              if ($LASTEXITCODE -ne 0) { throw "The ledger preserved from $version did not render the expected FIFO totals." }
+            } finally {
+              Remove-Item Env:WFHELPER_SMOKE_UPGRADE_LEDGER -ErrorAction SilentlyContinue
+            }
+            if ((Get-FileHash -LiteralPath $ledger).Hash -ne $ledgerHash) {
+              throw "Reading the ledger after upgrading from $version changed its contents."
+            }
             if ($version -ne $publicInstallers[-1].Version) { Uninstall-Setup }
           }
           $env:WFHELPER_SMOKE_MASTERY_CACHE = 'true'

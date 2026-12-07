@@ -688,6 +688,22 @@ async function exerciseInventoryAndWorkspace() {
   }
 }
 
+async function exerciseUpgradedTradeLedger() {
+  await openInstalledApp();
+  try {
+    await clickView('Analyse des échanges');
+    await click('main summary', 'Coût de revient des ventes');
+    await waitFor('FIFO totals read from the ledger preserved by the upgrade', () => evaluate(`
+      JSON.stringify([...document.querySelectorAll('dl[aria-label="Coût de revient estimé"] dd')]
+        .map(cell => cell.textContent.trim().replace(/\\s+/g, ' '))) ===
+        JSON.stringify(['2', '1', '40,00 p', '20,00 p'])
+    `));
+    console.log('Installed Windows upgrade retained the ledger and recalculated its FIFO totals.');
+  } finally {
+    await closeInstalledApp();
+  }
+}
+
 async function exerciseDetachedAlertSettings() {
   await clickView('Monde');
   await click('summary', 'Alertes de rotation');
@@ -1088,7 +1104,9 @@ async function exerciseOfflineMasteryPrices() {
 }
 
 try {
-  if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
+  if (process.env.WFHELPER_SMOKE_UPGRADE_LEDGER === 'true') {
+    await exerciseUpgradedTradeLedger();
+  } else if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
     await exerciseOfflineMasteryPrices();
   } else if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
     await exerciseWorldNotifications();

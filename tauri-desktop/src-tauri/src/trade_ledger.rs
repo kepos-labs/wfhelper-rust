@@ -317,6 +317,16 @@ mod tests {
     }
 
     #[test]
+    fn windows_upgrade_fixture_reopens_as_a_valid_existing_ledger() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("trade-ledger.json");
+        fs::write(&path, include_bytes!("../../scripts/fixtures/upgrade-trade-ledger.json")).unwrap();
+        let ledger = read(&path).unwrap();
+        assert_eq!(ledger.trades.len(), 3);
+        assert_eq!(ledger.rows[2]["id"], "upgrade-sale");
+    }
+
+    #[test]
     fn partner_correction_survives_reopen_and_reimport_but_stays_out_of_export() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("ledger.json");
