@@ -70,6 +70,18 @@ checks with `--no-verify`.
   leaves garbage in the upper bytes of a BOOL. Test koffi changes under Electron
   with `pnpm run test:dbwin`; plain node does not reproduce memory cage crashes.
 
+## Publishing WFHelper Rust
+
+Before publishing a `rust-v*` release, update `README.md` in the release changes
+that will land on `main`:
+
+- Point the installation section to the release tag and list the packages
+  actually distributed for Windows, Debian and AppImage.
+- Update the feature and parity table to reflect what ships and what was
+  verified. Keep pending work and known limitations explicit.
+- Verify the updated README is on `main` and agrees with the release notes,
+  packaged commit and downloadable assets before publishing the release.
+
 ## Scope notes
 
 - The app supports Windows and Linux. On Windows, OCR and screen capture use
