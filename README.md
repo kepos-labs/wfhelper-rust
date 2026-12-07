@@ -1,12 +1,15 @@
 # WFHelper Rust
 
-Compagnon Warframe non officiel pour Windows. Ce fork de [WFHelper 2.1.1](https://github.com/WFHelper/WFHelper/tree/v2.1.1) porte l’interface vers **Tauri 2 et Svelte**, avec les modèles et les accès aux données en Rust.
+Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.1](https://github.com/WFHelper/WFHelper/tree/v2.1.1) porte l’interface vers **Tauri 2 et Svelte**, avec les modèles et les accès aux données en Rust.
 
 ## Installation
 
-Téléchargez `WFHelper-Rust-0.1.0-windows-x64-setup.exe` dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Cette préversion est destinée à **Windows x64**, utilise WebView2 et propose un installateur non signé.
+Téléchargez le paquet 0.1.1 qui correspond à votre système dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.1).
 
-La branche de développement construit aussi des paquets Linux x64 Debian et AppImage. Leur démarrage est vérifié sous Ubuntu 22.04. [Workflow Linux](https://github.com/kepos-labs/wfhelper-rust/actions/workflows/tauri-linux.yml)
+- **Windows x64** utilise l’installateur `WFHelper-Rust-0.1.1-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
+- **Linux x64** utilise le paquet `.deb` ou l’AppImage. Les deux formats sont testés sous Ubuntu 22.04.
+
+La branche `main` est la référence de WFHelper Rust. Les changements de parité sont intégrés dans `rust/next-parity` avant validation. Les tags `rust-v*` identifient les versions Rust publiées.
 
 Sur Windows x64, **Réglages → À propos** permet de vérifier manuellement si Kêpos Labs a publié un installateur plus récent. La vérification affiche le résultat et laisse le téléchargement à l’utilisateur.
 
