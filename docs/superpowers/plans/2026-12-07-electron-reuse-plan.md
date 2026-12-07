@@ -18,6 +18,8 @@ Le candidat local `80d4f9b0` passe 195 tests JavaScript, 263 tests Tauri et le r
 
 La référence distante `rust/next-parity` pointe toujours sur `feaaf650`. Les exécutions distantes ci-dessus ne contiennent pas le candidat local. Aucune publication n’est incluse dans cette recette.
 
+La branche de test `rust/test-electron-reuse`, autorisée pour la recette, a exécuté le candidat `c4a8b2d8`. Windows (`47768358896`) valide les deux montées NSIS et la conservation du registre. Linux (`47768358759`) valide l’installation, la Fonderie et la montée depuis 0.1.1 avec le registre sur DEB et AppImage. Son résultat global reste en échec. Le clic simulé sur le bouton d’actualisation de Darvo a expiré dans un scénario Monde. `c5654199` active le bouton par AT-SPI et relance les deux workflows sur la même branche. Le contrôle général `47768358963` a par ailleurs signalé que Knip ne connaît pas les points d’entrée VPS et qu’un sujet de commit compte 73 caractères pour une limite de 72.
+
 ## Lot 1 — Scénarios de parité partagés
 
 - [ ] Reprendre les entrées brutes de `e2e/offlineScenario.ts`, les attentes de `e2e/world-{overview,dailies}.spec.ts` et les cas Torid/Nova de `tests/fixtures/world/circuitFixture.ts`. Porter les assertions sur les commandes Monde actuelles et le banc `tauri-desktop/scripts/smoke-linux-desktop.py`. Vérifier une rotation, une panne et l’absence de faux état après une mise à jour.

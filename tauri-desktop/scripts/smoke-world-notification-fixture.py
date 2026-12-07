@@ -123,8 +123,10 @@ def raw_darvo_world(mode):
     }
     offers = [braton]
     if mode == "trinity":
+        # The app takes its reference time before requesting the fixture.
+        old_expiry = int((clock - datetime.timedelta(minutes=1)).timestamp() * 1000)
         offers = [
-            {**braton, "Expiry": {"$date": {"$numberLong": str(int(clock.timestamp() * 1000) - 1)}}},
+            {**braton, "Expiry": {"$date": {"$numberLong": str(old_expiry)}}},
             {**braton, "StoreItem": "/Lotus/StoreItems/Powersuits/Trinity/Trinity", "SalePrice": 75},
         ]
     return {"Time": int(clock.timestamp()), "DailyDeals": offers}
