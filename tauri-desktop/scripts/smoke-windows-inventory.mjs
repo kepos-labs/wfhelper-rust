@@ -300,10 +300,59 @@ async function seedSyndicateRecipes() {
     resultType, num: 1, consumeOnUse: true, buildPrice: 20000, buildTime: 43200,
     ingredients: [{ ItemType, ItemCount }],
   });
+  const yareli = JSON.parse(await readFile(new URL('./fixtures/foundry-yareli.json', import.meta.url), 'utf8'));
   await writeFile(join(directory, 'catalogue-recettes-tauri.json'), JSON.stringify({
     [bladeBlueprint]: recipe(blade, gallium, 4),
     '/Lotus/Types/Recipes/Weapons/InfTransformClawsBlueprint': recipe(keratinos, blade, 2),
+    ...yareli,
   }), { flag: 'wx' });
+  return yareli;
+}
+
+async function exerciseFoundrySets(recipes) {
+  // Port of e2e/foundry-warframe-set-chain.spec.ts from WFHelper 06fa6897.
+  const main = '/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint';
+  const blueprints = [main];
+  const materials = new Map();
+  const add = (id, count) => materials.set(id, (materials.get(id) ?? 0) + count);
+  for (const part of recipes[main].ingredients) {
+    const component = Object.entries(recipes).find(([, recipe]) => recipe.resultType === part.ItemType);
+    if (component) {
+      blueprints.push(component[0]);
+      for (const item of component[1].ingredients) add(item.ItemType, item.ItemCount * part.ItemCount);
+    } else {
+      add(part.ItemType, part.ItemCount);
+    }
+  }
+  assert.equal(blueprints.length, 4, 'Yareli requires three separate component blueprints.');
+  const capture = ids => JSON.stringify({
+    Suits: [], RegularCredits: 1_000_000,
+    Recipes: ids.map(ItemType => ({ ItemType, ItemCount: 1 })),
+    MiscItems: [...materials].map(([ItemType, ItemCount]) => ({ ItemType, ItemCount })),
+  });
+  await writeSnapshot(capture(blueprints));
+  await clickView('Fonderie');
+  await click('main button', 'Recettes');
+  await waitFor('the installed buildable set filter', () => evaluate(`
+    (() => {
+      const filter = [...document.querySelectorAll('main select')]
+        .find(node => [...node.options].some(option => option.value === 'buildable-sets'));
+      if (!filter) return false;
+      filter.value = 'buildable-sets';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()
+  `));
+  const hasYareli = () => hasText('main .cards article h2', 'Yareli');
+  await waitFor('Yareli from the complete blueprint chain', hasYareli);
+  await click('main .cards article button', 'Vérifier la chaîne');
+  await waitFor('the buildable Yareli chain', () => hasText('main .chain-status', 'Fabricable avec ton stock'));
+  await writeSnapshot(capture(blueprints.slice(0, -1)));
+  await waitFor('Yareli disappearing from the filtered list with a blueprint missing', async () =>
+    await hasText('main p[role=status]', '0 recettes') && !(await hasYareli()));
+  await writeSnapshot(capture(blueprints));
+  await waitFor('Yareli returning after the last blueprint is restored live', hasYareli);
+  console.log('Installed Windows Foundry tracked a complete Yareli set across two live inventory changes.');
 }
 
 async function exerciseSyndicateRecipe() {
@@ -533,7 +582,7 @@ async function exerciseNativeRivenPreview() {
 
 async function exerciseInventoryAndWorkspace() {
   await mkdir(join(appdata, 'WFHelper', 'api-helper'), { recursive: true });
-  await seedSyndicateRecipes();
+  const yareli = await seedSyndicateRecipes();
   await rm(preference);
   await openInstalledApp();
   await clickWizard('Suivre l’instantané');
@@ -605,6 +654,7 @@ async function exerciseInventoryAndWorkspace() {
   await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await exerciseSyndicateRecipe();
   await exerciseSharedSyndicateSacrifice();
+  await exerciseFoundrySets(yareli);
   const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
