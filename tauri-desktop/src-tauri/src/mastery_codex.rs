@@ -1,10 +1,10 @@
-use crate::history_view::follow;
+use crate::history_view::{follow, inventory::write_json_atomically};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -21,6 +21,7 @@ struct OnlineCodexSession {
     last_attempt: Option<Instant>,
     last_success: Option<(String, Value)>,
     bound: bool,
+    cache_checked_for: Option<String>,
     generation: u64,
 }
 
@@ -57,6 +58,21 @@ impl OnlineCodexSession {
     fn reconcile_binding(&mut self, account: Option<&str>) {
         if self.bound && self.last_success.as_ref().is_some_and(|(id, _)| Some(id.as_str()) != account) {
             self.forget();
+        }
+        if self.cache_checked_for.as_deref() != account {
+            self.cache_checked_for = None;
+        }
+    }
+
+    fn restore_bound_report(&mut self, path: &Path, account: &str) {
+        if self.last_success.is_some() || self.cache_checked_for.as_deref() == Some(account) {
+            return;
+        }
+        self.cache_checked_for = Some(account.to_owned());
+        if let Some(mut report) = read_bound_report(path, account) {
+            report["cached"] = json!(true);
+            self.last_success = Some((account.to_owned(), report));
+            self.bound = true;
         }
     }
 
@@ -117,6 +133,39 @@ fn active_bound_account(app: &tauri::AppHandle) -> Option<String> {
         return None;
     }
     bound_account(&crate::default_inventory_path()?, &library.inventory)
+}
+
+fn bound_report_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("codex-bound-scans.json"))
+}
+
+fn save_bound_report(path: &Path, account: &str, report: &Value) -> Result<(), String> {
+    write_json_atomically(path, &json!({"accountId": account, "report": report}))
+}
+
+fn read_bound_report(path: &Path, account: &str) -> Option<Value> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT { return None; }
+    let data: Value = serde_json::from_slice(&bytes).ok()?;
+    if data["accountId"].as_str()? != account { return None; }
+    let report = &data["report"];
+    let now = std::time::UNIX_EPOCH.elapsed().ok()?.as_millis();
+    let fetched_at = report["fetched_at"].as_u64().filter(|time| *time > 0 && u128::from(*time) <= now)?;
+    let scans = report["scans"].as_array().filter(|scans| scans.len() <= 10_000)?;
+    for row in scans {
+        let pair = row.as_array().filter(|pair| pair.len() == 2)?;
+        let id = pair[0].as_str()?;
+        let base = id.strip_suffix(EXIMUS_SUFFIX).unwrap_or(id);
+        let tail = base.strip_prefix("/Lotus/")?;
+        if base.len() > 512 || tail.is_empty() || !tail.bytes().all(|byte|
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'-')
+        ) || pair[1].as_u64().is_none_or(|count| count > 9_007_199_254_740_991) {
+            return None;
+        }
+    }
+    Some(json!({"fetched_at": fetched_at, "scans": scans}))
 }
 
 fn profile_scan_rows(profile: &Value) -> Option<&Value> {
@@ -355,8 +404,15 @@ pub(crate) async fn refresh_online_codex(
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
         if session.generation != generation { return Err("Consultation Codex annulée.".into()); }
         let succeeded = result.is_ok();
-        let report = session.finish(&account_id, result);
+        let mut report = session.finish(&account_id, result);
         if succeeded { session.bound = bound; }
+        if succeeded && bound {
+            if let Ok(value) = &mut report {
+                if bound_report_path(&app).is_none_or(|path| save_bound_report(&path, &account_id, value).is_err()) {
+                    value["warning"] = json!("Le relevé n’a pas pu être enregistré pour le mode hors ligne.");
+                }
+            }
+        }
         report
     })
         .await.map_err(|_| "Actualisation Codex interrompue.")?
@@ -367,6 +423,9 @@ pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, Strin
     let active = active_bound_account(&app);
     let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
     session.reconcile_binding(active.as_deref());
+    if let (Some(account), Some(path)) = (&active, bound_report_path(&app)) {
+        session.restore_bound_report(&path, account);
+    }
     let mut view = session.view_at(Instant::now());
     view["bound_profile_available"] = json!(active.is_some());
     Ok(view)
@@ -374,8 +433,18 @@ pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, Strin
 
 
 #[tauri::command]
-pub(crate) fn forget_online_codex() -> Result<(), String> {
-    ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?.forget();
+pub(crate) fn forget_online_codex(app: tauri::AppHandle) -> Result<(), String> {
+    let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+    if session.bound {
+        if let Some(path) = bound_report_path(&app) {
+            match std::fs::remove_file(path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err("Impossible d’effacer le relevé Codex hors ligne.".into()),
+            }
+        }
+    }
+    session.forget();
     Ok(())
 }
 
@@ -690,6 +759,29 @@ mod tests {
         std::fs::write(&binding, json!({"accountId":"abcdef0123456789abcdef01","hash":hash}).to_string()).unwrap();
         assert_eq!(bound_account(&snapshot, &accepted), None);
         assert_eq!(bound_account(&snapshot, &crate::Inventory::default()), None);
+    }
+
+    #[test]
+    fn restores_only_the_matching_bound_codex_report_and_rejects_an_invalid_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("codex.json");
+        let account = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        let report = json!({"fetched_at": 1_710_000_000_123_u64, "scans": [["/Lotus/Enemy#leader", 7]]});
+        save_bound_report(&path, account, &report).unwrap();
+        assert_eq!(read_bound_report(&path, account), Some(report));
+        let mut restarted = OnlineCodexSession::default();
+        restarted.restore_bound_report(&path, account);
+        assert_eq!(restarted.view_at(Instant::now())["report"]["cached"], true);
+        assert_eq!(restarted.account_for_refresh(None).unwrap(), account);
+        restarted.reconcile_binding(Some(other));
+        assert!(restarted.view_at(Instant::now())["report"].is_null());
+        assert_eq!(read_bound_report(&path, other), None);
+        let invalid = json!({"fetched_at": 1_710_000_000_123_u64, "scans": [["/Lotus/Enemy", -1]]});
+        save_bound_report(&path, account, &invalid).unwrap();
+        assert_eq!(read_bound_report(&path, account), None);
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(read_bound_report(&path, account), None);
     }
 
     #[test]

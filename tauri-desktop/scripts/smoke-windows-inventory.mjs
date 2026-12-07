@@ -838,11 +838,19 @@ async function exerciseOnlineCodex() {
   await waitFor('the associated Codex scans after restart', () =>
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés'))`));
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await waitFor('the local Codex report without a profile request after restart', () =>
+    evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
+      row.textContent.includes('Copie locale'))`));
   await writeSnapshot(stock(28, 9));
   await waitFor('the linked Codex report cleared after its inventory changed', () =>
     evaluate(`![...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté'))`));
-  console.log('Installed Codex profile: base and Eximus scans, linked profile after restart, and removal after an unbound inventory update.');
+  console.log('Installed Codex profile: base and Eximus scans, cached report after restart, and removal after an unbound inventory update.');
 }
 
 

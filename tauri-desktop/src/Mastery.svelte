@@ -453,7 +453,7 @@
     try {
       const report = await invoke('refresh_online_codex', { accountId, useBoundAccount });
       if (disposed || codexProfile) return;
-      onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at };
+      onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at, cached: report.cached === true };
       onlineCodexError = report.warning ? `Dernier relevé conservé · ${report.warning}` : '';
       if ((accountId !== null || useBoundAccount) && tab === 'Codex') {
         family = '';
@@ -482,7 +482,7 @@
       if (!state || disposed || generation !== codexGeneration || codexProfile || codexImportBusy || onlineCodexBusy) return;
       boundCodexAvailable = state.bound_profile_available === true;
       if (state.report && !onlineCodex) {
-        onlineCodex = { scans: new Map(state.report.scans), fetchedAt: state.report.fetched_at };
+        onlineCodex = { scans: new Map(state.report.scans), fetchedAt: state.report.fetched_at, cached: state.report.cached === true };
       } else if (!state.report) {
         onlineCodex = null;
       }
@@ -1373,7 +1373,7 @@
       <p>{codexProfile.fromCache ? 'Cache WFHelper suivi' : 'Fichier suivi'} · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés
         {#if codexProfile.fetchedAt != null} · Synchronisé le {date.format(codexProfile.fetchedAt)}{/if}</p>
     {:else if onlineCodex}
-      <p>Profil Warframe consulté · {count.format(onlineCodex.scans.size)} relevés · {date.format(onlineCodex.fetchedAt)}</p>
+      <p>Profil Warframe consulté · {count.format(onlineCodex.scans.size)} relevés · {date.format(onlineCodex.fetchedAt)}{onlineCodex.cached ? ' · Copie locale' : ''}</p>
     {:else}
       <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
       <p>Tu peux aussi suivre un export de profil ou le fichier codex-scans.json de WFHelper.</p>
