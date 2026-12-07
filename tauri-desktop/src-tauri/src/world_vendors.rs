@@ -11,7 +11,7 @@ fn vendor_id(entry: &Value) -> Option<String> {
     text(&entry["uniqueName"]).map(canonical_id)
 }
 
-fn canonical_id(raw: &str) -> String {
+pub(super) fn canonical_id(raw: &str) -> String {
     raw.strip_prefix("/Lotus/StoreItems/")
         .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}"))
 }

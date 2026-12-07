@@ -371,6 +371,19 @@ fn vendor(entries: &Value, character: &str) -> Option<Value> {
     )
 }
 
+fn darvo_offer(entry: &Value, now: i64) -> Option<Value> {
+    let shop_id = text_field(&entry["StoreItem"]).filter(|id| id.starts_with("/Lotus/"))?;
+    let expiry = date(&entry["Expiry"]).filter(|&expiry| now < expiry)?;
+    let id = super::vendors::canonical_id(shop_id);
+    let name = crate::item_catalog::name(&id);
+    Some(json!({
+        "uniqueName": id, "item": name, "expiry": expiry,
+        "discount": entry["Discount"].as_u64(), "originalPrice": entry["OriginalPrice"].as_u64(),
+        "salePrice": entry["SalePrice"].as_u64(), "total": entry["AmountTotal"].as_u64(),
+        "sold": entry["AmountSold"].as_u64(),
+    }))
+}
+
 fn bounty_cycle(raw: &Value, tag: &str, now: i64, long: &str, short: &str) -> Option<Value> {
     let mut windows = super::rows(&raw["SyndicateMissions"])
         .filter(|entry| entry["Tag"] == tag)
@@ -689,6 +702,7 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "incompleteFissures": incomplete,
         "voidTrader":vendor(&raw["VoidTraders"], "Baro Ki’Teer"),
         "vaultTrader":vendor(&raw["PrimeVaultTraders"], "Varzia"),
+        "dailyDeals":super::rows(&raw["DailyDeals"]).take(200).filter_map(|entry| darvo_offer(entry, now)).collect::<Vec<_>>(),
         "nightwave":nightwave,
         "sortie":sortie(raw, "Sorties", "Variants", now),
         "archonHunt":sortie(raw, "LiteSorties", "Missions", now),
@@ -700,7 +714,7 @@ fn project(raw: &Value, source: i64, now: i64) -> Result<Value, String> {
         "vallisCycle": vallis_cycle(now),
         "duviriCycle": duviri,
     });
-    let usable_activity = ["alerts", "invasions", "syndicateMissions"]
+    let usable_activity = ["alerts", "dailyDeals", "invasions", "syndicateMissions"]
         .iter()
         .any(|key| payload[key].as_array().is_some_and(|rows| !rows.is_empty()))
         || payload["duviriCycle"]["choices"]
@@ -730,6 +744,48 @@ mod tests {
 
     fn date(ms: i64) -> Value {
         json!({"$date":{"$numberLong":ms.to_string()}})
+    }
+
+    #[test]
+    fn official_darvo_offer_survives_wfcd_failure_and_is_replaced_at_expiry() {
+        // Adapted from the raw world-darvo scenario in WFHelper 06fa6897 (e2e/offlineScenario.ts).
+        let now = world::parse_time("2026-09-13T12:00:00Z").unwrap();
+        let offer_end = now + 86_400_000;
+        let offer = |store_item: &str, expiry| {
+            json!({"StoreItem":store_item,"Expiry":date(expiry),"Discount":50,
+                "OriginalPrice":100,"SalePrice":50,"AmountTotal":1000,"AmountSold":250})
+        };
+        let braton = offer("/Lotus/StoreItems/Weapons/Tenno/Rifle/Braton", offer_end);
+        let trinity = offer("/Lotus/StoreItems/Powersuits/Trinity/Trinity", offer_end + 300_000);
+        let stock = super::super::baro::stock(None);
+        let fetch = |clock, deals: Vec<Value>| {
+            load(clock, |url| match url {
+                OFFICIAL => Ok(json!({"Time":clock / 1000,"DailyDeals":deals})),
+                _ => Err("fixture unavailable".into()),
+            })
+        };
+
+        let snapshot = fetch(now, vec![braton.clone()]).unwrap();
+        assert!(snapshot.partial);
+        assert!(snapshot.warning.unwrap().contains("Données partielles de Digital Extremes"));
+        let shown = super::super::activities(&snapshot.payload, now, &stock);
+        let deal = &shown["vendors"]["darvo"][0];
+        assert_eq!(deal["name"], "Braton");
+        // The upstream fixture uses an unindexed shop ID. Keep its display name
+        // without guessing an inventory identity for links or mastery.
+        assert!(deal["id"].is_null());
+        assert_eq!(deal["salePrice"], 50);
+        assert_eq!(deal["originalPrice"], 100);
+        assert_eq!(deal["discount"], 50);
+        assert_eq!(deal["remainingStock"], 750);
+        assert_eq!(deal["end"], offer_end);
+
+        let updated = fetch(offer_end, vec![braton, trinity]).unwrap();
+        let shown = super::super::activities(&updated.payload, offer_end, &stock);
+        let deals = shown["vendors"]["darvo"].as_array().unwrap();
+        assert_eq!(deals.len(), 1);
+        assert_eq!(deals[0]["id"], "/Lotus/Powersuits/Trinity/Trinity");
+        assert!(load(offer_end, |_| Err("fixture unavailable".into())).is_err());
     }
 
     #[test]

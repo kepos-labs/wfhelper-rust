@@ -460,6 +460,33 @@ if mode == "world-baro-wiki":
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
 
+if mode == "world-darvo-fallback":
+    scenario = Path(sys.argv[2]) / "darvo-mode"
+    button(window, "Monde")
+    button(window, "Vendeurs")
+    scenario.write_text("braton", encoding="ascii")
+    button(window, "Actualiser")
+    includes_content(window, "Données partielles de Digital Extremes")
+    visible_content(window, "Braton")
+    includes_content(window, "50 platinum")
+    includes_content(window, "750 en stock")
+
+    scenario.write_text("unavailable", encoding="ascii")
+    button(window, "Actualiser")
+    includes_content(window, "Dernier relevé conservé")
+    visible_content(window, "Braton")
+
+    scenario.write_text("trinity", encoding="ascii")
+    button(window, "Actualiser")
+    visible_content(window, "Trinity")
+    includes_content(window, "75 platinum")
+    labels = [label for _, _, label in descendants(window)]
+    assert "Braton" not in labels
+    assert not any(label and "Dernier relevé conservé" in label for label in labels)
+    scenario.unlink()
+    print("Verified the raw Darvo fallback, retained last offer, and expiry on refresh.")
+    sys.exit(0)
+
 if mode == "mastery-cached-codex":
     button(window, "Maîtrise")
     button(window, "Codex")

@@ -37,6 +37,15 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             }}})
             return
         if authority == "api.warframe.com:443":
+            world_mode = self.server.darvo_mode
+            if self.path == "/cdn/worldState.php" and world_mode.exists():
+                mode = world_mode.read_text(encoding="ascii").strip()
+                if mode == "unavailable":
+                    self.send_error(503)
+                    return
+                if mode in ("braton", "trinity"):
+                    self.send_json(raw_darvo_world(mode))
+                    return
             # Only the synthetic profile used by the installed-app test is available.
             if self.path != "/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567":
                 print("Codex fixture: unexpected request.", flush=True)
@@ -50,6 +59,9 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             return
         if authority != "api.warframestat.us:443" or self.path != "/pc":
             self.send_error(404)
+            return
+        if self.server.darvo_mode.exists():
+            self.send_error(503)
             return
         payload = self.server.payload.copy()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -100,6 +112,24 @@ def vendor_snapshot(location, boundary, now, switched):
     }
 
 
+def raw_darvo_world(mode):
+    # WFHelper 06fa6897, e2e/offlineScenario.ts. Rebase the clock for the installed app.
+    clock = datetime.datetime.now(datetime.timezone.utc)
+    expiry = clock + datetime.timedelta(hours=1)
+    braton = {
+        "StoreItem": "/Lotus/StoreItems/Weapons/Tenno/Rifle/Braton",
+        "Expiry": {"$date": {"$numberLong": str(int(expiry.timestamp() * 1000))}},
+        "Discount": 50, "OriginalPrice": 100, "SalePrice": 50, "AmountTotal": 1000, "AmountSold": 250,
+    }
+    offers = [braton]
+    if mode == "trinity":
+        offers = [
+            {**braton, "Expiry": {"$date": {"$numberLong": str(int(clock.timestamp() * 1000) - 1)}}},
+            {**braton, "StoreItem": "/Lotus/StoreItems/Powersuits/Trinity/Trinity", "SalePrice": 75},
+        ]
+    return {"Time": int(clock.timestamp()), "DailyDeals": offers}
+
+
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
     location = sys.argv[2] if len(sys.argv) > 2 else "Relais test CI Monde"
@@ -110,6 +140,7 @@ if __name__ == "__main__":
         server.cycle_switch = directory / "cetus-night"
         server.vendor_switch = directory / "vendors-next"
         server.vendor_boundary = directory / "vendors-boundary"
+        server.darvo_mode = directory / "darvo-mode"
         server.location = location
         server.night_end = now + datetime.timedelta(hours=1)
         server.payload = {

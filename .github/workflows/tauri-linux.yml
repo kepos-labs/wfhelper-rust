@@ -289,6 +289,7 @@ jobs:
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki || result=1
           echo 'Checking the online Codex fixture in the Debian package.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-darvo-fallback "$root" || result=1
           stop_app
           wait_for_app_to_close() {
             for ((attempt=0; attempt<40; attempt++)); do
