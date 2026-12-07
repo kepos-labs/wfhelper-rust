@@ -322,9 +322,32 @@ pub(crate) async fn market_offers(
 
 #[derive(Serialize)]
 pub(crate) struct Quotes {
+    from_snapshot: bool,
     pub(crate) prices: BTreeMap<String, Option<f64>>,
     pub(crate) ducats: BTreeMap<String, u16>,
     pub(crate) warning: Option<String>,
+}
+
+fn relic_snapshot_quotes(
+    ids: Vec<String>,
+    catalog: &MarketCatalog,
+    snapshot: &BTreeMap<String, RecentQuote>,
+    warning: Option<String>,
+) -> Quotes {
+    let mut prices = BTreeMap::new();
+    let mut ducats = BTreeMap::new();
+    for id in ids {
+        let price = if id == crate::FORMA_BLUEPRINT {
+            Some(0.0)
+        } else {
+            if let Some(value) = catalog.by_game_ref(&id).and_then(|item| item.ducats) {
+                ducats.insert(id.clone(), value);
+            }
+            snapshot.get(&id).and_then(|quote| quote.price)
+        };
+        prices.insert(id, price);
+    }
+    Quotes { prices, ducats, warning, from_snapshot: true }
 }
 
 fn min_unit_price(orders: &[Order]) -> Option<f64> {
@@ -621,6 +644,11 @@ pub(crate) async fn relic_quotes(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = catalog(&app)?;
+        if snapshot::configured_pilot_url().is_some() {
+            snapshot::refresh(&app, true);
+            let (quotes, warning) = snapshot::current(&app);
+            return Ok(relic_snapshot_quotes(ids, &catalog, &quotes, warning));
+        }
         let mut prices = BTreeMap::new();
         let mut ducats = BTreeMap::new();
         let mut warning = None;
@@ -655,7 +683,7 @@ pub(crate) async fn relic_quotes(
             prices.insert(id, price);
         }
         app.state::<RewardQuotes>().remember(&prices, Instant::now());
-        Ok(Quotes { prices, ducats, warning })
+        Ok(Quotes { prices, ducats, warning, from_snapshot: false })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -664,6 +692,29 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relic_pilot_keeps_missing_prices_unknown_and_uses_exact_ids() {
+        let part = "/Lotus/Relic/Part";
+        let unknown = "/Lotus/Relic/Unknown";
+        let catalog = MarketCatalog::parse(format!(r#"{{"data":[
+            {{"slug":"fixture_part","gameRef":"{part}","ducats":45}},
+            {{"slug":"fixture_unknown","gameRef":"{unknown}","ducats":15}}
+        ]}}"#).as_bytes()).unwrap();
+        let snapshot = BTreeMap::from([(part.to_owned(), RecentQuote {
+            price: Some(17.5), observed_at: 4, ttl_ms: 10,
+        })]);
+        let result = relic_snapshot_quotes(
+            [part, unknown, crate::FORMA_BLUEPRINT].map(str::to_owned).to_vec(),
+            &catalog, &snapshot, Some("Cache local".into()),
+        );
+        assert!(result.from_snapshot);
+        assert_eq!(result.prices[part], Some(17.5));
+        assert_eq!(result.prices[unknown], None);
+        assert_eq!(result.prices[crate::FORMA_BLUEPRINT], Some(0.0));
+        assert_eq!(result.ducats[unknown], 15);
+        assert_eq!(result.warning.as_deref(), Some("Cache local"));
+    }
 
     #[test]
     fn inventory_estimates_use_exact_catalog_ids_and_keep_ranked_prices_unknown() {

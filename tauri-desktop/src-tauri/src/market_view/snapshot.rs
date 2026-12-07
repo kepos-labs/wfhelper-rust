@@ -31,7 +31,7 @@ fn pilot_url(value: &str) -> Option<String> {
         .then(|| uri.to_string())
 }
 
-fn configured_pilot_url() -> Option<String> {
+pub(super) fn configured_pilot_url() -> Option<String> {
     pilot_url(&std::env::var("WFHELPER_PRICE_PILOT_URL").ok()?)
 }
 

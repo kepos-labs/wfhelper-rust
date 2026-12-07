@@ -330,6 +330,7 @@
   let quoteJob = $state(null);
   let quoteIssue = $state.raw(null);
   let quoteStatus = $state('');
+  let quoteFromSnapshot = $state(false);
   const quoteIds = (relic, drops = rewards(relic)) => [...new Set(drops.map((reward) => reward.item_id).filter(Boolean))].sort();
   const quoteKey = (relic) => quoteIds(relic).join('\n');
   const quoteExpiry = 5 * 60 * 1000;
@@ -357,14 +358,13 @@
       const missing = ids.filter(id => force || !rewardQuotes[id] || Date.now() - rewardQuotes[id].at >= quoteExpiry);
       for (let index = 0; index < missing.length; index += 6) {
         const batch = missing.slice(index, index + 6);
-        const { prices, ducats, warning } = await invoke('relic_quotes', { ids: batch });
+        const { prices, ducats, warning, from_snapshot } = await invoke('relic_quotes', { ids: batch });
+        quoteFromSnapshot = from_snapshot === true;
         const at = Date.now();
         rewardQuotes = { ...rewardQuotes, ...Object.fromEntries(Object.entries(prices).map(([id, price]) =>
           [id, { price, ducats: ducats[id], at }])) };
-        if (warning) {
-          quoteIssue = warning;
-          return;
-        }
+        if (warning) quoteIssue = warning;
+        if (warning && !from_snapshot) return;
       }
       quoteClock = Date.now();
       quoteStatus = cards.length === 1 ? `Prix consultés pour ${cards[0].name}.` : `Prix consultés pour ${cards.length} reliques.`;
@@ -680,6 +680,7 @@
       <button disabled={previewBusy} onclick={() => updateRelicPreview(null, null)}>Masquer l’aperçu</button>
     {/if}
     <span class="sr-only" role="status">{quoteStatus}</span>
+    {#if quoteFromSnapshot}<p class="notice">Estimations des ventes clôturées sur 48 h</p>{/if}
     {#if quoteJob}<progress aria-label="Consultation des prix des récompenses"></progress>{/if}
     {#if quoteIssue}<p class="notice" role="status">Prix des récompenses · {quoteIssue}</p>{/if}
     <span class="sr-only" role="status">{sortStatus}</span>
