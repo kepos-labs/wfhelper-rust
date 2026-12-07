@@ -236,10 +236,19 @@ if mode in {"mission-archive", "mission-archive-restart"}:
         subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+l"], check=True, timeout=5)
         location = find(chooser, "the native file location entry",
                         lambda role, _: role in {"text", "entry"}, timeout=5)
-        if not location.queryComponent().grabFocus():
-            raise RuntimeError("Could not focus the mission file location entry.")
-        subprocess.run(["xdotool", "type", "--clearmodifiers", str(journal)], check=True, timeout=5)
-        subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
+        if not location.queryEditableText().setTextContents(str(journal)):
+            raise RuntimeError("Could not set the mission file path in the native chooser.")
+        if location.queryText().getText(0, -1) != str(journal):
+            raise RuntimeError("The mission chooser did not contain the expected file path.")
+        open_file = find(chooser, "the native file confirmation button", lambda role, name:
+                         role in BUTTON_ROLES and name in {"Open", "Ouvrir"}, enabled=True)
+        activate_button(open_file, "Open")
+        deadline = time.monotonic() + 8
+        while any(name == "Choisir le journal Warframe à suivre" and role in {"dialog", "file chooser", "frame"}
+                  for _, role, name in descendants(desktop)):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The native mission file chooser did not close after confirmation.")
+            time.sleep(0.1)
         includes_content(window, "Fin absente du journal")
         checkbox = find(window, "mission archive opt-in",
                         lambda role, name: role == "check box"
