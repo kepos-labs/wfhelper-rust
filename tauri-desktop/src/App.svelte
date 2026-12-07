@@ -20,7 +20,7 @@
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
-  import { compareRelicRows } from './relicSort.js';
+  import { compareRelicRows, matchesRelicRefinement, relicCount, sortRelicRewards } from './relicSort.js';
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
   import { readRelicEra, writeRelicEra } from './relicEra.js';
   import { ducatsPerPlat, expectedValue, rewardChance } from './relicMath.js';
@@ -378,7 +378,7 @@
     marketItem = item;
     navigate('Marché');
   }
-  const amount = (relic) => relic.counts.reduce((sum, count) => sum + count, 0) + (relic.other ?? 0);
+  const amount = (relic) => relicCount(relic);
   const chance = (value) => rewardChance(value, squad);
   const selection = (relic) => {
     if (typeof refinement === 'number') return refinement;
@@ -406,7 +406,7 @@
       (stockFilter === 'all' || (stockFilter === 'owned' ? amount(relic) > 0 : amount(relic) === 0)) &&
       (vault === 'any' || (vault === 'unknown' ? relic.vaulted === null : relic.vaulted === (vault === 'vaulted'))) &&
       (!source || copies === 'any' || amount(relic) > copies) &&
-      (typeof refinement !== 'number' || (stockFilter === 'owned' ? relic.counts[refinement] > 0 : relic.variants[refinement])) &&
+      matchesRelicRefinement(relic, refinement) &&
       ((rarity === 'any' && rewardFilter === 'any') || rewards(relic).some((reward) =>
         (rarity === 'any' || reward.rarity === rarity) &&
         (rewardFilter === 'any' || matchesRewardStock(reward)))) &&
@@ -416,7 +416,7 @@
       const quote = quoteFor(relic);
       const ducats = expectedValue(drops, squad, (reward) => reward.ducats ?? quote?.ducats[reward.item_id]);
       const platinum = quote ? expectedValue(drops, squad, (reward) => quote.prices[reward.item_id]) : null;
-      const count = typeof refinement === 'number' ? relic.counts[refinement] : amount(relic);
+      const count = relicCount(relic, refinement);
       return { relic, count, ducats, platinum, ratio: ducatsPerPlat(ducats, platinum), quote };
     })
     .sort((left, right) => compareRelicRows(left, right, sort, sortDirection, eras));
@@ -768,7 +768,7 @@
     <div class="cards relic-cards" class:wide={layout.wide} class:text-only={!layout.images}>
       {#each results.slice(0, limit) as {relic, ducats, platinum, ratio, quote} (relic.id)}
         {@const grade = selection(relic)}
-        {@const drops = rewards(relic)}
+        {@const drops = sortRelicRewards(rewards(relic))}
         <article>
           <div class="card-heading">
             <div class="relic-title">

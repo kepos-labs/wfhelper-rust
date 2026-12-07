@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import RelicImage from './RelicImage.svelte';
   import { ducatsPerPlat, rewardChance, rewardValueBreakdown } from './relicMath.js';
+  import { sortRelicRewards } from './relicSort.js';
 
   let { relic, initialGrade, initialSquad, grades, quoteFor, quoteBusy, quoteIssue,
     onLoadQuotes, onMarket, onSources, onClose } = $props();
@@ -11,7 +12,7 @@
   let players = $state(untrack(() => initialSquad));
   const options = $derived(grades.flatMap((name, index) => relic.variants[index] ? [{ name, index }] : []));
   const grade = $derived(relic.variants[selectedGrade] ? selectedGrade : options[0]?.index);
-  const drops = $derived((relic.unrefined ?? relic.variants[grade])?.rewards ?? []);
+  const drops = $derived(sortRelicRewards((relic.unrefined ?? relic.variants[grade])?.rewards));
   const quote = $derived(quoteFor(relic, drops));
   const ducats = $derived(rewardValueBreakdown(drops, players, (reward) => reward.ducats ?? quote?.ducats[reward.item_id]));
   const platinum = $derived(rewardValueBreakdown(drops, players, (reward) => quote?.prices[reward.item_id]));
