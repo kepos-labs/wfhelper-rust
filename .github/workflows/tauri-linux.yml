@@ -140,7 +140,15 @@ jobs:
           fi
           smoketest="$PWD/tauri-desktop/scripts/smoke-linux-syndicate-pools.py"
           for executable in /usr/bin/wfhelper-tauri "$(realpath "${images[0]}")"; do
-            xvfb-run -a dbus-run-session -- /usr/bin/python3 "$smoketest" "$executable"
+            for attempt in 1 2 3; do
+              if xvfb-run -a -e /dev/stderr dbus-run-session -- /usr/bin/python3 "$smoketest" "$executable"; then
+                break
+              else
+                result=$?
+              fi
+              if [[ "$result" != 75 || "$attempt" == 3 ]]; then exit "$result"; fi
+              echo "Packaged process exited before opening GTK; retrying on a fresh display ($attempt/3)." >&2
+            done
           done
 
       - name: Deliver a scheduled Arbitration reminder to the desktop
