@@ -227,6 +227,28 @@ async function exerciseMasteryCollectionFilters() {
   await writeSnapshot(JSON.stringify(currentStock));
   await waitFor('the restored unknown mastery history', () =>
     hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
+  // e2e/mastery-subsumed.spec.ts at WFHelper 06fa6897 uses Ash in the same inventory field.
+  const collectionNames = () => evaluate(`
+    [...document.querySelectorAll('table[aria-label="Collection de maîtrise"] tbody th button.equipment-link')]
+      .map(button => button.textContent.trim())
+  `);
+  await writeSnapshot(JSON.stringify({ ...currentStock,
+    InfestedFoundry: { ConsumedSuits: [{ s: '/Lotus/Powersuits/Ninja/Ninja' }] },
+  }));
+  await waitFor('the installed subsumed equipment filter', () => chooseStatus('subsumed'));
+  await waitFor('Ash as the only absorbed frame', async () => {
+    const names = await collectionNames();
+    return names?.length === 1 && names[0] === 'Ash';
+  });
+  await waitFor('the installed not-subsumed equipment filter', () => chooseStatus('not-subsumed'));
+  await waitFor('base frames without the absorbed frame or Prime variants', async () => {
+    const names = await collectionNames();
+    return names?.length > 30 && !names.includes('Ash') && names.every(name => !name.includes('Prime'));
+  });
+  await writeSnapshot(JSON.stringify(currentStock));
+  await waitFor('no assumed Helminth status when the source field disappears', async () =>
+    (await collectionNames())?.length === 0);
+  console.log('Installed Windows Mastery applied Helminth filters and handled missing Helminth data.');
   await waitFor('the Warframes category and mastered status', () => evaluate(`
     (() => {
       const category = document.querySelector('#mastery-category');
