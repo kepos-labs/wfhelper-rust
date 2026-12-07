@@ -174,6 +174,84 @@ pub(crate) fn preview(path: &Path, bytes: &[u8]) -> Result<ImportReport, String>
     merge(&mut read(path)?, bytes)
 }
 
+#[derive(Eq, Hash, PartialEq)]
+struct TradeMatchKey {
+    kind: String,
+    platinum: u64,
+    items: Vec<(String, u64)>,
+}
+
+fn match_key(row: &Value) -> Option<TradeMatchKey> {
+    let mut items = row["items"]
+        .as_array()?
+        .iter()
+        .map(|item| {
+            Some((
+                normalized_match_text(item["displayName"].as_str()?),
+                item["count"].as_u64()?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if items.is_empty() || row["itemsIncomplete"] == true {
+        return None;
+    }
+    items.sort_unstable();
+    Some(TradeMatchKey {
+        kind: row["type"].as_str()?.to_owned(),
+        platinum: row["platChange"].as_u64()?,
+        items,
+    })
+}
+
+fn normalized_match_text(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn match_date(row: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(row["date"].as_str()?).ok()
+}
+
+struct LiveTrade {
+    date: chrono::DateTime<chrono::FixedOffset>,
+    partner: String,
+    available: bool,
+}
+
+fn match_live_trade(index: &mut HashMap<TradeMatchKey, Vec<LiveTrade>>, row: &Value) -> bool {
+    let Some((key, date)) = match_key(row).zip(match_date(row)) else {
+        return false;
+    };
+    let Some(candidates) = index.get_mut(&key) else {
+        return false;
+    };
+    let partner = row["partner"]
+        .as_str()
+        .map(normalized_match_text)
+        .unwrap_or_default();
+    let candidate = candidates
+        .iter_mut()
+        .filter(|candidate| {
+            candidate.available
+                && (partner.is_empty()
+                    || candidate.partner.is_empty()
+                    || partner == candidate.partner)
+        })
+        .filter_map(|candidate| {
+            let distance = (date - candidate.date).num_milliseconds().unsigned_abs();
+            (distance <= 24 * 60 * 60 * 1000).then_some((distance, candidate))
+        })
+        .min_by_key(|(distance, _)| *distance);
+    if let Some((_, candidate)) = candidate {
+        candidate.available = false;
+        return true;
+    }
+    false
+}
+
 fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
     if bytes.len() as u64 > LIMIT {
         return Err("Export du registre trop volumineux.".into());
@@ -194,6 +272,7 @@ fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
         .map(|rows| serde_json::to_vec(&rows))
         .transpose()
         .map_err(|error| error.to_string())?;
+    let raw_import = normalized.is_some();
     let bytes = normalized.as_deref().unwrap_or(bytes);
     let (incoming, _, mut report) = rows(bytes)?;
     if incoming.is_empty() && report.rejected > 0 {
@@ -207,13 +286,38 @@ fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
             source_ids.insert(id.to_owned(), pos);
         }
     }
+    let mut incoming_rows = Vec::new();
+    let mut live_trades = HashMap::<_, Vec<_>>::new();
+    if raw_import {
+        for row in &ledger.rows {
+            if row["source"]
+                .as_str()
+                .is_some_and(|source| source != "live")
+            {
+                continue;
+            }
+            if let Some((key, date)) = match_key(row).zip(match_date(row)) {
+                live_trades.entry(key).or_default().push(LiveTrade {
+                    date,
+                    partner: row["partner"]
+                        .as_str()
+                        .map(normalized_match_text)
+                        .unwrap_or_default(),
+                    available: true,
+                });
+            }
+        }
+    }
     for row in incoming {
         let id = row["id"].as_str().unwrap_or_default();
         let source = row["sourceRecordId"].as_str();
         let by_id = ids.get(id).copied();
         let by_source = source.and_then(|id| source_ids.get(id)).copied();
         if let Some(pos) = by_id.or(by_source) {
-            let previous = &ledger.rows[pos];
+            let previous = ledger
+                .rows
+                .get(pos)
+                .unwrap_or_else(|| &incoming_rows[pos - ledger.rows.len()]);
             let conflicting_identity = by_id.zip(by_source).is_some_and(|(a, b)| a != b)
                 || by_id.is_some()
                     && source.is_some()
@@ -229,14 +333,19 @@ fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
             }
             continue;
         }
-        let pos = ledger.rows.len();
+        if raw_import && match_live_trade(&mut live_trades, &row) {
+            report.duplicates += 1;
+            continue;
+        }
+        let pos = ledger.rows.len() + incoming_rows.len();
         ids.insert(id.into(), pos);
         if let Some(source) = source {
             source_ids.insert(source.into(), pos);
         }
-        ledger.rows.push(row);
+        incoming_rows.push(row);
         report.added += 1;
     }
+    ledger.rows.extend(incoming_rows);
     Ok(report)
 }
 
@@ -337,6 +446,37 @@ mod tests {
             "date":"2026-01-02T03:04:05Z", "type":"sale", "platChange":25,
             "credits":0, "tradeTax":150, "items":[]
         })
+    }
+
+    #[test]
+    fn one_live_exchange_matches_only_one_identical_raw_row_and_preserves_edits() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let live = json!([{
+            "id":"live-1", "source":"live", "date":"2025-03-04T18:31:00Z",
+            "type":"sale", "platChange":45, "partner":"Tenno Test",
+            "items":[{"displayName":"Ash Prime Chassis","count":1,"direction":"given"}]
+        }])
+        .to_string();
+        import(&path, live.as_bytes()).unwrap();
+        edit(&path, "live-1", &json!({"partner":"Tenno Test"})).unwrap();
+        let before = fs::read(&path).unwrap();
+        let csv = b"Date,Type,Item,Platinum,Partner\n2025-03-04T18:30:00Z,Sale,Ash Prime Chassis,45,tenno test\n2025-03-04T18:30:00Z,Sale,Ash Prime Chassis,45,tenno test\n";
+        let review = preview(&path, csv).unwrap();
+        assert_eq!((review.added, review.duplicates), (1, 1));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let report = import(&path, csv).unwrap();
+        assert_eq!((report.added, report.duplicates), (1, 1));
+        let ledger = read(&path).unwrap();
+        assert_eq!(ledger.rows.len(), 2);
+        assert_eq!(ledger.rows[0]["id"], "live-1");
+        assert!(ledger.rows[0]["editedAt"].is_string());
+        let after = fs::read(&path).unwrap();
+        let replay = import(&path, csv).unwrap();
+        assert_eq!((replay.added, replay.duplicates), (0, 2));
+        assert_eq!(fs::read(&path).unwrap(), after);
+        let other_partner = b"Date,Type,Item,Platinum,Partner\n2025-03-04T18:30:00Z,Sale,Ash Prime Chassis,45,Another player\n";
+        assert_eq!(preview(&path, other_partner).unwrap().added, 1);
     }
 
     #[test]
