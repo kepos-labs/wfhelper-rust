@@ -2,10 +2,12 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
   import { foundryDuration } from './foundryDuration.js';
   let { onSources, initialTab = null } = $props();
 
   const tabs = ['En cours', 'Recettes', 'Objectifs', 'À récolter'];
+  const tabOptions = tabs.map((name) => [name, name]);
   const categories = [
     ['Warframe', 'Warframes'],
     ['Primary', 'Armes principales'],
@@ -214,9 +216,7 @@
   <div><h1>Fonderie</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => update()} disabled={working}>Actualiser</button>
 </header>
-<div class="eras" aria-label="Vues de la fonderie">
-  {#each tabs as name}<button aria-pressed={tab === name} onclick={() => { tab = name; }}>{name}</button>{/each}
-</div>
+<SegmentedControl label="Vues de la fonderie" value={tab} options={tabOptions} onChange={(name) => { tab = name; }} />
 {#if error}<p class="notice" role="status">{error}</p>{/if}
 {#each data?.warnings ?? [] as warning}<p class="notice">{warning}</p>{/each}
 

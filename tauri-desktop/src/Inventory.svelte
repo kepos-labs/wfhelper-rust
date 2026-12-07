@@ -7,9 +7,11 @@
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
   import RelicImage from './RelicImage.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
   let { onMarket, onSources, initialItem } = $props();
 
   const pageSize = 48;
+  const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
   const number = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const labels = {
@@ -328,12 +330,7 @@
 </details>
 {/if}
 
-<div class="eras" role="group" aria-label="Groupes de l’inventaire">
-  {#each GROUPS as [value, label]}
-    <button aria-pressed={group === value} onclick={() => chooseGroup(value)}>{label}</button>
-  {/each}
-  <button aria-pressed={group === 'sets'} onclick={() => chooseGroup('sets')}>Ensembles Prime</button>
-</div>
+<SegmentedControl label="Groupes de l’inventaire" value={group} options={inventoryOptions} onChange={chooseGroup} />
 <search class="filters inventory-filters" onchange={() => { page = 0; }}>
   <label class="search">Recherche<input type="search" name="inventory" bind:value={query} placeholder="Objet ou identifiant" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }}></label>
   {#if group === 'resources'}
