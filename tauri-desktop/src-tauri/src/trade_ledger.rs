@@ -11,6 +11,9 @@ use std::{
 };
 use wfhelper_rust::trade_history::{self, LedgerIdentity, Trade, TradeDirection, TradeKind};
 
+#[path = "trade_gdpr.rs"]
+mod gdpr;
+
 const VERSION: u32 = 1;
 const LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 200_000;
@@ -172,6 +175,18 @@ pub(crate) fn preview(path: &Path, bytes: &[u8]) -> Result<ImportReport, String>
 }
 
 fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
+    if bytes.len() as u64 > LIMIT {
+        return Err("Export du registre trop volumineux.".into());
+    }
+    let normalized = serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .map(|value| gdpr::convert(&value))
+        .transpose()?
+        .flatten()
+        .map(|rows| serde_json::to_vec(&rows))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let bytes = normalized.as_deref().unwrap_or(bytes);
     let (incoming, _, mut report) = rows(bytes)?;
     if incoming.is_empty() && report.rejected > 0 {
         return Err("Aucun échange valide dans cet export JSON WFHelper.".into());
@@ -314,6 +329,41 @@ mod tests {
             "date":"2026-01-02T03:04:05Z", "type":"sale", "platChange":25,
             "credits":0, "tradeTax":150, "items":[]
         })
+    }
+
+    #[test]
+    fn raw_exchange_import_keeps_distinct_identical_rows_and_is_safe_to_replay() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let raw = br#"{"tradeHistory":[
+            {"Date":"2025-03-04T18:30:00Z","Type":"Sale","Item":"Ash Prime Chassis","Platinum":45},
+            {"Date":"2025-03-04T18:30:00Z","Type":"Sale","Item":"Ash Prime Chassis","Platinum":45},
+            {"Date":"invalide","Type":"Purchase","Item":"Nikana Prime Blade","Platinum":30}
+        ]}"#;
+        let checked = preview(&path, raw).unwrap();
+        assert_eq!(
+            (checked.added, checked.duplicates, checked.rejected),
+            (2, 0, 1)
+        );
+        assert!(!path.exists());
+        assert_eq!(import(&path, raw).unwrap().added, 2);
+        let ledger = read(&path).unwrap();
+        assert_ne!(
+            ledger.rows[0]["sourceRecordId"],
+            ledger.rows[1]["sourceRecordId"]
+        );
+        assert_eq!(ledger.rows[0]["source"], "gdpr");
+        assert_eq!(
+            ledger.rows[0]["items"][0]["displayName"],
+            "Ash Prime Chassis"
+        );
+        let previous = fs::read(&path).unwrap();
+        let replay = import(&path, raw).unwrap();
+        assert_eq!(
+            (replay.added, replay.duplicates, replay.rejected),
+            (0, 2, 1)
+        );
+        assert_eq!(fs::read(&path).unwrap(), previous);
     }
 
     #[test]
