@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -817,7 +818,31 @@ async function exerciseOnlineCodex() {
   await click('.codex-section button', 'Revenir à l’inventaire');
   await waitFor('unknown scans after leaving the synthetic online profile', () =>
     scansFor('Narmer Prod Crewman', 'Inconnus'));
-  console.log('Installed Codex profile: base and Eximus scans loaded independently, then cleared.');
+  await closeInstalledApp();
+
+  const accountId = '0123456789abcdef01234567';
+  const raw = stock(27, 9);
+  const helperRoot = dirname(dirname(snapshot));
+  await mkdir(dirname(snapshot), { recursive: true });
+  await writeSnapshot(raw);
+  await writeFile(join(helperRoot, 'codex-profile.json'), JSON.stringify({ accountId }));
+  await writeFile(join(helperRoot, 'inventory-profile-binding.json'), JSON.stringify({
+    accountId, hash: createHash('sha256').update(raw).digest('hex'),
+  }));
+  await writeFile(preference, 'null');
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await click('.codex-section details:not([open]) summary', 'Actualisation manuelle depuis Warframe · Expérimental');
+  await click('.codex-section details button', 'Consulter le profil associé à l’inventaire');
+  await waitFor('the associated Codex scans after restart', () =>
+    evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés'))`));
+  await writeSnapshot(stock(28, 9));
+  await waitFor('the linked Codex report cleared after its inventory changed', () =>
+    evaluate(`![...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté'))`));
+  console.log('Installed Codex profile: base and Eximus scans, linked profile after restart, and removal after an unbound inventory update.');
 }
 
 

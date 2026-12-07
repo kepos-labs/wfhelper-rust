@@ -176,6 +176,7 @@ pub struct Inventory {
     pub rivens: Vec<rivens::Riven>,
     snapshot: Value,
     accepted: Option<(PathBuf, Stamp)>,
+    snapshot_sha256: Option<String>,
 }
 
 impl Inventory {
@@ -195,6 +196,10 @@ impl Inventory {
 
     pub fn snapshot(&self) -> &Value {
         &self.snapshot
+    }
+
+    pub fn snapshot_sha256(&self) -> Option<&str> {
+        self.snapshot_sha256.as_deref()
     }
 
     pub fn modified(&self) -> Option<SystemTime> {
@@ -237,12 +242,22 @@ impl Inventory {
         let value = unwrap_snapshot(serde_json::from_slice(json).map_err(|e| e.to_string())?)?;
         let (rows, modular_builds) = project_inventory(&value)?;
         let rivens = rivens::project(&value)?;
+        let snapshot_sha256 = (!aleca).then(|| {
+            use sha2::{Digest, Sha256};
+            let mut hex = String::with_capacity(64);
+            for byte in Sha256::digest(&bytes) {
+                use std::fmt::Write;
+                let _ = write!(hex, "{byte:02x}");
+            }
+            hex
+        });
         Ok(Some(Self {
             rows,
             modular_builds,
             rivens,
             snapshot: value,
             accepted: Some((path.to_owned(), after)),
+            snapshot_sha256,
         }))
     }
 

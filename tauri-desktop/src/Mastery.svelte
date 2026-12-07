@@ -86,6 +86,7 @@
   let incarnonTrigger;
   let codexProfile = $state.raw(null);
   let onlineCodex = $state.raw(null);
+  let boundCodexAvailable = $state(false);
   let onlineCodexBusy = $state(false);
   let onlineCodexRetryAt = $state(0);
   let onlineCodexNow = $state(0);
@@ -442,19 +443,19 @@
     void fetchOnlineCodex(accountId);
   }
 
-  async function fetchOnlineCodex(accountId = null) {
+  async function fetchOnlineCodex(accountId = null, useBoundAccount = false) {
     onlineCodexNow = Date.now();
     if (onlineCodexBusy || onlineCodexWait || codexProfile || codexImportBusy) return;
     onlineCodexRetryAt = onlineCodexNow + 60_000;
-    if (accountId !== null) onlineCodex = null;
+    if (accountId !== null || useBoundAccount) onlineCodex = null;
     onlineCodexBusy = true;
     onlineCodexError = '';
     try {
-      const report = await invoke('refresh_online_codex', { accountId });
+      const report = await invoke('refresh_online_codex', { accountId, useBoundAccount });
       if (disposed || codexProfile) return;
       onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at };
       onlineCodexError = report.warning ? `Dernier relevé conservé · ${report.warning}` : '';
-      if (accountId !== null && tab === 'Codex') {
+      if ((accountId !== null || useBoundAccount) && tab === 'Codex') {
         family = '';
         limit = 40;
       }
@@ -479,8 +480,11 @@
     try {
       const state = await invoke('current_online_codex');
       if (!state || disposed || generation !== codexGeneration || codexProfile || codexImportBusy || onlineCodexBusy) return;
+      boundCodexAvailable = state.bound_profile_available === true;
       if (state.report && !onlineCodex) {
         onlineCodex = { scans: new Map(state.report.scans), fetchedAt: state.report.fetched_at };
+      } else if (!state.report) {
+        onlineCodex = null;
       }
       if (state.retry_after_ms > 0) {
         onlineCodexNow = Date.now();
@@ -709,7 +713,9 @@
     const inventoryTimer = setInterval(() => { inventoryWatch.poll(); expireRoadmapQuotes(); }, 5000);
     document.addEventListener('visibilitychange', inventoryWatch.poll);
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
-    const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
+    const codexTimer = setInterval(() => {
+      if (tab === 'Codex') pollCodexProfile().then(restoreOnlineCodex);
+    }, 4000);
     const codexClock = setInterval(() => {
       if (tab === 'Codex' && onlineCodexRetryAt > onlineCodexNow) onlineCodexNow = Date.now();
     }, 1000);
@@ -1387,6 +1393,10 @@
       {#if codexProfile}
         <p>Reviens à l’inventaire pour consulter ton profil Warframe.</p>
       {:else}
+        {#if boundCodexAvailable && !onlineCodex}
+          <button type="button" disabled={onlineCodexBusy || codexImportBusy || onlineCodexWait > 0}
+            onclick={() => fetchOnlineCodex(null, true)}>Consulter le profil associé à l’inventaire</button>
+        {/if}
         <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe et conservé en mémoire pendant la session du Codex.</p>
         <form class="filters" onsubmit={submitOnlineCodex}>
           <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>

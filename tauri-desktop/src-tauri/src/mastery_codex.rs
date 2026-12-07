@@ -3,9 +3,12 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
+use tauri::Manager;
 
 static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
 static ONLINE_CODEX: LazyLock<Mutex<OnlineCodexSession>> = LazyLock::new(Default::default);
@@ -17,6 +20,7 @@ const ONLINE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 struct OnlineCodexSession {
     last_attempt: Option<Instant>,
     last_success: Option<(String, Value)>,
+    bound: bool,
     generation: u64,
 }
 
@@ -46,7 +50,14 @@ impl OnlineCodexSession {
 
     fn forget(&mut self) {
         self.last_success = None;
+        self.bound = false;
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn reconcile_binding(&mut self, account: Option<&str>) {
+        if self.bound && self.last_success.as_ref().is_some_and(|(id, _)| Some(id.as_str()) != account) {
+            self.forget();
+        }
     }
 
     fn finish(&mut self, account: &str, result: Result<Value, String>) -> Result<Value, String> {
@@ -70,6 +81,42 @@ impl OnlineCodexSession {
 
 fn valid_account_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileAssociation {
+    account_id: String,
+    hash: Option<String>,
+}
+
+fn read_association(path: &Path) -> Option<ProfileAssociation> {
+    const LIMIT: u64 = 4096;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT { return None; }
+    let value: ProfileAssociation = serde_json::from_slice(&bytes).ok()?;
+    valid_account_id(&value.account_id).then_some(value)
+}
+
+fn bound_account(snapshot: &Path, inventory: &crate::Inventory) -> Option<String> {
+    inventory.stamp_for(snapshot)?;
+    let root = snapshot.parent()?.parent()?;
+    let profile = read_association(&root.join("codex-profile.json"))?;
+    let binding = read_association(&root.join("inventory-profile-binding.json"))?;
+    if profile.account_id != binding.account_id || binding.hash.as_deref()? != inventory.snapshot_sha256()? {
+        return None;
+    }
+    Some(profile.account_id)
+}
+
+fn active_bound_account(app: &tauri::AppHandle) -> Option<String> {
+    let state = app.state::<Mutex<crate::Library>>();
+    let library = state.lock().ok()?;
+    if library.inventory_disabled || library.inventory_override.is_some() {
+        return None;
+    }
+    bound_account(&crate::default_inventory_path()?, &library.inventory)
 }
 
 fn profile_scan_rows(profile: &Value) -> Option<&Value> {
@@ -274,29 +321,55 @@ fn fetch_public_profile(url: &str) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn refresh_online_codex(account_id: Option<String>) -> Result<Value, String> {
-    let (account_id, generation) = {
+pub(crate) async fn refresh_online_codex(
+    app: tauri::AppHandle,
+    account_id: Option<String>,
+    use_bound_account: Option<bool>,
+) -> Result<Value, String> {
+    let active = active_bound_account(&app);
+    let requested_binding = use_bound_account == Some(true);
+    let (account_id, generation, bound) = {
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        session.reconcile_binding(active.as_deref());
+        let account_id = if requested_binding {
+            Some(active.ok_or("Aucun profil associé à cet inventaire.")?)
+        } else {
+            account_id
+        };
+        let bound = requested_binding || (account_id.is_none() && session.bound);
         let account_id = session.account_for_refresh(account_id)?;
+        if session.last_success.as_ref().is_some_and(|(id, _)| id != &account_id) {
+            session.forget();
+        }
         if !session.retry_after(Instant::now()).is_zero() {
             return session.finish(&account_id, Err("Attends une minute entre deux requêtes Codex.".into()));
         }
         session.last_attempt = Some(Instant::now());
-        (account_id, session.generation)
+        (account_id, session.generation, bound)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let result = load_online_scans(&account_id, fetch_public_profile);
+        if bound && active_bound_account(&app).as_deref() != Some(account_id.as_str()) {
+            return Err("L’association du profil a changé pendant la consultation.".into());
+        }
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
         if session.generation != generation { return Err("Consultation Codex annulée.".into()); }
-        session.finish(&account_id, result)
+        let succeeded = result.is_ok();
+        let report = session.finish(&account_id, result);
+        if succeeded { session.bound = bound; }
+        report
     })
         .await.map_err(|_| "Actualisation Codex interrompue.")?
 }
 
 #[tauri::command]
-pub(crate) fn current_online_codex() -> Result<Value, String> {
-    let session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
-    Ok(session.view_at(Instant::now()))
+pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, String> {
+    let active = active_bound_account(&app);
+    let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+    session.reconcile_binding(active.as_deref());
+    let mut view = session.view_at(Instant::now());
+    view["bound_profile_available"] = json!(active.is_some());
+    Ok(view)
 }
 
 
@@ -596,6 +669,45 @@ mod tests {
         ]));
     }
 
+
+    #[test]
+    fn legacy_codex_profile_requires_the_same_account_and_exact_inventory_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("api-helper").join("inventory.json");
+        std::fs::create_dir(snapshot.parent().unwrap()).unwrap();
+        let original = br#"{"MiscItems":[]}"#;
+        std::fs::write(&snapshot, original).unwrap();
+        let accepted = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        let account = "0123456789abcdef01234567";
+        std::fs::write(root.path().join("codex-profile.json"), json!({"accountId":account}).to_string()).unwrap();
+        let binding = root.path().join("inventory-profile-binding.json");
+        let hash = "a8d48fb39e2016cddf8ede466dde8d2ce795433f8d966e10f23669a49567bc7a";
+        std::fs::write(&binding, json!({"accountId":account,"hash":hash}).to_string()).unwrap();
+        assert_eq!(bound_account(&snapshot, &accepted).as_deref(), Some(account));
+        std::fs::write(&snapshot, br#"{"MiscItems": []}"#).unwrap();
+        let replacement = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        assert_eq!(bound_account(&snapshot, &replacement), None);
+        std::fs::write(&binding, json!({"accountId":"abcdef0123456789abcdef01","hash":hash}).to_string()).unwrap();
+        assert_eq!(bound_account(&snapshot, &accepted), None);
+        assert_eq!(bound_account(&snapshot, &crate::Inventory::default()), None);
+    }
+
+    #[test]
+    fn changing_inventory_account_clears_only_the_linked_online_codex_report() {
+        let first = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        let mut session = OnlineCodexSession::default();
+        session.finish(first, Ok(json!({"scans": []}))).unwrap();
+        session.reconcile_binding(Some(other));
+        assert!(session.account_for_refresh(None).is_ok());
+
+        session.bound = true;
+        session.reconcile_binding(Some(first));
+        assert!(session.account_for_refresh(None).is_ok());
+        session.reconcile_binding(Some(other));
+        assert!(session.account_for_refresh(None).is_err());
+        assert_eq!(session.generation, 1);
+    }
     #[test]
     fn refreshing_the_current_codex_requires_a_successful_profile_and_respects_forget() {
         let mut session = OnlineCodexSession::default();
