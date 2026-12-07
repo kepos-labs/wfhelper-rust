@@ -220,6 +220,7 @@ fn pilot_gzip_quote_survives_conditional_fetch_and_offline_restart() {
                     Err(error) => panic!("Pilot test server did not receive request: {error}"),
                 }
             };
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             let headers = std::io::BufReader::new(&mut socket).lines()
                 .map(Result::unwrap).take_while(|line| !line.is_empty()).take(32).collect::<Vec<_>>();
