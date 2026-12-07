@@ -5,7 +5,7 @@ const BASIS = 'closed-volume-average-48h-v1';
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 
-export function compactSnapshot(raw, now = Date.now()) {
+function compactSnapshot(raw, now = Date.now()) {
   const { version, generatedAt, prices } = raw ?? {};
   if (version !== 1 || !Number.isSafeInteger(generatedAt) ||
       generatedAt < now - MAX_AGE || generatedAt > now + 300_000 ||
