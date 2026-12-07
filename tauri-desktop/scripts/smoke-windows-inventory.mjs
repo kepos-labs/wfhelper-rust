@@ -823,10 +823,10 @@ async function exerciseOnlineCodex() {
   const accountId = '0123456789abcdef01234567';
   const raw = stock(27, 9);
   const helperRoot = dirname(dirname(snapshot));
+  const producerLink = join(dirname(snapshot), 'inventory.profile.json');
   await mkdir(dirname(snapshot), { recursive: true });
   await writeSnapshot(raw);
-  await writeFile(join(helperRoot, 'codex-profile.json'), JSON.stringify({ accountId }));
-  await writeFile(join(helperRoot, 'inventory-profile-binding.json'), JSON.stringify({
+  await writeFile(producerLink, JSON.stringify({
     accountId, hash: createHash('sha256').update(raw).digest('hex'),
   }));
   await writeFile(preference, 'null');
@@ -839,6 +839,11 @@ async function exerciseOnlineCodex() {
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés'))`));
   await closeInstalledApp();
+  await rm(producerLink);
+  await writeFile(join(helperRoot, 'codex-profile.json'), JSON.stringify({ accountId }));
+  await writeFile(join(helperRoot, 'inventory-profile-binding.json'), JSON.stringify({
+    accountId, hash: createHash('sha256').update(raw).digest('hex'),
+  }));
   await openInstalledApp({ reuseProfile: true });
   await clickView('Maîtrise');
   await click('main button', 'Codex');
@@ -876,7 +881,7 @@ async function exerciseOnlineCodex() {
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
       row.textContent.includes('Copie locale'))`));
-  console.log('Installed Codex profile: base and Eximus scans, cached report after restart, and association with an inventory without a matching account marker.');
+  console.log('Installed Codex profile: base and Eximus scans from a producer sidecar, cached report after restart with a legacy binding, and manual association with an unmarked inventory.');
 }
 
 
