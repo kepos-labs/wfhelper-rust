@@ -1,0 +1,60 @@
+name: QA Rust 0.1.2 Linux benchmark
+
+on:
+  push:
+    branches: [qa/rust-012-linux-benchmark]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install disposable desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool wmctrl openbox dbus-x11 at-spi2-core python3-pyatspi libwebkit2gtk-4.1-0 libgtk-3-0 libnss3 libasound2 python3-venv
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/bench-python"
+          "$RUNNER_TEMP/bench-python/bin/pip" install playwright==1.58.0
+      - name: Verify the two AppImages and extract them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/wfhelper-benchmark"
+          mkdir -p "$root/electron" "$root/rust"
+          gh api repos/kepos-labs/wfhelper-rust/actions/artifacts/16020309327/zip > "$root/rust.zip"
+          echo 'f45aaf41394fbdbd6445aa9b1872501c0c6a3e1935476f6c53c3f76ab5555367  rust.zip' | (cd "$root" && sha256sum --check)
+          unzip -q "$root/rust.zip" -d "$root"
+          rust_image=$(find "$root" -type f -name '*_0.1.2_amd64.AppImage')
+          test -f "$rust_image"
+          curl --fail --silent --show-error --location \
+            'https://github.com/WFHelper/WFHelper/releases/download/v2.1.1/WFHelper-2.1.1.AppImage' \
+            --output "$root/electron.AppImage"
+          echo 'd3895fe76e5f2dc582f7223a070e0f667d0c5193547caaf2a6f56a7e80af45d3  electron.AppImage' | (cd "$root" && sha256sum --check)
+          echo "c2b688733502169551febb90cc6d0d5d0a8488e000969678ae4ea8c2a9a960a8  $rust_image" | sha256sum --check
+          chmod +x "$root/electron.AppImage" "$rust_image"
+          (cd "$root/electron" && "$root/electron.AppImage" --appimage-extract >/dev/null)
+          (cd "$root/rust" && "$rust_image" --appimage-extract >/dev/null)
+      - name: Compare both application process trees
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/wfhelper-benchmark"
+          xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- bash -euo pipefail -s -- "$root" "$RUNNER_TEMP/bench-python/bin/python" <<'BASH'
+          gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null
+          openbox > /dev/null 2>&1 &
+          wm=$!
+          trap 'kill "$wm" 2>/dev/null || true' EXIT
+          "$2" tauri-desktop/scripts/qa-linux-benchmark.py \
+            "$1/rust/squashfs-root/AppRun" "$1/electron/squashfs-root/AppRun" "$1/runs"
+          BASH
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-linux-benchmark
+          path: ${{ runner.temp }}/wfhelper-benchmark/runs/evidence.json
