@@ -136,7 +136,7 @@
         <button type="button" disabled={quoteBusy} onclick={() => onLoadQuotes(drops, quote?.complete)}>
           {quoteBusy ? 'Consultation…' : quote?.complete ? 'Actualiser les prix' : 'Charger les prix'}
         </button>
-        {#if quote}<p>Offres de vente à l’unité · prix le plus ancien à {quote.observed}</p>{/if}
+        {#if quote}<p>{quote.sourceLabel} · consultation la plus ancienne à {quote.observed}</p>{/if}
       </div>
     {/if}
     {#if quoteIssue}<p class="notice" role="status">{quoteIssue}</p>{/if}

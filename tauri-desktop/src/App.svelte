@@ -342,7 +342,11 @@
     const prices = Object.fromEntries(observedIds.map(id => [id, rewardQuotes[id].price]));
     const ducats = Object.fromEntries(observedIds.map(id => [id, rewardQuotes[id].ducats]));
     const oldest = Math.min(...observedIds.map(id => rewardQuotes[id].at));
-    return { prices, ducats, complete: observedIds.length === ids.length, observed: new Date(oldest).toLocaleTimeString('fr-FR') };
+    const sources = new Set(observedIds.map(id => rewardQuotes[id].fromSnapshot));
+    const sourceLabel = sources.size > 1 ? 'Ventes clôturées sur 48 h et offres de vente à l’unité'
+      : sources.has(true) ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité';
+    return { prices, ducats, sourceLabel, complete: observedIds.length === ids.length,
+      observed: new Date(oldest).toLocaleTimeString('fr-FR') };
   }
 
   async function loadQuotes(cards, force = false, dropsFor = rewards) {
@@ -362,7 +366,7 @@
         quoteFromSnapshot = from_snapshot === true;
         const at = Date.now();
         rewardQuotes = { ...rewardQuotes, ...Object.fromEntries(Object.entries(prices).map(([id, price]) =>
-          [id, { price, ducats: ducats[id], at }])) };
+          [id, { price, ducats: ducats[id], at, fromSnapshot: from_snapshot === true }])) };
         if (warning) quoteIssue = warning;
         if (warning && !from_snapshot) return;
       }
@@ -788,7 +792,7 @@
             <details class="relic-quotes">
               <summary>Prix des récompenses</summary>
               {#if quote}
-                <p>{quoteFromSnapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité'} · consultées à {quote.observed}</p>
+                <p>{quote.sourceLabel} · consultées à {quote.observed}</p>
               {/if}
               <ul>
                 {#each drops as reward}
