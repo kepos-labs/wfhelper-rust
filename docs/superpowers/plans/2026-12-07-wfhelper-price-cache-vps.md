@@ -44,3 +44,16 @@ Installation et désinstallation vérifiées avec un paquet NSIS de débogage is
 - Les deux sources servaient la génération `1796614376643`. Les caches écrits par l’application contiennent les mêmes 3 870 entrées, avec les mêmes valeurs, dates et statuts. Maîtrise propose 885 cotations applicables à cet inventaire. Le schéma de Rhino Prime est estimé à 18 platines dans les deux parcours qui lisent les ventes clôturées. L’offre en direct observée était de 16 platines.
 - Le premier appel Maîtrise prenait 942 ms avec la source actuelle et 953 ms lors de la comparaison avec le pilote via SSH. Les appels à chaud prenaient respectivement 38 et 36 ms. Reliques, après chargement par Maîtrise, relisait la même valeur en 4 ms. Ces mesures portent sur les commandes de l’application et restent trop peu répétées pour conclure sur le délai d’affichage ou sur HTTPS.
 - Le pilote a servi 96 586 octets gzip pour le premier appel. Après vieillissement contrôlé de la date de contrôle du cache disque et une réponse 503 simulée, les deux commandes affichaient un avertissement et conservaient la valeur de 18 platines après relance. Au retour du relais, la revalidation a reçu 304 sans corps.
+
+## Comparaison répétée à contenu identique
+
+Sur Windows, le relevé amont de la génération `1796614376643` et sa version compacte issue du VPS ont été rejoués sur la même boucle locale. Chaque condition a démarré une nouvelle instance installée et un cache vide pour isoler l’effet du volume transféré. L’ordre des deux sources a été alterné. Cinq essais par case, avec le même inventaire et le même objet. Les deux modes utilisaient les cotations clôturées sur 48 h. Chaque démarrage a transféré un relevé et le second appel a réutilisé le cache sans requête HTTP. Maîtrise a produit 885 cotations et le schéma de Rhino Prime était estimé à 18 platines dans toutes les conditions.
+
+| Commande de l’application | Médiane à froid, relevé complet | Médiane à froid, relevé compact | Médiane à chaud, complet / compact |
+|---|---:|---:|---:|
+| Maîtrise | 726 ms | 688 ms | 37 / 37 ms |
+| Reliques | 697 ms | 661 ms | 3 / 3 ms |
+
+Le relevé compressé passe de 302 069 à 96 586 octets, soit 68 % de moins. Ce rejeu mesure le temps de réponse des commandes Rust depuis la WebView. La latence HTTPS, le temps jusqu’à l’affichage et les résultats Linux restent à mesurer. La comparaison ponctuelle depuis le VPS via SSH est documentée plus haut.
+
+Le retrait du service utilisateur a été testé sur le VPS. La désactivation a fermé le port 8789 et conservé le fichier d’état à l’identique. La réactivation a rétabli HTTP 200. Le pilote reste actif en boucle locale.
