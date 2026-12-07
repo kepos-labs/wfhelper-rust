@@ -355,6 +355,46 @@ async function exerciseFoundrySets(recipes) {
   console.log('Installed Windows Foundry tracked a complete Yareli set across two live inventory changes.');
 }
 
+async function exerciseStockRevision() {
+  const capture = quantity => JSON.stringify({
+    PlayerLevel: 4, RegularCredits: 80000, XPInfo: [],
+    Recipes: [{ ItemType: '/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint',
+      ItemCount: quantity, Tradable: true }],
+  });
+  const available = amount => hasText('main .stock-reservations p', `Disponibles pour la revente · ${amount}.`);
+  await writeSnapshot(capture(5));
+  await clickView('Inventaire');
+  await waitFor('the installed Inventory search', () => evaluate(`
+    (() => {
+      const search = document.querySelector('main input[name=inventory]');
+      if (!search) return false;
+      search.value = 'RhinoPrimeBlueprint';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `));
+  await waitFor('the filtered Rhino Prime blueprint', () => evaluate(`
+    (() => {
+      const rows = document.querySelectorAll('main .row-name');
+      if (rows.length !== 1) return false;
+      rows[0].click();
+      return true;
+    })()
+  `));
+  await click('main summary', 'Stock réservé aux objectifs');
+  await waitFor('an uncalculated resale quantity', () => available('Inconnu'));
+  await click('main button', 'Calculer les réservations');
+  await waitFor('five initially available blueprints', () => available('5'));
+  await writeSnapshot(capture(3));
+  await waitFor('the new stock revision invalidating the old calculation', async () =>
+    await hasText('main .stock-reservations [role=status]',
+      'L’instantané a changé. Recalcule les réservations pour voir les quantités à jour.')
+    && await available('Inconnu'));
+  await click('main button', 'Recalculer les réservations');
+  await waitFor('three available blueprints after recalculation', () => available('3'));
+  console.log('Installed Windows Inventory discarded stale resale availability after a live stock change.');
+}
+
 async function exerciseSyndicateRecipe() {
   await writeSnapshot(stock(27, 9, 4, 1));
   await waitFor('the updated Entrati rank goal', () => evaluate(`
@@ -655,6 +695,7 @@ async function exerciseInventoryAndWorkspace() {
   await exerciseSyndicateRecipe();
   await exerciseSharedSyndicateSacrifice();
   await exerciseFoundrySets(yareli);
+  await exerciseStockRevision();
   const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
