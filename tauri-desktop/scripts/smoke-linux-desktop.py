@@ -134,6 +134,32 @@ def incarnon_detail(window, weapon):
     raise RuntimeError(f"No scoped {weapon} Incarnon detail panel; close-button ancestors: {scopes}")
 
 
+def verify_foundry_set(window, inventory):
+    # Share the Windows scenario's recipe fixture and replace the same file the app loaded.
+    button(window, "Fonderie")
+    button(window, "Recettes")
+    status = find(window, "Foundry availability selector",
+                  lambda role, name: role == "combo box" and "Disponibilité" in name, enabled=True)
+    if not status.queryComponent().grabFocus():
+        raise RuntimeError("Could not focus the Foundry availability selector.")
+    subprocess.run(["xdotool", "key", "space", "Home", "Down", "Down", "Return"], check=True, timeout=5)
+    visible_content(window, "Yareli")
+    button(window, "Vérifier la chaîne")
+    includes_content(window, "Fabricable avec ton stock")
+
+    original = inventory.read_bytes()
+    incomplete = json.loads(original)
+    incomplete["Recipes"].pop()
+    pending = inventory.with_suffix(".next")
+    pending.write_text(json.dumps(incomplete), encoding="utf-8")
+    pending.replace(inventory)
+    visible_content(window, "0 recettes")
+    pending.write_bytes(original)
+    pending.replace(inventory)
+    visible_content(window, "Yareli")
+    print("Verified the installed Foundry set across both live inventory replacements.")
+
+
 def choose_syndicate_rank(window, faction, rank=1):
     wiki = find(
         window, f"{faction} Wiki control",
@@ -373,6 +399,10 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     if mode != "mastery-offline-prices":
         assert not any("platines par pièce" in label for label in labels), labels
     print(f"Verified the Rhino Prime missing-part estimate ({mode}).")
+    sys.exit(0)
+
+if mode == "foundry-set":
+    verify_foundry_set(window, Path(os.environ["XDG_DATA_HOME"]) / "foundry-inventory.json")
     sys.exit(0)
 
 if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
