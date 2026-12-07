@@ -105,6 +105,35 @@ fn forecast<const N: usize>(rotation: &[[&str; N]], choices: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circuit_checks_owned_adapters_again_after_the_inventory_changes() {
+        // WFHelper 06fa6897: tests/fixtures/world/circuitFixture.ts and
+        // tests/renderer/lib/worldCircuitIndex.test.ts. Use canonical catalogue IDs.
+        let payload = json!({"duviriCycle":{"choices":[
+            {"category":"hard","choices":["Torid","Lato","Boltor"]}
+        ]}});
+        let torid = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ToridIncarnonUnlocker";
+        let lato = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/LatoIncarnonUnlocker";
+        let boltor = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BoltorIncarnonUnlocker";
+        let telos = "/Lotus/Weapons/Syndicates/ArbitersOfHexis/LongGuns/AHBoltor";
+        let snapshot = |features, adapters| json!({
+            "LongGuns":[{"ItemType":telos,"Features":features}],
+            "Pistols":[], "Melee":[], "MiscItems":adapters,
+        });
+        let before = plan(&payload, Some(&snapshot(545, [
+            json!({"ItemType":torid,"ItemCount":2}),
+        ])));
+        let after = plan(&payload, Some(&snapshot(33, [
+            json!({"ItemType":lato,"ItemCount":1}),
+        ])));
+        let ownership = |result: &Value| rows(&result["steel"]["rewards"])
+            .map(|reward| json!([reward["id"], reward["owned"]])).collect::<Vec<_>>();
+        assert_eq!(ownership(&before), [json!([torid,true]), json!([lato,false]), json!([boltor,true])]);
+        assert_eq!(ownership(&after), [json!([torid,false]), json!([lato,true]), json!([boltor,false])]);
+        assert!(after["steel"]["weeks"].as_array().unwrap().is_empty());
+    }
+
     #[test]
     fn exact_live_groups_unlock_next_weeks_even_with_feed_aliases() {
         let data = json!({"duviriCycle":{"choices":[

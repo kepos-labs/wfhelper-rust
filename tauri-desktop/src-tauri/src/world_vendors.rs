@@ -191,6 +191,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn featured_resurgence_prefers_exact_nova_offer_over_the_same_item_in_a_pack() {
+        // Adapted from the Nova case in WFHelper 06fa6897 (tests/fixtures/world/circuitFixture.ts).
+        // The pinned Public Export maps this SKU to Nova's exact ID and its associated equipment.
+        let nova = "/Lotus/Powersuits/AntiMatter/NovaPrime";
+        let soma = "/Lotus/Weapons/Tenno/LongGuns/PrimeSoma/PrimeSomaRifle";
+        let inventory = json!([
+            {"uniqueName":"/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVNovaPrimeSinglePack",
+             "item":"Nova Prime Single Pack","ducats":6},
+            {"uniqueName":"/Lotus/Powersuits/AntiMatter/NovaPrime","item":"Nova Prime","ducats":3},
+            {"uniqueName":"/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVUnpublishedNovaPack",
+             "item":"Nova Prime Pack","ducats":9},
+        ]);
+        let stock = super::super::baro::stock(None);
+        let packs = resurgence_packs(&inventory, &stock);
+        let featured = featured_primes(&inventory, &stock, &packs);
+        let offers = |id: &str| featured.iter().filter(|row| row["id"] == id).collect::<Vec<_>>();
+        assert_eq!(offers(nova).len(), 1);
+        assert_eq!(offers(nova)[0]["regalAya"], 3);
+        assert!(offers(nova)[0]["bundleOnly"].as_bool().is_none());
+        assert_eq!(offers(soma).len(), 1);
+        assert_eq!(offers(soma)[0]["bundleOnly"], true);
+        assert!(offers(soma)[0]["regalAya"].is_null());
+        assert!(packs[1]["equipment"].is_null());
+    }
+
+    #[test]
     fn official_varzia_skus_resolve_sevagoth_and_dual_pack_equipment() {
         let sevagoth = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothPrimeSinglePack";
         let dual = "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothHydroidPrimeDualPack";
