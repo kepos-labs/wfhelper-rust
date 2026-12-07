@@ -160,6 +160,37 @@ def verify_foundry_set(window, inventory):
     print("Verified the installed Foundry set across both live inventory replacements.")
 
 
+def verify_upgraded_trade_ledger(window):
+    button(window, "Analyse des échanges")
+    summary = find(window, "FIFO summary control",
+                   lambda _, name: name == "Coût de revient des ventes", enabled=True)
+    click(summary, "Coût de revient des ventes")
+    expected = [
+        ("Unités rapprochées", "2"),
+        ("Unités sans marge calculable", "1"),
+        ("Coût des unités rapprochées", "40,00 p"),
+        ("Marge estimée", "20,00 p"),
+    ]
+    # WebKitGTK may expose the terms and values separately or as one grouped label.
+    terms = [term for term, _ in expected]
+    labels = []
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for node, _, name in descendants(window):
+            if name != "Coût de revient estimé" and (not name or terms[0] not in name):
+                continue
+            while node is not None and node != summary.parent:
+                labels = [" ".join(label.split()) for _, _, label in descendants(node) if label]
+                adjacent = set(zip(labels, labels[1:]))
+                if all((term, value) in adjacent or f"{term} {value}" in labels
+                       for term, value in expected):
+                    print("Verified the upgraded trade ledger and its four FIFO totals.")
+                    return
+                node = node.parent
+        time.sleep(0.25)
+    raise RuntimeError(f"The upgraded FIFO totals did not match: {labels}")
+
+
 def choose_syndicate_rank(window, faction, rank=1):
     wiki = find(
         window, f"{faction} Wiki control",
@@ -437,6 +468,8 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
         activate_button(incarnon, "Incarnon")
     visible_content(window, "Armes Incarnon")
     print(f"Verified the selected Incarnon tab ({mode}).")
+    if mode == "upgrade-after":
+        verify_upgraded_trade_ledger(window)
     sys.exit(0)
 
 if mode == "world-workspace-restart":

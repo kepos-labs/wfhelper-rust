@@ -619,6 +619,7 @@ jobs:
               030faaaba82703fe22d2cddffbf15d84a59b96f697268a25d4d53a2fa7b29f09 "$old_image" | sha256sum --check
           )
           chmod +x "$test_root/$old_image" "$candidate_image"
+          ledger_fixture=$(realpath tauri-desktop/scripts/fixtures/upgrade-trade-ledger.json)
 
           check_profile() {
             local profile=$1 mode=$2 executable=$3
@@ -655,17 +656,25 @@ jobs:
           check_profile "$test_root/deb-profile" upgrade-before /usr/bin/wfhelper-tauri
           check_profile "$test_root/deb-profile" upgrade-baseline-restart /usr/bin/wfhelper-tauri
           deb_preference="$test_root/deb-profile/config/lab.kepos.wfhelper/inventory-source.json"
+          deb_ledger="$(dirname "$deb_preference")/trade-ledger.json"
           cp "$deb_preference" "$test_root/deb-preference.before.json"
+          cp "$ledger_fixture" "$deb_ledger"
           sudo dpkg --install "$candidate_deb"
           cmp "$test_root/deb-preference.before.json" "$deb_preference"
+          cmp "$ledger_fixture" "$deb_ledger"
           check_profile "$test_root/deb-profile" upgrade-after /usr/bin/wfhelper-tauri
+          cmp "$ledger_fixture" "$deb_ledger"
 
           active_image="$test_root/current.AppImage"
           cp -p "$test_root/$old_image" "$active_image"
           check_profile "$test_root/appimage-profile" upgrade-before "$active_image"
           check_profile "$test_root/appimage-profile" upgrade-baseline-restart "$active_image"
           image_preference="$test_root/appimage-profile/config/lab.kepos.wfhelper/inventory-source.json"
+          image_ledger="$(dirname "$image_preference")/trade-ledger.json"
           cp "$image_preference" "$test_root/image-preference.before.json"
+          cp "$ledger_fixture" "$image_ledger"
           cp -p "$candidate_image" "$active_image"
+          cmp "$ledger_fixture" "$image_ledger"
           check_profile "$test_root/appimage-profile" upgrade-after "$active_image"
           cmp "$test_root/image-preference.before.json" "$image_preference"
+          cmp "$ledger_fixture" "$image_ledger"
