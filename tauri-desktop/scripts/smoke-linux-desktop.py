@@ -391,7 +391,9 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
         if time.monotonic() >= deadline:
             raise RuntimeError(f"The text scale did not retain the chosen value ({mode}).")
         time.sleep(0.1)
-    button(window, "Syndicats")
+    syndicates = find(window, "Syndicats navigation control", lambda role, name:
+                      role in BUTTON_ROLES and name == "Syndicats", enabled=True)
+    activate_button(syndicates, "Syndicats")
     find(window, "persisted no-inventory guidance",
          lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
     print(f"Verified the no-inventory preference and chosen text scale ({mode}).")
