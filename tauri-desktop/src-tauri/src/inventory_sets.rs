@@ -7,6 +7,9 @@ use std::{
 };
 use wfhelper_rust::{Inventory, recipes::RecipeBook};
 
+#[path = "stock_protection.rs"]
+pub(crate) mod stock_protection;
+
 const DATA: &str = include_str!("item_catalog/prime-sets.json");
 const MASTERY_DATA: &str = include_str!("item_catalog/mastery-sets.json");
 

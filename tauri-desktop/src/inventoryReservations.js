@@ -68,3 +68,50 @@ export function manualReservation(item, protections, defaultReserve = 0) {
   const free = partFree < setFree ? partFree : setFree;
   return { reserved: item.quantity - free, free };
 }
+
+// WFHelper 06fa6897, src/lib/inventory/safetyRules.ts (MIT).
+// Protection floors can cover the same stock, so only the largest binds.
+export function stockProtection(item, {
+  protections, defaultReserve = 0, foundry = null, mastery = null, partFacts = new Map(),
+}) {
+  const { id, quantity, parts, protection } = item;
+  const floors = [];
+  const unknown = [];
+  const keep = (reason, count) => { if (count > 0n) floors.push([reason, count]); };
+  keep('manual', reservedCopies(quantity, protections.get(protectionKey(item)), defaultReserve));
+  if (parts) {
+    let remaining = quantity;
+    for (const part of parts) {
+      const required = BigInt(part.required);
+      if (required <= 0n) {
+        unknown.push('component');
+        continue;
+      }
+      const component = stockProtection({
+        id: part.id, quantity: BigInt(part.owned), protection: partFacts.get(part.id),
+      }, { protections, defaultReserve, foundry, mastery });
+      if (component.free === null) unknown.push('component');
+      const possible = (BigInt(part.owned) - component.reserved) / required;
+      if (possible < remaining) remaining = possible;
+    }
+    keep('component', quantity - remaining);
+  } else {
+    if (!protection?.equipment_complete) unknown.push('equipment');
+    keep('equipment', BigInt(protection?.equipment_reserved ?? 0));
+    if (protection?.mastery_pending) keep('last-copy', 1n);
+    if (protection?.tradable === false) keep('untradable', quantity);
+    if (protection?.tradable == null) unknown.push('tradability');
+    for (const [reason, records] of [['foundry', foundry], ['mastery', mastery]]) {
+      if (!records) unknown.push(reason);
+      else keep(reason, records.get(id)?.reserved ?? 0n);
+    }
+  }
+  const highest = floors.reduce((max, [, count]) => count > max ? count : max, 0n);
+  const reserved = highest < quantity ? highest : quantity;
+  return {
+    reserved,
+    free: reserved === quantity || !unknown.length ? quantity - reserved : null,
+    reasons: floors.filter(([, count]) => count === highest).map(([reason]) => reason),
+    unknown: [...new Set(unknown)],
+  };
+}
