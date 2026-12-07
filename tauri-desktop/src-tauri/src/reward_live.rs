@@ -1,6 +1,36 @@
 use tauri::Window;
 
-#[derive(Clone, Copy, serde::Serialize)]
+#[cfg(any(windows, test))]
+pub(super) fn select_reward_layout(evidence: &[(usize, usize, bool)]) -> Option<usize> {
+    let mut ranked = evidence.iter().enumerate().filter_map(
+        |(index, &(count, matched, all_slots_read))| {
+            // Three exact matches already distinguish this layout from the usual
+            // two middle cards of a four-card screen, even if a title is blank.
+            (matched > 0 && (matched == count || all_slots_read || matched >= 3))
+                .then_some((matched, index))
+        },
+    ).collect::<Vec<_>>();
+    ranked.sort_unstable_by_key(|&(rank, _)| std::cmp::Reverse(rank));
+    let &(rank, index) = ranked.first()?;
+    if ranked.get(1).is_some_and(|(other, _)| *other == rank) {
+        return None;
+    }
+    Some(index)
+}
+
+#[cfg(test)]
+#[test]
+fn partial_reward_layout_requires_enough_evidence_and_no_tie() {
+    assert_eq!(select_reward_layout(&[(4, 2, true), (3, 0, true), (2, 1, true)]), Some(0));
+    assert_eq!(select_reward_layout(&[(4, 2, false), (3, 0, true)]), None);
+    assert_eq!(select_reward_layout(&[(4, 2, true), (3, 2, true)]), None);
+    assert_eq!(select_reward_layout(&[(4, 2, true), (1, 1, true)]), Some(0));
+    assert_eq!(select_reward_layout(&[(4, 4, true), (2, 2, true)]), Some(0));
+    assert_eq!(select_reward_layout(&[(4, 3, true), (2, 2, true)]), Some(0));
+    assert_eq!(select_reward_layout(&[(4, 3, false), (2, 2, true)]), Some(0));
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Outcome {
     Waiting,
@@ -94,6 +124,7 @@ mod scan_schedule {
     use std::time::{Duration, Instant};
 
     pub(super) const WINDOW: Duration = Duration::from_secs(8);
+    const SHORTCUT_DISPLAY_WINDOW: Duration = Duration::from_secs(20);
     const SETTLE: Duration = Duration::from_millis(650);
     const RETRY: Duration = Duration::from_millis(375);
     const RETRY_WINDOW: Duration = Duration::from_secs(2);
@@ -122,6 +153,11 @@ mod scan_schedule {
             }
         }
 
+        pub(super) fn display_deadline(self) -> Option<Instant> {
+            // Journal-driven rewards remain visible until the screen closes.
+            (self.trigger == "shortcut").then_some(self.detected + SHORTCUT_DISPLAY_WINDOW)
+        }
+
         pub(super) fn ready(&mut self, now: Instant) {
             if self.trigger == "journal" {
                 self.next = self.next.min(now);
@@ -138,6 +174,14 @@ mod scan_schedule {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn journal_display_uses_the_close_signal_instead_of_the_capture_deadline() {
+            let start = Instant::now();
+            let journal = Scan::journal(start);
+            assert_eq!(journal.display_deadline(), None);
+            assert!(Scan::shortcut(start).display_deadline().unwrap() > start + WINDOW);
+        }
 
         #[test]
         fn icon_ready_accelerates_only_a_pending_journal_scan_and_retry_is_bounded() {
@@ -166,6 +210,8 @@ pub(crate) mod native {
     };
     use std::{
         cell::RefCell,
+        fs::File,
+        io::Write,
         path::PathBuf,
         sync::{
             atomic::{AtomicBool, AtomicU8, Ordering},
@@ -185,7 +231,22 @@ pub(crate) mod native {
         Mutex<Option<ScanStatus>>,
         AtomicU8,
         Mutex<Option<relic_picker::PickerFilters>>,
+        Mutex<Option<File>>,
     );
+
+    fn trace(window: &Window, event: &str, data: serde_json::Value) {
+        let state = window.state::<Session>();
+        if let Ok(mut log) = state.4.lock() {
+            if let Some(log) = log.as_mut() {
+                let entry = serde_json::json!({
+                    "time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    "event": event,
+                    "data": data,
+                });
+                let _ = writeln!(log, "{entry}");
+            }
+        };
+    }
 
     pub(super) fn set_picker_players(window: &Window, players: u8) {
         window
@@ -254,10 +315,21 @@ pub(crate) mod native {
                 elapsed_ms: attempt.map(|(_, start)| start.elapsed().as_millis() as u64),
             });
         };
+        trace(window, "outcome", serde_json::json!({
+            "outcome": outcome,
+            "trigger": attempt.map(|(trigger, _)| trigger),
+            "elapsed_ms": attempt.map(|(_, start)| start.elapsed().as_millis() as u64),
+        }));
     }
 
     thread_local! {
-        static PANEL: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+        static PANEL: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct RewardAlignment {
+        frame_size: (i32, i32),
+        centers: Vec<i32>,
+        top: i32,
     }
 
     pub(super) fn active(window: &Window) -> bool {
@@ -280,7 +352,7 @@ pub(crate) mod native {
     fn hide(window: &Window) {
         let _ = window.run_on_main_thread(|| {
             PANEL.with(|panel| {
-                panel.borrow_mut().take();
+                panel.borrow_mut().clear();
             })
         });
     }
@@ -289,7 +361,8 @@ pub(crate) mod native {
         window: &Window,
         flag: &Arc<AtomicBool>,
         anchor: usize,
-        content: PanelContent,
+        cards: RewardCards,
+        alignment: Option<RewardAlignment>,
         expires: Instant,
         attempt: (&'static str, Instant),
     ) {
@@ -306,24 +379,29 @@ pub(crate) mod native {
             }
             let displayed = PANEL.with(|panel| {
                 let mut panel = panel.borrow_mut();
-                if let Ok(hwnd) = owner.hwnd() {
-                    if let Ok(mut overlay) = Overlay::new(hwnd.0) {
-                        if overlay.set_layout(layout).is_err() {
-                            return false;
-                        }
-                        let result = match content {
-                            PanelContent::Text(title, body) => {
-                                overlay.show_in_game(anchor as _, &title, &body)
-                            }
-                            PanelContent::Rewards(cards) => {
-                                overlay.show_rewards_in_game(anchor as _, cards)
-                            }
-                        };
-                        if result.is_ok() {
-                            *panel = Some(overlay);
-                            return true;
-                        }
-                    }
+                let Ok(hwnd) = owner.hwnd() else {
+                    return false;
+                };
+                let overlays = if let Some(alignment) = alignment {
+                    Overlay::show_rewards_under_slots(
+                        hwnd.0,
+                        anchor as _,
+                        layout,
+                        cards,
+                        alignment.frame_size,
+                        &alignment.centers,
+                        alignment.top,
+                    )
+                } else {
+                    Overlay::new(hwnd.0).and_then(|mut overlay| {
+                        overlay.set_layout(layout)?;
+                        overlay.show_rewards_in_game(anchor as _, cards)?;
+                        Ok(vec![overlay])
+                    })
+                };
+                if let Ok(overlays) = overlays {
+                    *panel = overlays;
+                    return true;
                 }
                 false
             });
@@ -362,6 +440,15 @@ pub(crate) mod native {
                 return Ok(());
             }
             *session = Some(Arc::clone(&flag));
+        }
+        let log_file = std::env::var_os("WFHELPER_REWARD_TRACE")
+            .map(PathBuf::from)
+            .or_else(|| app.path().app_log_dir().ok().map(|dir| dir.join("reward-live.jsonl")));
+        if let Ok(mut log) = state.4.lock() {
+            *log = log_file.and_then(|path| {
+                std::fs::create_dir_all(path.parent()?).ok()?;
+                File::create(path).ok()
+            });
         }
         record(&window, &flag, Outcome::Waiting, None);
         let worker = Arc::clone(&flag);
@@ -404,27 +491,125 @@ pub(crate) mod native {
         Ok(())
     }
 
-    fn scan(window: &Window, deadline: Instant) -> Result<(usize, RewardCards), Outcome> {
-        let frame = capture_foreground_game().map_err(|_| Outcome::CaptureUnavailable)?;
-        let candidates =
-            reward_ocr::recognize_frame_layouts(&frame.bmp, deadline).map_err(|_| {
+    fn scan(
+        window: &Window,
+        scheduled: Scan,
+        deadline: Instant,
+    ) -> Result<(usize, RewardCards, RewardAlignment), Outcome> {
+        trace(window, "capture-start", serde_json::json!({
+            "trigger": scheduled.trigger,
+            "elapsed_ms": scheduled.detected.elapsed().as_millis() as u64,
+        }));
+        let frame = capture_foreground_game().map_err(|error| {
+            trace(window, "capture-error", serde_json::json!({ "error": error.to_string() }));
+            Outcome::CaptureUnavailable
+        })?;
+        trace(window, "capture-ok", serde_json::Value::Null);
+        if let Some(dir) = std::env::var_os("WFHELPER_REWARD_FRAME_DIR") {
+            let path = PathBuf::from(dir).join(format!(
+                "reward-{}.bmp",
+                chrono::Utc::now().timestamp_millis()
+            ));
+            let saved = std::fs::write(&path, &frame.bmp);
+            trace(window, "capture-file", serde_json::json!({
+                "path": path,
+                "bytes": frame.bmp.len(),
+                "error": saved.err().map(|error| error.to_string()),
+            }));
+        }
+        let (mut candidates, mut borders) =
+            reward_ocr::recognize_live_layouts(&frame.bmp, deadline).map_err(|error| {
+                trace(window, "ocr-error", serde_json::json!({ "error": error }));
                 if Instant::now() >= deadline {
                     Outcome::Expired
                 } else {
                     Outcome::Unrecognized
                 }
             })?;
-        let layouts = reward_capture::project_layouts(window.app_handle(), candidates)
-            .map_err(|_| Outcome::Unrecognized)?;
-        let mut complete = layouts.into_iter().filter(|slots| {
-            !slots.is_empty() && slots.iter().all(reward_capture::Slot::identified)
-        });
-        let selected = complete.next().ok_or(Outcome::Unrecognized)?;
-        if complete.next().is_some() {
-            return Err(Outcome::Unrecognized);
+        let project = |candidates: &Vec<Vec<Vec<String>>>| {
+            reward_capture::project_layouts(window.app_handle(), candidates.clone())
+                .map_err(|error| {
+                    trace(window, "catalog-error", serde_json::json!({ "error": error }));
+                    Outcome::Unrecognized
+                })
+        };
+        let mut layouts = project(&candidates)?;
+        let detected_borders = borders;
+        // A scenery edge can resemble a card bar. If no title corroborates it,
+        // perform the usual conservative OCR layout search.
+        if borders.is_some() && layouts[0].iter().all(|slot| !slot.identified()) {
+            (candidates, borders) = reward_ocr::recognize_layouts(&frame.bmp, deadline, false)
+                .map_err(|error| {
+                    trace(window, "ocr-error", serde_json::json!({ "error": error }));
+                    Outcome::Unrecognized
+                })?;
+            layouts = project(&candidates)?;
         }
+        let candidate_counts: Vec<Vec<usize>> = candidates.iter()
+            .map(|layout| layout.iter().map(Vec::len).collect())
+            .collect();
+        trace(window, "ocr-complete", serde_json::json!({
+            "candidates_per_slot": candidate_counts,
+            "border_count": detected_borders.map(|cards| cards.count),
+            "used_border_count": borders.map(|cards| cards.count),
+            "card_geometry": borders,
+        }));
+        let recognized: Vec<Vec<Option<&str>>> = layouts.iter()
+            .map(|layout| layout.iter().map(reward_capture::Slot::recognized_name).collect())
+            .collect();
+        trace(window, "ocr-rewards", serde_json::json!({ "layouts": recognized }));
+        let evidence: Vec<_> = layouts
+            .iter()
+            .zip(&candidate_counts)
+            .map(|(slots, counts)| {
+                (
+                    slots.len(),
+                    slots.iter().filter(|slot| slot.identified()).count(),
+                    counts.iter().all(|&count| count > 0),
+                )
+            })
+            .collect();
+        let chosen = borders.map(|_| 0).or_else(|| select_reward_layout(&evidence))
+            .ok_or(Outcome::Unrecognized)?;
+        let mut selected = layouts.swap_remove(chosen);
+        let missing: Vec<_> = selected.iter().enumerate()
+            .filter_map(|(column, slot)| (!slot.identified()).then_some(column))
+            .collect();
+        if !missing.is_empty() {
+            let readings = &mut candidates[chosen];
+            let retry_error = reward_ocr::retry_reward_titles(&frame.bmp, readings, &missing, borders, deadline).err();
+            let changed: Vec<_> = missing.iter().copied()
+                .filter(|&column| readings[column].len() > candidate_counts[chosen][column])
+                .collect();
+            let mut recovered = Vec::new();
+            if !changed.is_empty() {
+                let retry = changed.iter().map(|&column| std::mem::take(&mut readings[column])).collect();
+                if let Ok(mut retried) = reward_capture::project_layouts(window.app_handle(), vec![retry]) {
+                    for (column, slot) in changed.into_iter().zip(retried.pop().unwrap_or_default()) {
+                        if slot.identified() {
+                            selected[column] = slot;
+                            recovered.push(column + 1);
+                        }
+                    }
+                }
+            }
+            trace(window, "ocr-targeted-retry", serde_json::json!({
+                "columns": missing.iter().map(|column| column + 1).collect::<Vec<_>>(),
+                "recovered": recovered,
+                "error": retry_error,
+            }));
+        }
+        let recognized: Vec<_> = selected.iter().map(reward_capture::Slot::recognized_name).collect();
+        trace(window, "ocr-selected-layout", serde_json::json!({
+            "slots": selected.len(),
+            "recognized": recognized,
+            "card_scale": borders.map(|cards| cards.scale),
+            "card_rectangles": borders.and_then(|cards| cards.rectangles.as_ref().map(|rects| rects[..cards.count].to_vec())),
+        }));
+        let (centers, top) = reward_ocr::reward_slot_alignment(frame.size, selected.len(), borders);
+        let alignment = RewardAlignment { frame_size: frame.size, centers, top };
         reward_capture::overlay_cards(selected)
-            .map(|cards| (frame.anchor, cards))
+            .map(|cards| (frame.anchor, cards, alignment))
             .map_err(|_| Outcome::Unrecognized)
     }
 
@@ -435,13 +620,23 @@ pub(crate) mod native {
         shortcut: Option<CaptureShortcut>,
     ) {
         let mut candidate: Option<Scan> = None;
-        let mut visible: Option<(usize, Instant)> = None;
+        let mut visible: Option<(usize, Option<Instant>)> = None;
         let mut picker_visible = false;
         let mut picker_era = None;
         let mut picker_cards = None;
         let mut picker_check = Instant::now();
+        let mut picker_opening = None;
         let mut pending = Vec::new();
+        let mut last_poll = Instant::now();
         while flag.load(Ordering::Acquire) {
+            let now = Instant::now();
+            let gap = now.duration_since(last_poll);
+            last_poll = now;
+            if gap >= Duration::from_secs(2) {
+                trace(&window, "journal-poll-gap", serde_json::json!({
+                    "elapsed_ms": gap.as_millis() as u64,
+                }));
+            }
             let signals = match log.poll(SystemTime::now()) {
                 Ok(signals) => signals,
                 Err(_) => {
@@ -451,9 +646,25 @@ pub(crate) mod native {
                 }
             };
             pending.extend(signals);
+            if picker_opening.is_some_and(|(_, expires)| Instant::now() >= expires) {
+                trace(&window, "picker-foreground-timeout", serde_json::Value::Null);
+                picker_opening = None;
+            }
+            if picker_opening.is_some() && foreground_game().is_some() {
+                if let Some((era, _)) = picker_opening.take() {
+                    if !pending.iter().any(|signal| matches!(
+                        signal,
+                        RewardSignal::PickerClosed | RewardSignal::PickerOpened(_) | RewardSignal::Candidate
+                    )) {
+                        pending.push(RewardSignal::PickerOpened(era));
+                    }
+                }
+            }
             for signal in std::mem::take(&mut pending) {
+                trace(&window, "journal-signal", serde_json::json!({ "signal": format!("{signal:?}") }));
                 match signal {
                     RewardSignal::Candidate => {
+                        picker_opening = None;
                         if picker_visible {
                             picker_visible = false;
                             visible = None;
@@ -474,6 +685,8 @@ pub(crate) mod native {
                     }
                     RewardSignal::PickerOpened(log_era) => {
                         let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else {
+                            trace(&window, "picker-waiting-for-foreground", serde_json::Value::Null);
+                            picker_opening = Some((log_era, Instant::now() + Duration::from_secs(8)));
                             continue;
                         };
                         let now = Instant::now();
@@ -504,13 +717,14 @@ pub(crate) mod native {
                         if pending.contains(&RewardSignal::PickerClosed)
                             || pending.contains(&RewardSignal::Candidate)
                         {
+                            trace(&window, "picker-closed-before-display", serde_json::Value::Null);
                             continue;
                         }
                         match relic_picker::cards(
                             window.app_handle(),
                             picker_era,
                             picker_players(&window),
-                        &picker_filters(&window),
+                            &picker_filters(&window),
                         ) {
                             Ok(cards) => {
                                 let expires = now + Duration::from_secs(90);
@@ -520,17 +734,19 @@ pub(crate) mod native {
                                     &window,
                                     &flag,
                                     anchor,
-                                    PanelContent::Rewards(cards),
+                                    cards,
+                                    None,
                                     expires,
                                     attempt,
                                 );
                                 picker_visible = true;
-                                visible = Some((anchor, expires));
+                                visible = Some((anchor, Some(expires)));
                             }
                             _ => record(&window, &flag, Outcome::PickerUnavailable, Some(attempt)),
                         }
                     }
                     RewardSignal::PickerClosed => {
+                        picker_opening = None;
                         if picker_visible {
                             picker_visible = false;
                             visible = None;
@@ -540,7 +756,7 @@ pub(crate) mod native {
                 }
             }
             if let Some((anchor, expires)) = visible {
-                if Instant::now() >= expires
+                if expires.is_some_and(|deadline| Instant::now() >= deadline)
                     || foreground_game().map(|value| value as usize) != Some(anchor)
                 {
                     visible = None;
@@ -550,7 +766,7 @@ pub(crate) mod native {
             }
             if picker_visible && Instant::now() >= picker_check {
                 picker_check = Instant::now() + Duration::from_secs(2);
-                if let Some((anchor, expires)) = visible {
+                if let Some((anchor, Some(expires))) = visible {
                     if let Ok(cards) = relic_picker::cards(
                         window.app_handle(),
                         picker_era,
@@ -563,7 +779,8 @@ pub(crate) mod native {
                                 &window,
                                 &flag,
                                 anchor,
-                                PanelContent::Rewards(cards),
+                                cards,
+                                None,
                                 expires,
                                 ("relic-picker", Instant::now()),
                             );
@@ -585,8 +802,8 @@ pub(crate) mod native {
                 candidate = None;
                 let expires = scheduled.detected + WINDOW;
                 let attempt = (scheduled.trigger, scheduled.detected);
-                match scan(&window, expires) {
-                    Ok((anchor, cards)) => {
+                match scan(&window, scheduled, expires) {
+                    Ok((anchor, cards, alignment)) => {
                         let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
                             let open = !signals.iter().any(|signal| {
                                 matches!(
@@ -602,16 +819,22 @@ pub(crate) mod native {
                                 &window,
                                 &flag,
                                 anchor,
-                                PanelContent::Rewards(cards),
+                                cards,
+                                Some(alignment),
                                 expires,
                                 attempt,
                             );
-                            visible = Some((anchor, expires));
+                            visible = Some((anchor, scheduled.display_deadline()));
                         } else {
                             record(&window, &flag, Outcome::Expired, Some(attempt));
                         }
                     }
                     Err(outcome) => {
+                        trace(&window, "capture-outcome", serde_json::json!({
+                            "outcome": outcome,
+                            "trigger": scheduled.trigger,
+                            "elapsed_ms": scheduled.detected.elapsed().as_millis() as u64,
+                        }));
                         if matches!(outcome, Outcome::Unrecognized | Outcome::CaptureUnavailable)
                             && foreground_game().is_some()
                         {

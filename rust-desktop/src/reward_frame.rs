@@ -1,18 +1,21 @@
-//! One in-memory image of the foreground Warframe client through Win32 GDI.
+//! One in-memory image of the foreground Warframe client from the composed desktop.
 use crate::overlay::foreground_game;
 use std::{mem::size_of, ptr::null_mut, slice};
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
-        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC,
-        ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
-        HDC, HGDIOBJ, RGBQUAD, SRCCOPY,
+        BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+        GdiFlush, GetDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, RGBQUAD, SRCCOPY,
     },
     UI::{
         Input::KeyboardAndMouse::{
             RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_R,
         },
-        WindowsAndMessaging::{GetClientRect, PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY},
+        WindowsAndMessaging::{
+            GetClientRect, GetSystemMetrics, PeekMessageW, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_HOTKEY,
+        },
     },
 };
 
@@ -22,6 +25,7 @@ const FOCUS_CHANGED: &str = "Warframe a quitté le premier plan pendant la captu
 
 pub struct GameFrame {
     pub anchor: usize,
+    pub size: (i32, i32),
     pub bmp: Vec<u8>,
 }
 
@@ -103,11 +107,11 @@ fn encode_bmp(width: i32, height: i32, pixels: &[u8]) -> Vec<u8> {
     image
 }
 
-struct ClientDc(HWND, HDC);
-impl Drop for ClientDc {
+struct ScreenDc(HDC);
+impl Drop for ScreenDc {
     fn drop(&mut self) {
         // SAFETY: balances GetDC on the acquiring thread with the same HWND.
-        unsafe { ReleaseDC(self.0, self.1) };
+        unsafe { ReleaseDC(null_mut(), self.0) };
     }
 }
 
@@ -135,18 +139,21 @@ impl Drop for Selection {
     }
 }
 
-fn client_size(window: HWND) -> Option<(i32, i32)> {
+fn client_geometry(window: HWND) -> Option<(i32, i32, i32, i32)> {
     let mut rect = RECT {
         left: 0,
         top: 0,
         right: 0,
         bottom: 0,
     };
-    // SAFETY: rect is valid output storage. A failed query never yields a size.
-    if unsafe { GetClientRect(window, &mut rect) } == 0 {
+    let mut origin = POINT { x: 0, y: 0 };
+    // SAFETY: both pointers are valid output storage for the duration of the calls.
+    if unsafe { GetClientRect(window, &mut rect) == 0 || ClientToScreen(window, &mut origin) == 0 } {
         return None;
     }
     Some((
+        origin.x,
+        origin.y,
         rect.right.checked_sub(rect.left)?,
         rect.bottom.checked_sub(rect.top)?,
     ))
@@ -154,19 +161,29 @@ fn client_size(window: HWND) -> Option<(i32, i32)> {
 
 pub fn capture_foreground_game() -> Result<GameFrame, String> {
     let window = foreground_game().ok_or("Warframe doit être au premier plan.")?;
-    let (width, height) = client_size(window).ok_or("Fenêtre de Warframe indisponible.")?;
+    let geometry = client_geometry(window).ok_or("Fenêtre de Warframe indisponible.")?;
+    let (x, y, width, height) = geometry;
     let length = pixel_bytes(width, height)
         .ok_or("Dimensions de la fenêtre hors limites pour la capture.")?;
 
     // SAFETY: every handle is checked and then owned by its matching guard.
     // The DIB geometry bounds the slice read after the GDI command is flushed.
     unsafe {
-        let dc = GetDC(window);
-        if dc.is_null() {
-            return Err("Zone cliente de Warframe inaccessible.".into());
+        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let right = left.saturating_add(GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        let bottom = top.saturating_add(GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        if x < left || y < top || x.saturating_add(width) > right || y.saturating_add(height) > bottom {
+            return Err("La zone de Warframe doit être entièrement visible.".into());
         }
-        let source = ClientDc(window, dc);
-        let memory = CreateCompatibleDC(source.1);
+        // A DirectX game can expose a stale image through GetDC(window).
+        // Copy the same client rectangle from the visible desktop instead.
+        let dc = GetDC(null_mut());
+        if dc.is_null() {
+            return Err("Surface du bureau inaccessible.".into());
+        }
+        let source = ScreenDc(dc);
+        let memory = CreateCompatibleDC(source.0);
         if memory.is_null() {
             return Err("Surface de capture indisponible.".into());
         }
@@ -193,7 +210,7 @@ pub fn capture_foreground_game() -> Result<GameFrame, String> {
             }],
         };
         let mut pixels = null_mut();
-        let bitmap = CreateDIBSection(source.1, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
+        let bitmap = CreateDIBSection(source.0, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
         if bitmap.is_null() {
             return Err("Image de capture indisponible.".into());
         }
@@ -210,22 +227,23 @@ pub fn capture_foreground_game() -> Result<GameFrame, String> {
         }
         let _selection = Selection(memory.0, previous);
 
-        if foreground_game() != Some(window) || client_size(window) != Some((width, height)) {
+        if foreground_game() != Some(window) || client_geometry(window) != Some(geometry) {
             return Err(FOCUS_CHANGED.into());
         }
-        if BitBlt(memory.0, 0, 0, width, height, source.1, 0, 0, SRCCOPY) == 0 || GdiFlush() == 0 {
+        if BitBlt(memory.0, 0, 0, width, height, source.0, x, y, SRCCOPY) == 0 || GdiFlush() == 0 {
             return Err("Lecture de l’image de Warframe impossible.".into());
         }
-        if foreground_game() != Some(window) || client_size(window) != Some((width, height)) {
+        if foreground_game() != Some(window) || client_geometry(window) != Some(geometry) {
             return Err(FOCUS_CHANGED.into());
         }
         let pixels = slice::from_raw_parts(pixels.cast::<u8>(), length);
         let bmp = encode_bmp(width, height, pixels);
-        if foreground_game() != Some(window) || client_size(window) != Some((width, height)) {
+        if foreground_game() != Some(window) || client_geometry(window) != Some(geometry) {
             return Err(FOCUS_CHANGED.into());
         }
         Ok(GameFrame {
             anchor: window as usize,
+            size: (width, height),
             bmp,
         })
     }

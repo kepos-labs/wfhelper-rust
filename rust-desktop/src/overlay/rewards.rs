@@ -76,9 +76,17 @@ pub struct RewardCards {
     cards: Vec<RewardCard>,
     best: Option<usize>,
     picker: Option<(String, Vec<RelicCard>)>,
+    attached: bool,
 }
 
 impl RewardCards {
+    #[cfg(test)]
+    pub(super) fn attached_name(&self) -> Option<&str> {
+        self.attached
+            .then(|| self.cards.first()?.name.as_deref())
+            .flatten()
+    }
+
     pub fn new(mut cards: Vec<RewardCard>) -> Option<Self> {
         if !(1..=4).contains(&cards.len()) || cards.iter().all(|card| card.name.is_none()) {
             return None;
@@ -100,6 +108,7 @@ impl RewardCards {
             cards,
             best,
             picker: None,
+            attached: false,
         })
     }
 
@@ -124,7 +133,23 @@ impl RewardCards {
             cards: Vec::new(),
             best: None,
             picker: Some((subtitle, cards)),
+            attached: false,
         }
+    }
+
+    pub(super) fn into_attached_cards(self) -> impl Iterator<Item = (usize, Self)> {
+        self.cards
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(index, card)| {
+                card.name.as_ref()?;
+                Some((index, Self {
+                    cards: vec![card],
+                    best: (self.best == Some(index)).then_some(0),
+                    picker: None,
+                    attached: true,
+                }))
+            })
     }
 
     pub(super) fn len(&self) -> usize {
@@ -175,6 +200,10 @@ pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32, picker: b
         + (rows - 1) * gap
         + layout.scale(PADDING + GAP + FOOTER);
     (width, height)
+}
+
+pub(super) fn attached_size(layout: Layout) -> (i32, i32) {
+    (layout.scale(CARD_WIDTH), layout.scale(CARD_HEIGHT))
 }
 
 fn platinum_amount(price: f64) -> String {
@@ -244,7 +273,7 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
     }
     let px = |value| layout.scale(value);
     let width = area.right - area.left;
-    let padding = px(PADDING);
+    let padding = if rewards.attached { 0 } else { px(PADDING) };
     let gap = px(GAP);
     let cols = columns(layout, rewards.len(), width) as i32;
     let available = (width - 2 * padding - (cols - 1) * gap).max(0);
@@ -256,27 +285,29 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
     let old_brush = SelectObject(dc, brush);
     let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
     SetBkMode(dc, TRANSPARENT as i32);
-    label(
-        dc,
-        "Récompenses de fissure",
-        RECT {
-            left: padding,
-            top: px(7),
-            right: width - padding,
-            bottom: px(27),
-        },
-        px(14),
-        600,
-        TEXT,
-        single,
-    );
+    if !rewards.attached {
+        label(
+            dc,
+            "Récompenses de fissure",
+            RECT {
+                left: padding,
+                top: px(7),
+                right: width - padding,
+                bottom: px(27),
+            },
+            px(14),
+            600,
+            TEXT,
+            single,
+        );
+    }
 
     for (index, card) in rewards.cards.iter().enumerate() {
         let col = index as i32 % cols;
         let row = index as i32 / cols;
         let left = padding + col * gap + available * col / cols;
         let right = padding + col * gap + available * (col + 1) / cols;
-        let top = px(HEADER) + row * (px(CARD_HEIGHT) + gap);
+        let top = if rewards.attached { 0 } else { px(HEADER) } + row * (px(CARD_HEIGHT) + gap);
         let bottom = top + px(CARD_HEIGHT);
         let best = rewards.best == Some(index);
         let (border, surface) = if best {
@@ -316,15 +347,17 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
             right: right - px(8),
             bottom: top + px(end),
         };
-        label(
-            dc,
-            &format!("CARTE {}", index + 1),
-            line(6, 20),
-            px(10),
-            700,
-            MUTED,
-            single,
-        );
+        if !rewards.attached {
+            label(
+                dc,
+                &format!("CARTE {}", index + 1),
+                line(6, 20),
+                px(10),
+                700,
+                MUTED,
+                single,
+            );
+        }
         if best {
             label(
                 dc,
@@ -384,34 +417,36 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
         }
     }
 
-    let footer = RECT {
-        left: padding,
-        top: area.bottom - px(PADDING + FOOTER),
-        right: width - padding,
-        bottom: area.bottom - padding,
-    };
-    rounded(dc, footer, px(8), SUMMARY);
-    let (summary, priced) = rewards.vote_summary();
-    let line = RECT {
-        left: footer.left + px(8),
-        top: footer.top + px(4),
-        right: footer.right - px(8),
-        bottom: footer.bottom,
-    };
-    let summary = if priced {
-        format!("Meilleur choix · {summary}")
-    } else {
-        summary
-    };
-    label(
-        dc,
-        &summary,
-        line,
-        px(12),
-        600,
-        if priced { BRIGHT_GOLD } else { MUTED },
-        single,
-    );
+    if !rewards.attached {
+        let footer = RECT {
+            left: padding,
+            top: area.bottom - px(PADDING + FOOTER),
+            right: width - padding,
+            bottom: area.bottom - padding,
+        };
+        rounded(dc, footer, px(8), SUMMARY);
+        let (summary, priced) = rewards.vote_summary();
+        let line = RECT {
+            left: footer.left + px(8),
+            top: footer.top + px(4),
+            right: footer.right - px(8),
+            bottom: footer.bottom,
+        };
+        let summary = if priced {
+            format!("Meilleur choix · {summary}")
+        } else {
+            summary
+        };
+        label(
+            dc,
+            &summary,
+            line,
+            px(12),
+            600,
+            if priced { BRIGHT_GOLD } else { MUTED },
+            single,
+        );
+    }
 
     SelectObject(dc, old_pen);
     SelectObject(dc, old_brush);
@@ -546,6 +581,10 @@ mod tests {
         assert!(rewards.cards[..2]
             .iter()
             .all(|card| card.platinum.is_none()));
+        let attached = rewards.into_attached_cards().collect::<Vec<_>>();
+        assert_eq!(attached.iter().map(|(index, _)| *index).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(attached[1].1.best, Some(0));
+        assert_eq!(attached[2].1.best, None);
         assert!(RewardCards::new(vec![card(None, None)]).is_none());
         assert_eq!(
             RewardCards::new(vec![card(Some("Forma"), None)])

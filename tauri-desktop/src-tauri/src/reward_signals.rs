@@ -253,12 +253,15 @@ impl RewardTail {
                 }
                 return;
             }
-            Some(PickerMarker::Mapping) => {
+            Some(marker @ (PickerMarker::Mapping | PickerMarker::Closed)) => {
                 // Input setup fires on entry as well, sometimes once per device.
                 if self
                     .picker
                     .as_ref()
-                    .is_some_and(|session| time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS)
+                    .is_some_and(|session| {
+                        matches!(marker, PickerMarker::Closed)
+                            || time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS
+                    })
                 {
                     self.picker_closed_at = Some(time);
                     self.close_picker(signals);
@@ -266,6 +269,24 @@ impl RewardTail {
                 return;
             }
             None => {}
+        }
+        // The script's initialization is direct screen evidence. The picker
+        // cooldown only protects generic reward chatter and preview messages.
+        if event.eq_ignore_ascii_case("Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized") {
+            if self.active_since_ms.is_none() {
+                self.close_picker(signals);
+                self.active_since_ms = Some(time);
+                signals.push(RewardSignal::Candidate);
+            }
+            return;
+        }
+        let rewards_loaded = event.eq_ignore_ascii_case("Script [Info]: ProjectionRewardChoice.lua: Got rewards");
+        if rewards_loaded && self.active_since_ms.is_some() {
+            if !self.ready {
+                self.ready = true;
+                signals.push(RewardSignal::Ready);
+            }
+            return;
         }
         match parse_marker(event) {
             Some(RewardSignal::Candidate) if self.active_since_ms.is_none() => {
@@ -297,6 +318,7 @@ impl RewardTail {
 enum PickerMarker {
     Loaded,
     Mapping,
+    Closed,
 }
 
 fn mission_tag(event: &str) -> Option<&str> {
@@ -320,9 +342,6 @@ fn mission_tag(event: &str) -> Option<&str> {
 
 fn picker_marker(event: &str) -> Option<PickerMarker> {
     let (target, message) = event.split_once(" [Info]: ")?;
-    if !matches!(target, "Sys" | "Script" | "Game") {
-        return None;
-    }
     let message = message.trim();
     let word_prefix = |text: &str, prefix: &str| {
         text.get(..prefix.len())
@@ -332,8 +351,13 @@ fn picker_marker(event: &str) -> Option<PickerMarker> {
                 .get(prefix.len())
                 .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
     };
-    if word_prefix(&message, "initmapping for all devices with bindings") {
+    if matches!(target, "Input" | "Sys" | "Script" | "Game")
+        && word_prefix(message, "initmapping for all devices with bindings")
+    {
         return Some(PickerMarker::Mapping);
+    }
+    if !matches!(target, "Sys" | "Script" | "Game") {
+        return None;
     }
     let (script, method) = message.split_once(':')?;
     let (script, extension) = script.rsplit_once('.')?;
@@ -344,12 +368,17 @@ fn picker_marker(event: &str) -> Option<PickerMarker> {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphabetic() || byte == b'_')
         });
-    (extension.eq_ignore_ascii_case("lua")
-        && is_projection
-        && ["loadingcompleteend", "populateinventorygrid"]
-            .iter()
-            .any(|method_name| word_prefix(method.trim_start(), *method_name)))
-    .then_some(PickerMarker::Loaded)
+    if !extension.eq_ignore_ascii_case("lua") || !is_projection {
+        return None;
+    }
+    let method = method.trim();
+    if method.eq_ignore_ascii_case("We got all the votes so we can close now!") {
+        return Some(PickerMarker::Closed);
+    }
+    ["loadingcompleteend", "populateinventorygrid"]
+        .iter()
+        .any(|method_name| word_prefix(method, method_name))
+        .then_some(PickerMarker::Loaded)
 }
 
 fn read_checkpoint(file: &mut File, cursor: u64) -> io::Result<Vec<u8>> {
@@ -405,20 +434,21 @@ fn parse_marker(event: &str) -> Option<RewardSignal> {
         return None;
     }
     let message = message.trim().to_ascii_lowercase();
+    let reward_choice_message = message
+        .strip_prefix("projectionrewardchoice.lua:")
+        .map(str::trim_start);
+    let candidate_message = reward_choice_message.unwrap_or(&message);
     if ["pause countdown done", "got rewards"]
         .iter()
         .any(|marker| {
-            message
+            candidate_message
                 .strip_prefix(marker)
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with(['.', '!', ',', ':', '(']))
         })
     {
         return Some(RewardSignal::Candidate);
     }
-    let (_, script_message) = message
-        .strip_prefix("projectionrewardchoice.lua")?
-        .split_once(':')?;
-    let script_message = script_message.trim_start();
+    let script_message = reward_choice_message?;
     if script_message.starts_with("missing icon data!") {
         Some(RewardSignal::Ready)
     } else if script_message.trim_end_matches(['.', '!']) == "relic reward screen shut down" {
@@ -483,6 +513,56 @@ mod tests {
     }
 
     #[test]
+    fn initialized_reward_screen_opens_even_after_a_picker_and_closes_once() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append(concat!(
+            "51.200 Sys [Info]: VoidProjections: OpenVoidProjectionRewardScreen - PostMigration: 0\n",
+            "51.210 Sys [Info]: Created /Lotus/Interface/ProjectionRewardChoice.swf\n",
+            "51.214 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n",
+        ));
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed, RewardSignal::Candidate]);
+        file.append("52.200 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n");
+        assert_eq!(tail.poll(at(53)).unwrap(), [RewardSignal::Ready]);
+        file.append("60.000 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n");
+        assert_eq!(tail.poll(at(60)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn initialized_reward_screen_does_not_capture_after_a_buffered_close() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n",
+            "50.342 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n",
+            "50.343 Script [Info]: ProjectionRewardChoice.lua: Missing icon data!\n",
+            "65.345 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n",
+        ));
+        assert_eq!(tail.poll(at(66)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn reads_reward_choice_messages_from_a_live_survival_fissure() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "72.000 Script [Info]: ProjectionRewardChoice.lua: Pause countdown done\n",
+            "72.232 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n",
+            "72.232 Script [Info]: ProjectionRewardChoice.lua: Missing icon data!\n",
+        ));
+        assert_eq!(
+            tail.poll(at(73)).unwrap(),
+            [RewardSignal::Candidate, RewardSignal::Ready]
+        );
+        file.append(
+            "80.236 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n",
+        );
+        assert_eq!(tail.poll(at(81)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
     fn only_reads_fresh_complete_lines_and_preserves_a_single_screen() {
         let file = Fixture::new();
         file.append("25.000 Sys [Info]: Got rewards\n40.000 Sys [Info]: Got rewards");
@@ -523,6 +603,23 @@ mod tests {
         file.append("25.000 Sys [Info]: Got rewards\n");
         assert_eq!(tail.poll(at(25)).unwrap(), [RewardSignal::Candidate]);
         assert_eq!(tail.poll(at(46)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn picker_closes_on_live_vote_or_input_transition() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n",
+            "50.007 Input [Info]: InitMapping for all devices with bindings /Configs/EE.cfg/LotusWindows_KeyBindings and filter /EE/Types/Input/MenuInputFilter\n",
+        ));
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("51.050 Script [Info]: ThemedProjectionManager.lua: We got all the votes so we can close now!\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed]);
+        file.append("53.000 Script [Info]: ThemedProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(tail.poll(at(54)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("55.000 Input [Info]: InitMapping for all devices with bindings /Configs/EE.cfg/LotusWindows_KeyBindings and filter /Lotus/Types/Player/TennoShipInputFilter\n");
+        assert_eq!(tail.poll(at(55)).unwrap(), [RewardSignal::PickerClosed]);
     }
 
     #[test]

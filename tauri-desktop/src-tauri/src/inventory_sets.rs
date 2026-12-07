@@ -118,6 +118,29 @@ pub(crate) fn is_prime_part(id: &str) -> bool {
     PARTS.contains(id)
 }
 
+/// Resolve a Prime weapon blueprint through the catalogue's exact set membership.
+pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
+    const WEAPON_RECIPE: &str = "/Lotus/Types/Recipes/Weapons/";
+    let recipe = id.strip_prefix(WEAPON_RECIPE)?;
+    if recipe.contains('/') || !recipe.ends_with("Blueprint") {
+        return None;
+    }
+    static OWNERS: LazyLock<BTreeMap<&str, Option<&str>>> = LazyLock::new(|| {
+        let mut owners = BTreeMap::new();
+        for definition in DEFINITIONS.iter().filter(|definition| definition.0.starts_with("/Lotus/Weapons/")) {
+            for &(part, _) in &definition.2 {
+                owners.entry(part).and_modify(|owner| {
+                    if *owner != Some(definition.0) { *owner = None; }
+                }).or_insert(Some(definition.0));
+            }
+        }
+        owners
+    });
+    let weapon = OWNERS.get(id).copied().flatten()?;
+    let name = crate::item_name(weapon);
+    (name != weapon.rsplit('/').next().unwrap_or(weapon) && !name.is_empty()).then_some(name)
+}
+
 pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
     collect_sets(inventory, false)
 }

@@ -167,21 +167,229 @@ fn replays_public_electron_reward_captures_in_slot_order() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires locally captured reward frames"]
+fn card_borders_distinguish_solo_and_squad_without_relying_on_titles() {
+    let path = std::env::var_os("WFHELPER_REPLAY_BORDER_MANIFEST").expect("border manifest");
+    let fixtures: Vec<(std::path::PathBuf, Option<usize>)> =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(!fixtures.is_empty());
+    for (file, count) in fixtures {
+        let bytes = std::fs::read(&file).unwrap();
+        let (_, actual) = recognize_live_layouts(&bytes, std::time::Instant::now()
+            + std::time::Duration::from_secs(8)).unwrap();
+        assert_eq!(actual.map(|cards| cards.count), count, "{}", file.display());
+    }
+}
+
 #[cfg(windows)]
-pub(crate) fn recognize_frame_layouts(
+#[test]
+#[ignore = "requires a local reward BMP and Windows OCR"]
+fn replays_local_squad_capture() {
+    let path = std::env::var_os("WFHELPER_REPLAY_REWARD_FRAME").expect("local screenshot path");
+    let bytes = std::fs::read(path).unwrap();
+    let (layouts, _) = recognize_live_layouts(
+        &bytes,
+        std::time::Instant::now() + std::time::Duration::from_secs(8),
+    )
+    .unwrap();
+    let catalog_path = std::env::var_os("WFHELPER_REPLAY_REWARD_CATALOG").expect("local catalogue path");
+    let catalog = wfhelper_rust::relics::Catalog::parse(
+        &serde_json::from_slice(&std::fs::read(catalog_path).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let index = crate::reward_capture::reward_index(&catalog);
+    let names_and_ids: Vec<_> = layouts[0]
+        .iter()
+        .map(|slot| {
+            let item = crate::reward_capture::resolve_slot(&index, slot)?;
+            Some((item.name.as_str(), item.item_id.as_deref()?))
+        })
+        .collect();
+    let expected = [
+        ("Paris Prime - Corde", "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeBowString"),
+        ("Steflos Prime - Crosse", "/Lotus/Types/Recipes/Weapons/WeaponParts/SteflosPrimeStock"),
+        ("Bronco Prime - Culasse", "/Lotus/Types/Recipes/Weapons/WeaponParts/BroncoPrimeReceiver"),
+        ("Acceltra Prime (Schéma)", "/Lotus/Types/Recipes/Weapons/AcceltraPrimeBlueprint"),
+    ];
+    assert_eq!(names_and_ids, expected.map(Some));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires the versioned relic catalogue, local gameplay frames and Windows OCR"]
+fn measures_live_reward_corpus() {
+    use std::{path::PathBuf, time::{Duration, Instant}};
+
+    let catalogue = std::env::var_os("WFHELPER_REPLAY_REWARD_CATALOG").expect("local catalogue path");
+    let catalog = wfhelper_rust::relics::Catalog::parse(
+        &serde_json::from_slice(&std::fs::read(catalogue).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let index = crate::reward_capture::reward_index(&catalog);
+    let manifest = PathBuf::from(
+        std::env::var_os("WFHELPER_REPLAY_REWARD_MANIFEST").expect("corpus manifest path"),
+    );
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        file: PathBuf,
+        expected: Vec<Option<String>>,
+        #[serde(default)]
+        recovered_columns: Vec<usize>,
+        #[serde(default)]
+        expected_centers: Vec<i32>,
+    }
+    let fixtures: Vec<Fixture> =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    assert!(!fixtures.is_empty(), "the live OCR corpus is empty");
+    let (mut exact, mut total, mut screens, mut unknown, mut wrong, mut false_positives) =
+        (0, 0, 0, 0, 0, 0);
+    let (mut retried, mut recovered) = (0, 0);
+    for fixture in &fixtures {
+        let started = Instant::now();
+        let file = manifest.parent().unwrap().join(&fixture.file);
+        let bytes = std::fs::read(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let deadline = started + Duration::from_secs(8);
+        let (mut readings, mut borders) = recognize_live_layouts(&bytes, deadline).unwrap();
+        if !fixture.expected_centers.is_empty() {
+            let cards = borders.expect("expected measured card row");
+            let rects = cards.rectangles.expect("expected measured card edges");
+            assert_eq!(cards.count, fixture.expected_centers.len());
+            for (rect, &expected) in rects.iter().zip(&fixture.expected_centers) {
+                let actual = ((rect.left + rect.right) / 2) as i32;
+                // Thin bars, reflections and resampling can move a fitted edge.
+                let tolerance = ((rect.right - rect.left) / 20).max(3);
+                assert!(actual.abs_diff(expected) <= tolerance,
+                    "{}: measured center {actual}, expected {expected}", file.display());
+            }
+        }
+        if borders.is_some() && readings[0].iter().all(|slot| {
+            crate::reward_capture::resolve_live_slot(&index, slot).is_none()
+        }) {
+            (readings, borders) = recognize_layouts(&bytes, deadline, false).unwrap();
+        }
+        let mut layouts: Vec<Vec<Option<&str>>> = readings.iter().map(|layout| {
+            layout.iter().map(|slot| {
+                crate::reward_capture::resolve_live_slot(&index, slot)
+                    .and_then(|item| item.item_id.as_deref())
+            }).collect()
+        }).collect();
+        let evidence: Vec<_> = layouts.iter().zip(&readings).map(|(layout, raw)| {
+            (layout.len(), layout.iter().flatten().count(), raw.iter().all(|slot| !slot.is_empty()))
+        }).collect();
+        let selected = borders.map(|_| 0).or_else(|| crate::reward_live::select_reward_layout(&evidence));
+        if selected.is_none() { assert!(fixture.recovered_columns.is_empty(), "{}", file.display()); }
+        if let Some(selected) = selected {
+            let missing: Vec<_> = layouts[selected].iter().enumerate()
+                .filter_map(|(column, id)| id.is_none().then_some(column))
+                .collect();
+            retry_reward_titles(&bytes, &mut readings[selected], &missing, borders, deadline).unwrap();
+            retried += missing.len();
+            let mut recovered_here = Vec::new();
+            for column in missing {
+                let id = crate::reward_capture::resolve_live_slot(&index, &readings[selected][column])
+                    .and_then(|item| item.item_id.as_deref());
+                if id.is_some() { recovered_here.push(column + 1); }
+                recovered += usize::from(id.is_some());
+                layouts[selected][column] = id;
+            }
+            if !fixture.recovered_columns.is_empty() {
+                assert_eq!(recovered_here, fixture.recovered_columns, "{}", file.display());
+            }
+        }
+        let actual = selected.filter(|&index| layouts[index].iter().any(Option::is_some))
+            .map_or(&[][..], |index| &layouts[index]);
+        let expected = fixture.expected.iter().map(Option::as_deref).collect::<Vec<_>>();
+        let elapsed = started.elapsed().as_millis();
+        println!("{}: {elapsed}ms, expected {expected:?}, selected {actual:?}", fixture.file.display());
+        if actual != expected {
+            println!("  borders {borders:?}; layout evidence {evidence:?}; OCR {readings:?}");
+        } else {
+            screens += 1;
+        }
+        for column in 0..actual.len().max(expected.len()) {
+            match (expected.get(column).copied().flatten(), actual.get(column).copied().flatten()) {
+                (Some(expected), Some(actual)) => {
+                    total += 1;
+                    if expected == actual { exact += 1; } else { wrong += 1; }
+                }
+                (Some(_), None) => { total += 1; unknown += 1; }
+                (None, Some(_)) => false_positives += 1,
+                (None, None) => {}
+            }
+        }
+    }
+    println!("Exact cards {exact}/{total}; exact screens {screens}/{}; unknown {unknown}; wrong columns or IDs {wrong}; false positives {false_positives}", fixtures.len());
+    println!("Targeted OCR retries: {recovered}/{retried} columns recovered");
+    assert_eq!(screens, fixtures.len(), "live OCR corpus contains regressions");
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub(crate) struct CardRect {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct CardGeometry {
+    pub count: usize,
+    /// Relative to the reference interface on the centered 16:9 canvas.
+    pub scale: f64,
+    pub rectangles: Option<[CardRect; 4]>,
+}
+
+#[cfg(windows)]
+pub(crate) fn recognize_live_layouts(
     bytes: &[u8],
     deadline: std::time::Instant,
-) -> Result<Vec<Vec<Vec<String>>>, String> {
+) -> Result<(Vec<Vec<Vec<String>>>, Option<CardGeometry>), String> {
+    recognize_layouts(bytes, deadline, true)
+}
+
+#[cfg(windows)]
+pub(crate) fn recognize_layouts(
+    bytes: &[u8],
+    deadline: std::time::Instant,
+    use_borders: bool,
+) -> Result<(Vec<Vec<Vec<String>>>, Option<CardGeometry>), String> {
     native::with_decoder(bytes, |decoder, engine, width, height| {
-        (1..=4)
-            .rev()
-            .map(|count| {
+        let count = if use_borders { native::count_card_borders(decoder, width, height)? } else { None };
+        let engines = native::automatic_engines(engine);
+        let counts: Vec<_> = count.map_or_else(|| (1..=4).rev().collect(), |cards| vec![cards.count]);
+        let layouts = counts.into_iter()
+            .map(|slots| {
                 if std::time::Instant::now() >= deadline {
                     return Err("Délai de reconnaissance dépassé.".into());
                 }
-                native::read_layout(decoder, engine, width, height, count, Some(deadline))
-            })
-            .collect()
+                native::read_layout(decoder, &engines, width, height, slots, count, Some(deadline))
+            }).collect::<Result<_, _>>()?;
+        Ok((layouts, count))
+    })
+}
+
+/// Re-read only unresolved columns of an already selected reward layout.
+#[cfg(windows)]
+pub(crate) fn retry_reward_titles(
+    bytes: &[u8],
+    readings: &mut [Vec<String>],
+    missing: &[usize],
+    geometry: Option<CardGeometry>,
+    deadline: std::time::Instant,
+) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    let deadline = deadline.min(Instant::now() + Duration::from_millis(300));
+    if missing.is_empty() || Instant::now() >= deadline {
+        return Ok(());
+    }
+    native::with_decoder(bytes, |decoder, engine, width, height| {
+        let engines = native::automatic_engines(engine);
+        native::retry_titles(decoder, &engines, width, height, readings, missing, geometry, deadline)
     })
 }
 
@@ -199,7 +407,26 @@ pub(crate) fn recognize_picker_era(
 }
 
 #[cfg(windows)]
+pub(crate) fn reward_slot_alignment(
+    size: (i32, i32), slots: usize, geometry: Option<CardGeometry>,
+) -> (Vec<i32>, i32) {
+    if let Some(cards) = geometry {
+        if let Some(rectangles) = cards.rectangles {
+            let rectangles = &rectangles[..slots];
+            let canvas_height = f64::from(size.1).min(f64::from(size.0) * 9.0 / 16.0);
+            let gutter = (0.047 * canvas_height * cards.scale).round() as i32;
+            return (
+                rectangles.iter().map(|rect| ((rect.left + rect.right) / 2) as i32).collect(),
+                rectangles.iter().map(|rect| rect.bottom as i32).max().unwrap_or_default() + gutter,
+            );
+        }
+    }
+    native::reward_slot_alignment(size, slots, geometry.map_or(1.0, |cards| cards.scale))
+}
+
+#[cfg(windows)]
 mod native {
+    use super::{CardGeometry, CardRect};
     #[cfg(test)]
     use super::{recognize_slot_candidates, Path};
     use std::time::Instant;
@@ -211,7 +438,7 @@ mod native {
             BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode,
             SoftwareBitmap,
         },
-        Media::Ocr::OcrEngine,
+        Media::Ocr::{OcrEngine, OcrResult},
         Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
         Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     };
@@ -271,21 +498,246 @@ mod native {
         Err("Aucune langue de reconnaissance optique Windows n’est disponible.".into())
     }
 
-    fn title_bounds(width: u32, height: u32, slots: usize) -> Vec<BitmapBounds> {
+    pub(super) fn count_card_borders(
+        decoder: &BitmapDecoder,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<CardGeometry>, String> {
         let (width, height) = (f64::from(width), f64::from(height));
         let canvas_width = width.min(height * 16.0 / 9.0);
         let canvas_height = height.min(width * 9.0 / 16.0);
         let left = (width - canvas_width) / 2.0;
         let top = (height - canvas_height) / 2.0;
-        CARD_LEFTS[slots - 1]
-            .iter()
-            .map(|&x| BitmapBounds {
-                X: (left + x * canvas_width).round() as u32,
-                Y: (top + TITLE_TOP * canvas_height).round() as u32,
-                Width: (CARD_WIDTH * canvas_width).round() as u32,
-                Height: (TITLE_HEIGHT * canvas_height).round() as u32,
-            })
-            .collect()
+        let band_top = (top + 0.195 * canvas_height).floor() as u32;
+        let band_end = (top + 0.478 * canvas_height).ceil() as u32;
+        let transform = win(BitmapTransform::new(), "Préparation des bordures")?;
+        win(transform.SetBounds(BitmapBounds {
+            X: 0, Y: band_top, Width: width as u32, Height: band_end - band_top,
+        }), "Découpage des bordures")?;
+        let pixels = win(decoder.GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+            &transform,
+            ExifOrientationMode::IgnoreExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        ).and_then(|op| op.get()).and_then(|provider| provider.DetachPixelData()), "Lecture des bordures")?;
+        let stride = width as usize * 4;
+        let distance = |a: usize, b: usize| {
+            (0..3).map(|i| u16::from(pixels[a + i].abs_diff(pixels[b + i]))).sum::<u16>()
+        };
+        let offset = (0.0042 * canvas_height).round().max(1.0) as usize;
+        let band_height = (band_end - band_top) as usize;
+        if pixels.len() != stride * band_height || band_height <= offset * 2 {
+            return Ok(None);
+        }
+        // Every bar must stand out from the pixels above and below it on the same row.
+        // Sample both halves while avoiding the selector diamond in the middle.
+        const PROBES: [[f64; 7]; 2] = [
+            [0.08, 0.12, 0.17, 0.22, 0.27, 0.32, 0.37],
+            [0.63, 0.68, 0.73, 0.78, 0.83, 0.88, 0.92],
+        ];
+        let row_at = |row: usize| (f64::from(band_top) + row as f64 - top) / canvas_height;
+        let has_row = |row: usize, columns: &[f64], scale: f64| {
+            columns.iter().all(|&column| PROBES.iter().all(|half| {
+                half.iter().filter(|&&fraction| {
+                    let x = (left + scale_about_center(column + CARD_WIDTH * fraction, scale) * canvas_width)
+                        .round() as usize;
+                    let pixel = row * stride + x * 4;
+                    distance(pixel, pixel - offset * stride) >= 52
+                        && distance(pixel, pixel + offset * stride) >= 52
+                }).count() >= 6
+            }))
+        };
+        let nominal = CARD_LEFTS.iter().enumerate().rev().find_map(|(index, columns)| {
+            (offset..band_height - offset).any(|row| (0.427..=0.455).contains(&row_at(row)) && has_row(row, columns, 1.0))
+                .then_some(CardGeometry { count: index + 1, scale: 1.0, rectangles: None })
+        });
+        let mut best = None;
+        for (index, columns) in CARD_LEFTS.iter().enumerate().rev() {
+            let count = index + 1;
+            let mut rows = (offset..band_height - offset).filter_map(|row| {
+                let scale = (0.5 - row_at(row)) / 0.057;
+                ((0.60..=1.04).contains(&scale) && has_row(row, columns, scale.min(1.0)))
+                    .then_some((row, scale.min(1.0)))
+            }).peekable();
+            while let Some((mut row, first)) = rows.next() {
+                let mut last = first;
+                let mut run = 1;
+                while rows.peek().is_some_and(|&(next, _)| next == row + 1) {
+                    (row, last) = rows.next().unwrap();
+                    run += 1;
+                }
+                if run >= 2 && best.is_none_or(|(length, _)| run > length) {
+                    let scale = (first + last) / 2.0;
+                    let scale = if scale >= 0.977 { 1.0 } else { scale };
+                    best = Some((run, CardGeometry { count, scale, rectangles: None }));
+                }
+            }
+            if best.is_some() { break; }
+        }
+        let estimated = best.map(|(_, geometry)| geometry);
+        let Some(mut geometry) = (match (nominal, estimated) {
+            (Some(reference), Some(fitted)) if reference.count > fitted.count
+                || (reference.count == fitted.count && fitted.scale >= 0.955) => Some(reference),
+            (_, Some(fitted)) => Some(fitted),
+            (reference, None) => reference,
+        }) else { return Ok(None) };
+        let columns = CARD_LEFTS[geometry.count - 1];
+        let expected_bottom = scale_about_center(0.443, geometry.scale);
+        let card_width = CARD_WIDTH * canvas_width * geometry.scale;
+        let edge_radius = (0.15 * card_width).round().max(4.0) as usize;
+        let step = (card_width / 150.0).round().max(1.0) as usize;
+        let has_bar_pixel = |x: usize, row: usize| {
+            let pixel = row * stride + x * 4;
+            distance(pixel, pixel - offset * stride) >= 52 && distance(pixel, pixel + offset * stride) >= 52
+        };
+        let mut strongest = None;
+        for row in (offset..band_height - offset)
+            .filter(|&row| (row_at(row) - expected_bottom).abs() <= 0.009)
+        {
+            let mut measured = [CardRect::default(); 4];
+            let mut weakest = i32::MAX;
+            let mut total = 0;
+            for (index, &column) in columns.iter().enumerate() {
+                let edge = |reference: f64, entering: bool| {
+                    let seed = (left + scale_about_center(reference, geometry.scale) * canvas_width)
+                        .round() as usize;
+                    (seed - edge_radius..=seed + edge_radius).map(|x| {
+                        let count = |right: bool| {
+                            (1..=12).filter(|&probe| {
+                                let delta = probe * step;
+                                has_bar_pixel(if right { x + delta } else { x - delta }, row)
+                            }).count() as i32
+                        };
+                        let inside = count(entering);
+                        let score = inside - count(!entering);
+                        (score, inside, usize::MAX - x.abs_diff(seed), x)
+                    }).max().unwrap_or_default()
+                };
+                let (left_score, _, _, x1) = edge(column, true);
+                let (right_score, _, _, x2) = edge(column + CARD_WIDTH, false);
+                weakest = weakest.min(left_score).min(right_score);
+                total += left_score + right_score;
+                measured[index] = CardRect { left: x1 as u32, right: x2 as u32,
+                    top: 0, bottom: band_top + row as u32 };
+            }
+            let rectangles = &measured[..geometry.count];
+            if weakest < 4
+                || !rectangles.iter().all(|rect| {
+                    rect.right > rect.left && (0.80..=1.15).contains(&(f64::from(rect.right - rect.left) / card_width))
+                })
+                || !rectangles.windows(2).all(|pair| pair[0].right < pair[1].left)
+            { continue; }
+            let score = (weakest, total);
+            if strongest.as_ref().is_none_or(|(best, _)| score > *best) {
+                strongest = Some((score, measured));
+            }
+        }
+        if let Some((_, mut rectangles)) = strongest {
+            // The UI uses equal-width cards. A partly occluded bar can make
+            // one end look inset; estimate that end from the measured peers.
+            let count = geometry.count;
+            let mut widths: Vec<_> = rectangles[..count].iter().map(|r| r.right - r.left).collect();
+            widths.sort_unstable();
+            let width = widths[count / 2];
+            if count >= 3 {
+                for (rect, &column) in rectangles[..count].iter_mut().zip(columns) {
+                    if (rect.right - rect.left) * 100 >= width * 94 { continue; }
+                    let anchor = (left + scale_about_center(column, geometry.scale) * canvas_width).round() as u32;
+                    let anchor_right = anchor + card_width.round() as u32;
+                    if rect.left.abs_diff(anchor) <= rect.right.abs_diff(anchor_right) {
+                        rect.right = rect.left + width;
+                    } else {
+                        rect.left = rect.right.saturating_sub(width);
+                    }
+                }
+            }
+            for rect in &mut rectangles[..geometry.count] {
+                let top_row = scale_about_center(0.207, geometry.scale);
+                let start = (top + (top_row - 0.014) * canvas_height).round() as usize;
+                let end = (top + (top_row + 0.028) * canvas_height).round() as usize;
+                let band = band_top as usize;
+                let offset = (offset / 3).max(1);
+                // Measure the horizontal frame edge above the artwork. Some
+                // themes have no usable top stroke, so retain the calibrated height.
+                let edge = (start.max(band + offset)..=end).filter_map(|y| {
+                    let row = y - band;
+                    let score = (1..=12).filter(|&probe| {
+                        let x = rect.left + (rect.right - rect.left) * probe / 13;
+                        let p = row * stride + x as usize * 4;
+                        distance(p, p - offset * stride) >= 38
+                            && distance(p, p + offset * stride) >= 38
+                    }).count();
+                    (score >= 8).then_some((score, y))
+                }).max();
+                rect.top = edge.map_or_else(|| (top + top_row * canvas_height).round() as u32,
+                    |(_, y)| y as u32);
+            }
+            geometry.rectangles = Some(rectangles);
+        }
+        Ok(Some(geometry))
+    }
+
+    fn scale_about_center(ratio: f64, scale: f64) -> f64 {
+        0.5 + (ratio - 0.5) * scale
+    }
+
+    fn title_bounds(width: u32, height: u32, slots: usize, scale: f64) -> Vec<BitmapBounds> {
+        let (width, height) = (f64::from(width), f64::from(height));
+        let canvas_width = width.min(height * 16.0 / 9.0);
+        let canvas_height = height.min(width * 9.0 / 16.0);
+        let left = (width - canvas_width) / 2.0;
+        let top = (height - canvas_height) / 2.0;
+        CARD_LEFTS[slots - 1].iter().map(|&x| BitmapBounds {
+            X: (left + scale_about_center(x, scale) * canvas_width).round() as u32,
+            Y: (top + scale_about_center(TITLE_TOP, scale) * canvas_height).round() as u32,
+            Width: (CARD_WIDTH * canvas_width * scale).round() as u32,
+            Height: (TITLE_HEIGHT * canvas_height * scale).round() as u32,
+        }).collect()
+    }
+
+    fn live_title_bounds(
+        width: u32, height: u32, scaled_width: u32, scaled_height: u32,
+        slots: usize, geometry: Option<CardGeometry>,
+    ) -> Vec<BitmapBounds> {
+        let scale = geometry.map_or(1.0, |cards| cards.scale);
+        let mut bounds = title_bounds(scaled_width, scaled_height, slots, scale);
+        if let Some(rectangles) = geometry.and_then(|cards| cards.rectangles) {
+            let sx = f64::from(scaled_width) / f64::from(width);
+            let sy = f64::from(scaled_height) / f64::from(height);
+            let canvas_height = f64::from(height).min(f64::from(width) * 9.0 / 16.0);
+            for (region, rect) in bounds.iter_mut().zip(rectangles) {
+                let x = (f64::from(rect.left) * sx).round() as u32;
+                let right = (f64::from(rect.right) * sx).round() as u32;
+                let tolerance = (f64::from(region.Width) * 0.10).round() as u32;
+                if region.X.abs_diff(x) > tolerance || (region.X + region.Width).abs_diff(right) > tolerance {
+                    region.X = x;
+                    region.Width = right - x;
+                }
+                // The lower frame bounds the title, even when the artwork
+                // obscures the top edge of the card.
+                let title_top = f64::from(rect.bottom) - 0.068 * canvas_height * scale;
+                let measured_y = (title_top.max(f64::from(rect.top)) * sy).round() as u32;
+                // The default title band has already been calibrated for
+                // line-wrapped labels. Follow measured displacement beyond
+                // the thickness of the frame and the selection bar.
+                if region.Y.abs_diff(measured_y) as f64 > canvas_height * 0.014 * sy {
+                    region.Y = measured_y;
+                }
+            }
+        }
+        bounds
+    }
+
+    pub(super) fn reward_slot_alignment((width, height): (i32, i32), slots: usize, scale: f64) -> (Vec<i32>, i32) {
+        let bounds = title_bounds(width as u32, height as u32, slots, scale);
+        let canvas_height = f64::from(height).min(f64::from(width) * 9.0 / 16.0);
+        let card_bottom = (f64::from(height) - canvas_height) / 2.0
+            + scale_about_center(0.49, scale) * canvas_height;
+        (
+            bounds.iter().map(|slot| (slot.X + slot.Width / 2) as i32).collect(),
+            card_bottom.round() as i32,
+        )
     }
 
     fn picker_words(text: &str) -> Vec<String> {
@@ -573,29 +1025,23 @@ mod native {
 
     pub(super) fn recognize_bytes(bytes: &[u8], slots: usize, language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
         decode_in_language(bytes, language, |decoder, primary, width, height| {
-            let mut candidates = read_layout(decoder, primary, width, height, slots, None)?;
-            if language.is_some() {
-                return Ok(candidates);
-            }
-            let primary_tag = primary.RecognizerLanguage()
-                .and_then(|language| language.LanguageTag())
-                .map(|tag| tag.to_string_lossy());
-            for tag in automatic_fallbacks(primary_tag.as_deref().ok()) {
-                let Ok(extra) = engine(Some(tag))
-                    .and_then(|reader| read_layout(decoder, &reader, width, height, slots, None))
-                else {
-                    continue;
-                };
-                for (slot, titles) in candidates.iter_mut().zip(extra) {
-                    for title in titles {
-                        if !slot.contains(&title) {
-                            slot.push(title);
-                        }
-                    }
-                }
-            }
-            Ok(candidates)
+            let engines = if language.is_none() {
+                automatic_engines(primary)
+            } else {
+                vec![primary.clone()]
+            };
+            read_layout(decoder, &engines, width, height, slots, None, None)
         })
+    }
+
+    pub(super) fn automatic_engines(primary: &OcrEngine) -> Vec<OcrEngine> {
+        let primary_tag = primary
+            .RecognizerLanguage()
+            .and_then(|language| language.LanguageTag())
+            .map(|tag| tag.to_string_lossy());
+        std::iter::once(primary.clone())
+            .chain(automatic_fallbacks(primary_tag.as_deref().ok()).filter_map(|tag| engine(Some(tag)).ok()))
+            .collect()
     }
 
     pub(super) fn with_decoder<T>(
@@ -647,14 +1093,15 @@ mod native {
 
     pub(super) fn read_layout(
         decoder: &BitmapDecoder,
-        engine: &OcrEngine,
+        engines: &[OcrEngine],
         width: u32,
         height: u32,
         slots: usize,
+        geometry: Option<CardGeometry>,
         deadline: Option<std::time::Instant>,
     ) -> Result<Vec<Vec<String>>, String> {
         let limit = win(OcrEngine::MaxImageDimension(), "Lecture de la limite OCR")?;
-        let mut candidates = vec![Vec::new(); slots];
+        let mut readings = vec![vec![Vec::<String>::new(); slots]; engines.len()];
         // Crop after scaling, in the coordinates of the transformed image.
         // Different readings allow exact catalog validation downstream without guessing.
         use Preprocess::{Contrast, Gold, Raw};
@@ -667,10 +1114,7 @@ mod native {
             let scale = (reference_width / f64::from(width)).clamp(1.0, 3.0);
             let scaled_width = (f64::from(width) * scale).round() as u32;
             let scaled_height = (f64::from(height) * scale).round() as u32;
-            for (bounds, slot) in title_bounds(scaled_width, scaled_height, slots)
-                .into_iter()
-                .zip(&mut candidates)
-            {
+            for (index, bounds) in live_title_bounds(width, height, scaled_width, scaled_height, slots, geometry).into_iter().enumerate() {
                 if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                     return Err("Délai de reconnaissance dépassé.".into());
                 }
@@ -678,13 +1122,116 @@ mod native {
                     return Err("Zone de récompense trop grande pour l’OCR Windows.".into());
                 }
                 let bitmap = crop_title(decoder, bounds, scaled_width, scaled_height, mode)?;
-                if let Some(text) = read_title(engine, &bitmap)?.filter(|text| !slot.contains(text))
-                {
-                    slot.push(text);
+                for (language, engine) in engines.iter().enumerate() {
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        if language == 0 {
+                            return Err("Délai de reconnaissance dépassé.".into());
+                        }
+                        break;
+                    }
+                    let text = if language == 0 {
+                        read_title(engine, &bitmap)?
+                    } else {
+                        read_title(engine, &bitmap).unwrap_or(None)
+                    };
+                    let slot = &mut readings[language][index];
+                    if let Some(text) = text.filter(|text| !slot.contains(text)) {
+                        slot.push(text);
+                    }
+                }
+            }
+        }
+        let mut candidates = vec![Vec::new(); slots];
+        for language in readings {
+            for (slot, titles) in candidates.iter_mut().zip(language) {
+                for title in titles {
+                    if !slot.contains(&title) {
+                        slot.push(title);
+                    }
                 }
             }
         }
         Ok(candidates)
+    }
+
+    fn read_title_lines(result: &OcrResult, height: i32) -> Option<String> {
+        let mut lines = Vec::new();
+        for line in result.Lines().ok()? {
+            let mut words = Vec::new();
+            for word in line.Words().ok()? {
+                let rect = word.BoundingRect().ok()?;
+                if rect.Y + rect.Height / 2.0 < (height as f32) * 0.83 {
+                    words.push((rect.X, rect.Y, word.Text().ok()?.to_string_lossy()));
+                }
+            }
+            words.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some(y) = words.iter().map(|word| word.1).min_by(f32::total_cmp) {
+                lines.push((y, words.into_iter().map(|word| word.2).collect::<Vec<_>>().join(" ")));
+            }
+        }
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !(1..=2).contains(&lines.len()) { return None; }
+        let title = lines.into_iter().map(|line| line.1).collect::<Vec<_>>().join(" ");
+        (title.chars().count() <= MAX_TITLE_CHARS).then_some(title)
+    }
+
+    pub(super) fn retry_titles(
+        decoder: &BitmapDecoder,
+        engines: &[OcrEngine],
+        width: u32,
+        height: u32,
+        readings: &mut [Vec<String>],
+        missing: &[usize],
+        geometry: Option<CardGeometry>,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let limit = win(OcrEngine::MaxImageDimension(), "Lecture de la limite OCR")?;
+        for (reference_width, mode) in [(3840.0, Preprocess::Raw), (5120.0, Preprocess::Contrast)] {
+            let scale = (reference_width / f64::from(width)).clamp(1.0, 3.0);
+            let scaled_width = (f64::from(width) * scale).round() as u32;
+            let scaled_height = (f64::from(height) * scale).round() as u32;
+            let canvas_height = f64::from(scaled_height).min(f64::from(scaled_width) * 9.0 / 16.0);
+            let extra_bottom = (0.024 * canvas_height).round() as u32;
+            let measured = live_title_bounds(width, height, scaled_width, scaled_height, readings.len(), geometry);
+            let reference = title_bounds(scaled_width, scaled_height, readings.len(),
+                geometry.map_or(1.0, |cards| cards.scale));
+            for &column in missing {
+                if Instant::now() >= deadline {
+                    return Ok(());
+                }
+                let mut region = measured[column];
+                if matches!(mode, Preprocess::Raw) {
+                    let calibrated = reference[column];
+                    if region.X.abs_diff(calibrated.X) < calibrated.Width / 6 {
+                        region.X = calibrated.X;
+                        region.Width = calibrated.Width;
+                    }
+                }
+                region.Height += extra_bottom;
+                if region.Width < 20 { continue; }
+                if region.Width > limit || region.Height > limit {
+                    continue;
+                }
+                let bitmap = crop_title(decoder, region, scaled_width, scaled_height, mode)?;
+                let slot = &mut readings[column];
+                for engine in engines {
+                    if Instant::now() >= deadline {
+                        return Ok(());
+                    }
+                    let Ok(result) = engine.RecognizeAsync(&bitmap).and_then(|op| op.get()) else { continue };
+                    let plain = result.Text().ok().map(|text| text.to_string_lossy())
+                        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .filter(|text| !text.is_empty() && text.chars().count() <= MAX_TITLE_CHARS);
+                    for title in [plain, read_title_lines(&result, region.Height as i32)]
+                        .into_iter().flatten() {
+                        if !slot.contains(&title) {
+                            slot.push(title);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -699,14 +1246,61 @@ mod native {
 
         #[test]
         fn widens_only_the_off_axis_padding_and_preserves_four_slots() {
-            let regular = title_bounds(1920, 1080, 4);
-            let ultrawide = title_bounds(2560, 1080, 4);
+            let regular = title_bounds(1920, 1080, 4, 1.0);
+            let ultrawide = title_bounds(2560, 1080, 4, 1.0);
             assert_eq!(ultrawide.len(), 4);
             for (base, wide) in regular.iter().zip(ultrawide) {
                 assert_eq!(wide.X, base.X + 320);
                 assert_eq!(wide.Y, base.Y);
                 assert_eq!(wide.Width, base.Width);
                 assert_eq!(wide.Height, base.Height);
+            }
+        }
+
+        #[test]
+        fn reward_alignment_uses_the_ocr_columns_and_leaves_the_card_labels_clear() {
+            for slots in 1..=4 {
+                let (centers, top) = reward_slot_alignment((2560, 1440), slots, 1.0);
+                let regions = title_bounds(2560, 1440, slots, 1.0);
+                assert_eq!(centers.len(), slots);
+                for (center, region) in centers.iter().zip(regions) {
+                    assert_eq!(*center, (region.X + region.Width / 2) as i32);
+                    assert!(top > (region.Y + region.Height) as i32);
+                }
+            }
+        }
+
+        #[test]
+        fn measured_cards_override_centers_for_an_offset_row() {
+            let cards = CardGeometry {
+                count: 3,
+                scale: 0.9,
+                rectangles: Some([
+                    CardRect { left: 850, top: 320, right: 1130, bottom: 648 },
+                    CardRect { left: 1145, top: 320, right: 1425, bottom: 648 },
+                    CardRect { left: 1450, top: 320, right: 1730, bottom: 648 },
+                    CardRect::default(),
+                ]),
+            };
+            let (centers, top) = super::super::reward_slot_alignment((2560, 1440), 3, Some(cards));
+            assert_eq!(centers, [990, 1285, 1590]);
+            assert_eq!(top, 709);
+            let titles = live_title_bounds(2560, 1440, 2560, 1440, 3, Some(cards));
+            for (title, card) in titles.iter().zip(cards.rectangles.unwrap()) {
+                assert!(title.X.abs_diff(card.left) <= title.Width / 10);
+                assert!(title.Y + title.Height < top as u32);
+            }
+        }
+
+        #[test]
+        fn compact_geometry_keeps_overlay_under_every_original_column() {
+            let (centers, top) = reward_slot_alignment((2560, 1440), 3, 0.75);
+            assert_eq!(centers, [1036, 1280, 1524]);
+            assert_eq!(top, 709);
+            let titles = title_bounds(2560, 1440, 3, 0.75);
+            for (center, title) in centers.iter().zip(titles) {
+                assert_eq!(*center, (title.X + title.Width / 2) as i32);
+                assert!(top > (title.Y + title.Height) as i32);
             }
         }
 

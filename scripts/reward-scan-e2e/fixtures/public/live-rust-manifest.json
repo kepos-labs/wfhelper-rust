@@ -1,0 +1,36 @@
+[
+  {
+    "file": "real-full-2p.png",
+    "expected": [
+      "/Lotus/Types/Recipes/WarframeRecipes/KhoraPrimeSystemsBlueprint",
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeFangHandle"
+    ]
+  },
+  {
+    "file": "real-full-4p-fps.png",
+    "expected": [
+      "/Lotus/Types/Recipes/WarframeRecipes/XakuPrimeChassisBlueprint",
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/BroncoPrimeReceiver",
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeBowLowerLimb",
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeLightningGunBarrel"
+    ]
+  },
+  {
+    "file": "real-full-4p-16x10.png",
+    "expected": [
+      "/Lotus/Types/Recipes/Components/FormaBlueprint",
+      "/Lotus/Types/Recipes/Components/FormaBlueprint",
+      "/Lotus/Types/Recipes/Components/FormaBlueprint",
+      "/Lotus/Types/Recipes/Components/FormaBlueprint"
+    ]
+  },
+  {
+    "file": "real-full-4p-1080x607.png",
+    "expected": [
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/OkinaPrimeHandle",
+      "/Lotus/Types/Recipes/Weapons/WeaponParts/VeloxPrimeBarrel",
+      "/Lotus/Types/Recipes/WarframeRecipes/CalibanPrimeBlueprint",
+      "/Lotus/Types/Recipes/WarframeRecipes/GrendelPrimeBlueprint"
+    ]
+  }
+]

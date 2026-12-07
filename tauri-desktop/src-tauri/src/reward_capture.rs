@@ -58,10 +58,19 @@ impl Slot {
     pub(crate) fn identified(&self) -> bool {
         self.name.is_some()
     }
+
+    pub(crate) fn recognized_name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
 }
 
+#[cfg(test)]
 pub(super) fn resolve_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
     resolve_candidates(index, candidates, false)
+}
+
+pub(super) fn resolve_live_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
+    resolve_candidates(index, candidates, true)
 }
 
 pub(super) fn resolve_saved_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
@@ -150,6 +159,61 @@ mod tests {
     }
 
     #[test]
+    fn derives_weapon_blueprint_label_from_exact_set_membership() {
+        let catalog = Catalog::parse(&serde_json::json!([
+            {"uniqueName":"/Lotus/Test/Relic","name":"Lith X1 Intact","rewards":[
+                {"chance":10,"item":{"name":"Dual Zoren Prime Blueprint",
+                    "uniqueName":"/Lotus/Types/Recipes/Weapons/DualZorenPrimeBlueprint"}},
+                {"chance":10,"item":{"name":"Dual Zoren Prime Blade",
+                    "uniqueName":"/Lotus/Types/Recipes/Weapons/WeaponParts/DualZorenPrimeBlade"}}
+            ]}
+        ])).unwrap();
+        let index = reward_index(&catalog);
+        assert_eq!(
+            index.find("Doubles Zorens Prime (Schéma)").unwrap().item_id.as_deref(),
+            Some("/Lotus/Types/Recipes/Weapons/DualZorenPrimeBlueprint")
+        );
+        assert_eq!(
+            index.find("Doubles Zorens Prime - Lame").unwrap().item_id.as_deref(),
+            Some("/Lotus/Types/Recipes/Weapons/WeaponParts/DualZorenPrimeBlade")
+        );
+        assert!(index.find("Doubles Zorens Prime").is_none());
+    }
+
+    #[test]
+    fn resolves_french_prime_component_by_catalogue_not_by_warframe_name() {
+        let catalog = Catalog::parse(&serde_json::json!([
+            {"uniqueName":"/Lotus/Test/Relic","name":"Lith X1 Intact","rewards":[
+                {"chance":10,"item":{"name":"Fixture Model Prime Neuroptics Blueprint",
+                    "uniqueName":"/Lotus/Types/Recipes/WarframeRecipes/FixtureModelPrimeHelmetBlueprint"}},
+                {"chance":10,"item":{"name":"Fixture Model Prime Systems Blueprint",
+                    "uniqueName":"/Lotus/Types/Recipes/WarframeRecipes/FixtureModelPrimeSystemsBlueprint"}}
+            ]}
+        ])).unwrap();
+        let index = reward_index(&catalog);
+        let id = |titles: &[&str]| {
+            let readings = titles.iter().map(|title| (*title).to_owned()).collect::<Vec<_>>();
+            resolve_live_slot(&index, &readings).and_then(|item| item.item_id.clone())
+        };
+        assert_eq!(
+            id(&["Fixture Model P71ne - Neuroptiques (Schéma)"]).as_deref(),
+            Some("/Lotus/Types/Recipes/WarframeRecipes/FixtureModelPrimeHelmetBlueprint")
+        );
+        assert_eq!(
+            id(&["Fixture Model Prime Systèmes (Schéma)"]).as_deref(),
+            Some("/Lotus/Types/Recipes/WarframeRecipes/FixtureModelPrimeSystemsBlueprint")
+        );
+        assert_eq!(
+            id(&["Fixture Model PrimèWSystèmes (Schéma)"]).as_deref(),
+            Some("/Lotus/Types/Recipes/WarframeRecipes/FixtureModelPrimeSystemsBlueprint")
+        );
+        assert!(id(&["Fixture Prime Systèmes (Schéma)"]).is_none());
+        assert!(id(&["Fixture Model Prime (Schéma)"]).is_none());
+        assert!(id(&["Fixture Model Prime Systèmes (Schéma)",
+            "Fixture Model P71ne Neuroptiques (Schéma)"]).is_none());
+    }
+
+    #[test]
     fn missing_french_recipe_labels_use_only_exact_warframe_blueprint_aliases() {
         const RHINO: &str = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint";
         const MAG: &str = "/Lotus/Types/Recipes/WarframeRecipes/MagPrimeBlueprint";
@@ -161,7 +225,7 @@ mod tests {
                 {"chance":11,"item":{"name":"Fixture Prime Blueprint","uniqueName":WEAPON}}
             ]}
         ])).unwrap();
-        let aliases = french_prime_blueprints(&catalog);
+        let aliases = french_prime_blueprint_labels(&catalog);
         let index = RewardIndex::with_names(&catalog, |id| {
             aliases.get(id).map(String::as_str).unwrap_or_else(|| item_name(id))
         });
@@ -285,15 +349,29 @@ pub(crate) fn prepare_catalog(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn french_prime_blueprints(catalog: &Catalog) -> std::collections::BTreeMap<&str, String> {
+fn french_prime_blueprint_labels(catalog: &Catalog) -> std::collections::BTreeMap<&str, String> {
     let mut aliases = std::collections::BTreeMap::new();
     for relic in catalog.all().filter_map(|id| catalog.get(id)) {
         for reward in &relic.rewards {
-            if let (Some(id), Some(name)) = (
-                reward.item_id.as_deref(),
-                reward.name.strip_suffix(" Prime Blueprint"),
-            ) {
-                if id.starts_with("/Lotus/Types/Recipes/WarframeRecipes/") {
+            let Some(id) = reward.item_id.as_deref() else { continue };
+            if !id.starts_with("/Lotus/Types/Recipes/WarframeRecipes/") {
+                if reward.name.ends_with(" Prime Blueprint") {
+                    if let Some(name) = crate::inventory_sets::prime_weapon_blueprint_name(id) {
+                        aliases.entry(id).or_insert_with(|| format!("{name} (Schéma)"));
+                    }
+                }
+                continue;
+            }
+            if let Some((name, component)) = reward.name.split_once(" Prime ") {
+                let translated = match component {
+                    "Chassis Blueprint" => "Châssis",
+                    "Neuroptics Blueprint" => "Neuroptiques",
+                    "Systems Blueprint" => "Systèmes",
+                    _ => "",
+                };
+                if !translated.is_empty() {
+                    aliases.entry(id).or_insert_with(|| format!("{name} Prime - {translated} (Schéma)"));
+                } else if component == "Blueprint" {
                     let local = item_name(id);
                     if local == id.rsplit('/').next().unwrap_or(id) || local == "Blueprint" {
                         aliases.entry(id).or_insert_with(|| format!("Schéma de {name} Prime"));
@@ -309,7 +387,24 @@ pub(crate) fn project_layouts(
     app: &tauri::AppHandle,
     layouts: Vec<Vec<Vec<String>>>,
 ) -> Result<Vec<Vec<Slot>>, String> {
-    project_layouts_with(app, layouts, resolve_slot)
+    project_layouts_with(app, layouts, resolve_live_slot)
+}
+
+pub(crate) fn reward_index(catalog: &Catalog) -> RewardIndex {
+    const VERIFIED_FRENCH_REWARDS: &[(&str, &str)] = &[
+        (
+            "/Lotus/Types/Recipes/Weapons/WeaponParts/SteflosPrimeStock",
+            "Steflos Prime - Crosse",
+        ),
+    ];
+    let french_blueprints = french_prime_blueprint_labels(catalog);
+    RewardIndex::with_names(catalog, |id| {
+        VERIFIED_FRENCH_REWARDS
+            .iter()
+            .find_map(|&(key, label)| (key == id).then_some(label))
+            .or_else(|| french_blueprints.get(id).map(String::as_str))
+            .unwrap_or_else(|| item_name(id))
+    })
 }
 
 fn project_layouts_with(
@@ -321,10 +416,7 @@ fn project_layouts_with(
     let mut library = state.lock().map_err(|error| error.to_string())?;
     let _ = refresh_inventory(&mut library);
     let catalog = library.catalog.as_ref().ok_or("Catalogue indisponible.")?;
-    let french_blueprints = french_prime_blueprints(catalog);
-    let index = RewardIndex::with_names(catalog, |id| {
-        french_blueprints.get(id).map(String::as_str).unwrap_or_else(|| item_name(id))
-    });
+    let index = reward_index(catalog);
     let quotes = app.state::<crate::market_view::RewardQuotes>();
     let quote_time = std::time::Instant::now();
     let held = library.inventory.modified().map(|_| {

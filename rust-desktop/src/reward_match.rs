@@ -43,6 +43,12 @@ impl RewardIndex {
                     continue;
                 }
                 index.insert(&reward.name, &reward.name, item_id, reward.ducats);
+                if let Some(base) = reward.name.strip_suffix(" Blueprint").filter(|_| item_id.is_some()) {
+                    // The client uses this syntax for standalone recipe names.
+                    // Keep the entire name and any quantity prefix from the catalogue.
+                    let label = format!("{base} (Schéma)");
+                    index.insert(&label, &label, item_id, reward.ducats);
+                }
                 if let Some(id) = item_id {
                     let name = localized_name(id);
                     // The basename is a fallback from the presentation catalogue, not a game label.
@@ -57,7 +63,32 @@ impl RewardIndex {
 
     /// Resolves one OCR slot. Unknown, incomplete and ambiguous text stays unresolved.
     pub fn find(&self, text: &str) -> Option<&RewardItem> {
-        let candidate = self.names.get(&normalize(text)?)?;
+        let title = normalize(text)?;
+        let candidate = match self.names.get(&title) {
+            Some(candidate) => candidate,
+            None => {
+                let reordered = title.replace(" (schema) assis", " assis (schema)");
+                let reordered = [" (schema", " (schem", " schema"].into_iter()
+                    .find_map(|suffix| reordered.strip_suffix(suffix))
+                    .map_or(reordered.clone(), |base| format!("{base} (schema)"));
+                let corrected = match reordered.as_str() {
+                    _ if reordered.ends_with(" (schema)") => {
+                        let base = reordered.strip_suffix(" (schema)")?;
+                        let (name, component) = split_french_prime_component(base)?;
+                        format!("{name} prime {component} (schema)")
+                    }
+                    _ => {
+                        // Windows OCR can merge the gap after Prime and misread the capital N.
+                        let (name, component) = title.split_once(" prime")?;
+                        if !matches!(component.trim_start(), "meuroptics blueprint" | "a4europtics blueprint") {
+                            return None;
+                        }
+                        format!("{name} prime neuroptics blueprint")
+                    }
+                };
+                self.names.get(&corrected)?
+            }
+        };
         (!candidate.ambiguous).then_some(&candidate.reward)
     }
 
@@ -156,6 +187,43 @@ impl RewardIndex {
     }
 }
 
+fn split_french_prime_component(title: &str) -> Option<(&str, &'static str)> {
+    // Match the exact component suffix even when OCR joins it to Prime.
+    for (spelling, component) in [
+        ("neuroptiques", "neuroptiques"), ("chassis", "chassis"),
+        ("systemes", "systemes"), ("svstemesl", "systemes"), ("svstemes", "systemes"),
+        ("stemes", "systemes"), ("stimes", "systemes"), ("hassis", "chassis"), ("assis", "chassis"),
+    ] {
+        let Some(prefix) = title.strip_suffix(spelling) else { continue };
+        let prefix = prefix.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        let Some((name, marker)) = prefix.rsplit_once(' ') else { continue };
+        // A joined separator can be read as punctuation or an extra letter.
+        let marker = marker.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        if resembles_prime_marker(marker) {
+            return Some((name.trim_end(), component));
+        }
+    }
+    None
+}
+
+// The name, component and schema marker are validated separately. Only the
+// short word between the name and component may have OCR substitutions.
+fn resembles_prime_marker(word: &str) -> bool {
+    if !word.starts_with('p') || word.len() > 7 || !word.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut row = [0, 1, 2, 3, 4, 5];
+    for (i, glyph) in word.bytes().enumerate() {
+        let mut next = [i + 1; 6];
+        for (j, expected) in b"prime".iter().enumerate() {
+            next[j + 1] = (next[j] + 1).min(row[j + 1] + 1)
+                .min(row[j] + usize::from(glyph != *expected));
+        }
+        row = next;
+    }
+    word == "p" || row[5] <= 3
+}
+
 fn normalize(text: &str) -> Option<String> {
     if text.len() > 200 {
         return None;
@@ -200,6 +268,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn standalone_french_schema_uses_catalogue_name_and_preserves_quantity() {
+        let catalog = Catalog::parse(&json!([
+            {"uniqueName":"/Lotus/MockRelic","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Fixture Blueprint","uniqueName":"/Lotus/Fixtures/Regular"}},
+                {"chance":5,"item":{"name":"2X Fixture Blueprint","uniqueName":"/Lotus/Fixtures/Double"}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        assert_eq!(index.find("Fixture (Schéma)").unwrap().item_id.as_deref(), Some("/Lotus/Fixtures/Regular"));
+        assert_eq!(index.find("2 X Fixture (Schéma)").unwrap().item_id.as_deref(), Some("/Lotus/Fixtures/Double"));
+        assert!(index.find("3 X Fixture (Schéma)").is_none());
+        assert!(index.find("Fixture").is_none());
+    }
+
+    #[test]
     fn resolves_ocr_spacing_for_the_catalogue_quantity_prefix() {
         let catalog = Catalog::parse(&json!([
             {"uniqueName":"/Lotus/MockRelicBronze","name":"Lith X1 Intact","rewards":[
@@ -239,6 +322,23 @@ mod tests {
             ]
         );
         assert_eq!(index.find(cards[1]).unwrap().ducats, Some(100));
+    }
+
+    #[test]
+    fn corrects_wrapped_neuroptics_without_guessing_the_item_or_component() {
+        let catalog = Catalog::parse(&json!([
+            {"uniqueName":"/Lotus/MockRelic","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Caliban Prime Neuroptics Blueprint","uniqueName":"/Lotus/CalibanHelmet"}},
+                {"chance":11,"item":{"name":"Caliban Prime Blueprint","uniqueName":"/Lotus/Caliban"}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        for title in ["Caliban Primemeuroptics Blueprint", "Caliban PrimeÄ4europtics Blueprint"] {
+            assert_eq!(index.find(title).and_then(|item| item.item_id.as_deref()), Some("/Lotus/CalibanHelmet"));
+        }
+        for title in ["Caliba Primemeuroptics Blueprint", "Caliban Primemeuroptics", "Caliban Prime Systems Blueprint"] {
+            assert!(index.find(title).is_none());
+        }
     }
 
     #[test]

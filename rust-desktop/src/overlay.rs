@@ -9,10 +9,10 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, RECT, WPARAM,
+        CloseHandle, GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     },
     Graphics::Gdi::{
-        BeginPaint, CreateFontW, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
+        BeginPaint, ClientToScreen, CreateFontW, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
         GetStockObject, InvalidateRect, MonitorFromWindow, SelectObject, SetBkMode,
         SetDCBrushColor, SetTextColor, DC_BRUSH, DEFAULT_GUI_FONT, DT_END_ELLIPSIS, DT_NOPREFIX,
         DT_SINGLELINE, DT_WORDBREAK, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
@@ -337,6 +337,68 @@ impl Overlay {
         self.show_rewards_at(anchor, HWND_TOPMOST, cards)
     }
 
+    pub fn show_rewards_under_slots(
+        owner: HWND,
+        anchor: HWND,
+        layout: Layout,
+        cards: RewardCards,
+        frame_size: (i32, i32),
+        centers: &[i32],
+        top: i32,
+    ) -> Result<Vec<Self>, OverlayError> {
+        let invalid = || OverlayError {
+            operation: "Position des cartes de récompense",
+            code: 1400,
+        };
+        let mut client: RECT = unsafe { std::mem::zeroed() };
+        let mut origin = POINT { x: 0, y: 0 };
+        if cards.is_picker()
+            || cards.len() != centers.len()
+            || unsafe {
+                GetForegroundWindow() != anchor
+                    || GetClientRect(anchor, &mut client) == 0
+                    || ClientToScreen(anchor, &mut origin) == 0
+            }
+            || (client.right, client.bottom) != frame_size
+        {
+            return Err(invalid());
+        }
+        client.left = origin.x;
+        client.top = origin.y;
+        client.right += origin.x;
+        client.bottom += origin.y;
+        let positions = reward_slot_positions(client, layout, centers, top).ok_or_else(invalid)?;
+        Self::show_attached_rewards(owner, layout, cards, &positions)
+    }
+
+    fn show_attached_rewards(
+        owner: HWND,
+        layout: Layout,
+        cards: RewardCards,
+        positions: &[(i32, i32, i32, i32)],
+    ) -> Result<Vec<Self>, OverlayError> {
+        cards
+            .into_attached_cards()
+            .map(|(index, card)| {
+                let (x, y, width, height) = positions[index];
+                let mut overlay = Self::new(owner)?;
+                overlay.set_layout(layout)?;
+                overlay.set_reward_cards(card);
+                // SAFETY: this window is owned by the current UI thread.
+                unsafe {
+                    if SetWindowPos(
+                        overlay.window, HWND_TOPMOST, x, y, width, height,
+                        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                    ) == 0 {
+                        return Err(OverlayError::last("Affichage de la carte de récompense"));
+                    }
+                    InvalidateRect(overlay.window, null(), 0);
+                }
+                Ok(overlay)
+            })
+            .collect()
+    }
+
     fn show_rewards_at(
         &mut self,
         target: HWND,
@@ -345,6 +407,11 @@ impl Overlay {
     ) -> Result<(), OverlayError> {
         let count = cards.len();
         let picker = cards.is_picker();
+        self.set_reward_cards(cards);
+        place(self.window, target, z_order, PanelSize::Rewards(count, picker))
+    }
+
+    fn set_reward_cards(&mut self, cards: RewardCards) {
         let cards = Box::new(cards);
         // The window and the box belong to this UI thread. Replace the callback's
         // pointer before dropping any previous box, and destroy the window first.
@@ -357,12 +424,6 @@ impl Overlay {
             )
         };
         self.rewards = Some(cards);
-        place(
-            self.window,
-            target,
-            z_order,
-            PanelSize::Rewards(count, picker),
-        )
     }
 
     fn show_at(
@@ -419,6 +480,33 @@ enum PanelSize {
     Text(usize),
     Comparison(usize),
     Rewards(usize, bool),
+}
+
+fn reward_slot_positions(
+    client: RECT,
+    layout: Layout,
+    centers: &[i32],
+    top: i32,
+) -> Option<Vec<(i32, i32, i32, i32)>> {
+    let (width, height) = rewards::attached_size(layout);
+    let client_width = client.right - client.left;
+    let client_height = client.bottom - client.top;
+    if centers.is_empty() || top < 0 || top + height > client_height {
+        return None;
+    }
+    let spacing = centers.windows(2).map(|pair| pair[1] - pair[0]).min();
+    let width = width.min(spacing.map_or(width, |spacing| spacing - layout.scale(6)));
+    if width <= 0 {
+        return None;
+    }
+    centers
+        .iter()
+        .map(|&center| {
+            let left = center - width / 2;
+            (left >= 0 && left + width <= client_width)
+                .then_some((client.left + left, client.top + top, width, height))
+        })
+        .collect()
 }
 
 fn panel_bounds(
@@ -681,6 +769,94 @@ unsafe extern "system" fn window_proc(
 mod tests {
     use super::*;
     use std::ptr::null_mut;
+
+    #[test]
+    fn reward_cards_follow_centers_and_leave_space_between_slots() {
+        let client = RECT { left: -1920, top: 100, right: 0, bottom: 1180 };
+        let centers = [586, 830, 1074, 1318];
+        let panels = reward_slot_positions(client, Layout::default(), &centers, 532).unwrap();
+        assert_eq!(panels.len(), 4);
+        for (panel, center) in panels.iter().zip(centers) {
+            assert_eq!(panel.0 + panel.2 / 2, client.left + center);
+            assert_eq!(panel.1, client.top + 532);
+        }
+        assert!(panels.windows(2).all(|pair| pair[0].0 + pair[0].2 < pair[1].0));
+
+        let solo = reward_slot_positions(client, Layout::default(), &[960], 532).unwrap();
+        assert_eq!(solo[0].0 + solo[0].2 / 2, -960);
+        assert!(reward_slot_positions(client, Layout::default(), &[960], 1070).is_none());
+    }
+
+    #[test]
+    fn attached_reward_windows_keep_missing_columns_and_release_every_handle() {
+        unsafe {
+            let class = [83, 84, 65, 84, 73, 67, 0]; // STATIC
+            let owner = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                null_mut(),
+                WS_POPUP,
+                40,
+                40,
+                640,
+                480,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!owner.is_null());
+            let _owner = Overlay {
+                window: owner,
+                owner,
+                rewards: None,
+                comparison: None,
+            };
+            let foreground = GetForegroundWindow();
+            let client = RECT { left: 40, top: 40, right: 680, bottom: 520 };
+            let centers = [140, 260, 380, 500];
+            let layout = Layout::default();
+            let positions = reward_slot_positions(client, layout, &centers, 235).unwrap();
+            let reward = |name: Option<&str>, platinum| RewardCard {
+                name: name.map(str::to_owned),
+                platinum,
+                ducats: None,
+                owned: None,
+                part_progress: None,
+                set_progress: None,
+            };
+            let cards = RewardCards::new(vec![
+                reward(None, None),
+                reward(Some("Steflos Prime - Crosse"), Some(10.0)),
+                reward(None, None),
+                reward(Some("Acceltra Prime (Schéma)"), Some(5.0)),
+            ]).unwrap();
+            let overlays = Overlay::show_attached_rewards(owner, layout, cards, &positions).unwrap();
+            assert_eq!(overlays.len(), 2);
+            assert_eq!(GetForegroundWindow(), foreground);
+            for (overlay, (index, title)) in overlays.iter().zip([
+                (1, "Steflos Prime - Crosse"),
+                (3, "Acceltra Prime (Schéma)"),
+            ]) {
+                let mut bounds = std::mem::zeroed();
+                assert_ne!(GetWindowRect(overlay.window, &mut bounds), 0);
+                assert_eq!(
+                    (bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top),
+                    positions[index]
+                );
+                assert_eq!(
+                    overlay.rewards.as_ref().and_then(|cards| cards.attached_name()),
+                    Some(title)
+                );
+                assert!(overlay.is_visible());
+                assert_eq!(SendMessageW(overlay.window, WM_NCHITTEST, 0, 0), HTTRANSPARENT as isize);
+                assert_eq!(SendMessageW(overlay.window, WM_MOUSEACTIVATE, 0, 0), MA_NOACTIVATE as isize);
+            }
+            let handles: Vec<_> = overlays.iter().map(|overlay| overlay.window).collect();
+            drop(overlays);
+            assert!(handles.into_iter().all(|handle| IsWindow(handle) == 0));
+        }
+    }
 
     #[test]
     fn configured_layout_places_and_scales_panels_inside_the_target_monitor() {
