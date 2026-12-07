@@ -224,6 +224,34 @@ async function exerciseMasteryCollectionFilters() {
     [...document.querySelectorAll('table[aria-label="Collection de maîtrise"] tbody tr')]
       .some(row => row.cells[2]?.textContent.startsWith('Manquant'))
   `));
+  // e2e/mastery-breakdown.spec.ts at WFHelper 06fa6897 preserves counts across both presentations.
+  await click('main summary', 'Progression par catégorie');
+  const breakdown = () => evaluate(`
+    (() => {
+      const progress = document.querySelector('.category-progress progress[aria-label="Warframes"]');
+      if (!progress?.closest('details').open) return false;
+      return { value: progress.value, maximum: progress.max, ring: Boolean(progress.closest('.category-ring')) };
+    })()
+  `);
+  let bars;
+  await waitFor('the Warframe category bar with one mastered Warframe', async () => {
+    bars = await breakdown();
+    return bars?.value === 1 && bars.maximum > 1 && !bars.ring;
+  });
+  await click('main button', 'Anneaux');
+  const sameRing = async () => {
+    const ring = await breakdown();
+    return ring?.ring && ring.value === bars.value && ring.maximum === bars.maximum;
+  };
+  await waitFor('the same counts in the Warframe ring', sameRing);
+  await clickView('Inventaire');
+  await clickView('Maîtrise');
+  await click('main button', 'Collection');
+  await click('main summary', 'Progression par catégorie');
+  await waitFor('the same ring after reopening Mastery', sameRing);
+  await click('main button', 'Barres');
+  await click('main summary', 'Progression par catégorie');
+  console.log('Installed Windows Mastery retained the category progression counts and ring preference.');
   await writeSnapshot(JSON.stringify(currentStock));
   await waitFor('the restored unknown mastery history', () =>
     hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
