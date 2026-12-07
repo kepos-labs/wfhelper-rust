@@ -26,6 +26,19 @@ struct OnlineCodexSession {
 }
 
 impl OnlineCodexSession {
+    fn set_preferred_profile(&mut self, path: &Path, account: Option<String>) -> Result<(), String> {
+        let account = account.map(|id| id.trim().to_ascii_lowercase());
+        if account.as_deref().is_some_and(|id| !valid_account_id(id)) {
+            return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
+        }
+        write_json_atomically(path, &json!({"accountId": account}))
+            .map_err(|_| "Impossible d’enregistrer le réglage du profil Codex.".to_owned())?;
+        self.forget();
+        self.cache_checked_for = None;
+        self.last_attempt = None;
+        Ok(())
+    }
+
     fn account_for_refresh(&self, account_id: Option<String>) -> Result<String, String> {
         match account_id {
             Some(id) if valid_account_id(&id) => Ok(id),
@@ -134,6 +147,32 @@ fn local_association_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("codex-inventory-link.json"))
 }
 
+fn preferred_profile_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("codex-preferred-profile.json"))
+}
+
+fn preferred_profile(path: &Path) -> Option<String> {
+    Some(read_association(path)?.account_id)
+}
+
+fn saved_profile(app: &tauri::AppHandle) -> Option<String> {
+    preferred_profile(&preferred_profile_path(app)?)
+}
+
+fn select_codex_account(saved: Option<String>, inventory: impl FnOnce() -> Option<String>) -> Option<String> {
+    saved.or_else(inventory)
+}
+
+fn selected_account(app: &tauri::AppHandle, library: &crate::Library) -> Option<String> {
+    select_codex_account(saved_profile(app), || inventory_account(app, library))
+}
+
+#[tauri::command]
+pub(crate) fn set_preferred_codex_profile(app: tauri::AppHandle, account_id: Option<String>) -> Result<(), String> {
+    let path = preferred_profile_path(&app).ok_or("Dossier des réglages Codex indisponible.")?;
+    ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?.set_preferred_profile(&path, account_id)
+}
+
 fn snapshot_account(inventory: &crate::Inventory, association: Option<&Path>) -> Option<String> {
     if let Some(id) = account_marker(inventory.snapshot()) {
         return Some(id.to_ascii_lowercase());
@@ -156,12 +195,6 @@ fn inventory_account(app: &tauri::AppHandle, library: &crate::Library) -> Option
         .then(crate::default_inventory_path).flatten()
         .and_then(|path| helper_snapshot_account(&path, &library.inventory));
     helper.or_else(|| snapshot_account(&library.inventory, local_association_path(app).as_deref()))
-}
-
-fn active_bound_account(app: &tauri::AppHandle) -> Option<String> {
-    let state = app.state::<Mutex<crate::Library>>();
-    let library = state.lock().ok()?;
-    inventory_account(app, &library)
 }
 
 #[tauri::command]
@@ -430,13 +463,15 @@ pub(crate) async fn refresh_online_codex(
     account_id: Option<String>,
     use_bound_account: Option<bool>,
 ) -> Result<Value, String> {
-    let active = active_bound_account(&app);
     let requested_binding = use_bound_account == Some(true);
     let (account_id, generation, bound) = {
+        let state = app.state::<Mutex<crate::Library>>();
+        let library = state.lock().map_err(|_| "Inventaire occupé.")?;
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        let active = selected_account(&app, &library);
         session.reconcile_binding(active.as_deref());
         let account_id = if requested_binding {
-            Some(active.clone().ok_or("Aucun profil associé à cet inventaire.")?)
+            Some(active.clone().ok_or("Aucun profil Codex disponible.")?)
         } else {
             account_id
         };
@@ -456,10 +491,10 @@ pub(crate) async fn refresh_online_codex(
         let result = load_online_scans(&account_id, fetch_public_profile);
         let state = app.state::<Mutex<crate::Library>>();
         let library = state.lock().map_err(|_| "Inventaire occupé.")?;
-        if bound && inventory_account(&app, &library).as_deref() != Some(account_id.as_str()) {
-            return Err("L’association du profil a changé pendant la consultation.".into());
-        }
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+        if bound && selected_account(&app, &library).as_deref() != Some(account_id.as_str()) {
+            return Err("Le profil Codex a changé pendant la consultation.".into());
+        }
         if session.generation != generation { return Err("Consultation Codex annulée.".into()); }
         let succeeded = result.is_ok();
         let mut report = session.finish(&account_id, result);
@@ -480,16 +515,18 @@ pub(crate) async fn refresh_online_codex(
 pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, String> {
     let state = app.state::<Mutex<crate::Library>>();
     let library = state.lock().map_err(|_| "Inventaire occupé.")?;
-    let active = inventory_account(&app, &library);
+    let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+    let saved = saved_profile(&app);
+    let active = select_codex_account(saved.clone(), || inventory_account(&app, &library));
     let link_revision = (!library.inventory_disabled && library.inventory.snapshot_sha256().is_some() && active.is_none())
         .then(|| library.inventory.revision()).flatten();
-    let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
     session.reconcile_binding(active.as_deref());
     if let (Some(account), Some(path)) = (&active, bound_report_path(&app)) {
         session.restore_bound_report(&path, account);
     }
     let mut view = session.view_at(Instant::now());
     view["bound_profile_available"] = json!(active.is_some());
+    view["preferred_profile_saved"] = json!(saved.is_some());
     view["link_inventory_revision"] = json!(link_revision);
     Ok(view)
 }
@@ -835,6 +872,28 @@ mod tests {
         assert!(!session.is_bound_refresh(account, Some(account), false, false));
         session.bound = true;
         assert!(session.is_bound_refresh(account, Some(account), false, false));
+    }
+
+    #[test]
+    fn saved_profile_overrides_inventory_and_replacing_it_discards_old_scans() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("codex-preferred-profile.json");
+        let first = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        let mut session = OnlineCodexSession::default();
+        session.set_preferred_profile(&path, Some(first.to_uppercase())).unwrap();
+        assert_eq!(preferred_profile(&path).as_deref(), Some(first));
+        assert_eq!(select_codex_account(preferred_profile(&path), || Some(other.to_owned())).as_deref(), Some(first));
+        assert_eq!(select_codex_account(preferred_profile(&path), || None).as_deref(), Some(first));
+        session.finish(first, Ok(json!({"scans": []}))).unwrap();
+        assert!(session.set_preferred_profile(&path, Some("bad".to_owned())).is_err());
+        assert_eq!(preferred_profile(&path).as_deref(), Some(first));
+        assert!(session.account_for_refresh(None).is_ok());
+        session.set_preferred_profile(&path, Some(other.to_owned())).unwrap();
+        assert_eq!(preferred_profile(&path).as_deref(), Some(other));
+        assert!(session.account_for_refresh(None).is_err());
+        session.set_preferred_profile(&path, None).unwrap();
+        assert_eq!(select_codex_account(preferred_profile(&path), || Some(first.to_owned())).as_deref(), Some(first));
     }
 
     #[test]

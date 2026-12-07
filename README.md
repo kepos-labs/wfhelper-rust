@@ -30,6 +30,8 @@ Le téléchargement automatique du helper et la collecte en direct sous Linux re
 
 Dans **Maîtrise → Codex**, ouvrez **Actualisation manuelle depuis Warframe**. Si l’inventaire indique le compte ou si WFHelper a écrit une liaison correspondant à l’instantané, **Consulter le profil associé à l’inventaire** utilise ce compte. Vous pouvez aussi saisir directement l’identifiant de votre profil Warframe.
 
+Dans **Réglages du profil Codex**, enregistrez l’identifiant à utiliser pour vos scans. Ce choix local reste actif après redémarrage et après une mise à jour de l’inventaire. Si vous changez de compte, choisissez **Changer de profil** ou **Retirer le profil enregistré** pour revenir au profil proposé par l’inventaire.
+
 Pour un instantané JSON sans identifiant de compte, consultez votre profil, puis choisissez **Associer ce profil à l’inventaire**. Cette association vaut pour le contenu exact de l’instantané. Si Sainan écrit une nouvelle version dépourvue d’identifiant ou de fichier de liaison, confirmez l’association de nouveau.
 
 Un producteur d’instantanés compatible peut écrire `inventory.profile.json` à côté de l’inventaire suivi automatiquement. Ce fichier JSON contient `accountId` et `hash`, le SHA-256 en minuscules des octets exacts de `inventory.json`. Le producteur doit écrire les fichiers par remplacement atomique et ne publier la liaison qu’après une collecte réussie. WFHelper Rust ignore une liaison qui ne correspond pas à l’instantané chargé.
@@ -45,7 +47,7 @@ Les pourcentages sont des estimations fonctionnelles face à WFHelper 2.1.1. Les
 | Tableau de bord | ~75 % | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
 | Inventaire | ~85 % | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
 | Fonderie | ~90 % | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, copie locale du Codex et Incarnon. | Les nouvelles versions d’un instantané Sainan dépourvu de marqueur ou de liaison nécessitent une confirmation du compte. |
+| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, profil Codex enregistré, copie locale et Incarnon. | Le profil enregistré se change dans les réglages du Codex. L’inventaire Sainan seul ne signale pas les changements de compte. |
 | Statistiques | ~75 % | Import et suivi d’un fichier, courbes, soldes et export. | Collecte en conditions réelles et validation des changements de jour. |
 | Monde | Avancée | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Espace détachable, agencements par largeur, rappels et liens contextualisés. | La couverture des données publiques dépend des rotations et des tables disponibles. |
 | Syndicats | Avancée | 17 factions, réputation, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |

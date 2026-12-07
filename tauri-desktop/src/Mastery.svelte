@@ -87,6 +87,7 @@
   let codexProfile = $state.raw(null);
   let onlineCodex = $state.raw(null);
   let boundCodexAvailable = $state(false);
+  let preferredCodexSaved = $state(false);
   let codexLinkRevision = $state(null);
   let onlineCodexLinkBusy = $state(false);
   let onlineCodexBusy = $state(false);
@@ -490,12 +491,42 @@
     }
   }
 
+  async function changePreferredCodex(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const id = String(new FormData(form).get('preferred-profile-id') ?? '');
+    if (await savePreferredCodex(id)) form.reset();
+  }
+
+  async function savePreferredCodex(accountId) {
+    if (onlineCodexLinkBusy || onlineCodexBusy || codexImportBusy) return false;
+    onlineCodexLinkBusy = true;
+    onlineCodexError = '';
+    const generation = ++codexGeneration;
+    try {
+      await invoke('set_preferred_codex_profile', { accountId });
+      if (disposed || generation !== codexGeneration) return false;
+      preferredCodexSaved = accountId !== null;
+      onlineCodex = null;
+      onlineCodexRetryAt = 0;
+      return true;
+    } catch (reason) {
+      if (!disposed) onlineCodexError = String(reason);
+      return false;
+    } finally {
+      onlineCodexLinkBusy = false;
+      if (!disposed) await restoreOnlineCodex();
+    }
+  }
+
   async function restoreOnlineCodex() {
-    if (disposed || codexProfile || codexImportBusy || onlineCodexBusy) return;
+    if (disposed || codexImportBusy || onlineCodexBusy || onlineCodexLinkBusy) return;
     const generation = codexGeneration;
     try {
       const state = await invoke('current_online_codex');
-      if (!state || disposed || generation !== codexGeneration || codexProfile || codexImportBusy || onlineCodexBusy) return;
+      if (!state || disposed || generation !== codexGeneration || codexImportBusy || onlineCodexBusy || onlineCodexLinkBusy) return;
+      preferredCodexSaved = state.preferred_profile_saved === true;
+      if (codexProfile) return;
       boundCodexAvailable = state.bound_profile_available === true;
       codexLinkRevision = state.link_inventory_revision ?? null;
       if (state.report && !onlineCodex) {
@@ -1412,13 +1443,27 @@
       </button>
     {/if}
     <details>
+      <summary>Réglages du profil Codex</summary>
+      <p>{preferredCodexSaved ? 'Profil enregistré. Les mises à jour de l’inventaire conservent ce choix.' : 'Enregistre ton profil pour le retrouver après chaque mise à jour de l’inventaire.'}</p>
+      <form class="filters" onsubmit={changePreferredCodex}>
+        <label>Identifiant à enregistrer <input name="preferred-profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
+        <button type="submit" disabled={onlineCodexBusy || codexImportBusy || onlineCodexLinkBusy}>
+          {preferredCodexSaved ? 'Changer de profil' : 'Enregistrer mon profil'}
+        </button>
+        {#if preferredCodexSaved}
+          <button type="button" disabled={onlineCodexBusy || codexImportBusy || onlineCodexLinkBusy}
+            onclick={() => savePreferredCodex(null)}>Retirer le profil enregistré</button>
+        {/if}
+      </form>
+    </details>
+    <details>
       <summary>Actualisation manuelle depuis Warframe · Expérimental</summary>
       {#if codexProfile}
         <p>Reviens à l’inventaire pour consulter ton profil Warframe.</p>
       {:else}
         {#if boundCodexAvailable && !onlineCodex}
           <button type="button" disabled={onlineCodexBusy || codexImportBusy || onlineCodexWait > 0}
-            onclick={() => fetchOnlineCodex(null, true)}>Consulter le profil associé à l’inventaire</button>
+            onclick={() => fetchOnlineCodex(null, true)}>{preferredCodexSaved ? 'Consulter le profil enregistré' : 'Consulter le profil associé à l’inventaire'}</button>
         {/if}
         <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe. Les scans d’un profil associé à l’inventaire sont enregistrés sur cet appareil.</p>
         <form class="filters" onsubmit={submitOnlineCodex}>

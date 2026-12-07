@@ -881,6 +881,31 @@ async function exerciseOnlineCodex() {
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
       row.textContent.includes('Copie locale'))`));
+  await click('.codex-section summary', 'Réglages du profil Codex');
+  await waitFor('the saved profile form', () => evaluate(`
+    (() => {
+      const input = document.querySelector('.codex-section input[name="preferred-profile-id"]');
+      if (!input) return false;
+      input.value = ${text(accountId)};
+      return input.checkValidity();
+    })()
+  `));
+  await click('.codex-section form button', 'Enregistrer mon profil');
+  await waitFor('the saved Codex profile is acknowledged', () => hasText('.codex-section form button', 'Changer de profil'));
+  await writeSnapshot(stock(29, 9));
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await waitFor('the saved profile retains its offline report after an unmarked inventory rewrite', () =>
+    evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
+      row.textContent.includes('Copie locale'))`));
+  await click('.codex-section summary', 'Réglages du profil Codex');
+  await click('.codex-section form button', 'Retirer le profil enregistré');
+  await waitFor('the removed profile is no longer shown after the unmarked inventory rewrite', () =>
+    evaluate(`![...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté'))`));
   console.log('Installed Codex profile: base and Eximus scans from a producer sidecar, cached report after restart with a legacy binding, and manual association with an unmarked inventory.');
 }
 
