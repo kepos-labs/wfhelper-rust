@@ -4,6 +4,7 @@
 
   let { onSources } = $props();
   let count = $state(4);
+  let language = $state('');
   let slots = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -95,7 +96,7 @@
     busy = true;
     error = '';
     try {
-      const result = await invoke('scan_reward_capture', { count });
+      const result = await invoke('scan_reward_capture', { count, language: language || null });
       if (result !== null) slots = result;
     } catch (reason) {
       error = String(reason);
@@ -136,6 +137,12 @@
     <label for="reward-cards">Nombre de cartes visibles</label>
     <select id="reward-cards" bind:value={count} disabled={busy}>
       {#each [1, 2, 3, 4] as value}<option {value}>{value}</option>{/each}
+    </select>
+    <label for="reward-capture-language">Langue du texte de la capture</label>
+    <select id="reward-capture-language" bind:value={language} disabled={busy}>
+      <option value="">Automatique</option>
+      <option value="fr-FR">Français</option>
+      <option value="en-US">Anglais</option>
     </select>
     <button type="submit" disabled={busy || visible || previewBusy || quoteBusy} aria-describedby="reward-capture-help">
       {busy ? 'Lecture en cours…' : 'Choisir une capture…'}

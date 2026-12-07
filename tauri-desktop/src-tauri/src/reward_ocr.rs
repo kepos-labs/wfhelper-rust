@@ -4,11 +4,15 @@ use std::path::Path;
 pub(crate) fn recognize_slot_candidates(
     path: &Path,
     slots: usize,
+    language: Option<&str>,
 ) -> Result<Vec<Vec<String>>, String> {
     if !(1..=4).contains(&slots) {
         return Err("Indiquez entre une et quatre récompenses visibles.".into());
     }
-    native::recognize(path, slots)
+    if language.is_some_and(|tag| !matches!(tag, "fr-FR" | "en-US")) {
+        return Err("Choisis le français ou l’anglais pour cette capture.".into());
+    }
+    native::recognize(path, slots, language)
 }
 
 #[cfg(all(test, windows))]
@@ -31,7 +35,7 @@ fn blank_frame_has_no_reward_candidates() {
     image.extend(24_u16.to_le_bytes());
     image.resize(54 + image_bytes as usize, 0);
     std::fs::write(&path, image).unwrap();
-    let slots = recognize_slot_candidates(&path, 4).unwrap();
+    let slots = recognize_slot_candidates(&path, 4, None).unwrap();
     assert_eq!(slots, vec![Vec::<String>::new(); 4]);
 }
 
@@ -65,7 +69,7 @@ fn replays_public_electron_reward_captures_in_slot_order() {
     for fixture in fixtures {
         let file = fixture["file"].as_str().unwrap();
         let expected = fixture["expected"].as_array().unwrap();
-        let candidates = recognize_slot_candidates(&directory.join(file), expected.len())
+        let candidates = recognize_slot_candidates(&directory.join(file), expected.len(), None)
             .unwrap_or_else(|error| panic!("{file}: {error}"));
         let actual = candidates.iter().map(|slot| {
             crate::reward_capture::resolve_slot(&index, slot).map(|reward| reward.name.as_str())
@@ -113,7 +117,7 @@ pub(crate) fn recognize_picker_era(
 mod native {
     use super::*;
 
-    pub(super) fn recognize(_path: &Path, _slots: usize) -> Result<Vec<Vec<String>>, String> {
+    pub(super) fn recognize(_path: &Path, _slots: usize, _language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
         Err("La reconnaissance locale des captures est disponible sous Windows.".into())
     }
 }
@@ -198,7 +202,12 @@ mod native {
         Ok(bytes)
     }
 
-    fn engine() -> Result<OcrEngine, String> {
+    fn engine(preferred: Option<&str>) -> Result<OcrEngine, String> {
+        if let Some(tag) = preferred {
+            return Language::CreateLanguage(&HSTRING::from(tag))
+                .and_then(|language| OcrEngine::TryCreateFromLanguage(&language))
+                .map_err(|_| format!("La reconnaissance Windows {tag} est indisponible sur ce poste."));
+        }
         // Prefer the Windows profile, then the supported names in the catalog.
         if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
             return Ok(engine);
@@ -507,15 +516,36 @@ mod native {
         )
     }
 
-    pub(super) fn recognize(path: &Path, slots: usize) -> Result<Vec<Vec<String>>, String> {
+    pub(super) fn recognize(path: &Path, slots: usize, language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
         let bytes = file_bytes(path)?;
-        with_decoder(&bytes, |decoder, engine, width, height| {
+        let read = |decoder: &BitmapDecoder, engine: &OcrEngine, width, height| {
             read_layout(decoder, engine, width, height, slots, None)
-        })
+        };
+        let mut candidates = decode_in_language(&bytes, language, read)?;
+        if language.is_none() {
+            if let Ok(english) = decode_in_language(&bytes, Some("en-US"), read) {
+                for (slot, extra) in candidates.iter_mut().zip(english) {
+                    for title in extra {
+                        if !slot.contains(&title) {
+                            slot.push(title);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(candidates)
     }
 
     pub(super) fn with_decoder<T>(
         bytes: &[u8],
+        read: impl FnOnce(&BitmapDecoder, &OcrEngine, u32, u32) -> Result<T, String>,
+    ) -> Result<T, String> {
+        decode_in_language(bytes, None, read)
+    }
+
+    fn decode_in_language<T>(
+        bytes: &[u8],
+        language: Option<&str>,
         read: impl FnOnce(&BitmapDecoder, &OcrEngine, u32, u32) -> Result<T, String>,
     ) -> Result<T, String> {
         // SAFETY: called from a worker thread and paired with the apartment guard.
@@ -524,7 +554,7 @@ mod native {
             "Initialisation de l’OCR",
         )?;
         let _apartment = Apartment;
-        let engine = engine()?;
+        let engine = engine(language)?;
         let stream = win(InMemoryRandomAccessStream::new(), "Création du flux image")?;
         let output = win(stream.GetOutputStreamAt(0), "Ouverture du flux image")?;
         let writer = win(
@@ -620,7 +650,7 @@ mod native {
 
         #[test]
         fn rejects_invalid_slot_count_before_opening_a_file() {
-            assert!(recognize_slot_candidates(Path::new("unused.png"), 0)
+            assert!(recognize_slot_candidates(Path::new("unused.png"), 0, None)
                 .unwrap_err()
                 .contains("quatre"));
         }

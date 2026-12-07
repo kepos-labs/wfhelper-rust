@@ -171,6 +171,7 @@ pub(crate) fn overlay_cards(
 pub(crate) async fn scan_reward_capture(
     window: tauri::WebviewWindow,
     count: usize,
+    language: Option<String>,
 ) -> Result<Option<Vec<Slot>>, String> {
     if !(1..=4).contains(&count) {
         return Err("Indique entre une et quatre cartes.".into());
@@ -190,7 +191,7 @@ pub(crate) async fn scan_reward_capture(
             return Ok(None);
         };
         let path = file.into_path().map_err(|error| error.to_string())?;
-        let titles = crate::reward_ocr::recognize_slot_candidates(&path, count)?;
+        let titles = crate::reward_ocr::recognize_slot_candidates(&path, count, language.as_deref())?;
         prepare_catalog(window.app_handle())?;
         project_layouts(window.app_handle(), vec![titles]).map(|mut layouts| layouts.pop())
     })
