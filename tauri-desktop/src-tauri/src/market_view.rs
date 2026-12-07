@@ -330,7 +330,7 @@ pub(crate) struct Quotes {
 
 fn relic_snapshot_quotes(
     ids: Vec<String>,
-    catalog: &MarketCatalog,
+    catalog: Option<&MarketCatalog>,
     snapshot: &BTreeMap<String, RecentQuote>,
     warning: Option<String>,
 ) -> Quotes {
@@ -340,7 +340,10 @@ fn relic_snapshot_quotes(
         let price = if id == crate::FORMA_BLUEPRINT {
             Some(0.0)
         } else {
-            if let Some(value) = catalog.by_game_ref(&id).and_then(|item| item.ducats) {
+            if let Some(value) = catalog
+                .and_then(|catalog| catalog.by_game_ref(&id))
+                .and_then(|item| item.ducats)
+            {
                 ducats.insert(id.clone(), value);
             }
             snapshot.get(&id).and_then(|quote| quote.price)
@@ -643,12 +646,17 @@ pub(crate) async fn relic_quotes(
         return Err("Identifiants de récompense invalides.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let catalog = catalog(&app)?;
         if snapshot::configured_pilot_url().is_some() {
             snapshot::refresh(&app, true);
             let (quotes, warning) = snapshot::current(&app);
-            return Ok(relic_snapshot_quotes(ids, &catalog, &quotes, warning));
+            let catalog = app
+                .state::<Mutex<CatalogCache>>()
+                .lock()
+                .ok()
+                .and_then(|cached| cached.0.clone());
+            return Ok(relic_snapshot_quotes(ids, catalog.as_deref(), &quotes, warning));
         }
+        let catalog = catalog(&app)?;
         let mut prices = BTreeMap::new();
         let mut ducats = BTreeMap::new();
         let mut warning = None;
@@ -706,7 +714,7 @@ mod tests {
         })]);
         let result = relic_snapshot_quotes(
             [part, unknown, crate::FORMA_BLUEPRINT].map(str::to_owned).to_vec(),
-            &catalog, &snapshot, Some("Cache local".into()),
+            Some(&catalog), &snapshot, Some("Cache local".into()),
         );
         assert!(result.from_snapshot);
         assert_eq!(result.prices[part], Some(17.5));
@@ -714,6 +722,9 @@ mod tests {
         assert_eq!(result.prices[crate::FORMA_BLUEPRINT], Some(0.0));
         assert_eq!(result.ducats[unknown], 15);
         assert_eq!(result.warning.as_deref(), Some("Cache local"));
+        let offline = relic_snapshot_quotes(vec![part.to_owned()], None, &snapshot, None);
+        assert_eq!(offline.prices[part], Some(17.5));
+        assert!(!offline.ducats.contains_key(part));
     }
 
     #[test]
