@@ -87,6 +87,8 @@
   let codexProfile = $state.raw(null);
   let onlineCodex = $state.raw(null);
   let boundCodexAvailable = $state(false);
+  let codexLinkRevision = $state(null);
+  let onlineCodexLinkBusy = $state(false);
   let onlineCodexBusy = $state(false);
   let onlineCodexRetryAt = $state(0);
   let onlineCodexNow = $state(0);
@@ -474,6 +476,20 @@
     }
   }
 
+  async function linkCodexInventory() {
+    if (!codexLinkRevision || onlineCodexLinkBusy) return;
+    onlineCodexLinkBusy = true;
+    onlineCodexError = '';
+    try {
+      await invoke('link_online_codex_to_inventory', { inventoryRevision: codexLinkRevision });
+      if (!disposed) await restoreOnlineCodex();
+    } catch (reason) {
+      if (!disposed) onlineCodexError = String(reason);
+    } finally {
+      onlineCodexLinkBusy = false;
+    }
+  }
+
   async function restoreOnlineCodex() {
     if (disposed || codexProfile || codexImportBusy || onlineCodexBusy) return;
     const generation = codexGeneration;
@@ -481,6 +497,7 @@
       const state = await invoke('current_online_codex');
       if (!state || disposed || generation !== codexGeneration || codexProfile || codexImportBusy || onlineCodexBusy) return;
       boundCodexAvailable = state.bound_profile_available === true;
+      codexLinkRevision = state.link_inventory_revision ?? null;
       if (state.report && !onlineCodex) {
         onlineCodex = { scans: new Map(state.report.scans), fetchedAt: state.report.fetched_at, cached: state.report.cached === true };
       } else if (!state.report) {
@@ -1385,9 +1402,15 @@
         <button type="button" aria-disabled={onlineCodexBusy || onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined} onclick={() => fetchOnlineCodex()}>
           {onlineCodexBusy ? 'Actualisation…' : 'Actualiser les scans'}
         </button>
-        <button type="button" disabled={onlineCodexBusy} onclick={clearOnlineCodex}>Revenir à l’inventaire</button>
+        <button type="button" disabled={onlineCodexBusy || onlineCodexLinkBusy} onclick={clearOnlineCodex}>Revenir à l’inventaire</button>
       {/if}
     </div>
+    {#if onlineCodex && codexLinkRevision}
+      <p>Associe ce profil à l’instantané affiché pour retrouver ses scans hors ligne. Cette association vaut pour cet instantané.</p>
+      <button type="button" disabled={onlineCodexBusy || onlineCodexLinkBusy} onclick={linkCodexInventory}>
+        Associer ce profil à l’inventaire
+      </button>
+    {/if}
     <details>
       <summary>Actualisation manuelle depuis Warframe · Expérimental</summary>
       {#if codexProfile}

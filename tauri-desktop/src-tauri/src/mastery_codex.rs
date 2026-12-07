@@ -1,4 +1,4 @@
-use crate::history_view::{follow, inventory::write_json_atomically};
+use crate::history_view::{follow, inventory::{account_marker, write_json_atomically}};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -126,13 +126,58 @@ fn bound_account(snapshot: &Path, inventory: &crate::Inventory) -> Option<String
     Some(profile.account_id)
 }
 
+fn local_association_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("codex-inventory-link.json"))
+}
+
+fn snapshot_account(inventory: &crate::Inventory, association: Option<&Path>) -> Option<String> {
+    if let Some(id) = account_marker(inventory.snapshot()) {
+        return Some(id.to_ascii_lowercase());
+    }
+    let association = read_association(association?)?;
+    (association.hash.as_deref()? == inventory.snapshot_sha256()?).then_some(association.account_id)
+}
+
+fn inventory_account(app: &tauri::AppHandle, library: &crate::Library) -> Option<String> {
+    if library.inventory_disabled { return None; }
+    let marker = snapshot_account(&library.inventory, None);
+    if marker.is_some() { return marker; }
+    let legacy = library.inventory_override.is_none()
+        .then(crate::default_inventory_path).flatten()
+        .and_then(|path| bound_account(&path, &library.inventory));
+    legacy.or_else(|| snapshot_account(&library.inventory, local_association_path(app).as_deref()))
+}
+
 fn active_bound_account(app: &tauri::AppHandle) -> Option<String> {
     let state = app.state::<Mutex<crate::Library>>();
     let library = state.lock().ok()?;
-    if library.inventory_disabled || library.inventory_override.is_some() {
-        return None;
+    inventory_account(app, &library)
+}
+
+#[tauri::command]
+pub(crate) fn link_online_codex_to_inventory(
+    app: tauri::AppHandle,
+    inventory_revision: String,
+) -> Result<(), String> {
+    let state = app.state::<Mutex<crate::Library>>();
+    let library = state.lock().map_err(|_| "Inventaire occupé.")?;
+    if library.inventory_disabled
+        || library.inventory.revision().as_deref() != Some(inventory_revision.as_str())
+        || inventory_account(&app, &library).is_some()
+    {
+        return Err("L’inventaire a changé ou possède déjà un profil associé.".into());
     }
-    bound_account(&crate::default_inventory_path()?, &library.inventory)
+    let hash = library.inventory.snapshot_sha256().ok_or("Cet inventaire ne peut pas être associé.")?;
+    let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+    let (account, report) = session.last_success.as_ref().filter(|_| !session.bound)
+        .ok_or("Consulte d’abord ton profil Warframe.")?;
+    let association = local_association_path(&app).ok_or("Dossier d’association indisponible.")?;
+    let cache = bound_report_path(&app).ok_or("Dossier de cache indisponible.")?;
+    save_bound_report(&cache, account, report).map_err(|_| "Impossible d’enregistrer le relevé Codex.")?;
+    write_json_atomically(&association, &json!({"accountId": account, "hash": hash}))
+        .map_err(|_| "Impossible d’enregistrer l’association Codex.")?;
+    session.bound = true;
+    Ok(())
 }
 
 fn bound_report_path(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -420,7 +465,12 @@ pub(crate) async fn refresh_online_codex(
 
 #[tauri::command]
 pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, String> {
-    let active = active_bound_account(&app);
+    let state = app.state::<Mutex<crate::Library>>();
+    let library = state.lock().map_err(|_| "Inventaire occupé.")?;
+    let active = inventory_account(&app, &library);
+    let link_revision = (!library.inventory_disabled && library.inventory.snapshot_sha256().is_some() && active.is_none())
+        .then(|| library.inventory.revision()).flatten();
+    drop(library);
     let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
     session.reconcile_binding(active.as_deref());
     if let (Some(account), Some(path)) = (&active, bound_report_path(&app)) {
@@ -428,6 +478,7 @@ pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, Strin
     }
     let mut view = session.view_at(Instant::now());
     view["bound_profile_available"] = json!(active.is_some());
+    view["link_inventory_revision"] = json!(link_revision);
     Ok(view)
 }
 
@@ -759,6 +810,28 @@ mod tests {
         std::fs::write(&binding, json!({"accountId":"abcdef0123456789abcdef01","hash":hash}).to_string()).unwrap();
         assert_eq!(bound_account(&snapshot, &accepted), None);
         assert_eq!(bound_account(&snapshot, &crate::Inventory::default()), None);
+    }
+
+    #[test]
+    fn a_fresh_inventory_uses_its_own_account_marker_or_the_exact_user_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let snapshot = directory.path().join("auto.json");
+        let association = directory.path().join("association.json");
+        let account = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        std::fs::write(&snapshot, json!({"MiscItems":[],"AccountID":{"$oid":account.to_uppercase()}}).to_string()).unwrap();
+        let marked = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        assert_eq!(snapshot_account(&marked, Some(&association)).as_deref(), Some(account));
+        std::fs::write(&snapshot, br#"{"MiscItems":[]}"#).unwrap();
+        let unmarked = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        let hash = unmarked.snapshot_sha256().unwrap();
+        assert_eq!(snapshot_account(&unmarked, Some(&association)), None);
+        write_json_atomically(&association, &json!({"accountId":other, "hash":hash})).unwrap();
+        assert_eq!(snapshot_account(&unmarked, Some(&association)).as_deref(), Some(other));
+        assert_eq!(snapshot_account(&marked, Some(&association)).as_deref(), Some(account));
+        std::fs::write(&snapshot, br#"{"MiscItems": []}"#).unwrap();
+        let changed = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        assert_eq!(snapshot_account(&changed, Some(&association)), None);
     }
 
     #[test]

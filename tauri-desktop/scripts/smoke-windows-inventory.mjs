@@ -850,7 +850,33 @@ async function exerciseOnlineCodex() {
   await waitFor('the linked Codex report cleared after its inventory changed', () =>
     evaluate(`![...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté'))`));
-  console.log('Installed Codex profile: base and Eximus scans, cached report after restart, and removal after an unbound inventory update.');
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await click('.codex-section details:not([open]) summary', 'Actualisation manuelle depuis Warframe · Expérimental');
+  await waitFor('the manual profile form for the unassociated snapshot', () => evaluate(`
+    (() => {
+      const input = document.querySelector('.codex-section input[name="profile-id"]');
+      if (!input) return false;
+      input.value = ${text(accountId)};
+      return input.checkValidity();
+    })()
+  `));
+  await click('.codex-section form button', 'Consulter mon profil');
+  await click('.codex-section button', 'Associer ce profil à l’inventaire');
+  await waitFor('the locally created inventory link', () =>
+    evaluate(`![...document.querySelectorAll('.codex-section button')]
+      .some(button => button.textContent.trim() === 'Associer ce profil à l’inventaire')`));
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Maîtrise');
+  await click('main button', 'Codex');
+  await waitFor('the explicitly linked Codex report after restart', () =>
+    evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
+      row.textContent.includes('Copie locale'))`));
+  console.log('Installed Codex profile: base and Eximus scans, cached report after restart, and association with an inventory without a matching account marker.');
 }
 
 

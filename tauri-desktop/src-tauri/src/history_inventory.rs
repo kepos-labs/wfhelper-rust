@@ -249,7 +249,7 @@ fn relic_total(inventory: &Inventory) -> Option<u64> {
         .try_fold(0_u64, |total, (_, count)| total.checked_add(count))
 }
 
-fn account_marker(snapshot: &Value) -> Option<&str> {
+pub(crate) fn account_marker(snapshot: &Value) -> Option<&str> {
     let value = snapshot
         .get("AccountId")
         .or_else(|| snapshot.get("AccountID"))?;

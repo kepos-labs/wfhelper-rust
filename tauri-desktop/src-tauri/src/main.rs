@@ -803,6 +803,7 @@ fn main() {
             mastery_view::codex::choose_codex_profile,
             mastery_view::codex::refresh_online_codex,
             mastery_view::codex::current_online_codex,
+            mastery_view::codex::link_online_codex_to_inventory,
             mastery_view::codex::forget_online_codex,
             mastery_view::codex::poll_codex_profile,
             mastery_view::codex::stop_codex_profile,
