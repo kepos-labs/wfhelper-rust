@@ -61,7 +61,7 @@ impl Slot {
     }
 }
 
-fn resolve_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
+pub(super) fn resolve_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
     let mut matched = candidates.iter().filter_map(|title| index.find(title));
     let first = matched.next()?;
     matched

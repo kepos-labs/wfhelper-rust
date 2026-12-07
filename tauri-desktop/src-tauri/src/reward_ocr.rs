@@ -11,6 +11,49 @@ pub(crate) fn recognize_slot_candidates(
     native::recognize(path, slots)
 }
 
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires Windows OCR language resources; run explicitly on the desktop"]
+fn replays_public_electron_reward_captures_in_slot_order() {
+    use serde_json::{json, Value};
+    use wfhelper_rust::{relics::Catalog, reward_match::RewardIndex};
+
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/reward-scan-e2e/fixtures/public");
+    let manifest: Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).unwrap(),
+    ).unwrap();
+    let fixtures = manifest["fixtures"].as_array().unwrap();
+    assert_eq!(fixtures.len(), 4);
+    let rows = fixtures.iter().enumerate().map(|(index, fixture)| {
+        let rewards = fixture["expected"].as_array().unwrap().iter().map(|entry| {
+            let name = entry.as_str().unwrap();
+            let id = name.to_ascii_lowercase().replace(' ', "_");
+            json!({"chance": 25, "item": {
+                "name": name, "uniqueName": format!("/Lotus/Test/Rewards/{id}")
+            }})
+        }).collect::<Vec<_>>();
+        json!({"uniqueName": format!("/Lotus/Test/Relic{index}"), "name": format!("Lith X{index} Intact"), "rewards": rewards})
+    }).collect::<Vec<_>>();
+    let catalog = Catalog::parse(&Value::Array(rows)).unwrap();
+    let index = RewardIndex::from_catalog(&catalog);
+    let mut failures = Vec::new();
+    for fixture in fixtures {
+        let file = fixture["file"].as_str().unwrap();
+        let expected = fixture["expected"].as_array().unwrap();
+        let candidates = recognize_slot_candidates(&directory.join(file), expected.len())
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let actual = candidates.iter().map(|slot| {
+            crate::reward_capture::resolve_slot(&index, slot).map(|reward| reward.name.as_str())
+        }).collect::<Vec<_>>();
+        let labels = expected.iter().map(Value::as_str).collect::<Vec<_>>();
+        if actual != labels {
+            failures.push(format!("{file}: expected {labels:?}, got {actual:?}; OCR {candidates:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[cfg(windows)]
 pub(crate) fn recognize_frame_layouts(
     bytes: &[u8],
