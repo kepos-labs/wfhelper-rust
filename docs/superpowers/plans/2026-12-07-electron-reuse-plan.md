@@ -9,9 +9,10 @@
 ## Lot 1 — Scénarios de parité partagés
 
 - [ ] Reprendre les entrées brutes de `e2e/offlineScenario.ts`, les attentes de `e2e/world-{overview,dailies}.spec.ts` et les cas Torid/Nova de `tests/fixtures/world/circuitFixture.ts`. Porter les assertions sur les commandes Monde actuelles et le banc `tauri-desktop/scripts/smoke-linux-desktop.py`. Vérifier une rotation, une panne et l’absence de faux état après une mise à jour.
+  - Le repli sur le flux officiel conserve les offres de Darvo. Le test Rust exerce la source et sa rotation, et le scénario de paquet Linux vérifie une panne suivie d’une mise à jour. Ce scénario installé reste à exécuter sur Linux.
 - [ ] Reprendre dans `e2e/syndicates.spec.ts`, `e2e/mastery-{roadmap,breakdown,subsumed}.spec.ts` et `e2e/foundry-warframe-set-chain.spec.ts` un cas significatif par domaine. Vérifier le stock partagé lors des sacrifices, l’XP déjà acquise, le suivi d’un Incarnon et le dédoublonnage des composants. Utiliser les suites Rust et les scripts de recette existants.
 - [ ] Reprendre les attentes de `e2e/relic-{reward-order,owned-sort}.spec.ts` et `tests/main/relicRewardOrder.test.ts` avec les suites Reliques Rust et JS. Vérifier l’ordre des six récompenses, les raffinements, les prix inconnus et le cache VPS. Mesurer les divergences et appliquer les corrections confirmées.
-  - Les cartes et le détail partagent l’ordre Electron des récompenses. Le tri par raffinement affiche toujours une relique possédée dont le raffinement choisi est à zéro. Les tests de tri couvrent rarité inconnue et égalités. Il reste à rejouer les prix et les raffinement sur le paquet intégré.
+  - Les cartes et le détail partagent l’ordre Electron des récompenses. Le tri par raffinement affiche toujours une relique possédée dont le raffinement choisi est à zéro. Les tests de tri couvrent rarité inconnue et égalités. Il reste à rejouer les prix et les raffinements sur le paquet intégré.
 
 ## Lot 2 — Captures et calculs de Rivens
 
@@ -36,5 +37,6 @@
 ## Validation et clôture
 
 - [ ] Utiliser `node --test src/*.test.js` dans `tauri-desktop`, les suites Cargo des deux manifestes et `npm run build` pour les chemins touchés. Donner les résultats Windows et Linux des workflows Tauri, dont la montée de version et la conservation des données. Consigner explicitement tout environnement indisponible.
+  - Après intégration de Darvo, de l’Endo et du tri des reliques, les suites locales donnent 189 tests JavaScript, 91 tests du cœur Rust et 252 tests Tauri réussis, avec trois tests Tauri ignorés par défaut. Le build Vite aboutit. Le contrôle négatif OCR passe quand on le lance explicitement.
 - [ ] Pour chaque lot, citer le fichier source et le commit amont, l’interface Tauri touchée, les tests repris, et les effets observés sur les dépendances et la taille du paquet. Vérifier la licence de chaque ressource importée. Aucun changement de canal de release ni déploiement n’est nécessaire pour effectuer ces lots.
 - [ ] Mettre à jour la matrice après exécution avec les éléments effectivement partagés, les adaptations, et les suites rejouées. Garder les modèles OCR et l’éditeur d’overlay complet comme candidats futurs si le corpus fait ressortir un besoin mesuré. Les résultats d’installation et de test en jeu doivent rester identifiables dans le compte rendu.
