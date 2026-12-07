@@ -15,11 +15,11 @@
 
 ## Exécution
 
-- [ ] Mesurer la référence actuelle à partir du flux et du lecteur Rust existants. Relever taille transférée, âge des cotations, délai jusqu’au premier affichage et nombre de requêtes. Préparer un inventaire de test reproductible.
-- [ ] Implémenter le rafraîchissement du cache dans `backend/price-cache-vps`. Tester HTTP 200, HTTP 304, panne amont, persistance après redémarrage, vieillissement des données et limites de taille. Utiliser un fichier JSON remplacé atomiquement pour le premier pilote. Une base sera utile si une interrogation par lot ou un historique devient nécessaire.
-- [ ] Vérifier dans l’application installée le raccordement du fournisseur pilote au lecteur Rust, à Maîtrise et au planificateur de Reliques. Comparer les cotations à partir du même relevé de ventes clôturées. Vérifier le retour au cache local en cas de panne et le traitement des ETags par source.
-- [ ] Confirmer l’accès SSH à un VPS existant et réservé pour ce pilote, sa marge CPU/RAM/disque, le runtime et l’entrée HTTPS. Déployer dans un répertoire et un service propres, avec un utilisateur non privilégié et une procédure de retrait. Vérifier le réveil après redémarrage du service, les réponses locales puis HTTPS et l’absence de modifications des services existants.
-- [ ] Comparer les deux sources depuis le même poste, sur le même inventaire et le même scénario Maîtrise et Reliques. Répéter à froid et à chaud. Conserver les valeurs de prix comparées, le nombre de requêtes, les octets, les médianes de délai, la fraîcheur et le comportement pendant un refus amont. Conclure séparément sur le gain Windows et les mesures Linux effectivement disponibles.
+- [x] Mesurer la référence actuelle à partir du flux et du lecteur Rust existants. Relever taille transférée, âge des cotations, délai jusqu’au premier affichage et nombre de requêtes. Préparer un inventaire de test reproductible.
+- [x] Implémenter le rafraîchissement du cache dans `backend/price-cache-vps`. Tester HTTP 200, HTTP 304, panne amont, persistance après redémarrage, vieillissement des données et limites de taille. Utiliser un fichier JSON remplacé atomiquement pour le premier pilote. Une base sera utile si une interrogation par lot ou un historique devient nécessaire.
+- [x] Vérifier dans l’application installée le raccordement du fournisseur pilote au lecteur Rust, à Maîtrise et au planificateur de Reliques. Comparer les cotations à partir du même relevé de ventes clôturées. Vérifier le retour au cache local en cas de panne et le traitement des ETags par source.
+- [x] Confirmer l’accès SSH à un VPS existant et réservé pour ce pilote, sa marge CPU/RAM/disque, le runtime et l’entrée HTTPS. Déployer dans un répertoire et un service propres, avec un utilisateur non privilégié et une procédure de retrait. Vérifier le réveil après redémarrage du service, les réponses locales puis HTTPS et l’absence de modifications des services existants.
+- [x] Comparer les deux sources depuis le même poste, sur le même inventaire et le même scénario Maîtrise et Reliques. Répéter à froid et à chaud. Conserver les valeurs de prix comparées, le nombre de requêtes, les octets, les médianes de délai, la fraîcheur et le comportement pendant un refus amont. Conclure séparément sur le gain Windows et les mesures Linux effectivement disponibles.
 
 ## Premier relevé
 
@@ -77,4 +77,12 @@ L’entrée de test a exposé uniquement `GET /v1/snapshot` sur HTTPS en boucle 
 
 Dans le paquet NSIS installé avec cette URL HTTPS, Maîtrise a chargé 885 cotations dont Rhino Prime à 18 platines en 706 ms à froid puis 37 ms à chaud. Reliques, après chargement de Maîtrise, a relu 18 platines en 4 ms. Avec un fichier de certificat invalide, le client a signalé l’erreur et a conservé le prix issu du disque. Au rétablissement du certificat, la revalidation a conservé la cotation sans avertissement.
 
-La diffusion suivra sur une URL HTTPS publique stable, avec un certificat public, uniquement pour `GET /v1/snapshot`. Elle fera l’objet d’une recette du paquet sur un autre réseau, avec la confiance normale du système et sans tunnel. L’entrée privée était réservée au benchmark.
+## Recette HTTPS publique
+
+L’adresse IPv4 réservée `82.70.239.253` sert uniquement `GET /v1/snapshot` avec un certificat public reconnu par Windows. Le paquet NSIS de test a chargé puis enregistré la même génération et le même ETag depuis le réseau du PC. Depuis une sortie Internet distincte passant par le proxy CONNECT temporaire sur `frontignan-ci-dedie`, le cache disque de l’URL a été mis de côté avant le lancement. Le client a validé TLS avec le magasin normal, recréé son cache et retrouvé 18 platines dans Reliques (930 ms à froid) puis dans Maîtrise parmi 885 cotations (38 ms à chaud). Le proxy était limité à la destination du pilote et paramétré dans le processus de test.
+
+Sur un relevé réseau public, la source a transféré 302 069 octets en 184 ms, contre 96 586 octets en 32 ms pour le pilote. La conditionnelle du pilote a rendu 304 en 6 ms sans corps. Les 7 019 entrées conservées sont identiques sur la même génération. Ces délais publics sont des échantillons uniques. Les médianes de rendu sur le rejeu contrôlé restent la référence pour évaluer l’effet de la compaction seule.
+
+Le proxy temporaire de recette a été fermé après vérification de trois CONNECT vers l’URL depuis le second VPS. Le certificat public est géré par Caddy et dispose d’une fenêtre de renouvellement automatique. Le renouvellement effectif reste à observer au premier cycle. La procédure de retrait de l’entrée publique et des seules règles réseau dédiées est consignée dans `D:/Codex/ops/wfhelper-prices-public-20261207/exploitation.md`.
+
+Le pilote sert des estimations agrégées pour deux fonctionnalités complémentaires, sans comptes ni annonces individuelles. Les [conditions d’utilisation de Warframe.market](https://warframe.market/tos) demandent une prise de contact avant la diffusion d’une application utilisant l’API. La source publique par défaut reste celle de la version actuelle. La diffusion dans un paquet destiné aux utilisateurs relève d’un lot distinct.
