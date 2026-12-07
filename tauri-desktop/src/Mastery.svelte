@@ -1420,7 +1420,7 @@
           <button type="button" disabled={onlineCodexBusy || codexImportBusy || onlineCodexWait > 0}
             onclick={() => fetchOnlineCodex(null, true)}>Consulter le profil associé à l’inventaire</button>
         {/if}
-        <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe et conservé en mémoire pendant la session du Codex.</p>
+        <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe. Les scans d’un profil associé à l’inventaire sont enregistrés sur cet appareil.</p>
         <form class="filters" onsubmit={submitOnlineCodex}>
           <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
           <button type="submit" disabled={onlineCodexBusy || codexImportBusy} aria-disabled={onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>

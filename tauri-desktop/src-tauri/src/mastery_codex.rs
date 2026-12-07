@@ -76,6 +76,10 @@ impl OnlineCodexSession {
         }
     }
 
+    fn is_bound_refresh(&self, account: &str, active: Option<&str>, requested_binding: bool, manual: bool) -> bool {
+        requested_binding || (Some(account) == active && (manual || self.bound))
+    }
+
     fn finish(&mut self, account: &str, result: Result<Value, String>) -> Result<Value, String> {
         if self.last_success.as_ref().is_some_and(|(previous, _)| previous != account) {
             self.last_success = None;
@@ -426,12 +430,13 @@ pub(crate) async fn refresh_online_codex(
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
         session.reconcile_binding(active.as_deref());
         let account_id = if requested_binding {
-            Some(active.ok_or("Aucun profil associé à cet inventaire.")?)
+            Some(active.clone().ok_or("Aucun profil associé à cet inventaire.")?)
         } else {
             account_id
         };
-        let bound = requested_binding || (account_id.is_none() && session.bound);
+        let manual = account_id.is_some() && !requested_binding;
         let account_id = session.account_for_refresh(account_id)?;
+        let bound = session.is_bound_refresh(&account_id, active.as_deref(), requested_binding, manual);
         if session.last_success.as_ref().is_some_and(|(id, _)| id != &account_id) {
             session.forget();
         }
@@ -443,7 +448,9 @@ pub(crate) async fn refresh_online_codex(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let result = load_online_scans(&account_id, fetch_public_profile);
-        if bound && active_bound_account(&app).as_deref() != Some(account_id.as_str()) {
+        let state = app.state::<Mutex<crate::Library>>();
+        let library = state.lock().map_err(|_| "Inventaire occupé.")?;
+        if bound && inventory_account(&app, &library).as_deref() != Some(account_id.as_str()) {
             return Err("L’association du profil a changé pendant la consultation.".into());
         }
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
@@ -470,7 +477,6 @@ pub(crate) fn current_online_codex(app: tauri::AppHandle) -> Result<Value, Strin
     let active = inventory_account(&app, &library);
     let link_revision = (!library.inventory_disabled && library.inventory.snapshot_sha256().is_some() && active.is_none())
         .then(|| library.inventory.revision()).flatten();
-    drop(library);
     let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
     session.reconcile_binding(active.as_deref());
     if let (Some(account), Some(path)) = (&active, bound_report_path(&app)) {
@@ -810,6 +816,19 @@ mod tests {
         std::fs::write(&binding, json!({"accountId":"abcdef0123456789abcdef01","hash":hash}).to_string()).unwrap();
         assert_eq!(bound_account(&snapshot, &accepted), None);
         assert_eq!(bound_account(&snapshot, &crate::Inventory::default()), None);
+    }
+
+    #[test]
+    fn typing_the_associated_account_preserves_the_inventory_binding() {
+        let account = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        let mut session = OnlineCodexSession::default();
+        assert!(session.is_bound_refresh(account, Some(account), false, true));
+        assert!(!session.is_bound_refresh(other, Some(account), false, true));
+        assert!(!session.is_bound_refresh(account, None, false, true));
+        assert!(!session.is_bound_refresh(account, Some(account), false, false));
+        session.bound = true;
+        assert!(session.is_bound_refresh(account, Some(account), false, false));
     }
 
     #[test]
