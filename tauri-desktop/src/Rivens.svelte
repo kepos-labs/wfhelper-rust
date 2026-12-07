@@ -258,6 +258,7 @@
     <dl>
       <div><dt>Rang du mod</dt><dd>{selected.rank ?? '—'}</dd></div>
       <div><dt>Maîtrise requise</dt><dd>{selected.mastery ?? '—'}</dd></div>
+      <div><dt>Endo à la dissolution</dt><dd>{selected.dissolve_endo == null ? 'Inconnu' : number.format(selected.dissolve_endo) + ' (estimation)'}</dd></div>
       <div><dt>Polarité</dt><dd>{selected.polarity ?? '—'}</dd></div>
       {#if selected.disposition != null}<div><dt>Disposition</dt><dd>{number.format(selected.disposition)}</dd></div>{/if}
     </dl>

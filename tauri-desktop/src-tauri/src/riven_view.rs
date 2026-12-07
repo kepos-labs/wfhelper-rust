@@ -30,6 +30,7 @@ struct Row {
     rank: Option<u64>,
     rerolls: Option<u64>,
     mastery: Option<u64>,
+    dissolve_endo: Option<u64>,
     polarity: Option<String>,
     grade: Option<&'static str>,
     disposition: Option<f64>,
@@ -57,8 +58,19 @@ struct Challenge {
     complication: Option<String>,
 }
 
+// From WFHelper 06fa6897, config/shared/rivenEndo.ts (MIT).
+// Preserve unknown fingerprint fields rather than treating them as zero.
+fn dissolve_endo(riven: &rivens::Riven) -> Option<u64> {
+    let mastery = riven.mastery?.clamp(8, 16);
+    let rank = riven.rank?.min(8);
+    let rerolls = riven.rerolls?.min(10_000);
+    let rank_endo = 45 * (1_u64 << rank) / 2;
+    Some(100 * (mastery - 8) + rank_endo + 200 * rerolls - 7)
+}
+
 impl Row {
     fn from_riven(riven: rivens::Riven, catalog: Option<&MagnitudeCatalog>) -> Self {
+        let dissolve_endo = dissolve_endo(&riven);
         let grade = riven_grade::overall_grade(
             riven
                 .stats
@@ -94,6 +106,7 @@ impl Row {
             rank: riven.rank,
             rerolls: riven.rerolls,
             mastery: riven.mastery,
+            dissolve_endo,
             polarity: riven.polarity,
             grade,
             disposition,
@@ -521,6 +534,38 @@ fn matches_attributes(offer: &Offer, positives: &[String], negatives: &[String])
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn projects_an_endo_estimate_only_from_complete_individual_riven_data() {
+        let rifle = "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare";
+        let cases = [
+            (json!({"lvlReq":13,"lvl":0,"rerolls":0}), Some(515_u64)),
+            (json!({"lvlReq":8,"lvl":0,"rerolls":0}), Some(15)),
+            (json!({"lvlReq":16,"lvl":8,"rerolls":10}), Some(8553)),
+            (json!({"lvlReq":14,"lvl":3,"rerolls":2}), Some(1173)),
+            (json!({"lvlReq":99,"lvl":0,"rerolls":u64::MAX}), Some(2_000_815)),
+            (json!({"lvlReq":8,"lvl":99,"rerolls":0}), None),
+            (json!({"lvlReq":8,"lvl":0}), None),
+            (json!({"lvlReq":8,"rerolls":0}), None),
+            (json!({"lvl":0,"rerolls":0}), None),
+        ];
+        let upgrades: Vec<_> = cases.iter().map(|(fingerprint, _)| {
+            let mut fingerprint = fingerprint.clone();
+            fingerprint["compat"] = json!("/Lotus/Weapon/Fixture");
+            json!({"ItemType":rifle,"UpgradeFingerprint":fingerprint})
+        }).collect();
+        let inventory = json!({
+            "Upgrades": upgrades,
+            "RawUpgrades": [{"ItemType":"/Lotus/Upgrades/Mods/Randomized/RawRifleRandomMod","ItemCount":6}],
+        });
+        let rows: Vec<_> = rivens::project(&inventory).unwrap().into_iter()
+            .map(|riven| serde_json::to_value(Row::from_riven(riven, None)).unwrap())
+            .collect();
+        for (row, (_, expected)) in rows.iter().zip(cases) {
+            assert_eq!(row.get("dissolve_endo"), Some(&json!(expected)));
+        }
+        assert_eq!(rows.last().unwrap().get("dissolve_endo"), Some(&Value::Null));
+    }
 
     #[test]
     fn offer_comparison_keeps_bids_distinct_from_direct_sales_and_filters_invalid_rows() {
