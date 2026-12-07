@@ -113,6 +113,34 @@ mod tests {
             assert_eq!(ids, [Some("/Lotus/Test/Rhino"), Some("/Lotus/Test/Mag"), None]);
         }
     }
+
+    #[test]
+    fn missing_french_recipe_labels_use_only_exact_warframe_blueprint_aliases() {
+        const RHINO: &str = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeBlueprint";
+        const MAG: &str = "/Lotus/Types/Recipes/WarframeRecipes/MagPrimeBlueprint";
+        const WEAPON: &str = "/Lotus/Types/Recipes/Weapons/FixturePrimeBlueprint";
+        let catalog = Catalog::parse(&serde_json::json!([
+            {"uniqueName":"/Lotus/Test/Relic","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Rhino Prime Blueprint","uniqueName":RHINO}},
+                {"chance":11,"item":{"name":"Mag Prime Blueprint","uniqueName":MAG}},
+                {"chance":11,"item":{"name":"Fixture Prime Blueprint","uniqueName":WEAPON}}
+            ]}
+        ])).unwrap();
+        let aliases = french_prime_blueprints(&catalog);
+        let index = RewardIndex::with_names(&catalog, |id| {
+            aliases.get(id).map(String::as_str).unwrap_or_else(|| item_name(id))
+        });
+        for (en, fr, id) in [
+            ("Rhino Prime Blueprint", "Schéma de Rhino Prime", RHINO),
+            ("Mag Prime Blueprint", "Schéma de Mag Prime", MAG),
+        ] {
+            for label in [en, fr] {
+                assert_eq!(index.find(label).and_then(|item| item.item_id.as_deref()), Some(id));
+            }
+        }
+        assert!(index.find("Schéma de Fixture Prime").is_none());
+        assert!(index.find("Schéma de Rhino Prim").is_none());
+    }
 }
 
 #[tauri::command]
