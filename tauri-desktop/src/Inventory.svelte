@@ -8,6 +8,7 @@
   import { inventoryValue } from './inventoryValue.js';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
+  import PetGenetics from './PetGenetics.svelte';
   let { onMarket, onSources, initialItem } = $props();
 
   const pageSize = 48;
@@ -30,6 +31,7 @@
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
   let sets = $state.raw([]);
+  let animals = $state.raw([]);
   let source = $state(null);
   let revision = null;
   let busy = $state(false);
@@ -267,6 +269,7 @@
           search: normal([row.name, row.id, categoryName(row.category), ...row.parts.map((part) => part.name)].join(' ')),
         }));
         source = snapshot.source;
+        animals = snapshot.pet_genetics ?? [];
         revision = snapshot.revision;
         warning = snapshot.warning ?? '';
         void readValuation();
@@ -358,6 +361,9 @@
 </search>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
+{/if}
+{#if group === 'pets' && source != null}
+  <PetGenetics animals={animals.filter((animal) => normal([animal.name, animal.species_name, animal.species].join(' ')).includes(normal(query.trim())))} />
 {/if}
 {#if valuationAvailable}
   <section class="inventory-value" aria-label="Estimation du stock">

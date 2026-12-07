@@ -9,6 +9,7 @@ mod foundry_view;
 mod history_view;
 mod inventory_source;
 mod inventory_sets;
+mod pet_genetics;
 mod item_catalog;
 mod market_view;
 mod mastery_view;
@@ -218,6 +219,7 @@ struct InventoryRow {
 struct InventorySnapshot {
     rows: Vec<InventoryRow>,
     sets: Vec<inventory_sets::PrimeSet>,
+    pet_genetics: Vec<pet_genetics::Animal>,
     source: Option<u64>,
     revision: Option<String>,
     warning: Option<String>,
@@ -697,6 +699,7 @@ async fn inventory_snapshot(
         Ok(Some(InventorySnapshot {
             rows,
             sets: inventory_sets::prime_sets(inventory),
+            pet_genetics: pet_genetics::project(inventory.snapshot()),
             source: source_time(inventory),
             revision,
             warning,
