@@ -1,0 +1,36 @@
+# Plan de réutilisation de WFHelper Electron
+
+> Appliquer les lots dans des branches de travail isolées. Les lots qui ne partagent pas de fichiers peuvent être exécutés en parallèle. Valider chaque lot sur son point d’entrée réel.
+
+**Objectif.** Accélérer la parité avec WFHelper Electron en réutilisant ses scénarios, données, composants et règles utiles. Voir l’[audit de référence](2026-12-07-electron-reuse-audit.md).
+
+**Architecture.** Svelte 5, Tauri 2 et Rust restent la pile de production. Les données existantes continuent de passer par leurs interfaces actuelles. Les tests Electron apportent leurs entrées et résultats attendus aux suites Rust, JavaScript et installées déjà présentes.
+
+## Lot 1 — Scénarios de parité partagés
+
+- [ ] Reprendre les entrées brutes de `e2e/offlineScenario.ts`, les attentes de `e2e/world-{overview,dailies}.spec.ts` et les cas Torid/Nova de `tests/fixtures/world/circuitFixture.ts`. Porter les assertions sur les commandes Monde actuelles et le banc `tauri-desktop/scripts/smoke-linux-desktop.py`. Vérifier une rotation, une panne et l’absence de faux état après une mise à jour.
+- [ ] Reprendre dans `e2e/syndicates.spec.ts`, `e2e/mastery-{roadmap,breakdown,subsumed}.spec.ts` et `e2e/foundry-warframe-set-chain.spec.ts` un cas significatif par domaine. Vérifier le stock partagé lors des sacrifices, l’XP déjà acquise, le suivi d’un Incarnon et le dédoublonnage des composants. Utiliser les suites Rust et les scripts de recette existants.
+- [ ] Reprendre les attentes de `e2e/relic-{reward-order,owned-sort}.spec.ts` et `tests/main/relicRewardOrder.test.ts` avec les suites Reliques Rust et JS. Vérifier l’ordre des six récompenses, les raffinements, les prix inconnus et le cache VPS. Mesurer les divergences et appliquer les corrections confirmées.
+
+## Lot 2 — Captures et calculs de Rivens
+
+- [ ] Réutiliser le manifeste et les quatre captures de `scripts/reward-scan-e2e/fixtures/public/`. Vérifier leur SHA-256, puis exécuter `reward_ocr::recognize_slot_candidates` et le `RewardIndex` sur des images de test et un catalogue local. Conserver les identifiants par colonne. Ajouter un écran sans récompense et des cas en français et anglais selon la langue des objets. Consigner ce qui est synthétique et ce qui provient d’une session réelle.
+- [ ] Valider le parcours du fichier choisi via `reward_capture.rs` sur Windows installé. Comparer les résultats aux attentes du manifeste et corriger les écarts de recadrage ou de reconnaissance. Mesurer les images non reconnues et les identifiants erronés séparément. Consigner les limites Linux et l’état du test en jeu.
+- [ ] Reprendre `config/shared/rivenEndo.ts`, `tests/main/rivenEndo.test.ts` et `tests/fixtures/riven/roll-scan-replay.json`. Intégrer le calcul Endo en lecture seule dans `riven_view.rs` et `Rivens.svelte`, en gardant la valeur inconnue pour une entrée incomplète. Vérifier au minimum rang, relances et valeur absente. Comparer les replays à la notation existante avant de modifier celle-ci.
+
+## Lot 3 — Inventaire, animaux et composants d’interface
+
+- [ ] Identifier les champs d’inventaire déjà exposés par Rust qui permettent de savoir qu’un objet est équipé, qu’un exemplaire est protégé ou qu’un stock est nécessaire à une recette. Reprendre les cas de `tests/renderer/lib/inventory/safetyRules.test.ts` et les fonctions pertinentes de `safetyRules.ts` et `partConsumers.ts` dans le calcul existant. Les planchers qui protègent les mêmes unités se combinent par maximum. Vérifier qu’aucun état incomplet ne présente un objet comme libre à la vente.
+- [ ] Réutiliser `src/data/petTraits.json` et les cas `pet-genetics.spec.ts` et `pets-inventory.spec.ts`. Ajouter la projection des traits à l’inventaire en lecture seule. Tester les variantes et la présence de traits ou de localisation inconnus.
+- [ ] Reprendre une primitive Svelte ciblée, par exemple le sélecteur segmenté, et l’employer dans deux vues où l’interface se répète. Garder la feuille de style actuelle et les dialogues natifs. Vérifier clavier, état actif, focus et thèmes. Pour la langue des objets, reprendre les tests amont sur la séparation interface/catalogue. Étendre l’usage uniquement si le premier port réduit la duplication.
+
+## Lot 4 — Analyse des échanges et simulation de marché
+
+- [ ] Reprendre le calcul FIFO de `src/lib/stats/tradeAnalytics.ts` avec ses tests TypeScript comme oracle. Utiliser le registre Rust existant. Couvrir rachat, revente, coût partiellement connu, vraie valeur zéro et lignes non valorisables. Vérifier le résultat dans la vue Analyse avec un registre fictif.
+- [ ] Reprendre le calcul de `pricingStrategies.ts` et `config/shared/wfmOrders.ts` dans une simulation locale, après intégration du stock disponible du lot 3. Comparer les décisions de prix aux tests amont, dont le cas de quantité insuffisante. Garder les écritures distantes et les comptes dans leur propre chantier.
+
+## Validation et clôture
+
+- [ ] Utiliser `node --test src/*.test.js` dans `tauri-desktop`, les suites Cargo des deux manifestes et `npm run build` pour les chemins touchés. Donner les résultats Windows et Linux des workflows Tauri, dont la montée de version et la conservation des données. Consigner explicitement tout environnement indisponible.
+- [ ] Pour chaque lot, citer le fichier source et le commit amont, l’interface Tauri touchée, les tests repris, et les effets observés sur les dépendances et la taille du paquet. Vérifier la licence de chaque ressource importée. Aucun changement de canal de release ni déploiement n’est nécessaire pour effectuer ces lots.
+- [ ] Mettre à jour la matrice après exécution avec les éléments effectivement partagés, les adaptations, et les suites rejouées. Garder les modèles OCR et l’éditeur d’overlay complet comme candidats futurs si le corpus fait ressortir un besoin mesuré. Les résultats d’installation et de test en jeu doivent rester identifiables dans le compte rendu.
