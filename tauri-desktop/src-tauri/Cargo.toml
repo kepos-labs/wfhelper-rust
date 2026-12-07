@@ -18,7 +18,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tempfile = "3"
-ureq = { version = "3", default-features = false, features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls"] }
 wfhelper-rust = { path = "../../rust-desktop" }
 
 [target.'cfg(windows)'.dependencies]

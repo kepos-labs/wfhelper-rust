@@ -1,0 +1,23 @@
+[Unit]
+Description=WFHelper Rust pilot price cache
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=wfhelper-price-cache
+WorkingDirectory=/opt/wfhelper-price-cache
+Environment=WFHELPER_PRICE_CACHE_PATH=/var/lib/wfhelper-price-cache/prices.json
+Environment=WFHELPER_PRICE_PORT=8789
+ExecStart=/usr/bin/node /opt/wfhelper-price-cache/server.mjs
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=180M
+
+[Install]
+WantedBy=multi-user.target

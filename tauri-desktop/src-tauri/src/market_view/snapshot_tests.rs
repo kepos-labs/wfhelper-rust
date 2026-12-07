@@ -184,3 +184,68 @@ fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+#[test]
+fn price_pilot_requires_https_or_the_local_test_server() {
+    assert!(super::pilot_url("https://prices.example.test/v1/snapshot").is_some());
+    assert!(super::pilot_url("http://127.0.0.1:8789/v1/snapshot").is_some());
+    assert!(super::pilot_url("http://prices.example.test/v1/snapshot").is_none());
+    assert!(super::pilot_url("https://user@prices.example.test/v1/snapshot").is_none());
+    assert!(super::pilot_url("https://prices.example.test/unrelated").is_none());
+}
+
+#[test]
+fn pilot_gzip_quote_survives_conditional_fetch_and_offline_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = serde_json::json!({
+        "version": 1, "generatedAt": NOW,
+        "prices": {"rhino_prime":{"status":"ok","median":17.5,"timestamp":NOW,"priceBasis":PRICE_BASIS}},
+        "meta": {}, "orderSummaries": {}
+    });
+    let mut node = std::process::Command::new("node");
+    let output = node.args(["-e", "process.stdout.write(require('node:zlib').gzipSync(process.argv[1]))",
+        &snapshot.to_string()]).output().unwrap();
+    assert!(output.status.success());
+    let compressed = output.stdout;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = pilot_url(&format!("http://{}/v1/snapshot", listener.local_addr().unwrap())).unwrap();
+    let server = thread::spawn(move || {
+        for attempt in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                    Err(error) => panic!("Pilot test server did not receive request: {error}"),
+                }
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let headers = std::io::BufReader::new(&mut socket).lines()
+                .map(Result::unwrap).take_while(|line| !line.is_empty()).take(32).collect::<Vec<_>>();
+            assert!(headers.iter().any(|header| header.to_ascii_lowercase().starts_with("accept-encoding: gzip")));
+            if attempt == 0 {
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nETag: \"pilot\"\r\nConnection: close\r\n\r\n", compressed.len()).unwrap();
+                socket.write_all(&compressed).unwrap();
+            } else {
+                assert!(headers.iter().any(|header| header.eq_ignore_ascii_case("if-none-match: \"pilot\"")));
+                write!(socket, "HTTP/1.1 304 Not Modified\r\nETag: \"pilot\"\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        }
+    });
+    let agent = ureq::Agent::new_with_config(snapshot_config(Duration::from_secs(3), None));
+    let mut response = request_snapshot(&agent, &url, None).unwrap().unwrap();
+    let bytes = response.body_mut().with_config().limit(LIMIT).read_to_vec().unwrap();
+    let parsed = parse_snapshot(&bytes, NOW).unwrap();
+    let catalog = MarketCatalog::parse(br#"{"data":[{"slug":"rhino_prime","gameRef":"/Lotus/Test/RhinoPrime"}]}"#).unwrap();
+    let path = dir.path().join("pilot-prices.json");
+    save_cache(&path, &StoredSnapshot {
+        version: 1, generated_at: parsed.generated_at, checked_at: NOW, etag: Some("\"pilot\"".into()),
+        prices: project_quotes(&parsed, &catalog, NOW),
+    }).unwrap();
+    assert!(request_snapshot(&agent, &url, Some("\"pilot\"")).unwrap().is_none());
+    server.join().unwrap();
+    assert!(request_snapshot(&agent, &url, None).is_err());
+    assert_eq!(quote_view(&read_cache(&path, NOW + 1000).unwrap().prices, NOW + 1000)
+        ["/Lotus/Test/RhinoPrime"].price, Some(17.5));
+}

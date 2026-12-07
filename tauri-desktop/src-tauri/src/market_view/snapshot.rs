@@ -21,6 +21,20 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 30_000;
 const MIN_RETRY_MS: i64 = 60_000;
 
+fn pilot_url(value: &str) -> Option<String> {
+    let uri: ureq::http::Uri = value.parse().ok()?;
+    let authority = uri.authority()?;
+    let scheme = uri.scheme_str()?;
+    let allowed_scheme = scheme == "https"
+        || (scheme == "http" && authority.host() == "127.0.0.1");
+    (allowed_scheme && !authority.as_str().contains('@') && uri.path() == "/v1/snapshot")
+        .then(|| uri.to_string())
+}
+
+fn configured_pilot_url() -> Option<String> {
+    pilot_url(&std::env::var("WFHELPER_PRICE_PILOT_URL").ok()?)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PriceEntry {
@@ -217,11 +231,20 @@ fn save_cache(path: &Path, data: &StoredSnapshot) -> Result<(), ()> {
 }
 
 fn cache_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let name = configured_pilot_url().map_or_else(
+        || "market-public-prices-v1.json".to_owned(),
+        |url| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            url.hash(&mut hash);
+            format!("market-pilot-prices-v1-{:016x}.json", hash.finish())
+        },
+    );
     Some(
         app.path()
             .app_cache_dir()
             .ok()?
-            .join("market-public-prices-v1.json"),
+            .join(name),
     )
 }
 
@@ -324,7 +347,8 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         Duration::from_secs(8),
         ureq::Proxy::try_from_env(),
     ));
-    let Some(mut response) = request_snapshot(&agent, URL, tag)? else {
+    let pilot = configured_pilot_url();
+    let Some(mut response) = request_snapshot(&agent, pilot.as_deref().unwrap_or(URL), tag)? else {
         return Ok(Refresh::Unchanged);
     };
     let etag = response

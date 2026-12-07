@@ -1,0 +1,21 @@
+# Cache pilote de cotations
+
+Utiliser Node.js 22 ou 24. Le worker écoute sur `127.0.0.1:8789` et initialise le cache à partir du flux WFHelper. Le point de terminaison est `GET /v1/snapshot`. Il renvoie 503 tant que le premier instantané valide manque.
+
+## Vérification locale
+
+```sh
+node --test backend/price-cache-vps/cache.test.mjs
+node backend/price-cache-vps/server.mjs
+curl -fsS -D - -o /dev/null http://127.0.0.1:8789/v1/snapshot
+```
+
+Le service accepte `WFHELPER_PRICE_CACHE_PATH` pour séparer les essais. L’appli Rust sélectionne la source pilote au lancement par `WFHELPER_PRICE_PILOT_URL`, par exemple `http://127.0.0.1:8789/v1/snapshot` en local ou l’URL HTTPS du VPS.
+
+Pour mesurer les octets réellement transférés, le délai jusqu’à la réponse et la réutilisation via ETag, lancer `node backend/price-cache-vps/measure-transfer.mjs PILOT_URL`. Le nombre de répétitions est limité à une contre le flux public. Pour des répétitions immédiates, fournir un point de terminaison de référence local avec le même relevé figé comme troisième argument. Les valeurs sont comparables seulement si les générations correspondent.
+
+## Installation sur un VPS autorisé
+
+Vérifier que Node se trouve à `/usr/bin/node` et que le port local est libre. Installer les deux fichiers JavaScript sous `/opt/wfhelper-price-cache`, propriété de root, en lecture pour le service. Installer l’unité `wfhelper-price-cache.service` sous `/etc/systemd/system`, puis exécuter `systemctl daemon-reload` et `systemctl enable --now wfhelper-price-cache`. La base locale se trouve sous `/var/lib/wfhelper-price-cache`.
+
+Vérifier HTTP 200 et l’ETag sur la boucle locale, puis tester HTTP 304 avec `If-None-Match`. Redémarrer le service et vérifier que l’instantané est servi depuis le disque. Pour le pilote distant, ajouter une route dédiée dans l’entrée HTTPS existante, avec les restrictions d’accès du pilote. Retirer cette route puis désactiver l’unité avec `systemctl disable --now wfhelper-price-cache` pour revenir à la configuration précédente.

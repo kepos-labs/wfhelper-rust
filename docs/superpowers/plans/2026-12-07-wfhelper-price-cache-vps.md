@@ -1,0 +1,32 @@
+# Cache de cotations WFHelper sur VPS
+
+> Exécuter les lots dans l’ordre et consigner les preuves de fonctionnement et de mesure.
+
+**Objectif.** Déployer un cache pilote sur un VPS Kêpos Labs et mesurer l’effet sur Maîtrise et Reliques avec le même inventaire et les mêmes cotations.
+
+**Architecture.** WFHelper Rust possède déjà un lecteur d’instantané commun, des validations de prix et un cache disque. Le pilote récupère le flux public compatible de WFHelper, en extrait les cotations nécessaires et garde une copie persistante. Le VPS répond par HTTPS via un point de terminaison de test. L’application sélectionne explicitement ce point de terminaison pour les essais.
+
+## Contrat et périmètre
+
+- Conserver `version`, `generatedAt`, `prices`, `meta` et `orderSummaries` dans le contrat attendu par `market_view/snapshot.rs`. Le pilote peut rendre les deux dernières tables vides. Préserver la base `closed-volume-average-48h-v1`, la date par cotation et les statuts inconnus.
+- Utiliser le flux public WFHelper avec un agent identifiable, une requête conditionnelle via ETag et un intervalle respectant la fraîcheur annoncée par l’amont. Conserver le dernier instantané valide si le serveur renvoie une erreur, un corps illisible ou une limitation. Aucune collecte par objet sur le VPS pour ce pilote.
+- Garder la configuration du pilote explicite. Exposer uniquement la lecture du snapshot et son état de fraîcheur. Garder inventaires, quantités, données de compte et secrets hors du service.
+- Vérifier l’usage des données avant exposition publique. Le pilote sert à mesurer le cache pour Maîtrise et Reliques. La branche de livraison conserve la source existante par défaut.
+
+## Exécution
+
+- [ ] Mesurer la référence actuelle à partir du flux et du lecteur Rust existants. Relever taille transférée, âge des cotations, délai jusqu’au premier affichage et nombre de requêtes. Préparer un inventaire de test reproductible.
+- [ ] Implémenter le rafraîchissement du cache dans `backend/price-cache-vps`. Tester HTTP 200, HTTP 304, panne amont, persistance après redémarrage, vieillissement des données et limites de taille. Utiliser un fichier JSON remplacé atomiquement pour le premier pilote. Une base sera utile si une interrogation par lot ou un historique devient nécessaire.
+- [ ] Raccorder le fournisseur pilote au lecteur Rust dans `tauri-desktop/src-tauri/src/market_view/snapshot.rs`. Tester le même résultat en platines pour Maîtrise et Reliques et le retour au cache local en cas de panne. Vérifier le traitement des ETags par source.
+- [ ] Confirmer l’accès SSH à un VPS existant et réservé pour ce pilote, sa marge CPU/RAM/disque, le runtime et l’entrée HTTPS. Déployer dans un répertoire et un service propres, avec un utilisateur non privilégié et une procédure de retrait. Vérifier le réveil après redémarrage du service, les réponses locales puis HTTPS et l’absence de modifications des services existants.
+- [ ] Comparer les deux sources depuis le même poste, sur le même inventaire et le même scénario Maîtrise et Reliques. Répéter à froid et à chaud. Conserver les valeurs de prix comparées, le nombre de requêtes, les octets, les médianes de délai, la fraîcheur et le comportement pendant un refus amont. Conclure séparément sur le gain Windows et les mesures Linux effectivement disponibles.
+
+## Premier relevé
+
+Le 7 décembre, le flux WFHelper a répondu avec HTTP 200, un ETag et un corps de 2 523 169 octets. Il contenait 7 047 entrées au format attendu par Rust, dont 4 796 cotations. Le VPS OCI identifié dans les notes historiques répond à SSH et a refusé la clé locale testée. L’accès, l’hôte final et l’entrée HTTPS restent à confirmer avant déploiement.
+
+Le pilote local sert 7 019 entrées compatibles dans 863 287 octets de JSON, soit 66 % de moins sur cet instantané. Le contrôle de boucle locale a obtenu HTTP 200, HTTP 304 avec ETag et HTTP 200 après redémarrage depuis le disque. Ce résultat porte sur le corps JSON avant compression et sur le service local. Les mesures comparatives des écrans et le déploiement VPS restent ouverts. Le code Rust permet d’activer ce fournisseur au lancement via `WFHELPER_PRICE_PILOT_URL`, avec un cache disque distinct par URL. Le lecteur est commun aux vues de cotation dans cette instance de test.
+
+La comparaison des objets retenus avec le flux source donne les mêmes valeurs, dates et statuts pour les 7 019 entrées. Les 28 entrées écartées portent le statut `no_data` et échouent aux validations du format consommateur. L’unité systemd de test et la procédure de retrait sont dans `backend/price-cache-vps`. L’unité reste à vérifier sur l’hôte final.
+
+Le pilote teste maintenant gzip et ETag par représentation. Sur le même relevé, le transfert gzip observé est de 301 824 octets pour le flux amont et de 96 586 pour le pilote local. Le lecteur Rust est testé de bout en bout avec un flux gzip, une réponse 304 puis un serveur arrêté et une reprise du prix exact depuis le disque. Les six tests ciblés Rust passent. Le script de mesure refuse les répétitions immédiates contre l’amont public après observation d’un HTTP 429 et accepte une référence locale figée pour les répétitions.
