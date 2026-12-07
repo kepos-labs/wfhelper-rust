@@ -14,6 +14,30 @@ pub(crate) fn recognize_slot_candidates(
 #[cfg(all(test, windows))]
 #[test]
 #[ignore = "requires Windows OCR language resources; run explicitly on the desktop"]
+fn blank_frame_has_no_reward_candidates() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("blank.bmp");
+    let (width, height) = (640_u32, 360_u32);
+    let image_bytes = width * height * 3;
+    let mut image = Vec::new();
+    image.extend(b"BM");
+    image.extend((54 + image_bytes).to_le_bytes());
+    image.extend(0_u32.to_le_bytes());
+    image.extend(54_u32.to_le_bytes());
+    image.extend(40_u32.to_le_bytes());
+    image.extend(width.to_le_bytes());
+    image.extend(height.to_le_bytes());
+    image.extend(1_u16.to_le_bytes());
+    image.extend(24_u16.to_le_bytes());
+    image.resize(54 + image_bytes as usize, 0);
+    std::fs::write(&path, image).unwrap();
+    let slots = recognize_slot_candidates(&path, 4).unwrap();
+    assert_eq!(slots, vec![Vec::<String>::new(); 4]);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires Windows OCR language resources; run explicitly on the desktop"]
 fn replays_public_electron_reward_captures_in_slot_order() {
     use serde_json::{json, Value};
     use wfhelper_rust::{relics::Catalog, reward_match::RewardIndex};
