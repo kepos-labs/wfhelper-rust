@@ -472,6 +472,17 @@ if mode == "mastery-cached-codex":
     print("Verified the installed Codex cache restored without a network request and cleared from disk.")
     sys.exit(0)
 
+if mode == "mastery-producer-codex":
+    button(window, "Maîtrise")
+    button(window, "Codex")
+    summary = find(window, "manual Codex profile disclosure", lambda _, name:
+                   name == "Actualisation manuelle depuis Warframe · Expérimental")
+    click(summary, "Actualisation manuelle depuis Warframe")
+    button(window, "Consulter le profil associé à l’inventaire")
+    includes_content(window, "Profil Warframe consulté · 2 relevés")
+    print("Verified the installed Codex read the game profile from the producer sidecar.")
+    sys.exit(0)
+
 if mode in {"mastery-online-codex", "mastery-link-codex"}:
     button(window, "Maîtrise")
     button(window, "Codex")

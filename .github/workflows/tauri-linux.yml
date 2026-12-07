@@ -317,7 +317,33 @@ jobs:
             stop_app
             wait_for_app_to_close
           }
+          verify_producer_codex() {
+            local executable="$1"
+            local inventory="$XDG_CONFIG_HOME/WFHelper/api-helper/inventory.json"
+            local association="${inventory%.json}.profile.json"
+            local hash
+            wait_for_app_to_close || return 1
+            printf '%s\n' '{"MiscItems":[],"RegularCredits":100}' > "$inventory"
+            hash=$(sha256sum "$inventory")
+            printf '{"accountId":"0123456789abcdef01234567","hash":"%s"}\n' "${hash%% *}" > "$association"
+            HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-producer-codex || result=1
+            stop_app
+            wait_for_app_to_close || return 1
+            printf '%s\n' '{"MiscItems":[],"RegularCredits":101}' > "$inventory"
+            hash=$(sha256sum "$inventory")
+            printf '{"accountId":"0123456789abcdef01234567","hash":"%s"}\n' "${hash%% *}" > "$association"
+            HTTPS_PROXY="http://127.0.0.1:1" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-cached-codex || result=1
+            stop_app
+            wait_for_app_to_close
+          }
           verify_linked_codex /usr/bin/wfhelper-tauri || exit 1
+          verify_producer_codex /usr/bin/wfhelper-tauri || exit 1
 
           export XDG_CONFIG_HOME="$root/appimage/config"
           export XDG_DATA_HOME="$root/appimage/data"
@@ -331,6 +357,7 @@ jobs:
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
           stop_app
           verify_linked_codex "$image" || exit 1
+          verify_producer_codex "$image" || exit 1
           exit "$result"
           BASH
 
