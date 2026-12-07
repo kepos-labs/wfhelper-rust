@@ -293,7 +293,11 @@ enum Refresh {
 
 type SnapshotResponse = ureq::http::Response<ureq::Body>;
 
-fn snapshot_config(timeout: Duration, proxy: Option<ureq::Proxy>) -> ureq::config::Config {
+fn snapshot_config(
+    timeout: Duration,
+    proxy: Option<ureq::Proxy>,
+    roots: ureq::tls::RootCerts,
+) -> ureq::config::Config {
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .proxy(proxy)
@@ -302,7 +306,7 @@ fn snapshot_config(timeout: Duration, proxy: Option<ureq::Proxy>) -> ureq::confi
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .root_certs(roots)
                 .build(),
         )
         .build()
@@ -343,11 +347,22 @@ fn request_snapshot(
 }
 
 fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refresh, (i64, String)> {
+    let pilot = configured_pilot_url();
+    let roots = match (pilot.as_deref(), std::env::var_os("WFHELPER_PRICE_PILOT_CA_PEM")) {
+        (Some(url), Some(path)) if url.starts_with("https://127.0.0.1:") => {
+            let cert = fs::read(path)
+                .ok()
+                .and_then(|bytes| ureq::tls::Certificate::from_pem(&bytes).ok())
+                .ok_or((MIN_RETRY_MS, "Certificat local du pilote de prix illisible.".into()))?;
+            ureq::tls::RootCerts::new_with_certs(&[cert])
+        }
+        _ => ureq::tls::RootCerts::PlatformVerifier,
+    };
     let agent = ureq::Agent::new_with_config(snapshot_config(
         Duration::from_secs(8),
         ureq::Proxy::try_from_env(),
+        roots,
     ));
-    let pilot = configured_pilot_url();
     let Some(mut response) = request_snapshot(&agent, pilot.as_deref().unwrap_or(URL), tag)? else {
         return Ok(Refresh::Unchanged);
     };

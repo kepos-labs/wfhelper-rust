@@ -91,7 +91,7 @@ fn local_rate_limit(retry_after: &str) -> (i64, String) {
             write!(socket, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {retry_after}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         }
     });
-    let config = snapshot_config(Duration::from_secs(3), None);
+    let config = snapshot_config(Duration::from_secs(3), None, ureq::tls::RootCerts::PlatformVerifier);
     let agent = ureq::Agent::new_with_config(config);
     let response = request_snapshot(
         &agent,
@@ -233,7 +233,9 @@ fn pilot_gzip_quote_survives_conditional_fetch_and_offline_restart() {
             }
         }
     });
-    let agent = ureq::Agent::new_with_config(snapshot_config(Duration::from_secs(3), None));
+    let agent = ureq::Agent::new_with_config(snapshot_config(
+        Duration::from_secs(3), None, ureq::tls::RootCerts::PlatformVerifier,
+    ));
     let mut response = request_snapshot(&agent, &url, None).unwrap().unwrap();
     let bytes = response.body_mut().with_config().limit(LIMIT).read_to_vec().unwrap();
     let parsed = parse_snapshot(&bytes, NOW).unwrap();

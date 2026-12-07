@@ -70,3 +70,11 @@ Avec le même paquet installé, le même inventaire et les deux relevés figés 
 Les prix affichés étaient identiques. Les séries se recouvrent et ce relevé ne démontre aucun gain d’affichage. Le transfert reste réduit de 68 %. Les entrées réseau du VPS ont été revérifiées. Seul le port 8789 est utilisé par le worker, sur la boucle locale. Le compte du pilote ne peut pas ajouter l’entrée système HTTPS. Aucun environnement Linux de bureau n’était disponible pour ces mesures.
 
 Le 7 décembre, vérification de la fraîcheur sur le VPS. Les réponses 200 et 304 donnent la date de génération du relevé, 03:32:56 UTC, et la dernière validation réussie auprès de l’amont, 05:00:12 UTC. L’ETag du relevé compressé est resté identique. Un test local vérifie que la date résiste au redémarrage et n’avance pas sur un 429 ou un instantané invalide.
+
+## Recette HTTPS privée
+
+L’entrée de test a exposé uniquement `GET /v1/snapshot` sur HTTPS en boucle locale Windows, puis transmis la requête au VPS via SSH. Le certificat était approuvé dans le seul client de test. Pour la même génération et 7 019 entrées conservées, un relevé réseau a donné 191 ms et 301 824 octets pour la source, contre 29 ms et 96 586 octets avec le pilote. La requête conditionnelle du pilote a donné 304, sans corps, en 18 ms. Ce relevé unique ne donne pas une médiane du trajet réseau.
+
+Dans le paquet NSIS installé avec cette URL HTTPS, Maîtrise a chargé 885 cotations dont Rhino Prime à 18 platines en 706 ms à froid puis 37 ms à chaud. Reliques, après chargement de Maîtrise, a relu 18 platines en 4 ms. Avec un fichier de certificat invalide, le client a signalé l’erreur et a conservé le prix issu du disque. Au rétablissement du certificat, la revalidation a conservé la cotation sans avertissement.
+
+La diffusion suivra sur une URL HTTPS publique stable, avec un certificat public, uniquement pour `GET /v1/snapshot`. Elle fera l’objet d’une recette du paquet sur un autre réseau, avec la confiance normale du système et sans tunnel. L’entrée privée était réservée au benchmark.
