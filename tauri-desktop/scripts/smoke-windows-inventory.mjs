@@ -81,7 +81,7 @@ async function connectToPage(description, matches) {
   return connection;
 }
 
-async function openInstalledApp({ reuseProfile = false } = {}) {
+async function openInstalledApp({ reuseProfile = false, priceSource } = {}) {
   const listener = createServer();
   listener.listen(0, '127.0.0.1');
   await once(listener, 'listening');
@@ -96,6 +96,7 @@ async function openInstalledApp({ reuseProfile = false } = {}) {
         HTTPS_PROXY: offlineProxy, HTTP_PROXY: offlineProxy, ALL_PROXY: offlineProxy,
         NO_PROXY: '127.0.0.1,localhost',
       } : {}),
+      ...(priceSource ? { WFHELPER_PRICE_PILOT_URL: priceSource } : {}),
       APPDATA: appdata,
       LOCALAPPDATA: join(synthetic, 'local'),
       WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${launch}`),
@@ -958,7 +959,7 @@ async function exerciseOfflineMasteryPrices() {
     }));
     await writeFile(preference, JSON.stringify(snapshot));
     for (let launchNumber = 1; launchNumber <= 2; launchNumber++) {
-      await openInstalledApp();
+      await openInstalledApp({ priceSource: 'upstream' });
       await clickView('Maîtrise');
       await click('main button', 'Feuille de route');
       await click('main button', 'Platine');

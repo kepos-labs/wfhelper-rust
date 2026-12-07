@@ -458,6 +458,7 @@ jobs:
                     export NO_PROXY=127.0.0.1,localhost
                   fi
                   if [[ $mode == mastery-offline-prices || $mode == mastery-stale-prices ]]; then
+                    export WFHELPER_PRICE_PILOT_URL=upstream
                     cache="$XDG_CACHE_HOME/lab.kepos.wfhelper"
                     mkdir -p "$cache"
                     /usr/bin/python3 - "$cache/market-public-prices-v1.json" "$mode" <<\PY
