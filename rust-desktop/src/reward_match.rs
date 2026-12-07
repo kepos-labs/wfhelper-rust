@@ -186,6 +186,11 @@ fn normalize(text: &str) -> Option<String> {
             other => other,
         });
     }
+    // Reward cards and the catalogue can write the same quantity as "2 X" or "2X".
+    let digits = normalized.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && normalized[digits..].starts_with(" x ") {
+        normalized.remove(digits);
+    }
     (!normalized.is_empty()).then_some(normalized)
 }
 
@@ -193,6 +198,21 @@ fn normalize(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn resolves_ocr_spacing_for_the_catalogue_quantity_prefix() {
+        let catalog = Catalog::parse(&json!([
+            {"uniqueName":"/Lotus/MockRelicBronze","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"2X Forma Blueprint","uniqueName":"/Lotus/Types/Recipes/Components/FormaBlueprint"}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        let forma = index.find("2 X Forma Blueprint").unwrap();
+        assert_eq!(forma.item_id.as_deref(), Some("/Lotus/Types/Recipes/Components/FormaBlueprint"));
+        assert_eq!(forma.name, "2X Forma Blueprint");
+        assert!(index.find("3 X Forma Blueprint").is_none());
+        assert!(index.find("X2 Forma Blueprint").is_none());
+    }
 
     #[test]
     fn matches_localized_and_source_labels_without_filling_unknown_or_partial_slots() {
