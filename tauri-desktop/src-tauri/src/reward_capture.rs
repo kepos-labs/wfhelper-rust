@@ -61,8 +61,18 @@ impl Slot {
 }
 
 pub(super) fn resolve_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
+    resolve_candidates(index, candidates, false)
+}
+
+pub(super) fn resolve_saved_slot<'a>(index: &'a RewardIndex, candidates: &[String]) -> Option<&'a RewardItem> {
+    resolve_candidates(index, candidates, true)
+}
+
+fn resolve_candidates<'a>(index: &'a RewardIndex, candidates: &[String], saved: bool) -> Option<&'a RewardItem> {
     let mut matched = candidates.iter().filter_map(|title| index.find(title));
-    let first = matched.next()?;
+    let Some(first) = matched.next() else {
+        return saved.then(|| index.recover_prime_blueprint(candidates)).flatten();
+    };
     matched
         .all(|item| match (&first.item_id, &item.item_id) {
             (Some(first), Some(other)) => first == other,
@@ -91,6 +101,31 @@ mod tests {
             Some("/Lotus/Fixture")
         );
         assert!(resolve_slot(&index, &["Fixture Part".into(), "Other Part".into()]).is_none());
+    }
+
+    #[test]
+    fn saved_capture_recovers_consistent_deletions_only_for_a_unique_reward() {
+        let catalog = |other: Option<&str>| {
+            let mut rewards = vec![serde_json::json!({"chance":2,"item":{
+                "name":"Grendel Prime Blueprint","uniqueName":"/Lotus/Fixture/Grendel"
+            }})];
+            if let Some(name) = other {
+                rewards.push(serde_json::json!({"chance":11,"item":{
+                    "name": name,"uniqueName":"/Lotus/Fixture/Other"
+                }}));
+            }
+            Catalog::parse(&serde_json::json!([{"uniqueName":"/Lotus/Test/Relic",
+                "name":"Lith X1 Intact","rewards":rewards}])).unwrap()
+        };
+        let index = RewardIndex::from_catalog(&catalog(None));
+        let readings = ["Gren el Prime Blueprin".to_owned(), "Grende Prime Blueprin".to_owned()];
+        assert_eq!(resolve_saved_slot(&index, &readings).unwrap().name, "Grendel Prime Blueprint");
+        assert!(resolve_slot(&index, &readings).is_none());
+        assert!(resolve_saved_slot(&index, &readings[..1]).is_none());
+        assert!(resolve_saved_slot(&index, &[readings[0].clone(), "Gren el Prime Blueprint".into()]).is_none());
+        assert!(resolve_saved_slot(&index, &["Grende Prime".into(), "Grenel Prime".into()]).is_none());
+        let ambiguous = RewardIndex::from_catalog(&catalog(Some("Gren Del Prime Blueprint")));
+        assert!(resolve_saved_slot(&ambiguous, &readings).is_none());
     }
 
     #[test]
@@ -215,7 +250,8 @@ pub(crate) async fn scan_reward_image(
     tauri::async_runtime::spawn_blocking(move || {
         let titles = crate::reward_ocr::recognize_image_candidates(&bytes, count, language.as_deref())?;
         prepare_catalog(&app)?;
-        project_layouts(&app, vec![titles]).map(|mut layouts| layouts.pop().unwrap_or_default())
+        project_layouts_with(&app, vec![titles], resolve_saved_slot)
+            .map(|mut layouts| layouts.pop().unwrap_or_default())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -273,6 +309,14 @@ pub(crate) fn project_layouts(
     app: &tauri::AppHandle,
     layouts: Vec<Vec<Vec<String>>>,
 ) -> Result<Vec<Vec<Slot>>, String> {
+    project_layouts_with(app, layouts, resolve_slot)
+}
+
+fn project_layouts_with(
+    app: &tauri::AppHandle,
+    layouts: Vec<Vec<Vec<String>>>,
+    resolve: for<'a> fn(&'a RewardIndex, &[String]) -> Option<&'a RewardItem>,
+) -> Result<Vec<Vec<Slot>>, String> {
     let state = app.state::<Mutex<Library>>();
     let mut library = state.lock().map_err(|error| error.to_string())?;
     let _ = refresh_inventory(&mut library);
@@ -297,7 +341,7 @@ pub(crate) fn project_layouts(
         titles
             .into_iter()
             .map(|candidates| {
-                let item = resolve_slot(&index, &candidates);
+                let item = resolve(&index, &candidates);
                 let id = item.and_then(|item| item.item_id.as_deref());
                 let owned = crate::reward_owned(held.as_ref(), id);
                 let progress = progress.as_ref().and_then(|progress| progress.get(id?));

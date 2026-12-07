@@ -61,6 +61,58 @@ impl RewardIndex {
         (!candidate.ambiguous).then_some(&candidate.reward)
     }
 
+    /// Recover two distinct readings of a full English Prime blueprint title when OCR dropped letters.
+    /// Used for saved captures, where an unresolved slot can be checked against the original image.
+    pub fn recover_prime_blueprint<'a>(&'a self, readings: &[String]) -> Option<&'a RewardItem> {
+        if readings.iter().any(|text| normalize(text).is_some_and(|alias| {
+            self.names.get(&alias).is_some_and(|entry| entry.ambiguous)
+        })) {
+            return None;
+        }
+        let readings = readings.iter().filter_map(|text| {
+            let text = normalize(text)?;
+            let (name, suffix) = text.rsplit_once(" prime ")?;
+            if !matches!(suffix, "blueprint" | "blueprin") || name.contains(" prime ") {
+                return None;
+            }
+            let name: String = name.chars().filter(|character| *character != ' ').collect();
+            (name.len() >= 5 && name.bytes().all(|byte| byte.is_ascii_lowercase()))
+                .then_some((name, usize::from(suffix == "blueprin")))
+        }).collect::<BTreeSet<_>>();
+        let first = &readings.first()?.0;
+        if readings.iter().all(|(name, _)| name == first) {
+            return None;
+        }
+
+        let mut matched = None;
+        for (alias, candidate) in &self.names {
+            let Some(name) = alias.strip_suffix(" prime blueprint") else { continue };
+            if !readings.iter().all(|(reading, missing_suffix)| {
+                let expected = name.bytes().filter(|byte| *byte != b' ');
+                let full_len = expected.clone().count();
+                if full_len < reading.len() || full_len - reading.len() + missing_suffix > 2 {
+                    return false;
+                }
+                let mut missing = reading.bytes().peekable();
+                for byte in expected {
+                    if missing.peek() == Some(&byte) {
+                        missing.next();
+                    }
+                }
+                missing.peek().is_none()
+            }) {
+                continue;
+            }
+            let reward = &candidate.reward;
+            let id = reward.item_id.as_deref()?;
+            if candidate.ambiguous || matched.is_some_and(|prior: &RewardItem| prior.item_id.as_deref() != Some(id)) {
+                return None;
+            }
+            matched = Some(reward);
+        }
+        matched
+    }
+
     fn insert(&mut self, alias: &str, name: &str, item_id: Option<&str>, ducats: Option<u64>) {
         let Some(key) = normalize(alias) else { return };
         use std::collections::btree_map::Entry;

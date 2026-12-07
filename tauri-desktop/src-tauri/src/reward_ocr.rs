@@ -145,7 +145,7 @@ fn replays_public_electron_reward_captures_in_slot_order() {
         let candidates = recognize_slot_candidates(&directory.join(file), expected.len(), None)
             .unwrap_or_else(|error| panic!("{file}: {error}"));
         let actual = candidates.iter().map(|slot| {
-            crate::reward_capture::resolve_slot(&index, slot).map(|reward| reward.name.as_str())
+            crate::reward_capture::resolve_saved_slot(&index, slot).map(|reward| reward.name.as_str())
         }).collect::<Vec<_>>();
         let labels = expected.iter().map(Value::as_str).collect::<Vec<_>>();
         if actual != labels {
