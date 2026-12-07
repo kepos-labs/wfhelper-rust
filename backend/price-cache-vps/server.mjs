@@ -33,7 +33,7 @@ createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
-  const snapshot = cache.current?.snapshot;
+  const { snapshot, checkedAt } = cache.current ?? {};
   if (!snapshot) {
     response.writeHead(503, { 'retry-after': '60' }).end();
     return;
@@ -48,6 +48,8 @@ createServer((request, response) => {
   const gzip = /(?:^|,)\s*gzip\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
   const validator = gzip ? gzipEtag : etag;
   const headers = { etag: validator, vary: 'Accept-Encoding', 'cache-control': 'private, max-age=300',
+    'x-wfhelper-snapshot-at': new Date(snapshot.generatedAt).toISOString(),
+    ...(checkedAt ? { 'x-wfhelper-upstream-checked-at': new Date(checkedAt).toISOString() } : {}),
     'content-type': 'application/json', ...(gzip ? { 'content-encoding': 'gzip' } : {}) };
   if (request.headers['if-none-match'] === validator) {
     response.writeHead(304, headers).end();

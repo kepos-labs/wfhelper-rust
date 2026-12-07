@@ -38,15 +38,27 @@ export async function openPriceCache(path) {
   let stored;
   try {
     const raw = JSON.parse(await readFile(path, 'utf8'));
-    stored = { snapshot: compactSnapshot(raw.snapshot), etag: raw.etag };
+    const now = Date.now();
+    const checkedAt = Number.isSafeInteger(raw.checkedAt) && raw.checkedAt > 0 && raw.checkedAt <= now
+      ? raw.checkedAt : null;
+    stored = { snapshot: compactSnapshot(raw.snapshot, now), etag: raw.etag, checkedAt };
   } catch (error) {
     if (error.code && error.code !== 'ENOENT') throw error;
+  }
+  async function save(next) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(`${path}.next`, JSON.stringify(next), { mode: 0o600 });
+    await rename(`${path}.next`, path);
+    stored = next;
   }
   return {
     get current() { return stored; },
     async refresh(fetchSnapshot) {
       const response = await fetchSnapshot(stored?.etag);
-      if (response.status === 304 && stored) return false;
+      if (response.status === 304 && stored) {
+        await save({ ...stored, checkedAt: Date.now() });
+        return false;
+      }
       if (response.status !== 200 || !response.body) {
         await response.body?.cancel();
         throw new Error(`Upstream HTTP ${response.status}`);
@@ -55,11 +67,7 @@ export async function openPriceCache(path) {
       if (stored && snapshot.generatedAt < stored.snapshot.generatedAt) {
         throw new Error('Upstream snapshot moved backwards');
       }
-      const next = { snapshot, etag: response.headers.get('etag') };
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(`${path}.next`, JSON.stringify(next), { mode: 0o600 });
-      await rename(`${path}.next`, path);
-      stored = next;
+      await save({ snapshot, etag: response.headers.get('etag'), checkedAt: Date.now() });
       return true;
     },
   };

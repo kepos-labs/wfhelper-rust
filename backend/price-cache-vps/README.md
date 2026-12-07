@@ -12,6 +12,8 @@ curl -fsS -D - -o /dev/null http://127.0.0.1:8789/v1/snapshot
 
 Le service accepte `WFHELPER_PRICE_CACHE_PATH` pour séparer les essais. L’appli Rust sélectionne la source pilote au lancement par `WFHELPER_PRICE_PILOT_URL`, par exemple `http://127.0.0.1:8789/v1/snapshot` en local ou l’URL HTTPS du VPS.
 
+Les réponses 200 et 304 indiquent la génération de l’instantané dans `X-WFHelper-Snapshot-At` et la dernière vérification réussie auprès de la source dans `X-WFHelper-Upstream-Checked-At`. Ce dernier en-tête apparaît après le premier 200 ou 304 obtenu de la source. Une panne conserve la dernière date de vérification et les cotations.
+
 Pour mesurer les octets réellement transférés, le délai jusqu’à la réponse et la réutilisation via ETag, lancer `node backend/price-cache-vps/measure-transfer.mjs PILOT_URL`. Le nombre de répétitions est limité à une contre le flux public. Pour des répétitions immédiates, fournir un point de terminaison de référence local avec le même relevé figé comme troisième argument. Les valeurs sont comparables seulement si les générations correspondent.
 
 ## Installation sur un VPS autorisé

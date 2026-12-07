@@ -18,12 +18,16 @@ test('restarts with the same quote and retains it on 304 and upstream failure', 
     cache = await openPriceCache(path);
     assert.deepEqual(cache.current.snapshot.prices.rhino_prime, quote);
     assert.deepEqual(cache.current.snapshot.meta, {});
+    assert(cache.current.checkedAt >= timestamp);
     await cache.refresh(tag => {
       assert.equal(tag, '"one"');
       return new Response(null, { status: 304 });
     });
+    const lastSuccess = cache.current.checkedAt;
+    assert.equal((await openPriceCache(path)).current.checkedAt, lastSuccess);
     await assert.rejects(cache.refresh(() => new Response(null, { status: 429 })));
     await assert.rejects(cache.refresh(() => Response.json({ version: 1 })));
+    assert.equal(cache.current.checkedAt, lastSuccess);
     assert.equal(cache.current.snapshot.generatedAt, timestamp);
     assert.deepEqual((await openPriceCache(path)).current.snapshot.prices.rhino_prime, quote);
   } finally {

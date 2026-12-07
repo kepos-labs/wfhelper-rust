@@ -68,3 +68,5 @@ Avec le même paquet installé, le même inventaire et les deux relevés figés 
 | Reliques | 660 ms (640–819 ms) | 744 ms (635–790 ms) |
 
 Les prix affichés étaient identiques. Les séries se recouvrent et ce relevé ne démontre aucun gain d’affichage. Le transfert reste réduit de 68 %. Les entrées réseau du VPS ont été revérifiées. Seul le port 8789 est utilisé par le worker, sur la boucle locale. Le compte du pilote ne peut pas ajouter l’entrée système HTTPS. Aucun environnement Linux de bureau n’était disponible pour ces mesures.
+
+Le 7 décembre, vérification de la fraîcheur sur le VPS. Les réponses 200 et 304 donnent la date de génération du relevé, 03:32:56 UTC, et la dernière validation réussie auprès de l’amont, 05:00:12 UTC. L’ETag du relevé compressé est resté identique. Un test local vérifie que la date résiste au redémarrage et n’avance pas sur un 429 ou un instantané invalide.
