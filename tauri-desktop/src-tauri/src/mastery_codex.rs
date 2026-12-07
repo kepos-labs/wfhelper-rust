@@ -813,6 +813,44 @@ mod tests {
     }
 
     #[test]
+    fn helper_binding_keeps_codex_across_refreshes_and_discards_it_on_account_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("api-helper").join("inventory.json");
+        std::fs::create_dir(snapshot.parent().unwrap()).unwrap();
+        let profile = root.path().join("codex-profile.json");
+        let binding = root.path().join("inventory-profile-binding.json");
+        let accept = |raw: &[u8], account| {
+            std::fs::write(&snapshot, raw).unwrap();
+            let inventory = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+            write_json_atomically(&profile, &json!({"accountId": account})).unwrap();
+            write_json_atomically(&binding, &json!({
+                "accountId": account, "hash": inventory.snapshot_sha256()
+            })).unwrap();
+            inventory
+        };
+        let first = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        let before = accept(br#"{"MiscItems":[],"RegularCredits":100}"#, first);
+        let report = json!({"fetched_at": 1_710_000_000_123_u64, "scans": [["/Lotus/Enemy", 7]]});
+        let mut session = OnlineCodexSession::default();
+        let id = bound_account(&snapshot, &before).unwrap();
+        session.finish(&id, Ok(report.clone())).unwrap();
+        session.bound = true;
+
+        let updated = accept(br#"{"MiscItems":[],"RegularCredits":101}"#, first);
+        let active = bound_account(&snapshot, &updated);
+        session.reconcile_binding(active.as_deref());
+        assert_eq!(session.view_at(Instant::now())["report"], report);
+
+        let switched = accept(br#"{"MiscItems":[],"RegularCredits":20}"#, other);
+        assert!(bound_account(&snapshot, &updated).is_none());
+        let active = bound_account(&snapshot, &switched);
+        session.reconcile_binding(active.as_deref());
+        assert_eq!(active.as_deref(), Some(other));
+        assert!(session.view_at(Instant::now())["report"].is_null());
+    }
+
+    #[test]
     fn a_fresh_inventory_uses_its_own_account_marker_or_the_exact_user_link() {
         let directory = tempfile::tempdir().unwrap();
         let snapshot = directory.path().join("auto.json");
