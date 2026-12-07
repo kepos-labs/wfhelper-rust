@@ -460,7 +460,19 @@ if mode == "world-baro-wiki":
     print("Verified that the detached World Baro offer opened Rubedo in the main Wiki.")
     sys.exit(0)
 
-if mode == "mastery-online-codex":
+if mode == "mastery-cached-codex":
+    button(window, "Maîtrise")
+    button(window, "Codex")
+    includes_content(window, "Profil Warframe consulté · 2 relevés")
+    includes_content(window, "Copie locale")
+    button(window, "Revenir à l’inventaire")
+    cache = Path(os.environ["XDG_CONFIG_HOME"]) / "lab.kepos.wfhelper" / "codex-bound-scans.json"
+    if cache.exists():
+        raise RuntimeError("The offline Codex report remains on disk after being cleared.")
+    print("Verified the installed Codex cache restored without a network request and cleared from disk.")
+    sys.exit(0)
+
+if mode in {"mastery-online-codex", "mastery-link-codex"}:
     button(window, "Maîtrise")
     button(window, "Codex")
     summary = find(window, "manual Codex profile disclosure", lambda _, name:
@@ -494,6 +506,16 @@ if mode == "mastery-online-codex":
     if refresh.getState().contains(pyatspi.STATE_SENSITIVE):
         raise RuntimeError("The Codex refresh is available during the cooldown.")
     includes_content(window, "Profil Warframe consulté · 2 relevés")
+    if mode == "mastery-link-codex":
+        button(window, "Associer ce profil à l’inventaire")
+        link = Path(os.environ["XDG_CONFIG_HOME"]) / "lab.kepos.wfhelper" / "codex-inventory-link.json"
+        deadline = time.monotonic() + 10
+        while not link.is_file():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The Codex inventory association was not saved.")
+            time.sleep(0.25)
+        print("Verified the installed Codex associated a profile with an inventory without an account marker.")
+        sys.exit(0)
     button(window, "Revenir à l’inventaire")
     deadline = time.monotonic() + 10
     while any(name and "Profil Warframe consulté" in name for _, _, name in descendants(window)):

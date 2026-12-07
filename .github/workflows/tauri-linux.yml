@@ -290,14 +290,34 @@ jobs:
           echo 'Checking the online Codex fixture in the Debian package.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
           stop_app
-          for ((attempt=0; attempt<40; attempt++)); do
-            if ! xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then break; fi
-            sleep 0.25
-          done
-          if xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then
-            echo 'The Debian window is still present before the AppImage scenario.' >&2
-            exit 1
-          fi
+          wait_for_app_to_close() {
+            for ((attempt=0; attempt<40; attempt++)); do
+              if ! xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then return 0; fi
+              sleep 0.25
+            done
+            echo 'The previous WFHelper window is still present.' >&2
+            return 1
+          }
+          verify_linked_codex() {
+            local executable="$1"
+            wait_for_app_to_close || return 1
+            mkdir -p "$XDG_CONFIG_HOME/WFHelper/api-helper"
+            printf '%s\n' '{"MiscItems":[]}' > "$XDG_CONFIG_HOME/WFHelper/api-helper/inventory.json"
+            printf '%s\n' 'null' > "$XDG_CONFIG_HOME/lab.kepos.wfhelper/inventory-source.json"
+            HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-link-codex || result=1
+            stop_app
+            wait_for_app_to_close || return 1
+            HTTPS_PROXY="http://127.0.0.1:1" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-cached-codex || result=1
+            stop_app
+            wait_for_app_to_close
+          }
+          verify_linked_codex /usr/bin/wfhelper-tauri || exit 1
 
           export XDG_CONFIG_HOME="$root/appimage/config"
           export XDG_DATA_HOME="$root/appimage/data"
@@ -309,6 +329,8 @@ jobs:
           app=$!
           echo 'Checking the online Codex fixture in the AppImage.'
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          stop_app
+          verify_linked_codex "$image" || exit 1
           exit "$result"
           BASH
 
