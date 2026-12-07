@@ -67,3 +67,55 @@ export function averagePrice(amount, units) {
   const cents = (amount * 100n + units / 2n) / units;
   return [cents / 100n, (cents % 100n).toString().padStart(2, '0')];
 }
+
+// Based on WFHelper's FIFO replay in src/lib/stats/tradeAnalytics.ts (MIT).
+// Allocate a unit price only when the ledger identifies the entire paid side.
+export function fifoCostBasis(rows) {
+  const result = { sold: 0n, matched: 0n, unknown: 0n, revenue: 0n, cost: 0n, margin: null };
+  const lots = new Map();
+  const ordered = [...rows].sort((a, b) => a.date - b.date || Number(b.kind === 'Achat') - Number(a.kind === 'Achat'));
+  for (const row of ordered) {
+    const direction = row.kind === 'Achat' ? 'Reçu' : 'Donné';
+    const entries = row.items.filter(item => item.direction === direction)
+      .map(item => ({ key: tradeItemKey(item), units: BigInt(item.quantity) }));
+    const units = entries.reduce((sum, item) => sum + item.units, 0n);
+    if (!units) continue;
+    const priced = row.kind !== 'Échange' && !row.itemsIncomplete && entries[0].key
+      && entries.length === row.items.length && entries.every(item => item.key === entries[0].key);
+    const amount = priced ? BigInt(row.platinum) * 100n : null;
+    let offset = 0n;
+
+    for (const entry of entries) {
+      if (row.kind === 'Vente') result.sold += entry.units;
+      if (!entry.key) continue;
+      if (!lots.has(entry.key)) lots.set(entry.key, { entries: [], first: 0 });
+      const queue = lots.get(entry.key);
+      if (row.kind === 'Achat') {
+        queue.entries.push({ total: amount, units, offset, used: 0n, length: entry.units });
+        offset += entry.units;
+        continue;
+      }
+
+      let left = entry.units;
+      while (left && queue.first < queue.entries.length) {
+        const lot = queue.entries[queue.first];
+        const available = lot.length - lot.used;
+        const take = left < available ? left : available;
+        if (row.kind === 'Vente' && amount !== null && lot.total !== null) {
+          result.matched += take;
+          result.revenue += amount * (offset + take) / units - amount * offset / units;
+          const start = lot.offset + lot.used;
+          result.cost += lot.total * (start + take) / lot.units - lot.total * start / lot.units;
+        }
+        lot.used += take;
+        left -= take;
+        offset += take;
+        if (lot.used === lot.length) queue.first++;
+      }
+      offset += left;
+    }
+  }
+  result.unknown = result.sold - result.matched;
+  if (result.matched) result.margin = result.revenue - result.cost;
+  return result;
+}

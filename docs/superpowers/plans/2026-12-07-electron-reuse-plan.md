@@ -27,6 +27,7 @@
 ## Lot 4 — Analyse des échanges et simulation de marché
 
 - [ ] Reprendre le calcul FIFO de `src/lib/stats/tradeAnalytics.ts` avec ses tests TypeScript comme oracle. Utiliser le registre Rust existant. Couvrir rachat, revente, coût partiellement connu, vraie valeur zéro et lignes non valorisables. Vérifier le résultat dans la vue Analyse avec un registre fictif.
+  - Le rapprochement FIFO est branché sur Analyse des échanges. Il utilise les identifiants et rangs du registre et conserve les montants en centièmes de platine entiers. Les lots mixtes restent sans prix attribué. Les suites ciblées valident achats, revente, échange, coût inconnu et zéro. La recette visuelle installée reste à effectuer.
 - [ ] Reprendre le calcul de `pricingStrategies.ts` et `config/shared/wfmOrders.ts` dans une simulation locale, après intégration du stock disponible du lot 3. Comparer les décisions de prix aux tests amont, dont le cas de quantité insuffisante. Garder les écritures distantes et les comptes dans leur propre chantier.
 
 ## Validation et clôture

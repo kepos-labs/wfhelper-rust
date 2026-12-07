@@ -6,7 +6,7 @@
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import HistoryChart from './HistoryChart.svelte';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
-  import { averagePrice, summarizeTradeItems } from './tradeItems.js';
+  import { averagePrice, fifoCostBasis, summarizeTradeItems } from './tradeItems.js';
 
   let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger') } = $props();
   const trading = $derived(mode === 'trades');
@@ -100,6 +100,14 @@
   const todayTrades = $derived(recentDays.at(-1));
   const yearComparison = $derived(trading && activeData?.rows.length ? compareTradeYears(activeData.rows) : null);
   const tradeItems = $derived(trading ? summarizeTradeItems(rows) : null);
+  let showCostBasis = $state(false);
+  const costBasis = $derived(showCostBasis && trading && activeData ? fifoCostBasis(activeData.rows) : null);
+  function displayTradeCents(value) {
+    if (value === null) return 'Inconnue';
+    const magnitude = value < 0n ? -value : value;
+    return (value < 0n ? '−' : '') + count.format(magnitude / 100n)
+      + ',' + (magnitude % 100n).toString().padStart(2, '0') + ' p';
+  }
   const matchingItems = $derived.by(() => {
     const term = query.trim().toLocaleLowerCase();
     return tradeItems?.items.filter(item => !term || [...item.aliases].some(value => value.includes(term))) ?? [];
@@ -650,6 +658,20 @@
       <div><dt>Échanges</dt><dd>{display(tradeTotals.swaps)}</dd></div>
       <div><dt>Jours actifs</dt><dd>{count.format(activeDays)}</dd></div>
     </dl>
+  {/if}
+  {#if trading && activeData?.rows.length}
+    <details class="trade-flow" bind:open={showCostBasis}>
+      <summary>Coût de revient des ventes</summary>
+      <p>Les ventes sont rapprochées des achats les plus anciens dans tout le journal importé. Le résultat couvre les unités pour lesquelles un coût a pu être établi.</p>
+      {#if costBasis}
+        <dl class="trade-totals" aria-label="Coût de revient estimé">
+          <div><dt>Unités rapprochées</dt><dd>{count.format(costBasis.matched)}</dd></div>
+          <div><dt>Unités sans marge calculable</dt><dd>{count.format(costBasis.unknown)}</dd></div>
+          <div><dt>Coût des unités rapprochées</dt><dd>{displayTradeCents(costBasis.matched ? costBasis.cost : null)}</dd></div>
+          <div><dt>Marge estimée</dt><dd>{displayTradeCents(costBasis.margin)}</dd></div>
+        </dl>
+      {/if}
+    </details>
   {/if}
   {#if yearComparison}
     {@const { current, previous, balanceChange, volumeChange } = yearComparison}
