@@ -194,6 +194,17 @@ fn price_pilot_requires_https_or_the_local_test_server() {
 }
 
 #[test]
+fn desktop_uses_the_vps_without_a_price_source_override() {
+    let expected = Some("https://82.70.239.253/v1/snapshot");
+    assert_eq!(super::select_pilot_url(None).as_deref(), expected);
+    assert_eq!(super::select_pilot_url(Some("http://invalid.example/v1/snapshot")).as_deref(), expected);
+    assert_eq!(super::select_pilot_url(Some("")).as_deref(), expected);
+    assert_eq!(super::select_pilot_url(Some("upstream")), None);
+    assert_eq!(super::select_pilot_url(Some("http://127.0.0.1:8789/v1/snapshot")).as_deref(),
+        Some("http://127.0.0.1:8789/v1/snapshot"));
+}
+
+#[test]
 fn pilot_gzip_quote_survives_conditional_fetch_and_offline_restart() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = serde_json::json!({

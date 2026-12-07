@@ -10,7 +10,7 @@ node backend/price-cache-vps/server.mjs
 curl -fsS -D - -o /dev/null http://127.0.0.1:8789/v1/snapshot
 ```
 
-Le service accepte `WFHELPER_PRICE_CACHE_PATH` pour séparer les essais. L’appli Rust sélectionne la source pilote au lancement par `WFHELPER_PRICE_PILOT_URL`, par exemple `http://127.0.0.1:8789/v1/snapshot` en local ou l’URL HTTPS du VPS.
+Le service accepte `WFHELPER_PRICE_CACHE_PATH` pour séparer les essais. Les builds de bureau utilisent par défaut `https://82.70.239.253/v1/snapshot`. Pour comparer avec le flux historique, lancer l’application avec `WFHELPER_PRICE_PILOT_URL=upstream`. Pour un essai local, définir cette variable sur `http://127.0.0.1:8789/v1/snapshot`. Chaque source a son propre cache disque.
 
 Les réponses 200 et 304 indiquent la génération de l’instantané dans `X-WFHelper-Snapshot-At` et la dernière vérification réussie auprès de la source dans `X-WFHelper-Upstream-Checked-At`. Ce dernier en-tête apparaît après le premier 200 ou 304 obtenu de la source. Une panne conserve la dernière date de vérification et les cotations.
 

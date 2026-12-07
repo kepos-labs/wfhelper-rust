@@ -12,6 +12,7 @@ use tauri::Manager;
 use wfhelper_rust::market::{self, MarketCatalog};
 
 const URL: &str = "https://api.wfhelper.com/v1/snapshot?client=closed-average-v3";
+const DEFAULT_PILOT_URL: &str = "https://82.70.239.253/v1/snapshot";
 const PRICE_BASIS: &str = "closed-volume-average-48h-v1";
 const HOUR_MS: i64 = 3_600_000;
 const PRICE_TTL_MS: i64 = 48 * HOUR_MS;
@@ -32,7 +33,15 @@ fn pilot_url(value: &str) -> Option<String> {
 }
 
 pub(super) fn configured_pilot_url() -> Option<String> {
-    pilot_url(&std::env::var("WFHELPER_PRICE_PILOT_URL").ok()?)
+    select_pilot_url(std::env::var("WFHELPER_PRICE_PILOT_URL").ok().as_deref())
+}
+
+fn select_pilot_url(value: Option<&str>) -> Option<String> {
+    let value = value.map(str::trim);
+    if value == Some("upstream") {
+        return None;
+    }
+    Some(value.and_then(pilot_url).unwrap_or_else(|| DEFAULT_PILOT_URL.to_owned()))
 }
 
 #[derive(Clone, Deserialize, Serialize)]

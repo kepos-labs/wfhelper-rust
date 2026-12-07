@@ -86,3 +86,7 @@ Sur un relevé réseau public, la source a transféré 302 069 octets en 184 ms,
 Le proxy temporaire de recette a été fermé après vérification de trois CONNECT vers l’URL depuis le second VPS. Le certificat public est géré par Caddy et dispose d’une fenêtre de renouvellement automatique. Le renouvellement effectif reste à observer au premier cycle. La procédure de retrait de l’entrée publique et des seules règles réseau dédiées est consignée dans `D:/Codex/ops/wfhelper-prices-public-20261207/exploitation.md`.
 
 Le pilote sert des estimations agrégées pour deux fonctionnalités complémentaires, sans comptes ni annonces individuelles. Les [conditions d’utilisation de Warframe.market](https://warframe.market/tos) demandent une prise de contact avant la diffusion d’une application utilisant l’API. La source publique par défaut reste celle de la version actuelle. La diffusion dans un paquet destiné aux utilisateurs relève d’un lot distinct.
+
+## Activation pour les builds de test
+
+Après la recette du pilote, le VPS devient la source par défaut des nouvelles builds de bureau Windows et Linux pour les essais du groupe. Les paquets déjà compilés conservent leur configuration d’origine. Le réglage `WFHELPER_PRICE_PILOT_URL=upstream` permet de refaire une mesure avec la source historique. Les prix valides restent disponibles dans le cache disque en cas de panne.
