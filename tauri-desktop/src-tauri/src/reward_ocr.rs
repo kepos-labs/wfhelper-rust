@@ -104,6 +104,11 @@ fn reads_synthetic_french_and_english_reward_screens() {
             crate::reward_capture::resolve_slot(&index, slot).and_then(|item| item.item_id.as_deref())
         }).collect::<Vec<_>>();
         assert_eq!(ids, [Some("/Lotus/Test/Rhino"), Some("/Lotus/Test/Mag"), None, None], "{language}: {slots:?}");
+        let auto = recognize_slot_candidates(&directory.path().join(name), 4, None).unwrap();
+        let auto_ids = auto.iter().map(|slot| {
+            crate::reward_capture::resolve_slot(&index, slot).and_then(|item| item.item_id.as_deref())
+        }).collect::<Vec<_>>();
+        assert_eq!(auto_ids, ids, "automatic {language}: {auto:?}");
     }
 }
 
@@ -548,23 +553,37 @@ mod native {
         )
     }
 
+    fn automatic_fallbacks(primary: Option<&str>) -> impl Iterator<Item = &'static str> + '_ {
+        ["fr-FR", "en-US"].into_iter().filter(move |tag| {
+            !primary.is_some_and(|primary| primary.eq_ignore_ascii_case(tag))
+        })
+    }
+
     pub(super) fn recognize_bytes(bytes: &[u8], slots: usize, language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
-        let read = |decoder: &BitmapDecoder, engine: &OcrEngine, width, height| {
-            read_layout(decoder, engine, width, height, slots, None)
-        };
-        let mut candidates = decode_in_language(bytes, language, read)?;
-        if language.is_none() {
-            if let Ok(english) = decode_in_language(bytes, Some("en-US"), read) {
-                for (slot, extra) in candidates.iter_mut().zip(english) {
-                    for title in extra {
+        decode_in_language(bytes, language, |decoder, primary, width, height| {
+            let mut candidates = read_layout(decoder, primary, width, height, slots, None)?;
+            if language.is_some() {
+                return Ok(candidates);
+            }
+            let primary_tag = primary.RecognizerLanguage()
+                .and_then(|language| language.LanguageTag())
+                .map(|tag| tag.to_string_lossy());
+            for tag in automatic_fallbacks(primary_tag.as_deref().ok()) {
+                let Ok(extra) = engine(Some(tag))
+                    .and_then(|reader| read_layout(decoder, &reader, width, height, slots, None))
+                else {
+                    continue;
+                };
+                for (slot, titles) in candidates.iter_mut().zip(extra) {
+                    for title in titles {
                         if !slot.contains(&title) {
                             slot.push(title);
                         }
                     }
                 }
             }
-        }
-        Ok(candidates)
+            Ok(candidates)
+        })
     }
 
     pub(super) fn with_decoder<T>(
@@ -684,6 +703,13 @@ mod native {
             assert!(recognize_slot_candidates(Path::new("unused.png"), 0, None)
                 .unwrap_err()
                 .contains("quatre"));
+        }
+
+        #[test]
+        fn automatic_ocr_skips_only_the_language_already_used() {
+            assert_eq!(automatic_fallbacks(Some("en-us")).collect::<Vec<_>>(), ["fr-FR"]);
+            assert_eq!(automatic_fallbacks(Some("fr-FR")).collect::<Vec<_>>(), ["en-US"]);
+            assert_eq!(automatic_fallbacks(Some("de-DE")).collect::<Vec<_>>(), ["fr-FR", "en-US"]);
         }
 
         #[test]
