@@ -67,10 +67,25 @@ def rust_ready():
     window = until(lambda: next((node for node, role, name in descendants(desktop)
                    if role == "frame" and name == "WFHelper Rust"), None), "Tauri window")
     activate(control(window, "Inventaire", {"push button", "toggle button"}))
-    view = control(window, "Affichage", {"combo box"})
+    def display_selector():
+        for node, role, label in descendants(window):
+            if role != "combo box":
+                continue
+            options = {name for _, _, name in descendants(node)}
+            if "Affichage" in label or {"Liste", "Cartes"} <= options:
+                return node
+        return None
+
+    try:
+        view = until(display_selector, "inventory display selector")
+    except RuntimeError as error:
+        controls = [(role, label) for _, role, label in descendants(window)
+                    if role in {"combo box", "menu item", "push button", "toggle button"}]
+        raise RuntimeError(f"Inventory controls visible through AT-SPI: {controls[:65]}") from error
     if not view.queryComponent().grabFocus():
         raise RuntimeError("Could not focus the inventory view selector")
     subprocess.run(["xdotool", "key", "space", "End", "Return"], check=True, timeout=5)
+
 
     def cards():
         return [label for _, role, label in descendants(window) if role == "push button"
