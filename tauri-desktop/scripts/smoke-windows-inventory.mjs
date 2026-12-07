@@ -799,6 +799,21 @@ async function exerciseOnlineCodex() {
       button.getAttribute('aria-disabled') === 'true' &&
       /^Nouvelle requête dans/.test(document.getElementById(button.getAttribute('aria-describedby'))?.textContent ?? ''))`));
   assert(await scansFor('Narmer Prod Crewman', '11'), 'An early refresh must retain the current Codex count.');
+  await clickView('Inventaire');
+  await clickView('Maîtrise');
+  await waitFor('the previously loaded Codex profile after reopening Mastery', () => evaluate(`
+    [...document.querySelectorAll('.codex-section > p')].some(row =>
+      row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés')) &&
+    document.querySelector('#codex-refresh-delay')?.textContent.includes('Nouvelle requête dans')`));
+  await waitFor('the restored Codex search input', () => evaluate(`
+    (() => {
+      const search = document.querySelector('main input[type="search"]');
+      if (!search) return false;
+      search.value = 'Narmer Prod Crewman';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `));
   await click('.codex-section button', 'Revenir à l’inventaire');
   await waitFor('unknown scans after leaving the synthetic online profile', () =>
     scansFor('Narmer Prod Crewman', 'Inconnus'));

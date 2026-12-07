@@ -253,7 +253,7 @@
     codexDetailId = null;
     try { localStorage.setItem(viewKey, name); } catch {}
     if (name === 'Codex' && !data?.codex) refresh();
-    if (name === 'Codex') pollCodexProfile();
+    if (name === 'Codex') pollCodexProfile().then(restoreOnlineCodex);
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route') refresh().then(refreshRoadmapPrices);
     if (name === 'Objectifs' && pins.length) refresh(false, true);
@@ -473,6 +473,25 @@
     }
   }
 
+  async function restoreOnlineCodex() {
+    if (disposed || codexProfile || codexImportBusy || onlineCodexBusy) return;
+    const generation = codexGeneration;
+    try {
+      const state = await invoke('current_online_codex');
+      if (!state || disposed || generation !== codexGeneration || codexProfile || codexImportBusy || onlineCodexBusy) return;
+      if (state.report && !onlineCodex) {
+        onlineCodex = { scans: new Map(state.report.scans), fetchedAt: state.report.fetched_at };
+      }
+      if (state.retry_after_ms > 0) {
+        onlineCodexNow = Date.now();
+        onlineCodexRetryAt = onlineCodexNow + state.retry_after_ms;
+      }
+    } catch (reason) {
+      if (!disposed && generation === codexGeneration) onlineCodexError = String(reason);
+    }
+  }
+
+
   async function pollCodexProfile() {
     if (codexPolling || codexImportBusy || disposed) return;
     const generation = codexGeneration;
@@ -680,7 +699,7 @@
       const loaded = refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
       if (tab === 'Feuille de route') loaded.then(refreshRoadmapPrices);
     }
-    if (tab === 'Codex') pollCodexProfile();
+    if (tab === 'Codex') pollCodexProfile().then(restoreOnlineCodex);
     const inventoryWatch = watchMasteryInventory({
       snapshot: () => data,
       busy: () => busy || document.hidden,

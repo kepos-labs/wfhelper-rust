@@ -11,6 +11,7 @@ static PROFILE: Mutex<follow::Follow> = Mutex::new(follow::Follow::new());
 static ONLINE_CODEX: LazyLock<Mutex<OnlineCodexSession>> = LazyLock::new(Default::default);
 const EXIMUS_SUFFIX: &str = "#leader";
 const WILDLIFE_REQUIRED_SCANS: u64 = 20;
+const ONLINE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct OnlineCodexSession {
@@ -28,6 +29,20 @@ impl OnlineCodexSession {
                 .ok_or_else(|| "Consulte d’abord un profil Warframe.".into()),
         }
     }
+
+    fn retry_after(&self, now: Instant) -> Duration {
+        self.last_attempt.map_or(Duration::ZERO, |attempt| {
+            ONLINE_REFRESH_INTERVAL.saturating_sub(now.saturating_duration_since(attempt))
+        })
+    }
+
+    fn view_at(&self, now: Instant) -> Value {
+        json!({
+            "report": self.last_success.as_ref().map(|(_, report)| report),
+            "retry_after_ms": self.retry_after(now).as_millis() as u64,
+        })
+    }
+
 
     fn forget(&mut self) {
         self.last_success = None;
@@ -263,7 +278,7 @@ pub(crate) async fn refresh_online_codex(account_id: Option<String>) -> Result<V
     let (account_id, generation) = {
         let mut session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
         let account_id = session.account_for_refresh(account_id)?;
-        if session.last_attempt.is_some_and(|attempt| attempt.elapsed() < Duration::from_secs(60)) {
+        if !session.retry_after(Instant::now()).is_zero() {
             return session.finish(&account_id, Err("Attends une minute entre deux requêtes Codex.".into()));
         }
         session.last_attempt = Some(Instant::now());
@@ -277,6 +292,13 @@ pub(crate) async fn refresh_online_codex(account_id: Option<String>) -> Result<V
     })
         .await.map_err(|_| "Actualisation Codex interrompue.")?
 }
+
+#[tauri::command]
+pub(crate) fn current_online_codex() -> Result<Value, String> {
+    let session = ONLINE_CODEX.lock().map_err(|_| "Codex occupé.")?;
+    Ok(session.view_at(Instant::now()))
+}
+
 
 #[tauri::command]
 pub(crate) fn forget_online_codex() -> Result<(), String> {
@@ -459,6 +481,23 @@ fn build(catalog: &Value, snapshot: Option<&Value>) -> Codex {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn current_codex_session_recovers_scans_and_delay_without_exposing_profile_id() {
+        let account = "0123456789abcdef01234567";
+        let now = Instant::now();
+        let mut session = OnlineCodexSession::default();
+        session.last_attempt = Some(now);
+        let report = json!({"scans":[["/Lotus/Enemy",9]],"fetched_at":1_710_000_000_123_u64});
+        session.finish(account, Ok(report.clone())).unwrap();
+        let state = session.view_at(now + Duration::from_secs(15));
+        assert_eq!(state["report"], report);
+        assert_eq!(state["retry_after_ms"], 45_000);
+        assert!(!state.to_string().contains(account));
+        session.forget();
+        assert!(session.view_at(now)["report"].is_null());
+        assert_eq!(session.view_at(now + Duration::from_secs(61))["retry_after_ms"], 0);
+    }
 
     #[test]
     fn codex_failed_refresh_preserves_only_the_same_profiles_last_success() {
