@@ -4,14 +4,14 @@ Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.
 
 ## Installation
 
-Téléchargez le paquet 0.1.1 qui correspond à votre système dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.1).
+Téléchargez le paquet 0.1.2 qui correspond à votre système dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez son empreinte avec le fichier `SHA256SUMS.txt` joint à la release.
 
-- **Windows x64** utilise l’installateur `WFHelper-Rust-0.1.1-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
-- **Linux x64** utilise le paquet `.deb` ou l’AppImage. Les deux formats sont testés sous Ubuntu 22.04.
+- **Windows x64** utilise `WFHelper-Rust-0.1.2-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
+- **Linux x64** utilise `WFHelper-Rust-0.1.2-linux-amd64.deb` ou `WFHelper-Rust-0.1.2-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
 
 La branche `main` est la référence de WFHelper Rust. Les changements de parité sont intégrés dans `rust/next-parity` avant validation. Les tags `rust-v*` identifient les versions Rust publiées.
 
-Sur Windows x64, **Réglages → À propos** permet de vérifier manuellement si Kêpos Labs a publié un installateur plus récent. La vérification affiche le résultat et laisse le téléchargement à l’utilisateur.
+Dans **Réglages → À propos**, vous pouvez rechercher manuellement une nouvelle version pour votre format de paquet. L’application vous indique le résultat et vous laisse lancer le téléchargement.
 
 ### Données d’inventaire
 
@@ -28,25 +28,25 @@ Le téléchargement automatique du helper et la collecte en direct sous Linux re
 
 ## Fonctionnalités et parité
 
-Les chiffres donnent un ordre de grandeur par parcours face à WFHelper 2.1.1 sur Windows. Les fonctions en cours et les validations restantes figurent à côté des parcours disponibles.
+Les pourcentages sont des estimations fonctionnelles face à WFHelper 2.1.1. Les modules prioritaires sont décrits à partir des parcours vérifiés sur les paquets Windows, Debian et AppImage. Les fonctions en cours et les validations restantes figurent à côté des parcours disponibles.
 
 | Catégorie | Parité estimée | Disponible dans la préversion | Écart principal |
 |---|---:|---|---|
-| Tableau de bord | ~75 % | Cycles, fissures, Baro, Fonderie et résumés des historiques. | Valorisation du stock, alertes Marché et réglages par bloc. |
-| Inventaire | ~85 % | Recherche, liste et cartes, ensembles Prime, pièces manquantes, réserves et liens Marché/Wiki. | Valorisation globale, couverture des catégories et icônes. |
+| Tableau de bord | ~75 % | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
+| Inventaire | ~85 % | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
 | Fonderie | ~90 % | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | ~80 % | Collection, feuille de route, planification, Codex et Incarnon. | Couverture des acquisitions, du Codex et des données Incarnon incomplètes. |
+| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex et Incarnon. | Le Codex en ligne est validé sur profil fictif. La vérification sur un profil Warframe réel autorisé reste ouverte. |
 | Statistiques | ~75 % | Import et suivi d’un fichier, courbes, soldes et export. | Collecte en conditions réelles et validation des changements de jour. |
-| Monde | ~80 % | Cycles, fissures, activités, arbitrages, primes, Circuit, Baro et suivi local. | Couverture des rotations, des vendeurs et des notifications. |
-| Syndicats | ~85 % | Réputation, réserves quotidiennes, objectifs de rang et sources des sacrifices. | Vérification de toutes les factions et de leurs plafonds. |
-| Marché | ~55 % | Offres publiques, carnet paginé, variantes, fiches, favoris et seuils locaux. | Historique des ventes et parcours connectés. |
+| Monde | Avancée | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Espace détachable, agencements par largeur, rappels et liens contextualisés. | La couverture des données publiques dépend des rotations et des tables disponibles. |
+| Syndicats | Avancée | 17 factions, réputation, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |
+| Marché | ~55 % | Offres publiques, carnet paginé, variantes, fiches, favoris, seuils locaux et graphiques de ventes sur 48 h et 90 j. | Parcours connectés et surveillance continue des alertes. |
 | Analyse des échanges | ~85 % | Import, filtres, agrégats, comparatif annuel et exports CSV/JSON. | Rapprochement et comparaison sur un historique réel. |
 | Reliques | ~90 % | Planificateur, raffinements, chances en escouade, valeurs estimées, sources et aperçu. | Couverture des cotations et validation de l’overlay pendant un vote réel. |
 | Wiki | ~85 % | Recherche par objet, lieu ou ennemi, avec liens contextuels. | Couverture des sources d’acquisition. |
 | Rivens | ~75 % | Mods voilés et dévoilés, notation, simulation de rang et offres publiques. | Historique des relances et scan en overlay. |
 | Analyse de partie | ~80 % | Arbitrages, Profit-Taker, comparaisons, notes et suivi de fichiers. | Suivi en direct et rejeu complet sur des sessions réelles. |
-| Missions | ~65 % | Historique, dernier relevé, rejeu et suivi du journal. | Collecte automatique des nouvelles récompenses en jeu. |
-| Réglages | ~65 % | Source d’inventaire, thèmes, échelle du texte et paramètres d’overlay. | Notifications, démarrage avec le jeu et mises à jour. |
+| Missions | ~65 % | Historique, dernier relevé, rejeu, archivage des fins datées d’un journal choisi et liens Wiki vers les récompenses reconnues. | Collecte automatique des nouvelles récompenses en jeu. |
+| Réglages | ~65 % | Source d’inventaire, thèmes, échelle du texte, paramètres d’overlay et recherche manuelle de mise à jour. | Démarrage avec le jeu et installation automatique des mises à jour. |
 
 L’overlay Windows de fin de fissure est **expérimental**. La lecture d’images et l’aperçu sont vérifiés. Le déclenchement et l’affichage avant la fin d’un vote réel restent à vérifier.
 
