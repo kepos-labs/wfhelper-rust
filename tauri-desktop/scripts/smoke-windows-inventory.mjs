@@ -354,6 +354,49 @@ async function exerciseSyndicateRecipe() {
   return changed;
 }
 
+async function exerciseSharedSyndicateSacrifice() {
+  // WFHelper 06fa6897 (e2e/syndicates.spec.ts) supplies the rank-one Arbiters case.
+  // Suda needs the same rank-two sacrifice, so one Forma must count only once.
+  await click('main button', 'Effacer les objectifs');
+  await writeSnapshot(JSON.stringify({
+    PlayerLevel: 20,
+    RegularCredits: 5000,
+    DailyAffiliation: 2000,
+    Affiliations: ['ArbitersSyndicate', 'CephalonSudaSyndicate'].map(Tag => ({
+      Tag, Standing: 10000, Title: 1, Initiated: true,
+    })),
+    MiscItems: [{ ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: 1 }],
+    Suits: [],
+  }));
+  for (const name of ['Arbiters of Hexis', 'Cephalon Suda']) {
+    await waitFor(`the rank-two goal for ${name}`, () => evaluate(`
+      (() => {
+        const card = [...document.querySelectorAll('main article')]
+          .find(article => article.querySelector('h3')?.textContent.trim() === ${text(name)});
+        if (!card || ![...card.querySelectorAll(':scope > p')].some(line =>
+          line.textContent.replace(/\\s+/g, ' ').includes('10 000 points'))) return false;
+        const target = [...card.querySelectorAll('button')]
+          .find(button => button.textContent.trim() === 'Rang 2');
+        if (!target) return false;
+        if (target.getAttribute('aria-pressed') !== 'true') target.click();
+        return true;
+      })()
+    `));
+  }
+  await waitFor('both rank-two sacrifices use one shared Forma', () => evaluate(`
+    (() => {
+      const costs = document.querySelector('.syndicate-plan');
+      const [forma] = costs?.querySelectorAll('button[aria-label="Forma · fiche de sacrifice"]') ?? [];
+      return forma?.parentElement.textContent.replace(/\\s+/g, ' ').includes('1 / 2 en stock · 1 manquant(s)')
+        && costs.textContent.replace(/\\s+/g, ' ').includes('100 000 crédits · 95 000 manquant(s)');
+    })()
+  `));
+  await click('main button', 'Effacer les objectifs');
+  await waitFor('the rank goals are cleared', () =>
+    hasText('.syndicate-plan p', 'Aucun objectif de rang sélectionné.'));
+  console.log('Installed Windows Syndicates aggregated two rank-two goals against one Forma.');
+}
+
 async function exerciseSidebarPersistence() {
   await clickView('Réglages');
   await click('main summary', 'Barre latérale');
@@ -561,6 +604,7 @@ async function exerciseInventoryAndWorkspace() {
   console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
   await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await exerciseSyndicateRecipe();
+  await exerciseSharedSyndicateSacrifice();
   const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
