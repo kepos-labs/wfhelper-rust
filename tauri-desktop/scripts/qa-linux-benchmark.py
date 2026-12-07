@@ -88,10 +88,15 @@ def rust_ready():
 
 
     def cards():
-        return [label for _, role, label in descendants(window) if role == "push button"
+        return [label for _, role, label in descendants(window)
+                if role in {"push button", "toggle button"}
                 and any(part in label.lower() for part in LABELS)]
 
-    until(lambda: len(cards()) == 12, "twelve Rust inventory cards")
+    try:
+        until(lambda: len(cards()) == 12, "twelve Rust inventory cards")
+    except RuntimeError as error:
+        visible = [(role, label) for _, role, label in descendants(window) if label]
+        raise RuntimeError(f"Matched Rust cards: {cards()}; inventory tree: {visible[:120]}") from error
     return cards
 
 
@@ -146,7 +151,7 @@ def sample_run(root, kind, repeat, executable, playwright):
             config.mkdir()
             (config / "inventory-source.json").write_text(json.dumps(str(snapshot)), encoding="utf-8")
             started = time.monotonic()
-            child = subprocess.Popen([executable], env=dict(env, WEBKIT_DISABLE_DMABUF_RENDERER="1"),
+            child = subprocess.Popen([executable, snapshot], env=dict(env, WEBKIT_DISABLE_DMABUF_RENDERER="1"),
                                      start_new_session=True)
             pid = child.pid
             title = "WFHelper Rust"
