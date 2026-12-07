@@ -57,3 +57,14 @@ Sur Windows, le relevé amont de la génération `1796614376643` et sa version c
 Le relevé compressé passe de 302 069 à 96 586 octets, soit 68 % de moins. Ce rejeu mesure le temps de réponse des commandes Rust depuis la WebView. La latence HTTPS, le temps jusqu’à l’affichage et les résultats Linux restent à mesurer. La comparaison ponctuelle depuis le VPS via SSH est documentée plus haut.
 
 Le retrait du service utilisateur a été testé sur le VPS. La désactivation a fermé le port 8789 et conservé le fichier d’état à l’identique. La réactivation a rétabli HTTP 200. Le pilote reste actif en boucle locale.
+
+## Temps jusqu’au premier prix affiché sous Windows
+
+Avec le même paquet installé, le même inventaire et les deux relevés figés rejoués localement, cinq démarrages à froid par case ont mesuré le temps entre le clic et l’apparition du premier prix dans la WebView. Dans Maîtrise, le parcours commence au clic sur Feuille de route et poursuit avec Platine. Dans Reliques, le chronomètre part du clic sur Charger les prix de Lith B1, après chargement de la table de reliques.
+
+| Vue | Complet, médiane et min–max | Compact, médiane et min–max |
+|---|---:|---:|
+| Maîtrise | 800 ms (737–912 ms) | 812 ms (741–915 ms) |
+| Reliques | 660 ms (640–819 ms) | 744 ms (635–790 ms) |
+
+Les prix affichés étaient identiques. Les séries se recouvrent et ce relevé ne démontre aucun gain d’affichage. Le transfert reste réduit de 68 %. Les entrées réseau du VPS ont été revérifiées. Seul le port 8789 est utilisé par le worker, sur la boucle locale. Le compte du pilote ne peut pas ajouter l’entrée système HTTPS. Aucun environnement Linux de bureau n’était disponible pour ces mesures.

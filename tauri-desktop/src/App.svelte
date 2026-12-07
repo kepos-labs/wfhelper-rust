@@ -787,7 +787,9 @@
           {#if layout.market && drops.some((reward) => reward.item_id)}
             <details class="relic-quotes">
               <summary>Prix des récompenses</summary>
-              {#if quote}<p>Offres de vente à l’unité · prix le plus ancien à {quote.observed}</p>{/if}
+              {#if quote}
+                <p>{quoteFromSnapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité'} · consultées à {quote.observed}</p>
+              {/if}
               <ul>
                 {#each drops as reward}
                   {@const unit = quote?.prices[reward.item_id]}
