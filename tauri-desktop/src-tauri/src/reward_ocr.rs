@@ -126,13 +126,24 @@ fn replays_public_electron_reward_captures_in_slot_order() {
     ).unwrap();
     let fixtures = manifest["fixtures"].as_array().unwrap();
     assert_eq!(fixtures.len(), 4);
+    let catalogue_entry = |title| match title {
+        "Khora Prime Systems Blueprint" => (title, "/Lotus/Types/Recipes/WarframeRecipes/KhoraPrimeSystemsBlueprint"),
+        "Fang Prime Handle" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeFangHandle"),
+        "Xaku Prime Chassis Blueprint" => (title, "/Lotus/Types/Recipes/WarframeRecipes/XakuPrimeChassisBlueprint"),
+        "Bronco Prime Receiver" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/BroncoPrimeReceiver"),
+        "Paris Prime Lower Limb" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeBowLowerLimb"),
+        "Vadarya Prime Barrel" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeLightningGunBarrel"),
+        "2 X Forma Blueprint" => ("2X Forma Blueprint", crate::FORMA_BLUEPRINT),
+        "Okina Prime Handle" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/OkinaPrimeHandle"),
+        "Velox Prime Barrel" => (title, "/Lotus/Types/Recipes/Weapons/WeaponParts/VeloxPrimeBarrel"),
+        "Caliban Prime Blueprint" => (title, "/Lotus/Types/Recipes/WarframeRecipes/CalibanPrimeBlueprint"),
+        "Grendel Prime Blueprint" => (title, "/Lotus/Types/Recipes/WarframeRecipes/GrendelPrimeBlueprint"),
+        _ => panic!("No catalogue entry for {title}"),
+    };
     let rows = fixtures.iter().enumerate().map(|(index, fixture)| {
         let rewards = fixture["expected"].as_array().unwrap().iter().map(|entry| {
-            let name = entry.as_str().unwrap();
-            let id = name.to_ascii_lowercase().replace(' ', "_");
-            json!({"chance": 25, "item": {
-                "name": name, "uniqueName": format!("/Lotus/Test/Rewards/{id}")
-            }})
+            let (name, id) = catalogue_entry(entry.as_str().unwrap());
+            json!({"chance": 25, "item": {"name": name, "uniqueName": id}})
         }).collect::<Vec<_>>();
         json!({"uniqueName": format!("/Lotus/Test/Relic{index}"), "name": format!("Lith X{index} Intact"), "rewards": rewards})
     }).collect::<Vec<_>>();
@@ -145,11 +156,12 @@ fn replays_public_electron_reward_captures_in_slot_order() {
         let candidates = recognize_slot_candidates(&directory.join(file), expected.len(), None)
             .unwrap_or_else(|error| panic!("{file}: {error}"));
         let actual = candidates.iter().map(|slot| {
-            crate::reward_capture::resolve_saved_slot(&index, slot).map(|reward| reward.name.as_str())
+            crate::reward_capture::resolve_saved_slot(&index, slot)
+                .and_then(|reward| Some((reward.name.as_str(), reward.item_id.as_deref()?)))
         }).collect::<Vec<_>>();
-        let labels = expected.iter().map(Value::as_str).collect::<Vec<_>>();
-        if actual != labels {
-            failures.push(format!("{file}: expected {labels:?}, got {actual:?}; OCR {candidates:?}"));
+        let rewards = expected.iter().map(|entry| Some(catalogue_entry(entry.as_str().unwrap()))).collect::<Vec<_>>();
+        if actual != rewards {
+            failures.push(format!("{file}: expected {rewards:?}, got {actual:?}; OCR {candidates:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
