@@ -1,7 +1,7 @@
 # Synthetic 1920x1080 relic reward screens on FIXED_REWARD_LAYOUTS[4] geometry.
 # Three variants: clean, wrap-clipped (second name line falls below the title
 # crop), bright strip behind slot 4. Invoked by run-check.cjs; Windows-only.
-param([string]$OutDir)
+param([string]$OutDir, [switch]$TauriLanguages)
 
 Add-Type -AssemblyName System.Drawing
 
@@ -68,4 +68,20 @@ function New-RewardScreen {
 New-RewardScreen -Path (Join-Path $OutDir "synthetic-clean.png") -ClipSecondLine $false -BrightSlot4 $false
 New-RewardScreen -Path (Join-Path $OutDir "synthetic-clipped-wrap.png") -ClipSecondLine $true -BrightSlot4 $false
 New-RewardScreen -Path (Join-Path $OutDir "synthetic-bright-slot4.png") -ClipSecondLine $false -BrightSlot4 $true
+if ($TauriLanguages) {
+    $names = @(
+        @("Sch$([char]0xE9)ma de Rhino Prime"),
+        @("Sch$([char]0xE9)ma de Mag Prime"),
+        @("Aucun objet"),
+        @("Texte sans correspondance")
+    )
+    New-RewardScreen -Path (Join-Path $OutDir "synthetic-fr.png") -ClipSecondLine $false -BrightSlot4 $false
+    $names = @(
+        @("Rhino Prime Blueprint"),
+        @("Mag Prime Blueprint"),
+        @("No item"),
+        @("Unrecognized text")
+    )
+    New-RewardScreen -Path (Join-Path $OutDir "synthetic-en.png") -ClipSecondLine $false -BrightSlot4 $false
+}
 Write-Output "synthetic screens written to $OutDir"

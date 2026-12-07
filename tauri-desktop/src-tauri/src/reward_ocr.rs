@@ -42,6 +42,43 @@ fn blank_frame_has_no_reward_candidates() {
 #[cfg(all(test, windows))]
 #[test]
 #[ignore = "requires Windows OCR language resources; run explicitly on the desktop"]
+fn reads_synthetic_french_and_english_reward_screens() {
+    use serde_json::json;
+    use wfhelper_rust::{relics::Catalog, reward_match::RewardIndex};
+
+    let directory = tempfile::tempdir().unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/reward-scan-e2e/make-synthetic-screens.ps1");
+    let generated = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-File"])
+        .arg(script)
+        .arg("-OutDir")
+        .arg(directory.path())
+        .arg("-TauriLanguages")
+        .output()
+        .unwrap();
+    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+    let catalog = Catalog::parse(&json!([
+        {"uniqueName":"/Lotus/Test/Relic","name":"Lith X1 Intact","rewards":[
+            {"chance":25,"item":{"name":"Rhino Prime Blueprint","uniqueName":"/Lotus/Test/Rhino"}},
+            {"chance":25,"item":{"name":"Mag Prime Blueprint","uniqueName":"/Lotus/Test/Mag"}}
+        ]}
+    ])).unwrap();
+    let index = RewardIndex::with_names(&catalog, |id| {
+        if id == "/Lotus/Test/Rhino" { "Schéma de Rhino Prime" } else { "Schéma de Mag Prime" }
+    });
+    for (language, name) in [("fr-FR", "synthetic-fr.png"), ("en-US", "synthetic-en.png")] {
+        let slots = recognize_slot_candidates(&directory.path().join(name), 4, Some(language)).unwrap();
+        let ids = slots.iter().map(|slot| {
+            crate::reward_capture::resolve_slot(&index, slot).and_then(|item| item.item_id.as_deref())
+        }).collect::<Vec<_>>();
+        assert_eq!(ids, [Some("/Lotus/Test/Rhino"), Some("/Lotus/Test/Mag"), None, None], "{language}: {slots:?}");
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires Windows OCR language resources; run explicitly on the desktop"]
 fn replays_public_electron_reward_captures_in_slot_order() {
     use serde_json::{json, Value};
     use wfhelper_rust::{relics::Catalog, reward_match::RewardIndex};
