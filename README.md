@@ -32,6 +32,8 @@ Dans **Maîtrise → Codex**, ouvrez **Actualisation manuelle depuis Warframe**.
 
 Pour un instantané JSON sans identifiant de compte, consultez votre profil, puis choisissez **Associer ce profil à l’inventaire**. Cette association vaut pour le contenu exact de l’instantané. Si Sainan écrit une nouvelle version dépourvue d’identifiant ou de fichier de liaison, confirmez l’association de nouveau.
 
+Un producteur d’instantanés compatible peut écrire `inventory.profile.json` à côté de l’inventaire suivi automatiquement. Ce fichier JSON contient `accountId` et `hash`, le SHA-256 en minuscules des octets exacts de `inventory.json`. Le producteur doit écrire les fichiers par remplacement atomique et ne publier la liaison qu’après une collecte réussie. WFHelper Rust ignore une liaison qui ne correspond pas à l’instantané chargé.
+
 Le relevé d’un profil associé peut être rouvert hors ligne après redémarrage. Le Codex indique alors **Copie locale** et la date du relevé. **Revenir à l’inventaire** efface cette copie.
 
 ## Fonctionnalités et parité

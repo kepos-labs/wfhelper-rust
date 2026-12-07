@@ -142,14 +142,20 @@ fn snapshot_account(inventory: &crate::Inventory, association: Option<&Path>) ->
     (association.hash.as_deref()? == inventory.snapshot_sha256()?).then_some(association.account_id)
 }
 
+fn helper_snapshot_account(snapshot: &Path, inventory: &crate::Inventory) -> Option<String> {
+    inventory.stamp_for(snapshot)?;
+    let association = snapshot.with_extension("profile.json");
+    snapshot_account(inventory, Some(&association)).or_else(|| bound_account(snapshot, inventory))
+}
+
 fn inventory_account(app: &tauri::AppHandle, library: &crate::Library) -> Option<String> {
     if library.inventory_disabled { return None; }
     let marker = snapshot_account(&library.inventory, None);
     if marker.is_some() { return marker; }
-    let legacy = library.inventory_override.is_none()
+    let helper = library.inventory_override.is_none()
         .then(crate::default_inventory_path).flatten()
-        .and_then(|path| bound_account(&path, &library.inventory));
-    legacy.or_else(|| snapshot_account(&library.inventory, local_association_path(app).as_deref()))
+        .and_then(|path| helper_snapshot_account(&path, &library.inventory));
+    helper.or_else(|| snapshot_account(&library.inventory, local_association_path(app).as_deref()))
 }
 
 fn active_bound_account(app: &tauri::AppHandle) -> Option<String> {
@@ -829,6 +835,29 @@ mod tests {
         assert!(!session.is_bound_refresh(account, Some(account), false, false));
         session.bound = true;
         assert!(session.is_bound_refresh(account, Some(account), false, false));
+    }
+
+    #[test]
+    fn helper_can_provide_the_account_and_hash_in_one_snapshot_sidecar() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("inventory.json");
+        let sidecar = root.path().join("inventory.profile.json");
+        let first = "0123456789abcdef01234567";
+        let other = "abcdef0123456789abcdef01";
+        std::fs::write(&snapshot, br#"{"MiscItems":[],"RegularCredits":100}"#).unwrap();
+        let old = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        write_json_atomically(&sidecar, &json!({
+            "accountId": first, "hash": old.snapshot_sha256()
+        })).unwrap();
+        assert_eq!(helper_snapshot_account(&snapshot, &old).as_deref(), Some(first));
+        std::fs::write(&snapshot, br#"{"MiscItems":[],"RegularCredits":101}"#).unwrap();
+        let new = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
+        assert_eq!(helper_snapshot_account(&snapshot, &new), None);
+        write_json_atomically(&sidecar, &json!({
+            "accountId": other, "hash": new.snapshot_sha256()
+        })).unwrap();
+        assert_eq!(helper_snapshot_account(&snapshot, &new).as_deref(), Some(other));
+        assert_eq!(helper_snapshot_account(&snapshot, &old), None);
     }
 
     #[test]
