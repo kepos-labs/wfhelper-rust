@@ -178,18 +178,26 @@ fn merge(ledger: &mut Ledger, bytes: &[u8]) -> Result<ImportReport, String> {
     if bytes.len() as u64 > LIMIT {
         return Err("Export du registre trop volumineux.".into());
     }
-    let normalized = serde_json::from_slice::<Value>(bytes)
-        .ok()
-        .map(|value| gdpr::convert(&value))
-        .transpose()?
-        .flatten()
+    let content = std::str::from_utf8(bytes)
+        .map_err(|_| "Ce fichier d’échanges doit être encodé en UTF-8.")?;
+    let content = content.trim_start_matches('\u{feff}').trim_start();
+    let normalized = if content.starts_with(['[', '{']) {
+        serde_json::from_str::<Value>(content)
+            .ok()
+            .map(|value| gdpr::convert(&value))
+            .transpose()?
+            .flatten()
+    } else {
+        Some(gdpr::convert_csv(content.as_bytes())?)
+    };
+    let normalized = normalized
         .map(|rows| serde_json::to_vec(&rows))
         .transpose()
         .map_err(|error| error.to_string())?;
     let bytes = normalized.as_deref().unwrap_or(bytes);
     let (incoming, _, mut report) = rows(bytes)?;
     if incoming.is_empty() && report.rejected > 0 {
-        return Err("Aucun échange valide dans cet export JSON WFHelper.".into());
+        return Err("Aucun échange valide dans cet export.".into());
     }
     let mut ids = HashMap::new();
     let mut source_ids = HashMap::new();
@@ -329,6 +337,22 @@ mod tests {
             "date":"2026-01-02T03:04:05Z", "type":"sale", "platChange":25,
             "credits":0, "tradeTax":150, "items":[]
         })
+    }
+
+    #[test]
+    fn csv_review_preserves_quoted_items_and_rejects_bad_rows() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ledger.json");
+        let csv = b"Date;Type;Item;Platinum\r\n2025-03-04T18:30:00Z;Sale;\"Ash Prime, Chassis\";45\r\nbad;Sale;Forma;5\r\n";
+        let checked = preview(&path, csv).unwrap();
+        assert_eq!((checked.added, checked.rejected), (1, 1));
+        assert!(!path.exists());
+        assert_eq!(import(&path, csv).unwrap().added, 1);
+        assert_eq!(
+            read(&path).unwrap().rows[0]["items"][0]["displayName"],
+            "Ash Prime, Chassis"
+        );
+        assert_eq!(import(&path, csv).unwrap().duplicates, 1);
     }
 
     #[test]

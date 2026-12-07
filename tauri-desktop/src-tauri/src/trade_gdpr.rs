@@ -15,7 +15,7 @@ pub(super) fn convert(value: &Value) -> Result<Option<Vec<Value>>, String> {
         }
         if !rows
             .iter()
-            .any(|row| field_name(row, &["date", "tradedate", "datetime", "timestamp"]).is_some())
+            .any(|row| field_name(row, DATE_FIELDS).is_some())
         {
             return Ok(None);
         }
@@ -28,34 +28,96 @@ pub(super) fn convert(value: &Value) -> Result<Option<Vec<Value>>, String> {
         };
         rows
     };
+    convert_rows(source).map(Some)
+}
+
+pub(super) fn convert_csv(bytes: &[u8]) -> Result<Vec<Value>, String> {
+    let mut matched = None;
+    for delimiter in [b',', b';', b'\t'] {
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(delimiter)
+            .trim(csv::Trim::All)
+            .from_reader(bytes);
+        let Ok(headers) = reader.headers().cloned() else {
+            continue;
+        };
+        let header = Value::Object(
+            headers
+                .iter()
+                .map(|name| (name.into(), Value::Null))
+                .collect(),
+        );
+        if headers.len() < 2
+            || field_name(&header, DATE_FIELDS).is_none()
+            || !(field_name(&header, PLATINUM_FIELDS).is_some()
+                || field_name(
+                    &header,
+                    &["item", "items", "itemname", "itemsgiven", "itemsreceived"],
+                )
+                .is_some())
+        {
+            continue;
+        }
+        if matched.is_some() {
+            return Err("Le séparateur CSV est ambigu.".into());
+        }
+        if header
+            .as_object()
+            .is_some_and(|fields| fields.len() != headers.len())
+        {
+            return Err("Le CSV contient des en-têtes en double.".into());
+        }
+        let rows = reader
+            .records()
+            .take(MAX_ROWS + 1)
+            .map(|record| {
+                let Ok(record) = record else {
+                    return Value::Null;
+                };
+                Value::Object(
+                    headers
+                        .iter()
+                        .zip(record.iter())
+                        .map(|(key, value)| (key.into(), Value::String(value.into())))
+                        .collect(),
+                )
+            })
+            .collect::<Vec<_>>();
+        matched = Some(convert_rows(&rows)?);
+    }
+    matched.ok_or_else(|| "Les en-têtes de ce CSV d’échanges ne sont pas reconnus.".into())
+}
+
+const DATE_FIELDS: &[&str] = &["date", "tradedate", "datetime", "timestamp"];
+const PLATINUM_FIELDS: &[&str] = &["platinum", "plat", "amount"];
+
+fn convert_rows(source: &[Value]) -> Result<Vec<Value>, String> {
     if source.len() > MAX_ROWS {
         return Err("Cet export d’échanges dépasse 50 000 lignes.".into());
     }
     let mut occurrences = HashMap::new();
-    Ok(Some(
-        source
-            .iter()
-            .map(|record| {
-                let Some(mut trade) = normalize(record) else {
-                    return Value::Null;
-                };
-                let key = serde_json::to_string(&trade).expect("JSON trade is serializable");
-                let occurrence = occurrences.entry(key.clone()).or_insert(0_u32);
-                let mut digest = Sha256::new();
-                digest.update(b"wfhelper-rust-gdpr-v1\0");
-                digest.update(key.as_bytes());
-                digest.update(occurrence.to_be_bytes());
-                *occurrence += 1;
-                let mut id = String::from("gdpr-");
-                for byte in digest.finalize() {
-                    write!(id, "{byte:02x}").expect("writing to String cannot fail");
-                }
-                trade.insert("id".into(), json!(id));
-                trade.insert("sourceRecordId".into(), json!(id));
-                Value::Object(trade)
-            })
-            .collect(),
-    ))
+    Ok(source
+        .iter()
+        .map(|record| {
+            let Some(mut trade) = normalize(record) else {
+                return Value::Null;
+            };
+            let key = serde_json::to_string(&trade).expect("JSON trade is serializable");
+            let occurrence = occurrences.entry(key.clone()).or_insert(0_u32);
+            let mut digest = Sha256::new();
+            digest.update(b"wfhelper-rust-gdpr-v1\0");
+            digest.update(key.as_bytes());
+            digest.update(occurrence.to_be_bytes());
+            *occurrence += 1;
+            let mut id = String::from("gdpr-");
+            for byte in digest.finalize() {
+                write!(id, "{byte:02x}").expect("writing to String cannot fail");
+            }
+            trade.insert("id".into(), json!(id));
+            trade.insert("sourceRecordId".into(), json!(id));
+            Value::Object(trade)
+        })
+        .collect())
 }
 
 fn field_name<'a>(record: &'a Value, aliases: &[&str]) -> Option<&'a Value> {
@@ -111,8 +173,7 @@ fn normalize(record: &Value) -> Option<Map<String, Value>> {
         record,
         &["date", "tradedate", "datetime", "timestamp"],
     )?)?;
-    let platinum =
-        field_name(record, &["platinum", "plat", "amount"]).map_or(Some(0), signed_amount)?;
+    let platinum = field_name(record, PLATINUM_FIELDS).map_or(Some(0), signed_amount)?;
     if platinum.unsigned_abs() > 10_000_000 {
         return None;
     }

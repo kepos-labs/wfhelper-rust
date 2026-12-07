@@ -434,11 +434,11 @@
   </fieldset>
 {/if}
 {#if usingLedger}
-  <label class="history-import">Prévisualiser un export JSON d’échanges WFHelper
-    <input type="file" accept=".json,application/json" onchange={previewLedger} bind:this={ledgerFileInput}
+  <label class="history-import">Prévisualiser un export d’échanges JSON ou CSV
+    <input type="file" accept=".json,.csv,.tsv,application/json,text/csv,text/tab-separated-values" onchange={previewLedger} bind:this={ledgerFileInput}
       aria-describedby="ledger-format" disabled={ledgerBusy || Boolean(editRow) || exporting} />
   </label>
-  <p id="ledger-format">Les échanges RGPD déjà normalisés par WFHelper sont acceptés. Le format brut fourni par Digital Extremes reste à vérifier.</p>
+  <p id="ledger-format">Le registre accepte les exports WFHelper et les fichiers JSON ou CSV contenant des lignes d’échanges reconnues. Le format Digital Extremes reste à vérifier sur un export réel.</p>
   {#if pendingImport}
     {@const report = pendingImport.report}
     <form class="ledger-edit" aria-labelledby="ledger-preview-title" onsubmit={confirmLedgerImport}>
