@@ -104,8 +104,8 @@
   const currentPage = $derived(Math.min(page, pageCount - 1));
   const details = $derived(grouped.find((row) => row.key === selected));
   const shown = $derived(matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
-  const foundryReport = $derived(reservations?.foundry?.source === source ? reservations.foundry : null);
-  const masteryReport = $derived(reservations?.mastery?.source === source ? reservations.mastery : null);
+  const foundryReport = $derived(revision && reservations?.foundry?.revision === revision ? reservations.foundry : null);
+  const masteryReport = $derived(revision && reservations?.mastery?.revision === revision ? reservations.mastery : null);
   const exactStack = $derived(details && rows.filter((row) => row.id === details.id).length === 1);
   const foundryObject = $derived(details && foundryReport?.items.get(details.id));
   const masteryObject = $derived(details && masteryReport?.items.get(details.id));
@@ -157,9 +157,13 @@
     reservationError = '';
     try {
       let objectiveIds = [];
+      let masteryGoalsKnown = true;
       try {
         objectiveIds = decodeMasteryPins(localStorage.getItem(masteryPinKey)).ids;
-      } catch { reservationError = 'Les objectifs de maîtrise enregistrés sont indisponibles.'; }
+      } catch {
+        masteryGoalsKnown = false;
+        reservationError = 'Les objectifs de maîtrise enregistrés sont indisponibles.';
+      }
       const [foundry] = await Promise.allSettled([invoke('foundry_snapshot')]);
       const [mastery] = await Promise.allSettled([
         objectiveIds.length ? invoke('mastery_snapshot', { objectiveIds }) : Promise.resolve(null)
@@ -167,12 +171,13 @@
       const stock = foundry.status === 'fulfilled' ? foundry.value : null;
       const plan = mastery.status === 'fulfilled' ? mastery.value : null;
       reservations = {
-        foundry: stock && { source: stock.source, items: foundryReservations(stock.shopping?.lines ?? []),
+        foundry: stock && { revision: stock.source_revision, items: foundryReservations(stock.shopping?.lines ?? []),
           incomplete: Boolean(stock.goals.length && !stock.shopping) || stock.warnings.length > 0 },
-        mastery: plan && { source: plan.source, items: foundryReservations(plan.objective_materials?.requirements ?? []),
+        mastery: plan && { revision: plan.source_revision, items: foundryReservations(plan.objective_materials?.requirements ?? []),
           incomplete: !plan.objective_materials || Boolean(plan.warning || plan.objective_materials.error ||
             plan.objective_materials.unavailable.length) },
         hasMasteryGoals: objectiveIds.length > 0,
+        masteryGoalsKnown,
       };
       if (foundry.status === 'rejected') reservationError = 'Impossible de calculer le rapport de fonderie.';
       if (mastery.status === 'rejected') reservationError = 'Impossible de calculer le rapport de maîtrise.';
@@ -487,7 +492,9 @@
               {/if}
             </p>
           {/if}
-          {#if reservations.hasMasteryGoals}
+          {#if !reservations.masteryGoalsKnown}
+            <p>Maîtrise · Les objectifs à protéger restent inconnus.</p>
+          {:else if reservations.hasMasteryGoals}
             {#if masteryReport?.incomplete}<p>Maîtrise · Rapport incomplet. Charge les recettes dans la feuille de route et vérifie les objectifs.</p>
             {:else if masterySet}
               {@render setNeeds('Maîtrise', masterySet)}
