@@ -87,6 +87,9 @@
   let codexProfile = $state.raw(null);
   let onlineCodex = $state.raw(null);
   let onlineCodexBusy = $state(false);
+  let onlineCodexRetryAt = $state(0);
+  let onlineCodexNow = $state(0);
+  const onlineCodexWait = $derived(Math.max(0, Math.ceil((onlineCodexRetryAt - onlineCodexNow) / 1000)));
   let onlineCodexError = $state('');
   let codexHeading = $state(null);
   let codexDetailId = $state(null);
@@ -431,6 +434,8 @@
 
   function submitOnlineCodex(event) {
     event.preventDefault();
+    onlineCodexNow = Date.now();
+    if (onlineCodexWait) return;
     const form = event.currentTarget;
     const accountId = String(new FormData(form).get('profile-id') ?? '').trim().toLowerCase();
     form.reset();
@@ -438,17 +443,21 @@
   }
 
   async function fetchOnlineCodex(accountId = null) {
-    if (onlineCodexBusy || codexProfile || codexImportBusy) return;
+    onlineCodexNow = Date.now();
+    if (onlineCodexBusy || onlineCodexWait || codexProfile || codexImportBusy) return;
+    onlineCodexRetryAt = onlineCodexNow + 60_000;
     if (accountId !== null) onlineCodex = null;
     onlineCodexBusy = true;
     onlineCodexError = '';
     try {
       const report = await invoke('refresh_online_codex', { accountId });
-      if (disposed || tab !== 'Codex' || codexProfile) return;
+      if (disposed || codexProfile) return;
       onlineCodex = { scans: new Map(report.scans), fetchedAt: report.fetched_at };
       onlineCodexError = report.warning ? `Dernier relevé conservé · ${report.warning}` : '';
-      family = '';
-      limit = 40;
+      if (accountId !== null && tab === 'Codex') {
+        family = '';
+        limit = 40;
+      }
     } catch (reason) {
       if (!disposed) onlineCodexError = String(reason);
     } finally { onlineCodexBusy = false; }
@@ -682,6 +691,9 @@
     document.addEventListener('visibilitychange', inventoryWatch.poll);
     const timer = setInterval(() => { if (tab === 'Incarnon') refresh(true); }, 5 * 60_000);
     const codexTimer = setInterval(() => { if (tab === 'Codex') pollCodexProfile(); }, 4000);
+    const codexClock = setInterval(() => {
+      if (tab === 'Codex' && onlineCodexRetryAt > onlineCodexNow) onlineCodexNow = Date.now();
+    }, 1000);
     return () => {
       disposed = true;
       inventoryWatch.stop();
@@ -689,6 +701,7 @@
       document.removeEventListener('visibilitychange', inventoryWatch.poll);
       clearInterval(timer);
       clearInterval(codexTimer);
+      clearInterval(codexClock);
     };
   });
 </script>
@@ -1344,7 +1357,7 @@
       <button type="button" disabled={codexImportBusy || onlineCodexBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
       {#if onlineCodex}
-        <button type="button" disabled={onlineCodexBusy} onclick={() => fetchOnlineCodex()}>
+        <button type="button" aria-disabled={onlineCodexBusy || onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined} onclick={() => fetchOnlineCodex()}>
           {onlineCodexBusy ? 'Actualisation…' : 'Actualiser les scans'}
         </button>
         <button type="button" disabled={onlineCodexBusy} onclick={clearOnlineCodex}>Revenir à l’inventaire</button>
@@ -1358,9 +1371,10 @@
         <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe et conservé en mémoire pendant la session du Codex.</p>
         <form class="filters" onsubmit={submitOnlineCodex}>
           <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
-          <button type="submit" disabled={onlineCodexBusy || codexImportBusy}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>
+          <button type="submit" disabled={onlineCodexBusy || codexImportBusy} aria-disabled={onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>
         </form>
       {/if}
+      {#if onlineCodexWait}<p id="codex-refresh-delay">Nouvelle requête dans {onlineCodexWait} s.</p>{/if}
       {#if onlineCodexError}<p class="notice" role="alert">{onlineCodexError}</p>{/if}
     </details>
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
@@ -1577,7 +1591,7 @@
   .codex-portrait { display: inline-flex; align-items: center; gap: .55rem; text-align: start; }
   .codex-credit { color: var(--muted); }
   .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
-  :is(.equipment-link, .equipment-action)[aria-disabled=true] { opacity: .48; cursor: default; }
+  :is(.equipment-link, .equipment-action, .codex-section button)[aria-disabled=true] { opacity: .48; cursor: default; }
   .equipment-detail { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .equipment-detail details { margin-block-start: .6rem; }
   .equipment-detail summary { cursor: pointer; }

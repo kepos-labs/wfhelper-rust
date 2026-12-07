@@ -488,8 +488,11 @@ if mode == "mastery-online-codex":
     except RuntimeError as error:
         alerts = [name for _, role, name in descendants(window) if role == "alert" and name]
         raise RuntimeError(f"Codex did not display the fixture. Visible alerts: {alerts}") from error
-    button(window, "Actualiser les scans")
-    includes_content(window, "Dernier relevé conservé · Attends une minute entre deux requêtes Codex.")
+    includes_content(window, "Nouvelle requête dans")
+    refresh = find(window, "Codex refresh button", lambda role, name:
+                   role in BUTTON_ROLES and name == "Actualiser les scans")
+    if refresh.getState().contains(pyatspi.STATE_SENSITIVE):
+        raise RuntimeError("The Codex refresh is available during the cooldown.")
     includes_content(window, "Profil Warframe consulté · 2 relevés")
     button(window, "Revenir à l’inventaire")
     deadline = time.monotonic() + 10

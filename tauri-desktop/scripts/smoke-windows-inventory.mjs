@@ -793,9 +793,11 @@ async function exerciseOnlineCodex() {
     row.cells[2]?.textContent.trim().split(' · ')[0] === ${text(value)})`);
   await waitFor('the base Narmer scan count', () => scansFor('Narmer Prod Crewman', '11'));
   await waitFor('the independent Eximus scan count', () => scansFor('Narmer Prod Crewman Eximus', '2'));
-  await click('.codex-section button', 'Actualiser les scans');
-  await waitFor('the cooldown retaining the current Codex scans', () =>
-    hasText('.codex-section [role=alert]', 'Dernier relevé conservé · Attends une minute entre deux requêtes Codex.'));
+  await waitFor('the cooldown retaining the current Codex scans', () => evaluate(`
+    [...document.querySelectorAll('.codex-section button')].some(button =>
+      button.textContent.trim() === 'Actualiser les scans' &&
+      button.getAttribute('aria-disabled') === 'true' &&
+      /^Nouvelle requête dans/.test(document.getElementById(button.getAttribute('aria-describedby'))?.textContent ?? ''))`));
   assert(await scansFor('Narmer Prod Crewman', '11'), 'An early refresh must retain the current Codex count.');
   await click('.codex-section button', 'Revenir à l’inventaire');
   await waitFor('unknown scans after leaving the synthetic online profile', () =>
