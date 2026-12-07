@@ -221,11 +221,10 @@ async function exerciseMasteryCollectionFilters() {
     XPInfo: [{ ItemType: '/Lotus/Powersuits/Rhino/Rhino', XP: 900000 }],
   }));
   await waitFor('confirmed missing rows after the mastery history arrives', () => evaluate(`
-    [...document.querySelectorAll('table[aria-label="Collection de maîtrise"] tbody tr')]
-      .some(row => row.cells[2]?.textContent.startsWith('Manquant'))
+    [...document.querySelectorAll('.collection-cards .collection-state')]
+      .some(state => state.textContent.trim() === 'Manquant')
   `));
   // e2e/mastery-breakdown.spec.ts at WFHelper 06fa6897 preserves counts across both presentations.
-  await click('main summary', 'Progression par catégorie');
   const breakdown = () => evaluate(`
     (() => {
       const progress = document.querySelector('.category-progress progress[aria-label="Warframes"]');
@@ -247,7 +246,6 @@ async function exerciseMasteryCollectionFilters() {
   await clickView('Inventaire');
   await clickView('Maîtrise');
   await click('main button', 'Collection');
-  await click('main summary', 'Progression par catégorie');
   await waitFor('the same ring after reopening Mastery', sameRing);
   await click('main button', 'Barres');
   await click('main summary', 'Progression par catégorie');
@@ -257,7 +255,7 @@ async function exerciseMasteryCollectionFilters() {
     hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
   // e2e/mastery-subsumed.spec.ts at WFHelper 06fa6897 uses Ash in the same inventory field.
   const collectionNames = () => evaluate(`
-    [...document.querySelectorAll('table[aria-label="Collection de maîtrise"] tbody th button.equipment-link')]
+    [...document.querySelectorAll('.collection-cards button.equipment-link')]
       .map(button => button.textContent.trim())
   `);
   await writeSnapshot(JSON.stringify({ ...currentStock,

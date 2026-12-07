@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
   import SyndicateSacrificeDetail from './SyndicateSacrificeDetail.svelte';
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
   import { excludeFoundryClaims } from './syndicateSettings.js';
@@ -12,6 +13,7 @@
   const count = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const categories = ['Tous', 'Syndicats', 'Mondes ouverts', 'Autres'];
+  const categoryOptions = categories.map((label) => [label, label]);
   const groups = [
     { id: 'factions', kind: 'Syndicats', title: 'Syndicats de faction' },
     { id: 'open-worlds', kind: 'Mondes ouverts', title: 'Mondes ouverts' },
@@ -26,6 +28,7 @@
   let query = $state('');
   const goalKey = 'wfhelper-rust:syndicate-goals';
   let targets = $state({});
+  let planTitle = $state(null);
   let wikiError = $state('');
   let selectedSacrifice = $state.raw(null);
   let protectedItemId = $state(null);
@@ -145,20 +148,19 @@
 </script>
 
 {#snippet sacrificeItem(item, tag = null, level = null)}
-  <li>
+  <li class:shortage={missing(item) > 0}>
     <button class="sacrifice-source" type="button" aria-label={item.name + ' · fiche de sacrifice'}
       onclick={() => { selectedSacrifice = { item, tag, level }; refresh(true); }}>
       <RelicImage image={item.image} fallback={item.fallback_image} size={24} />
       {item.name}
     </button>
-    <span>{count.format(item.owned)} / {count.format(item.count)} en stock{missing(item) ? ' · ' + count.format(missing(item)) + ' manquant(s)' : ''}</span>
+    <span class="sacrifice-stock">{count.format(item.owned)} / {count.format(item.count)} en stock{missing(item) ? ' · ' + count.format(missing(item)) + ' manquant(s)' : ''}</span>
   </li>
 {/snippet}
 
-<header>
+<header class="syndicate-page-heading">
   <div><h1>Syndicats</h1>
     {#if data?.source}<p>Inventaire du {date.format(data.source * 1000)}</p>{/if}
-    {#if data}<p>Choisis un rang pour voir les points, crédits et objets à réunir.</p>{/if}
   </div>
   <div class="syndicate-actions">
     <button type="button" onclick={() => refresh()} disabled={busy}>Actualiser</button>
@@ -198,12 +200,14 @@
       {/each}
     </div>
   </details>
-<div class="eras" aria-label="Catégories de syndicat">
-  {#each categories as label}
-    <button aria-pressed={category === label} onclick={() => { category = label; }}>{label}</button>
-  {/each}
+<div class="syndicate-filters">
+  <SegmentedControl label="Catégories de syndicat" value={category} options={categoryOptions}
+    onChange={(value) => { category = value; }} />
+  <label>Recherche <input type="search" bind:value={query}></label>
+  {#if plans.length}
+    <button class="syndicate-plan-link" type="button" onclick={() => planTitle?.focus()}>Voir le coût total</button>
+  {/if}
 </div>
-<div class="filters"><label class="search">Recherche<input type="search" bind:value={query}></label></div>
 {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
 {#if !rows.length}<p>Aucun syndicat pour ces filtres.</p>{/if}
 <div class="syndicate-layout">
@@ -221,22 +225,30 @@
     {@const plan = plansByTag.get(row.tag)}
     {@const daily = poolsById.get(row.dailyBin)?.remaining}
     <article>
-      <div class="syndicate-heading">
-        <h3>{row.name}</h3>
+      <header class="syndicate-heading">
+        <div class="syndicate-identity">
+          <h3>{row.name}</h3>
+          <p>
+            {#if row.standing == null}Rang et réputation inconnus
+            {:else}
+              Rang {row.level}{row.title ? ' · ' + row.title : ''}
+              <span class="standing-points">{count.format(row.standing)} points</span>
+            {/if}
+          </p>
+        </div>
+        {#if daily != null}
+          <p class="daily-balance">{daily === 0 ? 'Plus de points aujourd’hui' : count.format(daily) + ' points disponibles aujourd’hui'}</p>
+        {/if}
         {#if row.wikiPage}<button type="button" aria-label={'Wiki · ' + row.name}
           onclick={() => openWiki(row.wikiPage)}>Wiki</button>{/if}
-      </div>
-      {#if row.standing == null}
-        <p>Rang et réputation inconnus</p>
-      {:else}
-        <p>{row.title ?? 'Rang ' + row.level} · {count.format(row.standing)} points</p>
-      {/if}
+      </header>
       {#if row.standing != null && row.next != null}
-        <progress aria-label={'Progression de ' + row.name} max="100" value={row.progress}></progress>
-        <p>{count.format(row.remaining)} points jusqu’au rang {row.next}</p>
-      {:else if row.standing != null}<p>Dernier palier</p>{/if}
-      {#if daily != null}
-        <p>{daily === 0 ? 'Plus de points aujourd’hui' : count.format(daily) + ' points disponibles aujourd’hui'}</p>
+        <div class="rank-progress">
+          <progress aria-label={'Progression de ' + row.name} max="100" value={row.progress}></progress>
+          <p>{count.format(row.remaining)} points jusqu’au rang {row.next}</p>
+        </div>
+      {:else if row.standing != null}
+        <p class="max-rank">Dernier palier</p>
       {/if}
       {#if row.steps.some((step) => step.level > 0)}
         <fieldset class="syndicate-targets">
@@ -263,7 +275,7 @@
                 {#if step.initiation} · Adhésion comprise{/if}
               </p>
               {#if step.items.length}
-                <ul class="syndicate-items">
+                <ul class="syndicate-items sacrifice-tiles">
                   {#each step.items as item (item.id)}
                     {@render sacrificeItem(item, row.tag, step.level)}
                   {/each}
@@ -276,7 +288,7 @@
     </article>
 {/snippet}
 <section class="syndicate-plan" aria-labelledby="syndicate-plan-title">
-  <h2 id="syndicate-plan-title">Coûts des rangs visés</h2>
+  <h2 id="syndicate-plan-title" bind:this={planTitle} tabindex="-1">Coûts des rangs visés</h2>
   {#if plans.length}
     <p>{count.format(totals.credits)} crédits
       {#if data.credits != null} · {count.format(Math.max(0, totals.credits - data.credits))} manquant(s){/if}</p>
@@ -312,30 +324,62 @@
 {/if}
 
 <style>
+  .syndicate-page-heading { flex-wrap: wrap; }
   .syndicate-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
-  .syndicate-layout { display: grid; grid-template-areas: "plan" "cards"; gap: 1rem; align-items: start; }
-  .syndicate-cards { grid-area: cards; display: grid; gap: .75rem; }
-  .syndicate-group { display: grid; gap: .55rem; }
-  .syndicate-group h2 { margin: .15rem 0 0; font-size: .95rem; color: var(--muted); }
-  .syndicate-cards article { padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); min-inline-size: 0; }
-  .syndicate-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem; }
+  .syndicate-filters {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    margin-block: 1.05rem .85rem; padding-block-end: .65rem; border-block-end: 1px solid var(--border); gap: .85rem;
+  }
+  .syndicate-filters :global(.eras) { margin: 0; }
+  .syndicate-filters label { flex: 0 1 17rem; min-inline-size: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: .6rem; color: var(--muted); font-size: .86rem; }
+  .syndicate-filters input { inline-size: 100%; }
+  .syndicate-plan-link { color: var(--accent); }
+  .syndicate-layout { display: grid; grid-template-areas: "cards" "plan"; gap: 1rem; align-items: start; }
+  .syndicate-cards { grid-area: cards; display: grid; gap: 1rem; min-inline-size: 0; }
+  .syndicate-group { display: grid; gap: .5rem; }
+  .syndicate-group h2 { margin: .15rem 0 0; font-size: .8rem; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .syndicate-cards article {
+    display: grid; gap: .55rem; min-inline-size: 0;
+    padding: .7rem .85rem; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel);
+  }
+  .syndicate-heading { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: .25rem .7rem; }
+  .syndicate-heading button { padding: .22rem .5rem; font-size: .85rem; }
+  .syndicate-identity { display: flex; flex: 1 1 16rem; flex-wrap: wrap; align-items: baseline; gap: .2rem .65rem; }
+  .syndicate-heading p, .rank-progress p, .max-rank { margin: 0; font-size: .86rem; }
+  .standing-points { margin-inline-start: .4rem; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .daily-balance { margin-inline-start: auto; }
+  .rank-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+  .rank-progress progress { flex: 1 0 8rem; min-inline-size: 0; max-inline-size: 100%; block-size: .7rem; accent-color: var(--accent); }
   .syndicate-heading h3, .syndicate-plan h2 { margin: 0; }
-  .syndicate-targets { margin: .55rem 0 0; padding: 0; border: 0; min-inline-size: 0; }
-  .syndicate-targets legend { margin-block-end: .3rem; color: var(--muted); }
-  .syndicate-steps { margin: .65rem 0 0; padding: 0; list-style: none; }
-  .syndicate-steps > li { border-block-start: 1px solid var(--border); padding-block-start: .45rem; }
+  .syndicate-targets { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+  .syndicate-targets legend { margin-block-end: .25rem; color: var(--muted); font-size: .86rem; }
+  .syndicate-targets button { padding: .3rem .55rem; }
+  .syndicate-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: .45rem; }
+  .syndicate-steps > li { border-block-start: 1px solid var(--border); padding-block-start: .55rem; }
   .daily-pools { margin-block: 1rem; padding: .85rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .daily-pools summary { cursor: pointer; }
-  .daily-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-block-start: .8rem; }
+  .daily-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .65rem; margin-block-start: .8rem; }
   .daily-grid section { border-inline-start: 2px solid var(--border); padding-inline: .65rem; }
   .daily-grid progress { accent-color: var(--accent); inline-size: 100%; }
   .syndicate-plan { grid-area: plan; border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; background: var(--panel); min-inline-size: 0; }
+  .syndicate-plan h2 { padding-block-end: .5rem; margin-block-end: .5rem; border-block-end: 1px solid var(--border); font-size: 1.05rem; }
   @media (min-width: 62rem) {
+    .syndicate-plan-link { display: none; }
     .syndicate-layout { grid-template-areas: "cards plan"; grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem); }
-    .syndicate-plan { position: sticky; inset-block-start: 1rem; max-block-size: calc(100dvh - 2rem); overflow: auto; }
+    .syndicate-plan { position: sticky; inset-block-start: 1rem; max-block-size: calc(100dvh - 2rem); overflow: auto; scrollbar-gutter: stable; }
   }
-  .syndicate-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .3rem .6rem; list-style: none; padding: 0; }
-  .syndicate-items li { display: flex; flex-wrap: wrap; gap: .25rem .4rem; align-items: center; }
-  .sacrifice-source { display: inline-flex; gap: .4rem; align-items: center; min-block-size: 24px; min-inline-size: 24px; text-align: start; }
+  .syndicate-items { display: grid; gap: .3rem .6rem; list-style: none; padding: 0; }
+  .sacrifice-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+  .syndicate-items li { display: flex; flex-wrap: wrap; gap: .25rem .4rem; align-items: baseline; min-inline-size: 0; }
+  .sacrifice-tiles li { align-content: start; padding: .45rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--reward-card); }
+  .sacrifice-source {
+    display: inline-flex; gap: .4rem; align-items: center; min-block-size: 24px;
+    min-inline-size: 24px; text-align: start; padding: .15rem .3rem; overflow-wrap: anywhere;
+    background: transparent; border-color: transparent; color: var(--accent);
+  }
+  .sacrifice-source:hover { background: var(--control); border-color: var(--border); }
+  .sacrifice-stock { color: var(--success); font-size: .85rem; }
+  .shortage .sacrifice-stock { color: var(--warning); }
+  .syndicate-plan .syndicate-items li { justify-content: space-between; padding-block: .2rem; border-block-end: 1px solid var(--border); }
   .syndicate-items :global(img) { flex-shrink: 0; }
 </style>

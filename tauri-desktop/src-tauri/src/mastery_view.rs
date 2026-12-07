@@ -54,6 +54,8 @@ pub struct Snapshot {
 struct Equipment {
     name: String,
     id: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
     category: &'static str,
     owned: Option<bool>,
     current: Option<u8>,
@@ -2066,11 +2068,14 @@ pub async fn mastery_snapshot(
             BTreeMap::new()
         };
         let mut collection: Vec<_> = tracked.iter().filter(|item| included(item.item_type)).map(|item| {
+            let presentation = crate::item_catalog::presentation(item.item_type);
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, mastery_xp_per_rank, .. } =
                 mastery_equipment_status(item.item_type);
             Equipment {
             name: mastery_item_name(item.item_type).into(),
             id: item.item_type.into(),
+            image: presentation.image,
+            fallback_image: presentation.fallback_image,
             category: category(item.item_type, observed.get(item.item_type).copied()),
             owned: Some(item.owned),
             current: item.current_rank,
@@ -2099,10 +2104,12 @@ pub async fn mastery_snapshot(
         let mastery_history_available = source_time(inventory).is_some() && warning.is_none() && has_mastery_history(snapshot);
         if source_time(inventory).is_some() {
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
+                let presentation = crate::item_catalog::presentation(id);
                 let status = mastery_equipment_status(id);
                 let (maximum, remaining_xp) = untracked_mastery_xp(status, mastery_history_available);
                 Equipment {
                     name: mastery_item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
+                    image: presentation.image, fallback_image: presentation.fallback_image,
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,

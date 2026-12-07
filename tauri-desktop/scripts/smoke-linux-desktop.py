@@ -386,14 +386,14 @@ if mode in {"mastery-collection", "mastery-collection-restart"}:
         labels = {(role, name) for _, role, name in descendants(node) if name}
         return any(name == "Manquant" and role not in BUTTON_ROLES for role, name in labels)
 
-    table = find(window, "mastery collection table",
-                 lambda role, name: role == "table" and name == "Collection de maîtrise")
+    cards = find(window, "mastery collection cards",
+                 lambda role, name: role == "list" and name == "Collection de maîtrise")
     deadline = time.monotonic() + 10
-    while not verify_missing(table):
+    while not verify_missing(cards):
         if time.monotonic() >= deadline:
             raise RuntimeError("The installed Collection did not show confirmed missing equipment.")
         time.sleep(0.25)
-    if any(name in {"Maîtrisé", "Historique", "Possédé"} for _, _, name in descendants(table)):
+    if any(name in {"Maîtrisé", "Historique", "Possédé"} for _, _, name in descendants(cards)):
         raise RuntimeError("The missing equipment filter kept tracked gear.")
     print(f"Verified the confirmed missing equipment filter ({mode}).")
     sys.exit(0)

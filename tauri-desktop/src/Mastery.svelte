@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   import { matchesCollectionStatus, collectionQuoteBatch, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection, validCollectionPrice } from './masteryCollection.js';
@@ -13,7 +14,7 @@
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
   let { initialItem, initialTab = null, onSources } = $props();
 
-  const views = ['Collection', 'Feuille de route', 'Objectifs', 'Incarnon', 'Codex'];
+  const views = ['Collection', 'Feuille de route', 'Objectifs', 'Codex', 'Incarnon'];
   const viewKey = 'wfhelper.mastery.view';
   const collectionFiltersKey = 'wfhelper.mastery.collection.filters';
   const collectionStatuses = ['all', 'mastered', 'progress', 'missing', 'owned', 'history', 'untracked', 'subsumed', 'not-subsumed', 'shards'];
@@ -28,6 +29,7 @@
     ready: 'Prêt à fabriquer',
   };
   const count = new Intl.NumberFormat('fr-FR');
+  const masteryPercent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 });
   const platinumNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
@@ -79,6 +81,7 @@
   let linkedId = $state(null);
   let completionOpen = $state(false);
   let breakdown = $state('bars');
+  let collectionLayout = $state('cards');
   let incarnonFilter = $state('all');
   let incarnonRotation = $state.raw(null);
   let incarnonDetail = $state(null);
@@ -799,6 +802,31 @@
   </span>
 {/snippet}
 
+{#snippet masteryOverview()}
+  {#if collectionSummary}
+    {@const total = collectionSummary.overall}
+    {@const rate = total.total ? total.mastered / total.total : 0}
+    <section class="mastery-overview" aria-label="Bilan de la collection">
+      <div class="mastery-ring category-ring" style:--filled={(rate * 100) + '%'}>
+        {#if total.total}
+          <progress class="visually-hidden" aria-label="Équipements maîtrisés"
+            value={total.mastered} max={total.total}></progress>
+        {/if}
+        <div aria-hidden="true"><strong>{total.total ? masteryPercent.format(rate) : '—'}</strong><span>Maîtrisés</span></div>
+      </div>
+      <dl class="mastery-metrics">
+        <div class="metric-mastered"><dt>Maîtrisés</dt><dd>{count.format(total.mastered)}</dd></div>
+        <div class="metric-progress"><dt>En cours</dt><dd>{count.format(total.progress)}</dd></div>
+        <div><dt>{data?.mastery_history_available ? 'Manquants' : 'Sans progression connue'}</dt><dd>{count.format(total.untracked)}</dd></div>
+        <div><dt>Total</dt><dd>{count.format(total.total)}</dd></div>
+        <div class="metric-rank"><dt>Rang de maîtrise</dt><dd>{earnedRank ?? '—'}</dd>
+          {#if earnedRank != null && neededXp != null}<span>{neededXp === 0 ? 'Test de rang disponible' : count.format(neededXp) + ' XP avant le prochain rang'}</span>{/if}
+        </div>
+      </dl>
+    </section>
+  {/if}
+{/snippet}
+
 <header>
   <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => {
@@ -807,7 +835,7 @@
     if (tab === 'Codex') pollCodexProfile();
   }} disabled={busy}>Actualiser</button>
 </header>
-<div class="eras" aria-label="Vues de maîtrise">
+<div class="mastery-tabs" role="group" aria-label="Vues de maîtrise">
   {#each views as name}
     <button aria-pressed={tab === name} disabled={busy} onclick={() => chooseTab(name)}>{name}</button>
   {/each}
@@ -826,6 +854,17 @@
   {/if}
 </div>
 {#if busy}<p role="status">Actualisation de la maîtrise…</p>{/if}
+{#snippet collectionTags(row)}
+  {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
+  {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
+  {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
+  {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} types de pièces fabriqués ou détenus</span>{/if}
+  {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
+  {#if sort === 'platinum'}{@render collectionPrice(row.id)}{/if}
+  {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
+{/snippet}
+
+{#snippet masteryFilters()}
 {#if tab !== 'Objectifs'}
 <div class="filters">
   <label class="search">Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }}></label>
@@ -890,6 +929,11 @@
   {/if}
 </div>
 {/if}
+{/snippet}
+{#if tab !== 'Collection'}
+  {#if tab === 'Feuille de route' || tab === 'Objectifs'}{@render masteryOverview()}{/if}
+  {@render masteryFilters()}
+{/if}
 
 {#if tab === 'Collection'}
   {#if sort === 'platinum'}
@@ -906,23 +950,14 @@
     <p class="notice" role="status">{data.catalog_warning}</p>
   {/if}
   {#if collectionSummary}
-    {@const total = collectionSummary.overall}
-    <div class="inventory-detail" aria-label="Bilan de la collection">
-      <div>
-        <h2>{count.format(total.mastered)} / {count.format(total.total)} équipements maîtrisés</h2>
-        <p>{count.format(total.progress)} en cours · {count.format(total.untracked)} sans progression connue</p>
-      </div>
-      {#if total.total}
-        <progress aria-label="Équipements maîtrisés" value={total.mastered} max={total.total}></progress>
-      {/if}
-    </div>
-    <details class="acquisition-details">
+    {@render masteryOverview()}
+    <details class="acquisition-details mastery-breakdown" open>
       <summary>Progression par catégorie</summary>
       <div class="eras" role="group" aria-label="Présentation de la progression">
         <button type="button" aria-pressed={breakdown === 'bars'} onclick={() => chooseBreakdown('bars')}>Barres</button>
         <button type="button" aria-pressed={breakdown === 'rings'} onclick={() => chooseBreakdown('rings')}>Anneaux</button>
       </div>
-      <div class="completion-groups">
+      <div class="completion-groups category-breakdown" class:category-bars={breakdown === 'bars'}>
         {#each categories as group (group)}
           {@const counts = collectionSummary.groups.get(group)}
           {#if counts?.total}
@@ -935,10 +970,10 @@
                   <span aria-hidden="true">{count.format(counts.mastered)} / {count.format(counts.total)}</span>
                 </div>
               {:else}
+                <span class="category-count">{count.format(counts.mastered)} / {count.format(counts.total)} <small>{masteryPercent.format(counts.mastered / counts.total)}</small></span>
                 <progress aria-label={group} aria-valuetext={label} value={counts.mastered} max={counts.total}></progress>
-                <p>{count.format(counts.mastered)} / {count.format(counts.total)} maîtrisés</p>
               {/if}
-              <p>{count.format(counts.progress)} en cours · {count.format(counts.untracked)} sans progression connue</p>
+              {#if breakdown === 'rings'}<p>{count.format(counts.progress)} en cours · {count.format(counts.untracked)} sans progression connue</p>{/if}
             </section>
           {/if}
         {/each}
@@ -955,12 +990,15 @@
       {#each completionGroups as group (group.title)}
         <table class="completion-table">
           <caption>{group.title}</caption>
-          <thead><tr><th scope="col">Progression</th><th scope="col">Atteint / total</th></tr></thead>
+          <thead class="visually-hidden"><tr><th scope="col">Progression</th><th scope="col">Atteint / total</th><th scope="col">Avancement</th></tr></thead>
           <tbody>
             {#each group.rows as [label, key] (key)}
               {@const progress = data?.completion?.[key]}
               <tr><th scope="row">{label}</th>
                 <td>{progress ? `${progress.done == null ? 'Inconnu' : count.format(progress.done)} / ${count.format(progress.total)}` : 'Indisponible'}</td>
+                <td class="completion-track">{#if progress?.done != null && progress.total > 0}
+                  <progress aria-label={label} max={progress.total} value={progress.done}></progress>
+                {/if}</td>
               </tr>
             {/each}
           </tbody>
@@ -1004,6 +1042,32 @@
       {/if}
     </details>
   {/if}
+  <div class="collection-controls">
+    {@render masteryFilters()}
+    <div class="collection-shortcuts">
+      <div class="eras" role="group" aria-label="Catégories de la collection">
+        <button type="button" class:active={!family} aria-pressed={!family} disabled={busy} onclick={() => chooseFamily('')}>Toutes</button>
+        {#each categories as group (group)}
+          <button type="button" class:active={family === group} aria-pressed={family === group} disabled={busy} onclick={() => chooseFamily(group)}>{group}</button>
+        {/each}
+        <button type="button" class:active={family === setCategory} aria-pressed={family === setCategory} disabled={busy} onclick={() => chooseFamily(setCategory)}>Ensembles incomplets</button>
+      </div>
+      {#if family !== setCategory}
+        <SegmentedControl label="États courants" value={filter}
+          options={ [['all', 'Tous'], ['missing', 'Manquants'], ['progress', 'En cours'], ['mastered', 'Maîtrisés']] }
+          onChange={(value) => {
+            filter = value;
+            limit = 40;
+            saveCollectionFilters();
+          }} />
+        <div class="collection-layout">
+          <SegmentedControl label="Affichage de la collection" value={collectionLayout}
+            options={ [['cards', 'Cartes'], ['table', 'Tableau']] }
+            onChange={(value) => { collectionLayout = value; }} />
+        </div>
+      {/if}
+    </div>
+  </div>
   {#if linkedId}<p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { linkedId = null; }}>Afficher toute la collection</button></p>{/if}
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
     <p class="notice" role="status">{data.source ? `${initialItem.name} ne figure pas dans la collection chargée.` : 'Inventaire de maîtrise indisponible.'}</p>
@@ -1049,6 +1113,33 @@
     {:else if !busy}<p>Connecte un inventaire pour calculer les ensembles incomplets.</p>{/if}
   {:else}
   <p>{count.format(collection.length)} équipements pour ces filtres</p>
+  {#if collectionLayout === 'cards'}
+    <ul class="collection-cards" role="list" aria-label="Collection de maîtrise">
+      {#each collection.slice(0, limit) as row (row.id)}
+        {@const state = row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : data?.mastery_history_available ? 'Manquant' : 'Non suivi'}
+        <li class:mastered={row.mastered}>
+          <div class="collection-art">
+            <RelicImage image={row.image} fallback={row.fallback_image} size={128} />
+            <button type="button" class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
+          </div>
+          <div class="collection-card-body">
+            <div class="collection-card-heading">
+              <button type="button" class="equipment-link" aria-pressed={detailId === row.id} aria-disabled={busy} onclick={(event) => showEquipment(row.id, event)}>{row.name}</button>
+              <span class="collection-state">{state}</span>
+            </div>
+            <p>{row.category}{#if row.mastery_required != null} · MR {row.mastery_required}{/if}</p>
+            {#if row.credited != null && row.maximum > 0}
+              <progress aria-label={'Maîtrise · ' + row.name} value={row.credited} max={row.maximum}></progress>
+              <p>Rang crédité {row.credited} / {row.maximum}{#if row.current != null && row.current !== row.credited} · Actuel {row.current}{/if}</p>
+            {:else if row.current != null}
+              <p>Rang actuel {row.current}</p>
+            {/if}
+            {@render collectionTags(row)}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
   <div class="inventory-table mastery-table" role="region" aria-label="Collection de maîtrise" tabindex="0">
     <table aria-label="Collection de maîtrise">
@@ -1059,13 +1150,7 @@
             <button type="button" class="equipment-link" aria-pressed={detailId === row.id} aria-disabled={busy}
               onclick={(event) => showEquipment(row.id, event)}>{row.name}</button></th>
             <td>{row.category}</td><td>{row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : data?.mastery_history_available ? 'Manquant' : 'Non suivi'}
-              {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
-              {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
-              {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
-              {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} types de pièces fabriqués ou détenus</span>{/if}
-              {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
-              {#if sort === 'platinum'}{@render collectionPrice(row.id)}{/if}
-              {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
+              {@render collectionTags(row)}
             </td>
             <td>{row.current ?? '—'}</td><td>{row.credited ?? '—'} / {row.maximum ?? '—'}</td>
             <td>{row.xp === null ? '—' : count.format(row.xp)}</td></tr>
@@ -1073,6 +1158,7 @@
       </tbody>
     </table>
   </div>
+  {/if}
   {#if data && !collection.length && !(filter === 'missing' && !data.mastery_history_available)}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
   {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
   {/if}
@@ -1679,6 +1765,59 @@
   {/snippet}
 
 <style>
+  .collection-controls { background: var(--panel); margin-block: 1.25rem .7rem; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: .65rem; }
+  @media (min-height: 680px) and (min-width: 760px) {
+    .collection-controls { position: sticky; top: 0; z-index: 2; padding-block: .45rem; }
+  }
+  .collection-shortcuts { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
+  .collection-controls :global(.filters) { gap: .45rem .65rem; padding-block-end: .45rem; }
+  .collection-controls :global(.filters .pin-filter) { display: inline-flex; }
+  .collection-controls :global(.filters .pin-filter input) { flex: none; width: auto; }
+  .collection-shortcuts :global(.eras) { display: flex; flex-wrap: wrap; margin-block: .1rem; }
+  .collection-shortcuts > .eras { flex-basis: 100%; }
+  .collection-shortcuts :global(.eras button) { padding: .3rem .6rem; }
+  .collection-layout { margin-inline-start: auto; }
+  .collection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .8rem; list-style: none; padding: 0; }
+  .collection-cards > li { min-width: 0; border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); }
+  .collection-art { min-height: 8.5rem; display: grid; place-items: center; position: relative; background: var(--reward-card); border-radius: .65rem .65rem 0 0; }
+  .collection-art .pin { position: absolute; inset-block-start: .45rem; inset-inline-end: .45rem; }
+  .collection-card-body { padding: .7rem; }
+  .collection-card-body > p { margin-block: .25rem; }
+  .collection-card-body > progress { width: 100%; height: .4rem; display: block; margin-block-start: .5rem; accent-color: var(--accent); }
+  .collection-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
+  .collection-card-heading > button { text-align: start; overflow-wrap: anywhere; }
+  .collection-state { font-size: .73rem; color: var(--muted); }
+  .mastered .collection-state { color: var(--accent); }
+  .mastery-tabs { display: flex; flex-wrap: wrap; gap: .25rem 1rem; border-block-end: 1px solid var(--border); margin-block: .4rem 1rem; }
+  .mastery-tabs button { border: 0; border-radius: 0; border-block-end: 2px solid transparent; background: transparent; padding: .65rem .5rem; color: var(--muted); }
+  .mastery-tabs button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); font-weight: 650; }
+  .mastery-overview { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem 1.15rem; margin-block: .8rem 1.2rem; }
+  .mastery-overview .mastery-ring { inline-size: 7rem; margin: 0; flex: none; }
+  .mastery-ring > div { display: grid; text-align: center; }
+  .mastery-ring strong { font-size: 1.35rem; }
+  .mastery-ring span, .mastery-metrics dt, .mastery-metrics .metric-rank span { color: var(--muted); font-size: .82rem; }
+  .mastery-metrics { flex: 1 1 32rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .75rem; margin: 0; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--panel); }
+  .mastery-metrics > div { padding-inline-start: .7rem; border-inline-start: 2px solid var(--border); min-inline-size: 0; }
+  .mastery-metrics dd { margin: 0; font-size: clamp(1.35rem, 3vw, 2rem); font-weight: 720; font-variant-numeric: tabular-nums; }
+  .metric-mastered dd { color: var(--success, #43c790); }
+  .metric-progress dd { color: var(--warning, #dfa94c); }
+  .mastery-metrics .metric-rank { grid-column: span 2; }
+  .mastery-breakdown .eras { margin-block: .3rem .7rem; }
+  .category-breakdown.category-bars { grid-template-columns: minmax(0, 1fr); gap: .36rem; padding: .65rem .9rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); }
+  .category-bars .category-progress { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(7rem, auto) minmax(2rem, 1fr); gap: .55rem; align-items: center; border: 0; padding: .12rem 0; }
+  .category-count { font-variant-numeric: tabular-nums; color: var(--muted); text-align: end; }
+  .category-count small { margin-inline-start: .3rem; }
+  .category-bars progress, .completion-track progress { inline-size: 100%; block-size: .4rem; }
+  .category-bars progress { accent-color: var(--success, #43c790); }
+  .completion-table { background: var(--panel); }
+  .completion-track { inline-size: 45%; }
+  .completion-table:nth-child(2) progress { accent-color: var(--warning, #dfa94c); }
+  @media (max-width: 650px) {
+    .category-bars .category-progress { grid-template-columns: 1fr auto; }
+    .category-bars progress { grid-column: 1 / -1; }
+    .completion-track { inline-size: 25%; }
+  }
+
   .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
   .set-heading { display: flex; gap: .75rem; align-items: center; }
   .set-heading h2 { margin: 0; }

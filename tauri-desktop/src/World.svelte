@@ -24,6 +24,9 @@
   let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
+  const views = ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs',
+    'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations',
+    'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'];
   let layouts = $state.raw(readLayout());
   let breakpoint = $state('narrow');
   let overviewGrid = $state(null);
@@ -42,6 +45,13 @@
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
   const fissureModeKey = 'wfhelper-rust:world-fissure-mode';
+  const cycleIcons = {
+    earth: new URL('../../assets/world-icons/earth.webp', import.meta.url).href,
+    cetus: new URL('../../assets/world-icons/cetus.webp', import.meta.url).href,
+    vallis: new URL('../../assets/world-icons/vallis.webp', import.meta.url).href,
+    cambion: new URL('../../assets/world-icons/cambion.webp', import.meta.url).href,
+    zariman: new URL('../../assets/world-icons/zariman.webp', import.meta.url).href,
+  };
   const fissureIcons = {
     lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
     meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
@@ -57,6 +67,8 @@
   const intervals = $derived(filterFissures(data?.fissures ?? [], mode, era, now));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
+  const activeResets = $derived((activities?.resets ?? []).filter(reset => reset.end > now));
+  const activeWeekly = $derived((activities?.weeklyRotations ?? []).filter(rotation => rotation.start <= now && now < rotation.end));
   function readFissureMode() {
     try { return normalizeFissureMode(localStorage.getItem(fissureModeKey)); }
     catch { return 'normal'; }
@@ -280,7 +292,7 @@
   }
   if (event.storageArea === localStorage && (event.key === presetsKey || event.key === null)) customPresets = readPresets();
 }} />
-<header>
+<header class="world-header">
   <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
   <div class="world-actions">
     {#if detached?.id !== 'arbitrations'}<button type="button" onclick={refresh} disabled={busy}>Actualiser</button>{/if}
@@ -293,22 +305,32 @@
 {#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
 {#if fullWorld}
-{#if !detached}<WorldWorkspaces />{/if}
-<div class="eras" aria-label="Vues du monde">
-  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
-    {#if label === 'Quotidien / Hebdo'}
-      <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
-    {:else}
-      <button aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
-    {/if}
-  {/each}
-</div>
+  <div class="world-tabs" role="group" aria-label="Vues du monde">
+    {#each views as label (label)}
+      {#if label === 'Quotidien / Hebdo'}
+        <button type="button" bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+      {:else}
+        <button type="button" aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+      {/if}
+    {/each}
+  </div>
+  {#if overview && data?.baro?.end > now}
+    {@const visit = data.baro}
+    {@const active = now >= visit.start}
+    <button class="baro-shortcut" type="button" onclick={() => { tab = 'Baro'; }}>
+      <strong>Baro Ki’Teer</strong>
+      <span>{active ? 'Départ' : 'Arrivée'} dans {remaining(active ? visit.end : visit.start, now)}</span>
+      {#if active && visit.location}<span class="baro-location">{visit.location}</span>{/if}
+    </button>
+  {/if}
+  {#if !detached}<WorldWorkspaces />{/if}
 {/if}
 {#if tab === 'Arbitrages'}
   <Arbitrations {now} />
 {:else}
 {#if error}<p class="notice" role="status">{data ? 'Dernier relevé conservé · ' : ''}{error}</p>{/if}
-{#if busy && !data}<p role="status">Chargement du monde…</p>{/if}
+{#if busy && !data}<p class="world-empty" role="status">Chargement du monde…</p>
+{:else if !data && !error}<p class="world-empty">Aucun relevé du monde disponible.</p>{/if}
 {#if overview}
   <details class="layout-options" bind:this={editor}>
     <summary>Disposition</summary>
@@ -370,7 +392,7 @@
         {#if id === 'week'}
           {@render weekBlock()}
         {:else}
-          <div class="world-actions panel-heading">
+          <div class="world-actions panel-heading" class:actions-only={['baro', 'nightwave', 'resurgence'].includes(id)}>
             {#if !['baro', 'nightwave', 'resurgence'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
             {#if !detached && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
               <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
@@ -427,64 +449,70 @@
 {/snippet}
 
 {#snippet cycleBlock()}
-  {#if data}
-    <div class="cards">
-      {#each data.cycles as cycle (cycle.name)}
+  {#if data?.cycles?.length || activities?.circuitNormal?.length || data?.circuit?.length}
+    <ul class="cycle-list">
+      {#each (data?.cycles ?? []) as cycle (cycle.name)}
         {@const display = cycleDisplay(cycle, now)}
-        <article>
-          <h2>{cycle.name}</h2>
+        {@const icon = cycleIcons[cycle.kind]}
+        <li class="cycle-row">
+          <div class="cycle-name">
+            {#if icon}<img src={icon} width="30" height="30" alt="">{/if}
+            <strong>{cycle.name}</strong>
+            {#if display}<span class="cycle-phase" data-phase={cycle.phase?.toLowerCase()}>{display.phase ?? 'Phase inconnue'}</span>{/if}
+          </div>
           {#if display}
-            <p><strong>{display.phase ?? 'Phase inconnue'}</strong></p>
-            <p class:cycle-urgent={display.urgent}>
-              {display.next ? display.next + ' dans ' : 'Fin de la phase dans '}<time role="timer">{display.time}</time>
+            <p class="cycle-timing" class:cycle-urgent={display.urgent}>
+              <span>{display.next ? display.next + ' dans' : 'Fin de la phase dans'}</span>
+              <time role="timer">{display.time}</time>
             </p>
           {:else}
             <p>Cycle expiré · actualise le relevé.</p>
           {/if}
-        </article>
+        </li>
       {/each}
       {#if activities?.circuitNormal?.length}
-        <article><h2>Circuit · Normal</h2><p>{activities.circuitNormal.join(' · ')}</p></article>
+        <li class="cycle-row"><strong>Circuit · Normal</strong><p>{activities.circuitNormal.join(' · ')}</p></li>
       {/if}
-      {#if data.circuit?.length}
-        <article><h2>Circuit · Route de l’Acier</h2><p>{data.circuit.join(' · ')}</p></article>
+      {#if data?.circuit?.length}
+        <li class="cycle-row"><strong>Circuit · Route de l’Acier</strong><p>{data.circuit.join(' · ')}</p></li>
       {/if}
-    </div>
-  {/if}
+    </ul>
+  {:else if data}<p class="world-empty">Aucun cycle renseigné dans le relevé.</p>{/if}
 {/snippet}
 
 {#snippet fissureBlock()}
   {#if data}
-    <div class="filters">
+    <div class="fissure-filters">
       <fieldset class="fissure-modes">
         <legend>Mode des fissures</legend>
         {#each Object.entries(FISSURE_MODES) as [value, label] (value)}
           <label><input type="radio" name="world-fissure-mode" {value} checked={mode === value}
-            onchange={() => setFissureMode(value)}>{label}</label>
+            onchange={() => setFissureMode(value)}><span>{label}</span></label>
         {/each}
       </fieldset>
-      <label for="world-fissure-era">Ère</label>
-      <select id="world-fissure-era" bind:value={era}>
-        <option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}
-      </select>
+      <div class="fissure-era">
+        <label for="world-fissure-era">Ère</label>
+        <select id="world-fissure-era" bind:value={era}>
+          <option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}
+        </select>
+      </div>
     </div>
     {#if intervals.length}
       <ul class="fissure-list">
         {#each intervals as fissure}
           {@const icon = fissureIcons[fissure.tier?.toLowerCase()]}
           <li>
-            <span class="fissure-tier">{#if icon}<img src={icon} width="20" height="20" alt="">{/if}{fissure.tier}</span>
-            <span><strong>{fissure.mission}</strong> · {fissure.node}
-              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}
-                <span class="fissure-steel">Route de l’Acier</span>
-              {/if}
+            <span class="fissure-tier" data-tier={fissure.tier?.toLowerCase()}>{#if icon}<img src={icon} width="20" height="20" alt="">{/if}{fissure.tier}</span>
+            <span class="fissure-location">
+              <strong>{fissure.mission}</strong> <span class="fissure-node">{fissure.node}</span>
+              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}<span class="fissure-steel">Route de l’Acier</span>{/if}
             </span>
             <time role="timer">{secondsRemaining(fissure.end, now)}</time>
           </li>
         {/each}
       </ul>
     {:else}
-      <p>Aucune fissure active pour ce mode et cette ère.</p>
+      <p class="world-empty">Aucune fissure active pour ce mode et cette ère.</p>
     {/if}
   {/if}
 {/snippet}
@@ -518,9 +546,9 @@
 {/snippet}
 
 {#snippet resetBlock()}
-  {#if data}
-    <div class="cards">
-      {#each (activities?.resets ?? []).filter(reset => reset.end > now) as reset}
+  {#if activeResets.length || activeWeekly.length || activities?.steel}
+    <div class="cards reset-grid">
+      {#each activeResets as reset}
         <article>
           <h2>{reset.name}</h2>
           <p>{[reset.boss, reset.reward, remaining(reset.end, now)].filter(Boolean).join(' · ')}</p>
@@ -529,7 +557,7 @@
           {/each}</ul>
         </article>
       {/each}
-      {#each (activities?.weeklyRotations ?? []).filter(rotation => rotation.start <= now && now < rotation.end) as rotation (rotation.id)}
+      {#each activeWeekly as rotation (rotation.id)}
         <article>
           <h2>{rotation.name}</h2>
           <p>{[rotation.season, remaining(rotation.end, now)].filter(Boolean).join(' · ')}</p>
@@ -543,36 +571,75 @@
         </article>
       {/if}
     </div>
-  {/if}
+  {:else if data}<p class="world-empty">Aucune réinitialisation renseignée dans le relevé.</p>{/if}
 {/snippet}
 
 <style>
+  .world-header { flex-wrap: wrap; align-items: center; }
+  .world-header h1 { margin-block-end: .1rem; }
+  .world-header p { margin: 0; font-size: .88rem; }
+  .world-tabs { display: flex; flex-wrap: wrap; gap: .05rem .8rem; border-block-end: 1px solid var(--border); margin-block: .85rem 1rem; }
+  .world-tabs button { border: 0; border-radius: 0; border-block-end: 2px solid transparent; background: transparent; padding: .6rem .4rem; color: var(--muted); }
+  .world-tabs button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); font-weight: 650; }
+  @media (max-width: 700px) {
+    .world-tabs { gap: .05rem .38rem; }
+    .world-tabs button { padding: .45rem .28rem; font-size: .9rem; }
+  }
+  .baro-shortcut { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .18rem .6rem; padding: .35rem .65rem; color: var(--warning); border-color: currentColor; background: var(--panel); font-size: .86rem; text-align: start; }
+  .baro-location { color: var(--muted); }
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
-  .fissure-modes { display: flex; flex-wrap: wrap; gap: .35rem .65rem; border: 0; padding: 0; margin: 0 .45rem .45rem 0; }
-  .fissure-modes label, .fissure-tier { display: inline-flex; gap: .35rem; align-items: center; }
-  .fissure-list { list-style: none; padding: 0; }
-  .fissure-list li { display: grid; grid-template-columns: minmax(5.5rem, auto) 1fr auto; gap: .55rem; padding: .5rem 0; border-block-end: 1px solid var(--border); }
-  .fissure-list time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .fissure-steel { display: inline-block; font-size: .75rem; border: 1px solid var(--border); border-radius: .3rem; padding: .03rem .25rem; }
-  .cycle-urgent { font-weight: 700; color: var(--warn, #eab54d); }
+  .world-empty { padding-block: .3rem .6rem; }
+  .reset-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); margin-block-start: .4rem; }
+  .reset-grid article { background: var(--reward-card); }
+  .reset-grid h2 { font-size: 1.02rem; }
+  .fissure-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem 1rem; padding-block-end: .55rem; border-block-end: 1px solid var(--border); }
+  .fissure-modes { display: flex; flex-wrap: wrap; gap: .3rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+  .fissure-modes legend, .fissure-era { color: var(--muted); font-size: .82rem; }
+  .fissure-modes legend { padding: 0; margin-block-end: .25rem; }
+  .fissure-modes label { display: flex; align-items: center; gap: .3rem; padding: .28rem .5rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  .fissure-modes label:has(input:checked) { border-color: var(--accent); background: var(--selected); color: var(--selected-text); }
+  .fissure-modes input { accent-color: var(--accent); margin: 0; }
+  .fissure-era { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .fissure-era select { padding: .3rem .5rem; color: inherit; max-inline-size: 100%; }
+  .fissure-list, .cycle-list { list-style: none; padding: 0; margin-block: 0; }
+  .fissure-list li { display: grid; align-items: center; grid-template-columns: minmax(0, min(6.4rem, 27%)) minmax(0, 1fr) max-content; gap: .5rem; padding-block: .48rem; border-block-end: 1px dashed var(--border); }
+  .fissure-list li:last-child { border-block-end: 0; }
+  .fissure-tier, .cycle-phase, .fissure-steel { color: var(--selected-text); background: var(--nav-selected); border-radius: .3rem; padding: .12rem .38rem; font-size: .8rem; font-weight: 650; }
+  .fissure-tier { display: inline-flex; align-items: center; justify-self: start; gap: .28rem; max-inline-size: 100%; overflow-wrap: anywhere; }
+  .fissure-tier img { flex: 0 0 .95rem; inline-size: .95rem; block-size: .95rem; object-fit: contain; }
+  .fissure-tier:is([data-tier='axi'],[data-tier='requiem']), .fissure-steel { color: var(--warning); background: var(--panel); border: 1px solid var(--border); }
+  .fissure-location { overflow-wrap: anywhere; }
+  .fissure-node { color: var(--muted); font-size: .88rem; }
+  .fissure-list time, .cycle-timing time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 640; }
+  .cycle-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .05rem 1rem; }
+  .cycle-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .65rem; padding-block: .5rem; border-block-end: 1px dashed var(--border); }
+  .cycle-row p { margin: 0; }
+  .cycle-name, .cycle-timing { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .cycle-name img { border-radius: 50%; object-fit: cover; background: var(--sidebar); }
+  .cycle-timing { font-size: .86rem; }
+  .cycle-timing.cycle-urgent { color: var(--warning); }
+  .cycle-phase:is([data-phase='day'], [data-phase='warm'], [data-phase='fass']) { background: var(--panel); color: var(--warning); border: 1px solid var(--border); }
   .layout-options { margin-block: .75rem; }
-  .layout-options summary { cursor: pointer; }
+  .layout-options summary { cursor: pointer; color: var(--accent); }
   .layout-presets { margin-block: .65rem; }
   .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
   .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
   .world-grid-width { container: world-overview / inline-size; }
   .world-overview { --world-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
   @container world-overview (inline-size >= 49rem) {
-    .world-overview { --world-layout-mode: wide; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .world-overview { --world-layout-mode: wide; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
     .world-panel[data-column='1'] { grid-column: 1; }
     .world-panel[data-column='2'] { grid-column: 2; }
   }
-  .world-panel { min-inline-size: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; }
+  .world-panel { min-inline-size: 0; padding: .85rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); }
   .world-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-  .panel-heading { justify-content: space-between; }
-  .panel-heading > h2 { margin-block: 0 .55rem; }
+  .panel-heading { justify-content: space-between; margin-block-end: .5rem; }
+  .panel-heading:empty { display: none; }
+  .panel-heading.actions-only { justify-content: flex-end; }
+  .panel-heading > h2 { margin: 0; font-size: 1.14rem; }
+  .panel-heading > button { padding: .28rem .5rem; font-size: .86rem; }
   .world-panel.wide { grid-column: 1 / -1; }
   ul { padding-inline-start: 1.2rem; }
 </style>
