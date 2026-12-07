@@ -26,6 +26,14 @@ L’assistant reste accessible depuis **Réglages → Source d’inventaire**. C
 
 Le téléchargement automatique du helper et la collecte en direct sous Linux restent à intégrer.
 
+### Scans du Codex
+
+Dans **Maîtrise → Codex**, ouvrez **Actualisation manuelle depuis Warframe**. Si l’inventaire indique le compte ou si WFHelper a écrit une liaison correspondant à l’instantané, **Consulter le profil associé à l’inventaire** utilise ce compte. Vous pouvez aussi saisir directement l’identifiant de votre profil Warframe.
+
+Pour un instantané JSON sans identifiant de compte, consultez votre profil, puis choisissez **Associer ce profil à l’inventaire**. Cette association vaut pour le contenu exact de l’instantané. Si Sainan écrit une nouvelle version dépourvue d’identifiant ou de fichier de liaison, confirmez l’association de nouveau.
+
+Le relevé d’un profil associé peut être rouvert hors ligne après redémarrage. Le Codex indique alors **Copie locale** et la date du relevé. **Revenir à l’inventaire** efface cette copie.
+
 ## Fonctionnalités et parité
 
 Les pourcentages sont des estimations fonctionnelles face à WFHelper 2.1.1. Les modules prioritaires sont décrits à partir des parcours vérifiés sur les paquets Windows, Debian et AppImage. Les fonctions en cours et les validations restantes figurent à côté des parcours disponibles.
@@ -35,7 +43,7 @@ Les pourcentages sont des estimations fonctionnelles face à WFHelper 2.1.1. Les
 | Tableau de bord | ~75 % | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
 | Inventaire | ~85 % | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
 | Fonderie | ~90 % | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex et Incarnon. | Le Codex en ligne est validé sur profil fictif. La vérification sur un profil Warframe réel autorisé reste ouverte. |
+| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, copie locale du Codex et Incarnon. | Les nouvelles versions d’un instantané Sainan dépourvu de marqueur ou de liaison nécessitent une confirmation du compte. |
 | Statistiques | ~75 % | Import et suivi d’un fichier, courbes, soldes et export. | Collecte en conditions réelles et validation des changements de jour. |
 | Monde | Avancée | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Espace détachable, agencements par largeur, rappels et liens contextualisés. | La couverture des données publiques dépend des rotations et des tables disponibles. |
 | Syndicats | Avancée | 17 factions, réputation, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |
