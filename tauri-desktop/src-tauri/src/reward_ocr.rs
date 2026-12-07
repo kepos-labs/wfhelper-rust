@@ -1,7 +1,24 @@
 //! Local OCR of relic picker labels and reward titles from in-memory frames or a selected image.
+#[cfg(all(test, windows))]
 use std::path::Path;
 
-pub(crate) fn recognize_slot_candidates(
+const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+
+pub(crate) fn validate_image(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("Capture trop volumineuse (maximum 20 Mio).".into());
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff])
+        || bytes.starts_with(b"BM")
+    {
+        Ok(())
+    } else {
+        Err("Image PNG, JPEG ou BMP attendue.".into())
+    }
+}
+
+#[cfg(all(test, windows))]
+fn recognize_slot_candidates(
     path: &Path,
     slots: usize,
     language: Option<&str>,
@@ -9,10 +26,24 @@ pub(crate) fn recognize_slot_candidates(
     if !(1..=4).contains(&slots) {
         return Err("Indiquez entre une et quatre récompenses visibles.".into());
     }
+    let bytes = std::fs::read(path).map_err(|_| "Impossible d’ouvrir la capture.".to_owned())?;
+    recognize_image_candidates(&bytes, slots, language)
+}
+
+pub(crate) fn recognize_image_candidates(
+    bytes: &[u8], slots: usize, language: Option<&str>,
+) -> Result<Vec<Vec<String>>, String> {
+    if !(1..=4).contains(&slots) {
+        return Err("Indiquez entre une et quatre récompenses visibles.".into());
+    }
     if language.is_some_and(|tag| !matches!(tag, "fr-FR" | "en-US")) {
         return Err("Choisis le français ou l’anglais pour cette capture.".into());
     }
-    native::recognize(path, slots, language)
+    validate_image(bytes)?;
+    #[cfg(windows)]
+    return native::recognize_bytes(bytes, slots, language);
+    #[cfg(not(windows))]
+    Err("La reconnaissance locale des captures est disponible sous Windows.".into())
 }
 
 #[cfg(all(test, windows))]
@@ -150,19 +181,11 @@ pub(crate) fn recognize_picker_era(
     })
 }
 
-#[cfg(not(windows))]
-mod native {
-    use super::*;
-
-    pub(super) fn recognize(_path: &Path, _slots: usize, _language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
-        Err("La reconnaissance locale des captures est disponible sous Windows.".into())
-    }
-}
-
 #[cfg(windows)]
 mod native {
-    use super::*;
-    use std::{fs::File, io::Read, time::Instant};
+    #[cfg(test)]
+    use super::{recognize_slot_candidates, Path};
+    use std::time::Instant;
     use windows::{
         core::{Result as WinResult, HSTRING},
         Globalization::Language,
@@ -176,7 +199,6 @@ mod native {
         Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     };
 
-    const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
     const MAX_PIXELS: u64 = 24 * 1024 * 1024;
     const MAX_TITLE_CHARS: usize = 180;
     // Title geometry from services/rewardScannerImage.ts at the reference 99% game UI scale.
@@ -210,33 +232,6 @@ mod native {
 
     fn win<T>(result: WinResult<T>, step: &str) -> Result<T, String> {
         result.map_err(|error| format!("{step} ({:#x}).", error.code().0))
-    }
-
-    fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
-        let file = File::open(path).map_err(|_| "Impossible d’ouvrir la capture.".to_owned())?;
-        let meta = file
-            .metadata()
-            .map_err(|_| "Impossible de lire la capture.".to_owned())?;
-        if !meta.is_file() || meta.len() == 0 {
-            return Err("Choisissez une image non vide.".into());
-        }
-        if meta.len() > MAX_FILE_BYTES {
-            return Err("Capture trop volumineuse (maximum 20 Mio).".into());
-        }
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
-        file.take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Impossible de lire la capture.".to_owned())?;
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err("Capture trop volumineuse (maximum 20 Mio).".into());
-        }
-        if !(bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-            || bytes.starts_with(&[0xff, 0xd8, 0xff])
-            || bytes.starts_with(b"BM"))
-        {
-            return Err("Image PNG, JPEG ou BMP attendue.".into());
-        }
-        Ok(bytes)
     }
 
     fn engine(preferred: Option<&str>) -> Result<OcrEngine, String> {
@@ -553,14 +548,13 @@ mod native {
         )
     }
 
-    pub(super) fn recognize(path: &Path, slots: usize, language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
-        let bytes = file_bytes(path)?;
+    pub(super) fn recognize_bytes(bytes: &[u8], slots: usize, language: Option<&str>) -> Result<Vec<Vec<String>>, String> {
         let read = |decoder: &BitmapDecoder, engine: &OcrEngine, width, height| {
             read_layout(decoder, engine, width, height, slots, None)
         };
-        let mut candidates = decode_in_language(&bytes, language, read)?;
+        let mut candidates = decode_in_language(bytes, language, read)?;
         if language.is_none() {
-            if let Ok(english) = decode_in_language(&bytes, Some("en-US"), read) {
+            if let Ok(english) = decode_in_language(bytes, Some("en-US"), read) {
                 for (slot, extra) in candidates.iter_mut().zip(english) {
                     for title in extra {
                         if !slot.contains(&title) {

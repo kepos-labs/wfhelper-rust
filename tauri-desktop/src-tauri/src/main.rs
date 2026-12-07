@@ -836,7 +836,7 @@ fn main() {
             overlay_view::overlay_relic_preview,
             overlay_view::overlay_riven_preview,
             overlay_view::overlay_relic_shortcut,
-            reward_capture::scan_reward_capture,
+            reward_capture::scan_reward_image,
             reward_capture::quote_reward_capture,
             reward_capture::reward_capture_preview,
             reward_live::reward_live_active,

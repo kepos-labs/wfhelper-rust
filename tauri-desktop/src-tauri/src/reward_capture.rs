@@ -2,7 +2,6 @@ use crate::{fetch_json, item_name, refresh_inventory, Library, CATALOG, COMPONEN
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::Manager;
-use tauri_plugin_dialog::DialogExt;
 use wfhelper_rust::{
     relics::Catalog,
     reward_match::{RewardIndex, RewardItem},
@@ -168,32 +167,27 @@ pub(crate) fn overlay_cards(
 }
 
 #[tauri::command]
-pub(crate) async fn scan_reward_capture(
-    window: tauri::WebviewWindow,
-    count: usize,
-    language: Option<String>,
-) -> Result<Option<Vec<Slot>>, String> {
-    if !(1..=4).contains(&count) {
-        return Err("Indique entre une et quatre cartes.".into());
-    }
+pub(crate) async fn scan_reward_image(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Vec<Slot>, String> {
     if !cfg!(windows) {
         return Err("La lecture des captures est disponible sous Windows.".into());
     }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Image binaire attendue.".into());
+    };
+    crate::reward_ocr::validate_image(bytes)?;
+    let count = request.headers().get("x-reward-count").and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .ok_or("Nombre de cartes invalide.")?;
+    let language = request.headers().get("x-reward-language")
+        .and_then(|value| value.to_str().ok()).map(str::to_owned);
+    let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("Choisir une capture de fin de fissure")
-            .add_filter("Captures", &["png", "jpg", "jpeg", "bmp"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
-        };
-        let path = file.into_path().map_err(|error| error.to_string())?;
-        let titles = crate::reward_ocr::recognize_slot_candidates(&path, count, language.as_deref())?;
-        prepare_catalog(window.app_handle())?;
-        project_layouts(window.app_handle(), vec![titles]).map(|mut layouts| layouts.pop())
+        let titles = crate::reward_ocr::recognize_image_candidates(&bytes, count, language.as_deref())?;
+        prepare_catalog(&app)?;
+        project_layouts(&app, vec![titles]).map(|mut layouts| layouts.pop().unwrap_or_default())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -227,6 +221,26 @@ pub(crate) fn prepare_catalog(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn french_prime_blueprints(catalog: &Catalog) -> std::collections::BTreeMap<&str, String> {
+    let mut aliases = std::collections::BTreeMap::new();
+    for relic in catalog.all().filter_map(|id| catalog.get(id)) {
+        for reward in &relic.rewards {
+            if let (Some(id), Some(name)) = (
+                reward.item_id.as_deref(),
+                reward.name.strip_suffix(" Prime Blueprint"),
+            ) {
+                if id.starts_with("/Lotus/Types/Recipes/WarframeRecipes/") {
+                    let local = item_name(id);
+                    if local == id.rsplit('/').next().unwrap_or(id) || local == "Blueprint" {
+                        aliases.entry(id).or_insert_with(|| format!("Schéma de {name} Prime"));
+                    }
+                }
+            }
+        }
+    }
+    aliases
+}
+
 pub(crate) fn project_layouts(
     app: &tauri::AppHandle,
     layouts: Vec<Vec<Vec<String>>>,
@@ -235,7 +249,10 @@ pub(crate) fn project_layouts(
     let mut library = state.lock().map_err(|error| error.to_string())?;
     let _ = refresh_inventory(&mut library);
     let catalog = library.catalog.as_ref().ok_or("Catalogue indisponible.")?;
-    let index = RewardIndex::with_names(catalog, item_name);
+    let french_blueprints = french_prime_blueprints(catalog);
+    let index = RewardIndex::with_names(catalog, |id| {
+        french_blueprints.get(id).map(String::as_str).unwrap_or_else(|| item_name(id))
+    });
     let quotes = app.state::<crate::market_view::RewardQuotes>();
     let quote_time = std::time::Instant::now();
     let held = library.inventory.modified().map(|_| {

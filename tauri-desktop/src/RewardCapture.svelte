@@ -90,14 +90,21 @@
     }
   }
 
-  async function scan(event) {
-    event.preventDefault();
-    if (busy || visible || previewBusy || quoteBusy) return;
+  async function scanFile(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || busy || visible || previewBusy || quoteBusy) return;
+    if (file.size > 20 * 1024 * 1024) {
+      error = 'Capture trop volumineuse (maximum 20 Mio).';
+      return;
+    }
     busy = true;
     error = '';
     try {
-      const result = await invoke('scan_reward_capture', { count, language: language || null });
-      if (result !== null) slots = result;
+      const headers = { 'x-reward-count': String(count) };
+      if (language) headers['x-reward-language'] = language;
+      slots = await invoke('scan_reward_image', await file.arrayBuffer(), { headers });
     } catch (reason) {
       error = String(reason);
     } finally {
@@ -133,7 +140,7 @@
   {/if}
   {#if liveError}<p class="notice" role="alert">{liveError}</p>{/if}
   <p id="reward-capture-help">Choisis une image PNG, JPEG ou BMP de la fenêtre complète de Warframe sur l’écran des récompenses.</p>
-  <form onsubmit={scan}>
+  <form onsubmit={(event) => event.preventDefault()}>
     <label for="reward-cards">Nombre de cartes visibles</label>
     <select id="reward-cards" bind:value={count} disabled={busy}>
       {#each [1, 2, 3, 4] as value}<option {value}>{value}</option>{/each}
@@ -144,9 +151,11 @@
       <option value="fr-FR">Français</option>
       <option value="en-US">Anglais</option>
     </select>
-    <button type="submit" disabled={busy || visible || previewBusy || quoteBusy} aria-describedby="reward-capture-help">
-      {busy ? 'Lecture en cours…' : 'Choisir une capture…'}
-    </button>
+    <label for="reward-capture-file">Choisir une capture</label>
+    <input id="reward-capture-file" type="file" accept=".png,.jpg,.jpeg,.bmp"
+      onchange={scanFile} disabled={busy || visible || previewBusy || quoteBusy}
+      aria-describedby="reward-capture-help">
+    {#if busy}<span role="status">Lecture en cours…</span>{/if}
   </form>
   {#if error}<p class="notice" role="alert">{error}</p>{/if}
   {#if slots}

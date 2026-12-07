@@ -26,7 +26,7 @@ impl RewardIndex {
     }
 
     /// Also indexes localized names supplied for exact catalogue item IDs.
-    pub fn with_names(catalog: &Catalog, localized_name: impl Fn(&str) -> &str) -> Self {
+    pub fn with_names<'a>(catalog: &'a Catalog, localized_name: impl Fn(&'a str) -> &'a str) -> Self {
         let mut index = Self::default();
         let mut seen = BTreeSet::new();
         for id in catalog.all() {
