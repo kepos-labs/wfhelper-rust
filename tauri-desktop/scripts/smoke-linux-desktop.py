@@ -397,6 +397,16 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
     find(window, "persisted no-inventory guidance",
          lambda _, name: bool(name) and "Charge un inventaire depuis Réglages" in name)
     print(f"Verified the no-inventory preference and chosen text scale ({mode}).")
+
+    mastery = find(window, "Maîtrise navigation control", lambda role, name:
+                   role in BUTTON_ROLES and name == "Maîtrise", enabled=True)
+    activate_button(mastery, "Maîtrise")
+    if mode == "upgrade-before":
+        incarnon = find(window, "Incarnon tab", lambda role, name:
+                        role in BUTTON_ROLES and name == "Incarnon", enabled=True)
+        activate_button(incarnon, "Incarnon")
+    visible_content(window, "Armes Incarnon")
+    print(f"Verified the selected Incarnon tab ({mode}).")
     sys.exit(0)
 
 if mode == "world-workspace-restart":
