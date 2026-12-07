@@ -93,6 +93,27 @@ mod tests {
         );
         assert!(resolve_slot(&index, &["Fixture Part".into(), "Other Part".into()]).is_none());
     }
+
+    #[test]
+    fn resolves_english_and_french_slots_to_the_same_identity() {
+        let catalog = Catalog::parse(&serde_json::json!([
+            {"uniqueName":"/Lotus/Test/Relic","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Rhino Prime Blueprint","uniqueName":"/Lotus/Test/Rhino"}},
+                {"chance":11,"item":{"name":"Mag Prime Blueprint","uniqueName":"/Lotus/Test/Mag"}}
+            ]}
+        ])).unwrap();
+        let index = RewardIndex::with_names(&catalog, |id| {
+            if id == "/Lotus/Test/Rhino" { "Schéma de Rhino Prime" } else { "Schéma de Mag Prime" }
+        });
+        for titles in [
+            ["Rhino Prime Blueprint", "Mag Prime Blueprint", "Unrecognized"],
+            ["SCHE\u{301}MA DE RHINO PRIME", "Schéma de Mag Prime", "Schéma incomplet"],
+        ] {
+            let ids = titles.map(|title| resolve_slot(&index, &[title.to_owned()])
+                .and_then(|item| item.item_id.as_deref()));
+            assert_eq!(ids, [Some("/Lotus/Test/Rhino"), Some("/Lotus/Test/Mag"), None]);
+        }
+    }
 }
 
 #[tauri::command]
