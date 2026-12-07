@@ -72,7 +72,7 @@ jobs:
       - name: Install display tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst
+          sudo apt-get install -y xvfb xauth xdotool openbox wmctrl libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst
       - name: Open each packaged application in a virtual display
         id: open-packages
         shell: bash
@@ -543,15 +543,32 @@ jobs:
               xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$mode" "$executable" <<'BASH'
           gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
             --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null
+          openbox > /dev/null 2>&1 &
+          window_manager=$!
           setsid "$2" &
           app=$!
-          trap 'kill -TERM -- "-$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
+          trap 'kill -TERM -- "-$app" 2>/dev/null || true; kill "$window_manager" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
           /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$1"
+          for ((attempt=0; attempt<20; attempt++)); do
+            if wmctrl -l | grep -q 'WFHelper Rust$'; then break; fi
+            sleep 0.1
+          done
+          wmctrl -c 'WFHelper Rust'
+          for ((attempt=0; attempt<40; attempt++)); do
+            if ! kill -0 "$app" 2>/dev/null; then
+              wait "$app"
+              exit 0
+            fi
+            sleep 0.25
+          done
+          echo 'The packaged app did not exit after the normal desktop close.' >&2
+          exit 1
           BASH
           }
 
           sudo dpkg --install "$test_root/$old_deb"
           check_profile "$test_root/deb-profile" upgrade-before /usr/bin/wfhelper-tauri
+          check_profile "$test_root/deb-profile" upgrade-baseline-restart /usr/bin/wfhelper-tauri
           deb_preference="$test_root/deb-profile/config/lab.kepos.wfhelper/inventory-source.json"
           cp "$deb_preference" "$test_root/deb-preference.before.json"
           sudo dpkg --install "$candidate_deb"
@@ -561,6 +578,7 @@ jobs:
           active_image="$test_root/current.AppImage"
           cp -p "$test_root/$old_image" "$active_image"
           check_profile "$test_root/appimage-profile" upgrade-before "$active_image"
+          check_profile "$test_root/appimage-profile" upgrade-baseline-restart "$active_image"
           image_preference="$test_root/appimage-profile/config/lab.kepos.wfhelper/inventory-source.json"
           cp "$image_preference" "$test_root/image-preference.before.json"
           cp -p "$candidate_image" "$active_image"

@@ -371,7 +371,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     print(f"Verified the Rhino Prime missing-part estimate ({mode}).")
     sys.exit(0)
 
-if mode in {"upgrade-before", "upgrade-after"}:
+if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
     if mode == "upgrade-before":
         button(window, "Continuer sans inventaire")
     button(window, "Réglages")
