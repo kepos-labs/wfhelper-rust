@@ -211,6 +211,7 @@ struct InventoryRow {
     quantity: String,
     image: Option<String>,
     fallback_image: Option<String>,
+    protection: Option<inventory_sets::stock_protection::Facts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     build: Option<InventoryBuild>,
 }
@@ -611,6 +612,7 @@ fn inventory_stacks(inventory: &Inventory) -> impl Iterator<Item = (&str, &str, 
 }
 
 fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
+    let protections = inventory_sets::stock_protection::project(inventory.snapshot());
     inventory_stacks(inventory)
         .map(|(category, id, quantity)| {
             let metadata = item_catalog::presentation(id);
@@ -621,6 +623,7 @@ fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
                 quantity: quantity.to_string(),
                 image: metadata.image,
                 fallback_image: metadata.fallback_image,
+                protection: protections.get(&(category, id)).copied(),
                 build: None,
             }
         })
@@ -641,6 +644,7 @@ fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
                 quantity: "1".into(),
                 image: image.or(base.image),
                 fallback_image: fallback_image.or(base.fallback_image),
+                protection: Some(inventory_sets::stock_protection::Facts::bound()),
                 build: Some(InventoryBuild {
                     key: build.key.clone(),
                     kind: build.kind,

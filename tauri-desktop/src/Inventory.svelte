@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { GROUPS, inventoryGroup } from './inventoryGroups.js';
-  import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, writeProtections } from './inventoryReservations.js';
+  import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
@@ -33,7 +33,7 @@
   let sets = $state.raw([]);
   let animals = $state.raw([]);
   let source = $state(null);
-  let revision = null;
+  let revision = $state(null);
   let busy = $state(false);
   let valueScope = $state('prime');
   let valueFloor = $state(0);
@@ -116,6 +116,28 @@
   const itemProtection = $derived(details && protections.get(protectionKey(details)));
   const itemReserve = $derived(effectiveReserve(itemProtection, defaultReserve));
   const manual = $derived(details && (details.parts || exactStack) ? manualReservation(details, protections, defaultReserve) : null);
+  const partFacts = $derived.by(() => {
+    const facts = new Map();
+    const seen = new Set();
+    for (const row of rows) {
+      if (seen.has(row.id)) facts.delete(row.id);
+      else if (row.protection && !row.build) facts.set(row.id, row.protection);
+      seen.add(row.id);
+    }
+    return facts;
+  });
+  const stockEstimate = $derived(source && !warning && details && (details.parts || exactStack || details.build)
+    ? stockProtection(details, {
+      protections, defaultReserve, partFacts,
+      foundry: foundryReport && !foundryReport.incomplete ? foundryReport.items : null,
+      mastery: masteryReport && !masteryReport.incomplete ? masteryReport.items
+        : reservations?.revision === revision && reservations.masteryGoalsKnown && !reservations.hasMasteryGoals ? new Map() : null,
+    }) : null);
+  const stockReason = {
+    manual: 'réserve manuelle', equipment: 'équipement ou rang', 'last-copy': 'dernière copie pour la maîtrise',
+    foundry: 'fonderie', mastery: 'maîtrise', untradable: 'objet non échangeable', component: 'composants',
+    tradability: 'échangeabilité',
+  };
 
   function loadProtections() {
     protections = readProtections(JSON.parse(localStorage.getItem(protectionStorageKey) ?? '[]'));
@@ -156,6 +178,7 @@
   async function loadReservations() {
     if (reservationBusy || !source) return;
     reservationBusy = true;
+    const requestedRevision = revision;
     reservationError = '';
     try {
       let objectiveIds = [];
@@ -173,6 +196,7 @@
       const stock = foundry.status === 'fulfilled' ? foundry.value : null;
       const plan = mastery.status === 'fulfilled' ? mastery.value : null;
       reservations = {
+        revision: requestedRevision,
         foundry: stock && { revision: stock.source_revision, items: foundryReservations(stock.shopping?.lines ?? []),
           incomplete: Boolean(stock.goals.length && !stock.shopping) || stock.warnings.length > 0 },
         mastery: plan && { revision: plan.source_revision, items: foundryReservations(plan.objective_materials?.requirements ?? []),
@@ -466,7 +490,9 @@
         <p>Pièces montées non renseignées dans l’inventaire.</p>
       {/if}
     {:else}
-      {#if details.group !== 'resources'}<button onclick={() => onMarket(details)}>Voir les offres du marché</button>{/if}
+      {#if details.group !== 'resources'}
+        <button onclick={() => onMarket({ ...details, simulationStock: stockEstimate?.free ?? null, stockRevision: revision })}>Voir les offres du marché</button>
+      {/if}
       <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
       {#if details.parts}
         <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
@@ -487,6 +513,15 @@
         </button>
         {#if reservationBusy}<p role="status">Calcul des besoins…</p>{/if}
         {#if reservationError}<p class="notice" role="alert">{reservationError}</p>{/if}
+        {#if stockEstimate}
+          <p>Disponibles pour la revente · {stockEstimate.free === null ? 'Inconnu' : number.format(stockEstimate.free)}.</p>
+          {#if stockEstimate.reasons.length}
+            <p>{number.format(stockEstimate.reserved)} réservés · {stockEstimate.reasons.map(reason => stockReason[reason]).join(', ')}.</p>
+          {/if}
+          {#if stockEstimate.free === null && stockEstimate.unknown.length}
+            <p>Données à confirmer · {stockEstimate.unknown.map(reason => stockReason[reason]).join(', ')}.</p>
+          {/if}
+        {/if}
         {#if reservations}
           {#if foundryReport?.incomplete}<p>Fonderie · Le rapport est incomplet. Vérifie le catalogue de recettes et les objectifs.</p>
           {:else if foundrySet}

@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { ayatanListingValue, ayatanSculpture } from './ayatanMarket.js';
   import MarketHistory from './MarketHistory.svelte';
+  import { simulateSale } from './marketSimulation.js';
   import { evaluatedMarketAlert, favoriteKey, marketAlert, marketFavorites, marketAlertObservation, marketFavoriteLabel, marketSubtypeName as subtypeName, MARKET_FAVORITES_KEY, MAX_ALERT_PRICE } from './marketFavorites.js';
 
   let { initialItem, observed = $bindable(new Map()) } = $props();
@@ -31,6 +32,24 @@
   const activeFavorite = $derived(result ? { slug: result.item.slug, name: result.item.name, rank, subtype } : null);
   const currentFavorite = $derived(activeFavorite && favorites.find((item) => favoriteKey(item) === favoriteKey(activeFavorite)));
   const sculpture = $derived(ayatanSculpture(result?.item.slug));
+  let simulationStock = $state(null);
+  let simulationQuantity = $state(1);
+  let simulationStrategy = $state('match');
+  let simulationCurrent = $state(undefined);
+  const canSimulate = $derived(initialItem?.id && result?.item.game_ref === initialItem.id
+    && result.item.max_rank === null && result.item.subtypes.length === 0);
+  const simulation = $derived(canSimulate ? simulateSale({
+    listings: result.sell, available: simulationStock, quantity: simulationQuantity,
+    strategy: simulationStrategy, current: simulationCurrent,
+  }) : null);
+  const simulationReason = {
+    'invalid-quantity': 'Indique une quantité entière positive.',
+    'unknown-stock': 'Stock disponible à confirmer dans Inventaire.',
+    'insufficient-stock': 'Le lot dépasse le stock disponible.',
+    'missing-price': 'Aucune offre publique exploitable.',
+    depth: 'La baisse est suspendue faute d’offres comparables.',
+    'max-drop': 'La baisse est plafonnée par rapport à ton prix de référence.',
+  };
 
   function saveFavorites(next) {
     try {
@@ -193,6 +212,14 @@
         offersHeading?.focus();
       }
     }
+    if (typeof initialItem?.simulationStock === 'bigint' && initialItem.stockRevision) {
+      try {
+        const change = await invoke('inventory_snapshot', { force: false, seen: initialItem.stockRevision });
+        if (change === null) simulationStock = initialItem.simulationStock;
+      } catch {
+        simulationStock = null;
+      }
+    }
   });
 </script>
 
@@ -338,6 +365,26 @@
         </button>
       </form>
     {/key}
+    {#if canSimulate}
+      <details>
+        <summary>Simuler un prix de vente</summary>
+        <div class="market-form">
+          <label>Unités par lot <input type="number" min="1" step="1" bind:value={simulationQuantity}></label>
+          <label>Stratégie
+            <select bind:value={simulationStrategy}>
+              <option value="match">Meilleure offre</option>
+              <option value="minus-one">Un platine de moins par unité</option>
+            </select>
+          </label>
+          <label>Prix de référence par lot <input type="number" min="1" step="1" bind:value={simulationCurrent}></label>
+        </div>
+        {#if simulationStock !== null}<p>Stock disponible à l’ouverture · {amount.format(simulationStock)}</p>{/if}
+        <p role="status">
+          {#if simulation?.price != null}{amount.format(simulation.price)} platines par lot. {/if}
+          {simulationReason[simulation?.reason] ?? ''}
+        </p>
+      </details>
+    {/if}
     <div class="market-grid">
       {#each [['sell', 'Ventes', result.sell], ['buy', 'Achats', result.buy]] as [side, title, listings] (side)}
         {@const totalPages = Math.ceil(listings.length / ordersPerPage)}
