@@ -4,10 +4,10 @@ Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.
 
 ## Installation
 
-Le tableau ci-dessous décrit le candidat à la préversion 0.1.4. Les paquets publiés sont disponibles dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
+Le tableau ci-dessous décrit la préversion 0.1.5. Les paquets sont disponibles dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
 
-- **Windows x64** utilise `WFHelper-Rust-0.1.4-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
-- **Linux x64** utilise `WFHelper-Rust-0.1.4-linux-amd64.deb` ou `WFHelper-Rust-0.1.4-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
+- **Windows x64** utilise `WFHelper-Rust-0.1.5-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
+- **Linux x64** utilise `WFHelper-Rust-0.1.5-linux-amd64.deb` ou `WFHelper-Rust-0.1.5-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
 
 La branche `main` est la référence de WFHelper Rust. Les changements de parité sont intégrés dans `rust/next-parity` avant validation. Les tags `rust-v*` identifient les versions Rust publiées.
 
@@ -24,7 +24,7 @@ Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement, l�
 
 L’assistant reste accessible depuis **Réglages → Inventaire → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. Les imports JSON et AlecaFrame lisent le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
 
-Sur le candidat de test, la connexion au jeu et la fin d’une mission invitent Rust à relire l’export local du helper. Pour créer un nouveau relevé sans autre producteur actif, relancez le helper. Le suivi conserve le dernier relevé valide quand une écriture est incomplète.
+La connexion au jeu et la fin d’une mission déclenchent une relecture de l’export local du helper. Pour créer un nouveau relevé, relancez le helper. Le suivi conserve le dernier relevé valide quand une écriture est incomplète.
 
 Sous Linux, les imports JSON et AlecaFrame permettent de connecter l’inventaire. La collecte directe depuis le jeu reste à intégrer.
 
@@ -49,10 +49,10 @@ Le candidat reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écar
 | Tableau de bord | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
 | Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
 | Fonderie | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | Collection en cartes, filtre Manquants, progression par barres ou anneaux, feuille de route avec cotations et objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, profil Codex enregistré, copie locale et Incarnon. | Le profil enregistré se change dans les réglages du Codex. L’inventaire Sainan seul ne signale pas les changements de compte. |
+| Maîtrise | Collection en cartes, progression, feuille de route avec cotations, objectifs avec sous-recettes et couverture des besoins communs, Codex et Incarnon. | La présentation des cartes d’objectif et de la feuille de route diffère encore. L’inventaire Sainan seul ne signale pas les changements de compte. |
 | Statistiques | Grille de graphiques, choix des périodes et ressources, soldes, variations et export. | Collecte en conditions réelles et validation des changements de jour. |
-| Monde | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Sections rétractables, fiches d’objets, fenêtres détachables, rappels et historique local. | La couverture des données publiques dépend des rotations et des tables disponibles. |
-| Syndicats | Cartes de réputation, 17 factions, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |
+| Monde | Cycles avec une cloche par ligne et un délai indépendant de 0 à 120 minutes, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Sections rétractables, fenêtres détachables et historique local. | La couverture des données publiques dépend des rotations et des tables disponibles. |
+| Syndicats | Cartes de réputation, 17 factions, pools, objectifs, sacrifices et arbre de fabrication avec récapitulatif des coûts et des manques. Fiches Wiki et historique Baro. | Le classement des schémas et certains contrôles de l’arbre diffèrent encore. L’historique d’une offre dépend d’une référence confirmée. |
 | Marché | Recherche, carnet d’offres publiques filtrable, prix unitaires et par lot, fiches, favoris, seuils locaux et graphiques. | Parcours connectés et surveillance continue des alertes. |
 | Analyse des échanges | Registre local, graphiques et indicateurs FIFO, imports, corrections et exports CSV/JSON. | Rapprochement et comparaison sur un historique réel. |
 | Reliques | Planificateur, raffinements, chances en escouade, valeurs estimées, sources et aperçu. | Couverture des cotations et validation de l’overlay pendant un vote réel. |

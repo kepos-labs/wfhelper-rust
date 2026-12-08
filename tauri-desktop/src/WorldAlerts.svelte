@@ -1,13 +1,13 @@
 <script>
   import { untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { alertsEnabled, CYCLES, DIFFICULTIES, dueWorldAlerts, fissureRuleKey, MAX_RULES, MINUTES, MISSIONS,
+  import { alertsEnabled, CYCLES, DIFFICULTIES, dueWorldAlerts, fissureRuleKey, MAX_CYCLE_MINUTES, MAX_RULES, MINUTES, MISSIONS,
     newFissureAlerts, PLANETS, readWorldAlerts, TIERS } from './worldAlerts.js';
   import { worldDate } from './worldDisplay.js';
   import { WORLD_ALERT_REFRESH_MS } from './worldRefresh.js';
 
   let { data, refresh, controls, showMessages, navigateToSettings, standalone = false,
-    inline = false, scope = 'all' } = $props();
+    inline = false, scope = 'all', cycleRows } = $props();
   const key = 'wfhelper-rust:rotation-alerts-v1';
   const settingsEvent = 'wfhelper-world-alert-settings';
   let state = $state.raw(load());
@@ -105,8 +105,8 @@
   });
 
   const notificationSettings = $derived.by(() => {
-    const { minutes, baro, baroArrival, varziaRotation, cycles, tiers, rules } = state.settings;
-    return JSON.stringify({ minutes, baro, baroArrival, varziaRotation, cycles, tiers, rules });
+    const { minutes, cycleMinutes, baro, baroArrival, varziaRotation, cycles, tiers, rules } = state.settings;
+    return JSON.stringify({ minutes, cycleMinutes, baro, baroArrival, varziaRotation, cycles, tiers, rules });
   });
   let configuration = Promise.resolve();
   $effect(() => {
@@ -165,8 +165,17 @@
         {#if warning}<p role="status">{warning}</p>{/if}
       </details>
     {:else if scope === 'cycles'}
-      {@render cycleReminders()}
-      {@render leadTime()}
+      {@render cycleRows?.(state.settings.cycles, (cycle) => toggle('cycles', cycle, !state.settings.cycles.includes(cycle)))}
+      <label class="cycle-lead">
+        Prévenir avant le changement de cycle
+        <input type="number" min="0" max={MAX_CYCLE_MINUTES} step="1" value={state.settings.cycleMinutes}
+          onchange={(event) => {
+            const input = event.currentTarget;
+            if (input.value && input.validity.valid) setPreferences({ cycleMinutes: input.valueAsNumber });
+            else input.value = String(state.settings.cycleMinutes);
+          }}>
+        <span>min</span>
+      </label>
     {:else if scope === 'fissures'}
       <div class="alerts-heading">
         <h3>Alertes de fissures</h3>
@@ -202,7 +211,7 @@
 
 {#snippet leadTime()}
   <label class="lead-time">
-    Anticipation des rappels
+    Anticipation des rappels Baro et fissures
     <select id="rotation-minutes" value={state.settings.minutes}
       onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>
       {#each MINUTES as minutes}<option value={minutes}>{minutes} min avant la fin</option>{/each}
@@ -270,6 +279,8 @@
 <style>
   .world-alerts { margin-block: 1rem; }
   .world-alerts.inline { margin-block: .6rem; font-size: .82rem; }
+  .cycle-lead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .55rem; color: var(--muted); font-size: .75rem; }
+  .cycle-lead input { inline-size: 2.5rem; padding: .125rem .25rem; text-align: center; }
   .world-alerts summary { cursor: pointer; color: var(--accent); }
   .world-alerts fieldset { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-block: .55rem; border: 1px solid var(--border); }
   .world-alerts.inline fieldset { align-items: flex-end; gap: .35rem; padding: 0; border: 0; min-inline-size: 0; }

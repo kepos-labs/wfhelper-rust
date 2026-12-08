@@ -347,6 +347,15 @@ async function exerciseMasteryNestedObjective() {
       return true;
     })()
   `));
+  await waitFor('the same Gallium deficit on the shared coverage card', () => evaluate(`
+    (() => {
+      const card = [...document.querySelectorAll('.planner-material-grid [data-material-id]')]
+        .find(node => node.dataset.materialId === ${text(gallium)});
+      return card?.dataset.materialCoverage === '12'
+        && card.querySelector('.planner-material-amount')?.textContent.includes('1 / 8')
+        && card.querySelector('button[aria-label="Sources · Gallium"]');
+    })()
+  `));
   await click('main button[aria-label="Retirer Keratinos"]', 'Retirer');
   await waitFor('the removed synthetic Mastery objective', () =>
     evaluate('!document.querySelector(\'main button[aria-label="Retirer Keratinos"]\')'));
@@ -1189,6 +1198,19 @@ async function exerciseWorldNotifications() {
       row.querySelector('.cycle-phase')?.textContent.trim() === ${text(phase)})
   `);
   await waitFor('the baseline Cetus day phase', () => cetusPhase('Jour'));
+  await waitFor('the Cetus bell and an independent cycle deadline of zero', () => evaluate(`
+    (() => {
+      const bell = document.querySelector('main .cycle-bell[aria-label="Rappels · Cetus"]');
+      const input = document.querySelector('main .cycle-lead input[type="number"]');
+      if (bell?.getAttribute('aria-pressed') !== 'true' || !input || input.min !== '0' || input.max !== '120') return false;
+      if (input.value !== '0') {
+        input.value = '0';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const settings = JSON.parse(localStorage.getItem('wfhelper-rust:rotation-alerts-v1'))?.settings;
+      return settings?.minutes === 15 && settings.cycleMinutes === 0;
+    })()
+  `));
   await writeFile(join(directory, 'cetus-night'), 'night', { flag: 'wx' });
   await click('main header button', 'Actualiser');
   await waitFor('the refreshed Cetus night phase', () => cetusPhase('Nuit'));

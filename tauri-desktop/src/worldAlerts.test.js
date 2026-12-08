@@ -35,8 +35,25 @@ test('malformed local preferences start safely and expired deduplication entries
   const raw = { settings: { minutes: 2, baro: 'yes', cycles: ['Terre', 'Terre', 'other'], tiers: ['Axi', 'bad'] },
     seen: { 'cycle:test': now + 1, 'cycle:old': now, 'bad:1': now + 1 } };
   const clean = readWorldAlerts(raw, now);
-  assert.deepEqual(clean.settings, { minutes: 15, baro: false, baroArrival: false, varziaRotation: false, cycles: ['Terre'], tiers: ['Axi'], rules: [] });
+  assert.deepEqual(clean.settings, { minutes: 15, cycleMinutes: 15, baro: false, baroArrival: false, varziaRotation: false, cycles: ['Terre'], tiers: ['Axi'], rules: [] });
   assert.deepEqual(clean.seen, { 'cycle:test': now + 1 });
+});
+
+test('cycle lead time inherits legacy preferences and can change without altering Baro or fissure reminders', () => {
+  const end = now + 30 * minute;
+  const data = {
+    baro: { start: now - minute, end },
+    cycles: [{ name: 'Terre', end }],
+    fissures: [{ tier: 'Axi', mode: 'Normale', node: 'Nœud A', end }],
+  };
+  const legacy = { ...settings, minutes: 30 };
+  const restored = values => readWorldAlerts({ settings: { ...legacy, ...values } }, now).settings;
+  const kinds = prefs => dueWorldAlerts(data, prefs, {}, now + 1).map(entry => entry.kind);
+  assert.equal(readWorldAlerts(null, now).settings.cycleMinutes, 3);
+  assert.deepEqual(kinds(restored({})), ['baro', 'cycle', 'fissure']);
+  assert.deepEqual(kinds(restored({ cycleMinutes: 0 })), ['baro', 'fissure']);
+  assert.deepEqual(kinds(restored({ minutes: 15, cycleMinutes: 120 })), ['cycle']);
+  assert.equal(restored({ cycleMinutes: 121 }).cycleMinutes, 30);
 });
 
 test('arrival and vendor rotation each enable monitoring independently of departure', () => {

@@ -5,13 +5,14 @@
   import MasteryBreakdownRow from './MasteryBreakdownRow.svelte';
   import MasteryComponentDialog from './MasteryComponentDialog.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
+  import creditsIcon from '../../assets/Bounties/Credits.png?no-inline';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
   import { matchesCollectionStatus, collectionQuoteBatch, foundryCollectionLabels, matchesEquipmentAvailability, matchesFoundryState, sortMasteryCollection, summarizeCollection, validCollectionPrice } from './masteryCollection.js';
   import { decodeMasteryPins, masteredPins, masteryPinKey, restoreMasteryPins, toggleMasteryPin } from './masteryPins.js';
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
-  import { groupMasteryObjectives, masteryObjectiveRows, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
+  import { groupMasteryObjectives, masteryObjectiveRows, objectiveMaterialCoverage, selectObjectiveMaterials, sortObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
   import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
   import { createWindowedGrid } from '../../src/lib/windowedGrid.ts';
@@ -265,12 +266,15 @@
   const neededXp = $derived(data?.account?.xp_into_rank != null && data.account.xp_required != null
     ? Math.max(0, data.account.xp_required - data.account.xp_into_rank) : null);
   const materialPlan = $derived(materialsFor === JSON.stringify(pins) ? data?.objective_materials : null);
-  const sharedMaterials = $derived(selectObjectiveMaterials(materialPlan?.requirements ?? [], showCoveredMaterials));
   const objectiveCredits = $derived(materialPlan?.credits);
   const partialCreditCost = $derived(BigInt(objectiveCredits?.unknown_builds ?? 0) > 0n);
-  const creditRowVisible = $derived(objectiveCredits != null && (partialCreditCost
-    || (BigInt(objectiveCredits.needed ?? 0) > 0n && (showCoveredMaterials
-      || objectiveCredits.missing == null || BigInt(objectiveCredits.missing) > 0n))));
+  const hasCreditCost = $derived(objectiveCredits != null && (partialCreditCost || BigInt(objectiveCredits.needed ?? 0) > 0n));
+  const sharedMaterials = $derived(sortObjectiveMaterials([
+    ...(materialPlan?.requirements ?? []),
+    ...(hasCreditCost ? [{ ...objectiveCredits, id: 'credits', name: 'Crédits', partial: partialCreditCost }] : []),
+  ]));
+  const uncoveredMaterials = $derived(sharedMaterials.filter(row => row.partial || row.missing == null || BigInt(row.missing) > 0n));
+  const visibleMaterials = $derived(showCoveredMaterials ? sharedMaterials : uncoveredMaterials);
   const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
   const selectedSet = $derived(data?.incomplete_sets?.find(row => row.id === detailId));
   const selectedEquipment = $derived(collectionById.get(detailId) ?? selectedSet);
@@ -1672,32 +1676,48 @@
       {#if materialPlan.unavailable.length}<p>Recette indisponible · {materialPlan.unavailable.join(', ')}</p>{/if}
       {#if materialPlan.credits !== null}
         <section class="mastery-panel planner-materials" aria-labelledby="planner-materials">
-        <h3 id="planner-materials">Composants, ressources et crédits en commun</h3>
-        {#if partialCreditCost}<p class="notice" role="status">Le coût en crédits est inconnu pour une partie des fabrications.</p>{/if}
-        {#if materialPlan.requirements.length || BigInt(objectiveCredits?.needed ?? 0) > 0n}
-          <label><input type="checkbox" bind:checked={showCoveredMaterials} /> Afficher les besoins déjà couverts</label>
-        {/if}
-        {#if !sharedMaterials.length && !creditRowVisible}
-          <p>Tous les besoins calculés sont couverts.</p>
-        {:else}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-        <div class="inventory-table" role="region" aria-label="Besoins des objectifs" tabindex="0">
-          <table><thead><tr><th scope="col">Besoin</th><th scope="col">Requis</th><th scope="col">En stock</th><th scope="col">Manquant</th></tr></thead>
-            <tbody>
-              {#if creditRowVisible}
-                <tr><th scope="row">Crédits</th>
-                  <td>{objectiveCredits.needed == null ? 'Inconnu' : (partialCreditCost ? 'Au moins ' : '') + count.format(BigInt(objectiveCredits.needed))}</td>
-                  <td>{objectiveCredits.owned == null ? 'Inconnu' : count.format(BigInt(objectiveCredits.owned))}</td>
-                  <td>{objectiveCredits.missing == null ? 'Inconnu' : (partialCreditCost ? 'Au moins ' : '') + count.format(BigInt(objectiveCredits.missing))}</td>
-                </tr>
+          <div class="planner-materials-heading">
+            <h3 id="planner-materials">Composants, ressources et crédits en commun</h3>
+            <div class="planner-materials-controls">
+              <span>{count.format(pins.length)} {pins.length === 1 ? 'épinglé' : 'épinglés'}</span>
+              {#if uncoveredMaterials.length < sharedMaterials.length}
+                <button type="button" aria-expanded={showCoveredMaterials} aria-controls="planner-materials-content"
+                  onclick={() => { showCoveredMaterials = !showCoveredMaterials; }}>
+                  {showCoveredMaterials ? 'Afficher moins' : `Afficher les ${count.format(sharedMaterials.length)} besoins`}
+                </button>
               {/if}
-              {#each sharedMaterials as row}
-              <tr><th scope="row" title={row.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + row.name}
-                onclick={() => showMaterialSources(row)}>{row.name}</button></th><td>{count.format(BigInt(row.needed))}</td><td>{count.format(BigInt(row.owned))}</td><td>{count.format(BigInt(row.missing))}</td></tr>
-            {/each}</tbody>
-          </table>
-        </div>
-        {/if}
+            </div>
+          </div>
+          {#if partialCreditCost}<p class="notice" role="status">Le coût en crédits est inconnu pour une partie des fabrications.</p>{/if}
+          <div id="planner-materials-content">
+            {#if visibleMaterials.length}
+              <!-- svelte-ignore a11y_no_redundant_roles (Safari drops the list role when markers are removed.) -->
+              <ul class="planner-material-grid" role="list" aria-label="Besoins des objectifs">
+                {#each visibleMaterials as row (row.id)}
+                  {@const coverage = objectiveMaterialCoverage(row)}
+                  {@const owned = row.owned == null ? 'Inconnu' : count.format(BigInt(row.owned))}
+                  {@const needed = row.needed == null ? 'Inconnu' : (row.partial ? '≥ ' : '') + count.format(BigInt(row.needed))}
+                  {@const missing = row.missing == null ? 'Inconnu' : (row.partial ? 'Au moins ' : '') + count.format(BigInt(row.missing))}
+                  <li class="planner-material" class:covered={coverage === 100} data-material-id={row.id} data-material-coverage={coverage}
+                    title={`${row.name}\nEn stock : ${owned} · Requis : ${needed}\nManquant : ${missing}`}>
+                    {#if coverage != null}<span class="planner-material-fill" style:width={coverage + '%'} aria-hidden="true"></span>{/if}
+                    {#if row.id === 'credits'}
+                      <img src={creditsIcon} alt="" />
+                      <span class="planner-material-label">{row.name}</span>
+                    {:else}
+                      <button type="button" class="planner-material-label" aria-label={'Sources · ' + row.name}
+                        onclick={() => showMaterialSources(row)}>{row.name}</button>
+                    {/if}
+                    <span class="planner-material-amount"><span class="visually-hidden">En stock / Requis : </span>{owned} / {needed}</span>
+                    <span class="planner-material-coverage">{coverage == null ? '—' : coverage + '%'}</span>
+                    <span class="visually-hidden">Manquant : {missing}</span>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="planner-material-empty">Tous les besoins calculés sont couverts.</p>
+            {/if}
+          </div>
         </section>
       {/if}
     {/if}
@@ -2343,8 +2363,26 @@
   .planner-tile p, .planner-tile details { font-size: .8rem; }
   .planner-tile summary { cursor: pointer; }
   .planner-tile button { padding: .25rem .4rem; }
-  .planner-materials { padding: .75rem; margin-block: .75rem; }
-  .planner-materials > h3 { margin: 0; font: 600 .875rem var(--mastery-display); }
+  /* Coverage cards follow MasteryPlanner in the Electron reference (WFHelper, MIT). */
+  .planner-materials { display: grid; gap: .5rem; padding: .75rem; margin-block: .75rem; }
+  .planner-materials-heading, .planner-materials-controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .planner-materials-heading { justify-content: space-between; }
+  .planner-materials-heading h3 { margin: 0; color: var(--mastery-secondary); font: 600 .875rem var(--mastery-display); }
+  .planner-materials-controls, .planner-material-empty { color: var(--muted); font-size: .75rem; }
+  .planner-materials-controls button { border-radius: .25rem; padding: .125rem .375rem; line-height: 1rem; }
+  .planner-material-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  .planner-material { position: relative; display: flex; align-items: center; gap: .5rem; min-inline-size: 0; overflow: hidden; border: 1px solid var(--border); border-radius: .375rem; background: var(--control); padding: .375rem .5rem; font-size: .75rem; }
+  .planner-material > :not(.planner-material-fill, .visually-hidden) { position: relative; }
+  .planner-material-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in oklab, var(--warning) 26%, transparent); }
+  .planner-material.covered .planner-material-fill { background: color-mix(in oklab, var(--success) 26%, transparent); }
+  .planner-material img { inline-size: 1rem; block-size: 1rem; flex: none; object-fit: contain; }
+  .planner-material-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.planner-material-label { border: 0; background: none; padding: 0; text-align: start; }
+  button.planner-material-label:hover, button.planner-material-label:focus-visible { color: var(--accent); text-decoration: underline; }
+  .planner-material-amount, .planner-material-coverage { border-radius: .25rem; padding: .125rem .25rem; background: color-mix(in oklab, var(--mastery-base) 55%, transparent); text-align: end; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  .planner-material-amount { inline-size: min(6.25rem, 48%); flex: none; overflow-wrap: anywhere; }
+  .planner-material-coverage { inline-size: 2.75rem; flex: none; font-family: var(--mastery-display); }
+  .planner-material-empty { margin: 0; }
   .codex-section { position: relative; }
   .codex-toolbar { margin-block: .65rem; }
   .codex-toolbar .collection-search { flex-basis: 15rem; }

@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort, masteryObjectiveRows, masteryGoalSummary } from './masteryPlanner.js';
+import { groupMasteryObjectives, selectObjectiveMaterials, validPlannerSort, masteryObjectiveRows, masteryGoalSummary, objectiveMaterialCoverage, sortObjectiveMaterials } from './masteryPlanner.js';
 
 test('ready objectives stay separate and missing or unknown inputs cannot outrank observed completion', () => {
   const rows = [
@@ -30,6 +30,18 @@ test('shopping list defaults to deficits without losing exact quantities for cov
   deepEqual(selectObjectiveMaterials(rows, false), [rows[1]]);
   deepEqual(selectObjectiveMaterials(rows, true), rows);
   equal(selectObjectiveMaterials(rows, false)[0].missing, '9007199254740993');
+});
+
+test('shared needs sort by missing share and keep incomplete credit data distinct from covered stock', () => {
+  const rows = [
+    { id: 'covered', name: 'Plastides', needed: '10', owned: '100', missing: '0' },
+    { id: 'slightly-less', name: 'A', needed: '9007199254740993', owned: '4503599627370497', missing: '4503599627370496' },
+    { id: 'exact-half', name: 'B', needed: '9007199254740992', owned: '4503599627370496', missing: '4503599627370496' },
+    { id: 'credits', name: 'Crédits', needed: '1000', owned: '800', missing: '200', partial: true },
+    { id: 'unknown', name: 'Inconnu', needed: '1000', owned: null, missing: null },
+  ];
+  deepEqual(sortObjectiveMaterials(rows).map(row => row.id), ['exact-half', 'slightly-less', 'credits', 'unknown', 'covered']);
+  deepEqual(rows.map(objectiveMaterialCoverage), [100, 50, 50, null, null]);
 });
 
 test('dashboard ranks exact pins globally by remaining XP and retains missing or untrusted progress', () => {

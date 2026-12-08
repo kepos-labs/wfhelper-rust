@@ -9,6 +9,26 @@ export function selectObjectiveMaterials(rows, showCovered) {
   return showCovered ? rows : rows.filter(row => BigInt(row.missing) > 0n);
 }
 
+export function sortObjectiveMaterials(rows) {
+  const priority = row => row.missing == null ? 1 : BigInt(row.missing) > 0n ? 0 : 2;
+  return [...rows].sort((a, b) => {
+    const rank = priority(a);
+    const difference = rank - priority(b);
+    if (difference) return difference;
+    if (rank !== 0) return collator.compare(a.name, b.name);
+    // Compare shortage fractions exactly even for inventory counts above Number.MAX_SAFE_INTEGER.
+    const left = BigInt(a.missing) * BigInt(b.needed);
+    const right = BigInt(b.missing) * BigInt(a.needed);
+    return left === right ? 0 : left > right ? -1 : 1;
+  });
+}
+
+export function objectiveMaterialCoverage(row) {
+  if (row.partial || row.missing == null) return null;
+  if (BigInt(row.missing) === 0n) return 100;
+  return Number(BigInt(row.owned) * 100n / BigInt(row.needed));
+}
+
 export function masteryObjectiveRows(ids, collection) {
   const equipment = new Map((collection ?? []).map(row => [row.id, row]));
   return ids.map(id => equipment.get(id) ?? { id, name: id.split('/').at(-1), remaining_xp: null });

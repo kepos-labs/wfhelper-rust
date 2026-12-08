@@ -17,6 +17,7 @@
   import { worldDate as date, remaining, secondsRemaining } from './worldDisplay.js';
   import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
   import { cycleDisplay } from './worldCycles.js';
+  import { CYCLE_NAMES } from './worldAlerts.js';
   import { periodEnd } from './worldTracker.js';
   import {
     MAX_WORLD_PRESET_NAME, normalizeWorldLayouts, normalizeWorldPresets, planWorldOverview,
@@ -586,31 +587,52 @@
 
 {#snippet cycleBlock()}
   <div class="cycle-width">
-  {#if data?.cycles?.length}
+    {#if data?.cycles?.length}
+      <WorldAlerts controls standalone inline scope="cycles" cycleRows={cycleRows} />
+    {:else if data}<p class="world-empty">Aucun cycle renseigné dans le relevé.</p>{/if}
+  </div>
+{/snippet}
+
+{#snippet cycleRows(selected, toggleAlert)}
     <ul class="cycle-list">
-      {#each (data?.cycles ?? []) as cycle (cycle.name)}
+      {#each data.cycles as cycle (cycle.name)}
         {@const display = cycleDisplay(cycle, now)}
         {@const icon = cycleIcons[cycle.kind]}
+        {@const alertKey = CYCLE_NAMES[cycle.kind]}
+        {@const alertOn = selected.includes(alertKey)}
         <li class="cycle-row">
           <div class="cycle-name">
             {#if icon}<img src={icon} width="33" height="33" alt="">{/if}
             <strong>{cycle.name}</strong>
             {#if display}<span class="cycle-phase" data-phase={cycle.phase?.toLowerCase()}>{display.phase ?? 'Phase inconnue'}</span>{/if}
           </div>
-          {#if display}
-            <p class="cycle-timing" class:cycle-urgent={display.urgent}>
-              <span>{display.next ? display.next + ' dans' : 'Fin de la phase dans'}</span>
-              <time role="timer">{display.time}</time>
-            </p>
-          {:else}
-            <p>Cycle expiré · actualise le relevé.</p>
-          {/if}
+          <div class="cycle-status">
+            {#if display}
+              <p class="cycle-timing" class:cycle-urgent={display.urgent}>
+                <span>{display.next ? display.next + ' dans' : 'Fin de la phase dans'}</span>
+                <time role="timer">{display.time}</time>
+              </p>
+            {:else}
+              <p>Cycle expiré · actualise le relevé.</p>
+            {/if}
+            {#if alertKey}
+              <button type="button" class="cycle-bell" aria-label={'Rappels · ' + alertKey}
+                title={'Rappels · ' + alertKey} aria-pressed={alertOn} onclick={() => toggleAlert(alertKey)}>
+                {#if alertOn}
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                    <path d="M8 1a5 5 0 0 0-5 5v2.586l-.707.707A1 1 0 0 0 3 11h10a1 1 0 0 0 .707-1.707L13 8.586V6a5 5 0 0 0-5-5zM6.5 14a1.5 1.5 0 0 0 3 0H6.5z" />
+                  </svg>
+                {:else}
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                    <path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.586l-.707.707A1 1 0 0 0 3.5 11h9a1 1 0 0 0 .707-1.707L12.5 8.586V6a4.5 4.5 0 0 0-4.5-4.5zM6.5 13.5a1.5 1.5 0 0 0 3 0" />
+                  </svg>
+                {/if}
+              </button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
-  {:else if data}<p class="world-empty">Aucun cycle renseigné dans le relevé.</p>{/if}
-  {#if data}<WorldAlerts controls standalone inline scope="cycles" />{/if}
-  </div>
 {/snippet}
 
 {#snippet fissureBlock(compact = false)}
@@ -765,13 +787,16 @@
   }
   .cycle-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .55rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
   .cycle-row p { margin: 0; }
-  .cycle-name, .cycle-timing { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .cycle-name, .cycle-timing, .cycle-status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
   .cycle-name img { flex: none; border-radius: 50%; object-fit: cover; }
   .cycle-name strong { font-size: .875rem; font-weight: 600; }
   .cycle-timing { font-size: .86rem; }
   .cycle-timing > span { color: var(--muted); font-size: .75rem; }
   .cycle-timing > time { font: 500 .875rem var(--electron-display, sans-serif); letter-spacing: .02em; }
   .cycle-timing.cycle-urgent > time { color: light-dark(#a52121, #ef4444); }
+  .cycle-bell { display: inline-grid; place-items: center; flex: none; inline-size: 1.25rem; block-size: 1.25rem; padding: 0; color: var(--muted); background: transparent; opacity: .65; }
+  .cycle-bell:hover, .cycle-bell:focus-visible { opacity: 1; }
+  .cycle-bell[aria-pressed='true'] { opacity: 1; color: var(--warning); border-color: color-mix(in srgb, currentColor 40%, transparent); background: color-mix(in srgb, currentColor 10%, transparent); }
   .cycle-phase {
     --phase-color: var(--muted);
     color: var(--phase-color);

@@ -152,6 +152,13 @@ Sur le lot visuel suivant, les paires « world-overview-pair- » comparent le r�
 
 Sur Syndicats, l’arbre de fabrication affiche des cartes reliées et réserve un pied visible au récapitulatif. Les paires synthétiques Forma sous `D:/Temp/wfhelper-syndicates-pair-wpgDm1` couvrent Electron et le rendu Rust à 1 440 et 760 px de fenêtre. Rust dispose le coût et les manques côte à côte, puis passe les manques au-dessus sur 480 px. Une liste de 17 ingrédients reste accessible au clavier. Une deuxième recette ouvre le Gallium de Keratinos, constate le passage de 1 à 4 exemplaires sans fermer l’arbre et vérifie le retour du focus. La recette Windows installée couvre aussi la présence du récapitulatif sous le canevas. Le classement du schéma Forma et certains contrôles de l’arbre restent différents.
 
+Le parcours Keratinos a aussi été rejoué avec le backend Rust dans le vrai WebView2, sur un profil et un catalogue synthétiques. À 1 180 × 790 px, le récapitulatif reste visible sous le canevas, la fiche du Gallium passe de 1 à 4 exemplaires pendant qu’elle est ouverte et Échap restitue le focus au sacrifice. Le journal de preuve reste dans `D:/Temp/wfhelper-native-syndicate-tree.log`.
+
+| Parcours | Comparaison locale Electron `06fa6897` / Rust | Encore ouvert |
+| --- | --- | --- |
+| Monde → Cycles planétaires | Mêmes cycles à 1 200 et 650 px utiles. Cinq cloches. Activation Cetus au clavier et maintien de l’état après repli et rechargement. Le délai des cycles accepte 0 et 120, refuse 121 et laisse Baro et fissures à 30 dans le scénario. Un profil existant conserve son délai antérieur pour les cycles. Preuves `D:/Temp/world-cycle-bells-*`. | La réception d’une notification de changement de phase à 0 minute reste à confirmer dans le paquet. Le bouton de détachement et la langue diffèrent. |
+| Maîtrise → Objectifs → Besoins communs | Même stock et mêmes deux recettes. Panneau apparié à 1 082,50 et environ 537 px utiles. Trois puis une colonne, lignes de 31,06 px, taux et ordre identiques. Entrée et Espace conservent le focus, les Sources du Gallium ouvrent le Wiki et un coût partiel reste sans pourcentage. Captures synthétiques dans `D:/Temp/wfhelper-planner-pair-gpr85E`. | La paire utilise un backend simulé côté Rust. Les libellés, l’anneau de focus et la position globale de l’encadré diffèrent. Les autres cartes d’objectifs et la feuille de route restent à comparer. |
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
