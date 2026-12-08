@@ -187,6 +187,11 @@ impl Inventory {
         serde_json::to_writer_pretty(writer, &self.snapshot).map_err(|error| error.to_string())
     }
 
+    /// Path of the last successfully parsed snapshot.
+    pub fn source_path(&self) -> Option<&Path> {
+        self.accepted.as_ref().map(|(source, _)| source.as_path())
+    }
+
     pub fn stamp_for(&self, path: &Path) -> Option<Stamp> {
         self.accepted
             .as_ref()

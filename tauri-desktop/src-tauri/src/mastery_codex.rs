@@ -181,8 +181,8 @@ fn snapshot_account(inventory: &crate::Inventory, association: Option<&Path>) ->
     (association.hash.as_deref()? == inventory.snapshot_sha256()?).then_some(association.account_id)
 }
 
-fn helper_snapshot_account(snapshot: &Path, inventory: &crate::Inventory) -> Option<String> {
-    inventory.stamp_for(snapshot)?;
+fn helper_snapshot_account(inventory: &crate::Inventory) -> Option<String> {
+    let snapshot = inventory.source_path()?;
     let association = snapshot.with_extension("profile.json");
     snapshot_account(inventory, Some(&association)).or_else(|| bound_account(snapshot, inventory))
 }
@@ -192,8 +192,7 @@ fn inventory_account(app: &tauri::AppHandle, library: &crate::Library) -> Option
     let marker = snapshot_account(&library.inventory, None);
     if marker.is_some() { return marker; }
     let helper = library.inventory_override.is_none()
-        .then(crate::default_inventory_path).flatten()
-        .and_then(|path| helper_snapshot_account(&path, &library.inventory));
+        .then(|| helper_snapshot_account(&library.inventory)).flatten();
     helper.or_else(|| snapshot_account(&library.inventory, local_association_path(app).as_deref()))
 }
 
@@ -908,15 +907,19 @@ mod tests {
         write_json_atomically(&sidecar, &json!({
             "accountId": first, "hash": old.snapshot_sha256()
         })).unwrap();
-        assert_eq!(helper_snapshot_account(&snapshot, &old).as_deref(), Some(first));
+        assert_eq!(helper_snapshot_account(&old).as_deref(), Some(first));
+        let incomplete = root.path().join("other-inventory.json");
+        std::fs::write(&incomplete, br#"{"MiscItems":["#).unwrap();
+        assert!(crate::Inventory::load(&incomplete, None).is_err());
+        assert_eq!(helper_snapshot_account(&old).as_deref(), Some(first));
         std::fs::write(&snapshot, br#"{"MiscItems":[],"RegularCredits":101}"#).unwrap();
         let new = crate::Inventory::load(&snapshot, None).unwrap().unwrap();
-        assert_eq!(helper_snapshot_account(&snapshot, &new), None);
+        assert_eq!(helper_snapshot_account(&new), None);
         write_json_atomically(&sidecar, &json!({
             "accountId": other, "hash": new.snapshot_sha256()
         })).unwrap();
-        assert_eq!(helper_snapshot_account(&snapshot, &new).as_deref(), Some(other));
-        assert_eq!(helper_snapshot_account(&snapshot, &old), None);
+        assert_eq!(helper_snapshot_account(&new).as_deref(), Some(other));
+        assert_eq!(helper_snapshot_account(&old), None);
     }
 
     #[test]

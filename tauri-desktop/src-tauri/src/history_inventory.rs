@@ -64,6 +64,7 @@ pub(crate) struct Recorder {
     observed: BTreeMap<String, u64>,
     observed_account: Option<String>,
     observed_relics: Option<u64>,
+    observed_source: Option<PathBuf>,
     pub(crate) warning: Option<String>,
 }
 
@@ -76,6 +77,7 @@ impl Recorder {
             observed: BTreeMap::new(),
             observed_account: None,
             observed_relics: None,
+            observed_source: None,
             warning: None,
         }
     }
@@ -85,6 +87,7 @@ impl Recorder {
         self.observed_day = None;
         self.observed_account = None;
         self.observed_relics = None;
+        self.observed_source = None;
     }
 
     pub(crate) fn accept(&mut self, inventory: &Inventory) {
@@ -103,6 +106,11 @@ impl Recorder {
         // of a new play day. Future-dated files cannot advance the accepted revision.
         if modified.date_naive() != now.date_naive() || modified > now {
             return;
+        }
+        let source = inventory.source_path();
+        if self.observed_source.as_deref() != source {
+            self.reset_source();
+            self.observed_source = source.map(Path::to_owned);
         }
         self.warning = self
             .record(
@@ -390,6 +398,34 @@ mod tests {
         observe(&mut restarted, 86_411, 'b', keys(2, 0));
         assert_eq!(counter(&restarted), Some(0));
         assert_eq!(restarted.history().entries[0].relics_opened, Some(13));
+    }
+
+    #[test]
+    fn switching_inventory_files_reanchors_the_daily_gain() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first.json");
+        let second = directory.path().join("second.json");
+        use chrono::TimeZone;
+        let clock = Local.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).single().unwrap();
+        let mut recorder = Recorder::new(directory.path().join("stats.json"));
+        let mut observe = |path: &Path, credits, minute| {
+            fs::write(path, format!(r#"{{"MiscItems":[],"RegularCredits":{credits}}}"#))
+                .unwrap();
+            let mtime: std::time::SystemTime =
+                (clock - chrono::Duration::minutes(minute)).into();
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(mtime)).unwrap();
+            let inventory = Inventory::load(path, None).unwrap().unwrap();
+            recorder.accept_at(&inventory, clock);
+        };
+        observe(&first, 10, 4);
+        observe(&first, 12, 3);
+        observe(&second, 100, 2);
+        observe(&second, 103, 1);
+        let history = recorder.history();
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.entries[0].date, "2026-12-08");
+        assert_eq!(history.entries[0].resources["credits"].delta, 5);
     }
 
     #[test]
