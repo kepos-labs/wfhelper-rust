@@ -1454,7 +1454,7 @@
   {#snippet roadmapTile(item, details)}
     {@const equipment = collectionById.get(item.id)}
     {@const requirement = roadmapRankRequirement(equipment?.mastery_required, earnedRank)}
-    <article class="mastery-panel roadmap-tile">
+    <article class="mastery-panel roadmap-tile" aria-label={item.name}>
       <div class="roadmap-art">{@render itemArt(equipment ?? item)}</div>
       <div class="roadmap-tile-info">
         <div class="roadmap-tile-name">
@@ -1832,10 +1832,12 @@
         · {count.format(codexRows.length)} résultats</p>
       {#if codexRows.length}
         <div class="codex-grid" data-tour="mastery-codex-list">
-          {#each codexRows.slice(0, limit) as row (row.id)}
+          {#each codexRows.slice(0, limit) as row, index (row.id)}
             {@const complete = scanProgress(row) === 1}
+            {@const scansId = 'codex-card-scans-' + index}
             <button type="button" class="codex-card mastery-panel" title={row.id} aria-haspopup="dialog" disabled={busy}
-              data-codex-entry={row.id} onclick={event => showCodexDetail(row.id, event)}>
+              aria-label={row.name} aria-describedby={scansId} data-codex-entry={row.id}
+              onclick={event => showCodexDetail(row.id, event)}>
               <span class="codex-art">
                 <RelicImage image={row.image} size={112} />
                 <span class="codex-placeholder" aria-hidden="true">{row.name.slice(0, 1)}</span>
@@ -1843,7 +1845,7 @@
               </span>
               <span class="codex-body">
                 <strong title={row.name} data-codex-card-name>{row.name}</strong>
-                <span class:complete title="Scans"><span data-codex-scans>{row.scans == null ? 'Inconnus' : count.format(row.scans)}</span>
+                <span id={scansId} class:complete title="Scans"><span data-codex-scans>{row.scans == null ? 'Inconnus' : count.format(row.scans)}</span>
                   {#if row.required != null} / {count.format(row.required)}{/if}
                 </span>
               </span>

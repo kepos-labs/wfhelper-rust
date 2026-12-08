@@ -386,22 +386,19 @@ if mode in {"mastery-collection", "mastery-collection-restart"}:
     button(window, "Collection")
 
     if mode == "mastery-collection":
-        button(window, "Manquants")
+        activate_button(find(window, "the Missing collection filter", lambda role, name:
+                             role in BUTTON_ROLES and name == "Manquants"), "Manquants")
 
-    cards = find(window, "mastery collection cards",
-                 lambda role, name: role == "list" and name == "Collection de maîtrise")
-    deadline = time.monotonic() + 10
-    while True:
-        controls = [(node, name) for node, role, name in descendants(cards)
-                    if role in BUTTON_ROLES and bool(name)]
-        equipment = [(name, node.description) for node, name in controls
-                     if not name.startswith(("Épingler ", "Désépingler ", "Ouvrir la fiche de "))]
-        if equipment and all((description or "").strip().casefold() == "manquant"
-                             for _, description in equipment):
-            break
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"The installed Collection did not show only confirmed missing equipment ({mode}): {equipment[:8]}")
-        time.sleep(0.25)
+    # Use the table to inspect all rendered status cells without relying on
+    # WebKitGTK exposing offscreen items from the virtualized card layout.
+    button(window, "Personnaliser les filtres")
+    button(window, "Tableau")
+    table = find(window, "mastery collection table", lambda role, name:
+                 role == "table" and name == "Collection de maîtrise")
+    includes_content(table, "Manquant")
+    tracked = {"Maîtrisé", "Historique", "Possédé", "Non suivi", "À dorer"}
+    assert not any(name and name.split(" · ", 1)[0].strip() in tracked
+                   for _, role, name in descendants(table) if role not in BUTTON_ROLES), mode
     print(f"Verified the confirmed missing equipment filter ({mode}).")
     sys.exit(0)
 
@@ -415,17 +412,15 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     target = find(window, "Rhino Prime price action", lambda role, name:
                   role in BUTTON_ROLES and name == "Coter Rhino Prime")
     card = target.parent
-    while card is not None and card != window:
-        if any(role in BUTTON_ROLES and name == "Prix des pièces"
-               for _, role, name in descendants(card)):
-            break
+    while card is not None and card != window and card.name != "Rhino Prime":
         card = card.parent
-    else:
-        raise RuntimeError("The quote action could not be scoped to the Rhino Prime card.")
+    if card is None or card == window:
+        raise RuntimeError("The quote action could not be scoped to the labelled Rhino Prime card.")
     includes_content(card, expected)
     if mode == "mastery-offline-prices":
         visible_content(card, "17,5p")
-    button(card, "Prix des pièces")
+    details = find(card, "the Rhino Prime price details", lambda _, name: name == "Prix des pièces")
+    click(details, "Prix des pièces")
     labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
     part = "17,5 platines par pièce" if mode == "mastery-offline-prices" else "À coter"
     rows = [" ".join(label for _, _, label in descendants(row) if label)
@@ -672,10 +667,11 @@ else:
 button(window, "Maîtrise")
 button(window, "Codex")
 visible_content(window, "Catalogue du Codex")
-button(window, "Fragments")
+activate_button(find(window, "the Codex Fragments filter", lambda role, name:
+                     role in BUTTON_ROLES and name == "Fragments"), "Fragments")
 search_text(window, "Recherche", "Archaic Weapons")
 entry = find(window, "Archaic Weapons card", lambda role, name:
-             role in BUTTON_ROLES and bool(name) and name.casefold().startswith("archaic weapons"), enabled=True)
+             role in BUTTON_ROLES and bool(name) and name.casefold() == "archaic weapons", enabled=True)
 activate_button(entry, "Archaic Weapons")
 visible_content(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
@@ -683,9 +679,7 @@ includes_content(window, fragment_progress)
 button(window, "Fermer la fiche")
 search_text(window, "Recherche", "Archwing")
 entry = find(window, "Archwing card", lambda role, name:
-             role in BUTTON_ROLES and bool(name) and
-             (name.casefold() == "archwing" or name.casefold().startswith(("archwing inconnus", "archwing 0"))),
-             enabled=True)
+             role in BUTTON_ROLES and bool(name) and name.casefold() == "archwing", enabled=True)
 activate_button(entry, "Archwing")
 visible_content(window, "Archwing")
 includes_content(window, "Scans inconnus / 4 requis")
@@ -697,7 +691,8 @@ if mode == "with-inventory":
     button(window, "Déverrouillés")
 find(window, "native Incarnon section with its count", lambda role, name:
      role not in BUTTON_ROLES and bool(name) and name.casefold().startswith("armes incarnon natives ("))
-button(window, "Filtres et rotation")
+rotation = find(window, "Incarnon rotation disclosure", lambda _, name: name == "Filtres et rotation")
+click(rotation, "Filtres et rotation")
 find(window, "Incarnon catalogue refresh to finish",
      lambda role, name: role in BUTTON_ROLES and name == "Actualiser la rotation", enabled=True)
 detail = incarnon_detail(window, "Laetum")
