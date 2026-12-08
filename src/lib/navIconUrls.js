@@ -1,3 +1,4 @@
+/* global URL: readonly */
 export const NAV_ICON_URLS = {
   dashboard: new URL("../../assets/icons/Dashboard.svg?no-inline", import.meta.url).href,
   inventory: new URL("../../assets/icons/IconWarframe_256.png", import.meta.url).href,

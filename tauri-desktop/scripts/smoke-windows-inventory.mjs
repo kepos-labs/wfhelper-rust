@@ -973,6 +973,25 @@ async function exerciseWorldNotifications() {
     stdio: 'inherit',
   });
   checkNotification();
+  await waitFor('the installed notification history unread badge', () =>
+    evaluate(`Boolean(document.querySelector('button.notification-bell .bell-count'))`));
+  await waitFor('the installed notification history opens from the status bar', () => evaluate(`
+    (() => {
+      const bell = document.querySelector('button.notification-bell');
+      if (!bell) return false;
+      bell.click();
+      return true;
+    })()
+  `));
+  await waitFor('the delivered Baro reminder in notification history', () => evaluate(`
+    [...document.querySelectorAll('dialog[open] [data-kind="world"]')].some(entry =>
+      entry.textContent.includes(${text(marker)}) && entry.textContent.includes('Départ de Baro Ki’Teer'))
+  `));
+  await click('dialog[open] button', 'Tout effacer');
+  await waitFor('the installed history and unread badge were cleared', () =>
+    evaluate(`Boolean(document.querySelector('dialog[open] .empty'))
+      && !document.querySelector('button.notification-bell .bell-count')`));
+  await click('dialog[open] button[aria-label="Fermer"]', '×');
   const directory = win32.normalize(process.env.WFHELPER_SMOKE_WORLD_FIXTURE ?? '');
   assert.equal(dirname(directory).toLowerCase(), win32.normalize(process.env.RUNNER_TEMP).toLowerCase());
   assert.equal(basename(directory), 'wfhelper-world-' + process.env.GITHUB_RUN_ID);

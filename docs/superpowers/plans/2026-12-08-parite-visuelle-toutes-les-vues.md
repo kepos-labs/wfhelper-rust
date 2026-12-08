@@ -113,3 +113,15 @@ Le banc natif a isolé le navigateur, mais Windows a conservé le répertoire de
 - La cloche affiche les rappels Monde et Arbitrages conservés dans le journal local. Compteur depuis la dernière ouverture, ordre antéchronologique, suppression individuelle, effacement et fermeture au clavier. Comparaison avec le scénario Electron sur deux entrées et recette Chromium avec notification simulée. Reste à vérifier la livraison native jusqu’au journal dans les paquets et à traiter les autres producteurs de la référence.
 - Le premier rendu charge 199 ko de JavaScript décodé sur trois essais alternés dans Edge headless, contre 670 ko avant le découpage. Après ouverture de Maîtrise puis d’Inventaire, il charge 554 ko contre 670 ko. Le tas V8 est une mesure distincte de la mémoire privée agrégée WebView2.
 - Les recettes Windows et Linux doivent vérifier les entrées visibles des nouveaux écrans. La recette Linux sélectionne le filtre Manquants et attend les cartes « Non possédé », y compris après redémarrage. Le scénario Chromium confirme la persistance du filtre sur une collection synthétique.
+
+
+Le premier candidat partagé `a12e3dd8` a été compilé localement en NSIS non signé (8,99 Mio). Nouveau relevé sur Windows après le découpage des modules, toujours trois démarrages alternés, même stock synthétique et nouveau profil WebView2.
+
+| Mesure | Base Git `ee1925f3` | `a12e3dd8` |
+| --- | ---: | ---: |
+| Mémoire privée du processus Rust avec le stock ouvert | 22,0 Mio | 23,0 Mio |
+| Mémoire privée de l’arbre avec le stock ouvert | 257,2 Mio | 296,5 Mio |
+| Affichage de la navigation | 689 ms | 702 ms |
+| Affichage du titre de Maîtrise au premier clic | 208 ms | 225 ms |
+
+La réduction du JavaScript au démarrage ne s’est pas traduite par une réduction de la mémoire privée de l’arbre dans ce scénario. Les deux relevés natifs sont conservés dans `D:/Temp/wfhelper-perf-build/`. Le diagnostic doit comparer des branches avec les mêmes images à l’écran et distinguer l’allocation du moteur de rendu des allocations des autres processus WebView2.

@@ -509,6 +509,15 @@ if mode == "world-notification":
     button(window, "Syndicats")
     sys.exit(0)
 
+if mode == "world-notification-history":
+    button(window, "Historique des notifications")
+    visible_content(window, "Départ de Baro Ki’Teer")
+    includes_content(window, "Relais test CI Monde")
+    button(window, "Tout effacer")
+    visible_content(window, "Aucune notification")
+    button(window, "Fermer")
+    sys.exit(0)
+
 if mode == "world-baro-wiki":
     button(window, "Monde")
     button(window, "Ouvrir Monde en fenêtre")

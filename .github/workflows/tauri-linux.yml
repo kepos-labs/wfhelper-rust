@@ -288,7 +288,8 @@ jobs:
           assert len(claims) == 1 and claims[0]["id"] == "baro:departure", claims
           PY
             test "$(grep -Fc 'member=Notify' "$log")" -eq 1 || return 1
-            echo 'The installed app delivered one World reminder to the Linux notification service.'
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification-history || return 1
+            echo 'The installed app delivered one World reminder to the Linux notification service and showed it in its history.'
           }
           if ! verify_world_reminder; then
             echo "The packaged World reminder check failed. Continuing with Wiki and Codex." >&2

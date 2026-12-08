@@ -8,7 +8,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 const LIMIT: usize = 200;
-const READ_LIMIT: u64 = 512 * 1024;
+const READ_LIMIT: u64 = 1024 * 1024;
 static ACCESS: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
