@@ -9,6 +9,7 @@
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
   import { cycleDisplay } from './worldCycles.js';
+  import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, readFissureMode } from './worldFissures.js';
   import { NAV_ICON_URLS } from '../../src/lib/navIconUrls.js';
 
   let { data, busy, error, refresh, openWorld, openFoundry, tradeHistory = null,
@@ -44,6 +45,7 @@
 
   let layouts = $state.raw(loadLayouts());
   let fissureOptions = $state.raw(loadFissureOptions());
+  let fissureMode = $state(readFissureMode());
   let breakpoint = $state('narrow');
   let grid = $state(null);
   const layout = $derived(layouts[breakpoint]);
@@ -65,9 +67,8 @@
   const showArbitrations = $derived(sections.includes('arbitration'));
   const ready = $derived((foundry?.orders ?? []).filter(order =>
     Number.isFinite(order.deadline) && Math.abs(order.deadline) <= 8.64e15 && order.deadline <= now));
-  const fissures = $derived((data?.fissures ?? [])
-    .filter(row => row.end > now && !fissureOptions.hidden.includes(row.tier))
-    .sort((a, b) => a.end - b.end));
+  const fissures = $derived(filterFissures(data?.fissures ?? [], fissureMode, '', now)
+    .filter(row => !fissureOptions.hidden.includes(row.tier)));
   const visit = $derived(data?.baro);
   const baroPresent = $derived(visit != null && now >= visit.start && now < visit.end);
   const tradeMonth = $derived(tradePeriod(now, 'month'));
@@ -178,6 +179,10 @@
   });
 </script>
 
+<svelte:window onstorage={(event) => {
+  if (event.storageArea === localStorage && (event.key === FISSURE_MODE_KEY || event.key === null)) fissureMode = readFissureMode();
+}} />
+
 <div class="dashboard-width">
 <header class="dashboard-heading">
   <div><h1>Tableau de bord</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}</p></div>
@@ -282,7 +287,9 @@
   <section class="dashboard-block" data-span={layout.spans[section]} aria-label={labels[section]}>
     <header>
       <img src={NAV_ICON_URLS[widgetIcons[section]]} alt="" width="17" height="17" />
-      <h2>{labels[section]}</h2>
+      {#if section === 'fissures'}
+        <div class="widget-title"><h2>{labels[section]}</h2><p>{FISSURE_MODES[fissureMode]}</p></div>
+      {:else}<h2>{labels[section]}</h2>{/if}
       {#if section === 'cycles'}
         {@render widgetAction('Voir les cycles', () => openWorld('Cycles'))}
       {:else if section === 'fissures'}
@@ -323,7 +330,7 @@
         {#if fissures.length}
           <ul class="widget-rows">
             {#each fissures.slice(0, fissureOptions.limit) as row}
-              <li><strong class="era-badge">{row.tier}</strong><span>{row.mission} · {row.node} · {row.mode}</span>
+              <li><strong class="era-badge">{row.tier}</strong><span>{row.mission} · {row.node}</span>
                 <time>{remaining(row.end, now)}</time></li>
             {/each}
           </ul>
@@ -454,6 +461,7 @@
   .dashboard-cards article { padding: .3rem 0; border-block-end: 1px solid var(--border); }
   .dashboard-cards article:last-child { border-block-end: 0; }
   .widget-rows { list-style: none; margin: 0; padding: 0; }
+  .widget-title p { margin: 0; color: var(--muted); font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; }
   .widget-rows li { display: flex; align-items: baseline; gap: .45rem; padding-block: .3rem; border-block-end: 1px solid var(--border); }
   .widget-rows li:last-child { border-block-end: 0; }
   .widget-rows li span { flex: 1; min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; }

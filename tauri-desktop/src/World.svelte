@@ -15,7 +15,7 @@
   import WorldItemDialog from './WorldItemDialog.svelte';
   import RelicImage from './RelicImage.svelte';
   import { worldDate as date, remaining, secondsRemaining } from './worldDisplay.js';
-  import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
+  import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, normalizeFissureMode, readFissureMode } from './worldFissures.js';
   import { cycleDisplay } from './worldCycles.js';
   import { CYCLE_NAMES } from './worldAlerts.js';
   import { periodEnd } from './worldTracker.js';
@@ -62,7 +62,6 @@
   const overview = $derived(tab === 'Vue d’ensemble');
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
-  const fissureModeKey = 'wfhelper-rust:world-fissure-mode';
   const cycleIcons = {
     earth: earthIcon,
     cetus: earthIcon,
@@ -100,18 +99,13 @@
   const overviewRows = $derived(planWorldOverview(layout, overviewModules, breakpoint === 'wide'));
   const sortie = $derived(activities?.resets?.find(reset => reset.id === 'sortie' && reset.end > now));
   const steelReset = $derived(activities?.vendors?.teshin?.end ?? activities?.steel?.end);
-  function readFissureMode() {
-    try { return normalizeFissureMode(localStorage.getItem(fissureModeKey)); }
-    catch { return 'normal'; }
-  }
-
   function setFissureMode(value) {
     mode = normalizeFissureMode(value);
-    try { localStorage.setItem(fissureModeKey, mode); } catch {}
+    try { localStorage.setItem(FISSURE_MODE_KEY, mode); } catch {}
   }
 
   function syncFissureMode(event) {
-    if (event.storageArea === localStorage && (event.key === fissureModeKey || event.key === null)) mode = readFissureMode();
+    if (event.storageArea === localStorage && (event.key === FISSURE_MODE_KEY || event.key === null)) mode = readFissureMode();
   }
   const trackerVisible = $derived(tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
   let evidence = $state.raw(null);

@@ -260,7 +260,7 @@
       <div class="syndicate-links">
         {#if daily != null}
           <span data-syndicate-daily title={daily > 0 ? count.format(daily) + ' points disponibles aujourd’hui' : undefined}>
-            {daily === 0 ? 'Plus de points aujourd’hui' : compact(daily) + ' points disponibles aujourd’hui'}
+            {daily === 0 ? 'Plus de points aujourd’hui' : compact(daily) + ' pts restants du jour'}
           </span>
         {/if}
         {#if row.wikiPage}
@@ -282,7 +282,7 @@
           <div class="standing-fill" style:width={row.progress + '%'}></div>
         </div>
         <span title={row.next == null ? undefined : count.format(row.remaining) + ' points jusqu’au rang ' + row.next}>
-          {row.next == null ? 'Dernier palier' : compact(row.remaining) + ' points jusqu’au rang ' + row.next}
+          {row.next == null ? 'Dernier palier' : compact(row.remaining) + ' pts jusqu’au rang ' + row.next}
         </span>
       {:else}
         <div class="standing-track standing-unknown" aria-hidden="true"></div>
