@@ -15,6 +15,10 @@
   let relicQuote = $state.raw(null);
   let relicQuoteBusy = $state(false);
   let relicQuoteIssue = $state('');
+  let selectedMaterial = $state.raw(null);
+  let componentQuote = $state.raw(null);
+  let componentStatus = $state('');
+  let componentTrigger;
   let tree = $state.raw(null);
   let treeOpen = $state(false);
   let treeStatus = $state('');
@@ -24,7 +28,7 @@
   const format = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
   const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  const canonical = $derived(typeof item.id === 'string' && item.id.startsWith('/Lotus/'));
+  const canonical = $derived(hasGameRef(item.id));
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
   const rarityNames = { Common: 'Commune', Uncommon: 'Peu commune', Rare: 'Rare', Legendary: 'Légendaire' };
   const relicId = $derived(canonical && /\/Lotus\/(?:Relics\/|Types\/Game\/Projections\/)/u.test(item.id));
@@ -79,13 +83,63 @@
     return () => { active = false; };
   });
 
+  function hasGameRef(id) {
+    return typeof id === 'string' && id.startsWith('/Lotus/');
+  }
+
+  $effect(() => {
+    const material = selectedMaterial;
+    if (!hasGameRef(material?.id)) return;
+    let active = true;
+    void invoke('world_market_price', { gameRef: material.id }).then(quote => {
+      if (!active || selectedMaterial !== material) return;
+      componentQuote = quote;
+      componentStatus = quote?.average == null ? 'Aucune cotation disponible.' : '';
+    }).catch(() => {
+      if (active && selectedMaterial === material) componentStatus = 'Cotation indisponible.';
+    });
+    return () => { active = false; };
+  });
+
+  function selectMaterial(material, event) {
+    if (selectedMaterial === material) {
+      closeMaterial();
+      return;
+    }
+    componentTrigger = event.currentTarget;
+    componentQuote = null;
+    componentStatus = hasGameRef(material.id) ? 'Recherche d’une cotation…' : 'Cotation indisponible.';
+    selectedMaterial = material;
+  }
+
+  function closeMaterial() {
+    selectedMaterial = null;
+    const button = componentTrigger;
+    componentTrigger = null;
+    if (button?.isConnected) button.focus({ preventScroll: true });
+  }
+
+  function cancelDialog(event) {
+    if (!selectedMaterial) return;
+    event.preventDefault();
+    closeMaterial();
+  }
+
+  async function openComponentMarket() {
+    const material = selectedMaterial;
+    try { await invoke('market_open_item', { slug: componentQuote.slug }); }
+    catch {
+      if (selectedMaterial === material) componentStatus = 'Impossible d’ouvrir warframe.market pour ce composant.';
+    }
+  }
+
   function quantity(value) {
     return value == null ? '—' : format.format(BigInt(value));
   }
 
-  function navigate(action) {
+  function navigate(action, target = item) {
     dialog.close();
-    action(item);
+    action(target);
   }
 
   function close() {
@@ -145,7 +199,7 @@
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
 {:else}
-<dialog bind:this={dialog} onclose={close} aria-labelledby="world-item-title">
+<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog} aria-labelledby="world-item-title">
   <header>
     <RelicImage image={item.image ?? equipment?.image}
       fallback={item.fallbackImage ?? equipment?.fallback_image} size={112} />
@@ -204,7 +258,9 @@
       <dl>
         {#each recipe.materials as material (material.id)}
           <div>
-            <dt>{material.name}</dt>
+            <dt><button type="button" class="component-toggle" aria-expanded={selectedMaterial === material}
+              aria-controls={selectedMaterial === material ? 'world-component-details' : undefined}
+              onclick={(event) => selectMaterial(material, event)}>{material.name}</button></dt>
             <dd class:owned={material.available != null && BigInt(material.available) >= BigInt(material.needed)}
               class:missing={material.available != null && BigInt(material.available) < BigInt(material.needed)}>
               {quantity(material.available)} / {quantity(material.needed)}
@@ -213,6 +269,23 @@
         {:else}<div><dt>Aucun composant renseigné</dt></div>{/each}
       </dl>
     {/each}
+    {#if selectedMaterial}
+      <section id="world-component-details" class="component-detail" aria-labelledby="world-component-title">
+        <div class="component-heading">
+          <h4 id="world-component-title">{selectedMaterial.name}</h4>
+          <button type="button" aria-label="Fermer le détail du composant" onclick={closeMaterial}>×</button>
+        </div>
+        <p>En stock · {quantity(selectedMaterial.available)} · Nécessaire · {quantity(selectedMaterial.needed)}</p>
+        {#if componentStatus}<p role="status">{componentStatus}</p>{/if}
+        {#if componentQuote?.average != null}
+          <p>≈ {format.format(componentQuote.average)} platines · moyenne des ventes sur 48 h</p>
+        {/if}
+        <div class="component-actions">
+          {#if onSources}<button type="button" onclick={() => navigate(onSources, selectedMaterial)}>Wiki</button>{/if}
+          {#if componentQuote?.slug}<button type="button" onclick={openComponentMarket}>Ouvrir sur warframe.market</button>{/if}
+        </div>
+      </section>
+    {/if}
   </section>
   {#if item.bounty}
     {@const drop = item.bounty}
@@ -259,5 +332,10 @@
   dl { margin: .4rem 0; }
   dl > div { display: flex; justify-content: space-between; gap: .8rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
   dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .component-toggle { padding: .2rem .35rem; background: none; text-align: start; }
+  .component-toggle[aria-expanded="true"] { color: var(--accent); border-color: currentColor; }
+  .component-detail { padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; }
+  .component-heading, .component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .component-heading { justify-content: space-between; }
   .recipe-tree { padding-inline-start: 1.2rem; }
 </style>
