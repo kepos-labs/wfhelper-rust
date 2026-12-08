@@ -133,3 +133,15 @@ L’utilisateur a autorisé une préversion regroupant les changements depuis 0.
 - Les liens Retours, Discord et Patreon sont visibles dans les rails normal et compact. Retours ouvre les Issues du fork, alors que la référence permet d’envoyer un retour depuis son dialogue. La recette vérifie les clics simulés, le clavier et le défilement indépendant du rail.
 - La Collection Maîtrise limite sa zone de défilement à la hauteur utile. La dernière carte et le retour du focus ont été vérifiés à trois tailles dans Edge. Sur le même binaire Windows `577820aa`, trois démarrages alternés, même stock synthétique antidaté et rendu de la grille avant retour à Inventaire, la médiane de l’arbre WebView2 passe de 320,6 Mio avec le défilement du document à 315,3 Mio avec la zone bornée. Le processus Rust reste à 22,4 Mio. Ce gain isolé de 5,3 Mio ne résorbe pas l’écart global avec `ee1925f3`.
 - Sous Linux `f1cc3e79`, la recette du paquet Debian confirme qu’un rappel du Monde arrive au service de notifications, apparaît dans la cloche et peut être effacé. Sous Windows `943e4ecf`, le NSIS 0.1.3 a remplacé les versions publiques 0.1.0 et 0.1.1, et la recette a vérifié la cotation locale de Rhino Prime aux deux démarrages. La série complète reste à vérifier sur le nouveau candidat.
+
+## Vérifications locales après 0.1.3
+
+Les trois changements ci-dessous sont sur le candidat visuel local. Le navigateur a utilisé des données synthétiques. La vérification native sur un même paquet, puis le passage à Linux, restent ouverts.
+
+| Parcours | Contrôles effectués | Différences et vérifications ouvertes |
+| --- | --- | --- |
+| Monde → Quotidien / Hebdo | Même horloge, même recherche Netra et largeurs utiles de 1 200 et 650 px. Deux colonnes puis une, hauteur repliée de 39 px des deux côtés et ligne de 31,03 px dans Rust contre 30,73 px dans Electron. Entrée replie, Espace rouvre, effacer la recherche conserve l’état. Le compteur passe de 0/5 à 1/5 puis à 0/5. | Langue anglaise dans Electron et française dans Rust. Le contour de focus et l’alignement de la grille dans la page diffèrent encore. |
+| Syndicats → Sacrifice → Arbre | Fiche et arbre séparés, même largeur de dialogue à 1 440 et 760 px de fenêtre, deux fermetures successives par Échap et retour au bouton source. Même recette de Forma, 35 000 crédits, 23 h et cinq ingrédients à 0/1. Pour deux objectifs, stock de 1 Forma sur 2. | Electron dispose des nœuds graphiques et classe le schéma Forma avec les ressources. Rust affiche une liste et sépare le schéma. L’absence de cotation a été simulée et l’étiquette Marché diffère. Répéter avec le build empaqueté. |
+| Maîtrise → Codex | Barre de filtres et action d’actualisation, Sources repliées par défaut, grille, fiche de l’ennemi et retour du focus au clavier. Vérification du débordement à 1 440, 760 et 460 px de fenêtre. | Les captures des deux clients n’utilisent pas la même liste d’ennemis. Rejouer le profil en ligne et la copie locale dans le paquet. |
+
+Captures synthétiques sur D: sous les préfixes « wfhelper-tracker-pair-refined- », « wfhelper-syndicates-pair-ZU9KBW », « wfhelper-codex-reference-843a » et « wfhelper-codex-rust- ».

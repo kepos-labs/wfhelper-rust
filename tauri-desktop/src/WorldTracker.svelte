@@ -59,6 +59,7 @@
   let customizationToggle = $state(null);
   let status = $state('all');
   let search = $state('');
+  const searchTerm = $derived(search.trim().toLocaleLowerCase());
   let collapsed = $state.raw(readCollapsed());
   let expandedTasks = $state({});
   const trackerModified = $derived(tracker.hidden.length > 0 || Object.keys(tracker.periods).length > 0
@@ -159,13 +160,12 @@
   }
 
   function matchesRow(row, current, detail, live) {
-    const query = search.trim().toLocaleLowerCase();
     return matchesTrackerStatus(status, current, row.target)
-      && (!query || [row.name, row.detail, detail, live?.boss, live?.reward, ...(row.rewards ?? []),
+      && (!searchTerm || [row.name, row.detail, detail, live?.boss, live?.reward, ...(row.rewards ?? []),
         ...((live?.missions ?? []).map(mission => [mission.node, mission.type, mission.modifier].filter(Boolean).join(' '))),
         ...((live?.floors ?? []).map(floor => floor.challenge)),
         ...((live?.days ?? []).flatMap(day => day.events.map(event => event.title))),
-      ].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)));
+      ].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(searchTerm)));
   }
 
   function tasksFor(group) {
@@ -195,7 +195,6 @@
   function details(id) {
     if (id === 'circuitNormal') return activities?.circuitNormal?.join(' · ');
     if (id === 'circuitSteel') return circuitSteel?.join(' · ');
-    if (id === 'netracells') return 'Impulsions de recherche partagées avec les deux Archimédées.';
     if (id === 'bird3') return 'Éclat d’Archonte ' + bird3Shard(now);
     if (vendorGroup.tasks.some(task => task.id === id && task.period === 'weekly')) {
       const row = trackerTask(tracker, builtIn.find(task => task.id === id));
@@ -393,9 +392,10 @@
   {@const groupRows = rowsFor(group)}
   {@const rows = (customizing ? rowsFor(group, tasksFor(group), true) : groupRows)
     .filter(({ row, current, live }) => matchesRow(row, current, details(row.id), live))}
+  {#if !searchTerm || rows.length}
   <details class="tracker-section" class:tracker-hidden={hidden} open={!collapsed.includes(groupId)}
     ontoggle={(event) => saveCollapsed(groupId, event.currentTarget.open)}>
-    <summary>{group.name}</summary>
+    <summary>{@render groupTitle(group.name)}</summary>
     <section class="world-tracker" aria-label={group.name}>
     {@render groupProgress(group.name, groupRows.filter(({ row, current }) => current !== null && current >= row.target).length,
       groupRows.length, group.period ? 'Réinitialisation dans ' + remaining(periodEnd(group.period, now), now) : '')}
@@ -496,6 +496,14 @@
     </section>
   </details>
   {/if}
+  {/if}
+{/snippet}
+
+{#snippet groupTitle(name)}
+  <svg class="tracker-disclosure" viewBox="0 0 12 12" aria-hidden="true">
+    <polygon points="2,3 10,3 6,9" fill="currentColor" />
+  </svg>
+  {name}
 {/snippet}
 
 {#snippet groupCustomization(id, name)}
@@ -527,10 +535,10 @@
 {/snippet}
 
 {#snippet nightwaveGroup()}
-{#if customizing || (isVisible('section:nightwave') && (displayedActs.length || account?.standing != null || nightwaveWarning))}
+{#if (!searchTerm || groupedActs.length) && (customizing || (isVisible('section:nightwave') && (displayedActs.length || account?.standing != null || nightwaveWarning)))}
 <details class="tracker-section" class:tracker-hidden={!isVisible('section:nightwave')}
   open={!collapsed.includes('nightwave')} ontoggle={(event) => saveCollapsed('nightwave', event.currentTarget.open)}>
-  <summary>Ondes nocturnes</summary>
+  <summary>{@render groupTitle('Ondes nocturnes')}</summary>
 <section class="world-tracker" aria-label="Ondes nocturnes">
   {@render groupProgress('Ondes nocturnes', displayedActs.filter(act => progressAt(tracker.progress, act, now, act.end) === 1).length,
     displayedActs.length, season?.start <= now && now < season.end ? 'Saison ' + season.number + ' · Fin dans ' + remaining(season.end, now) : '')}
@@ -578,10 +586,10 @@
 {/snippet}
 
 {#snippet alertsGroup()}
-{#if customizing || (isVisible('section:alerts') && alerts.length)}
+{#if (!searchTerm || visibleAlerts.length) && (customizing || (isVisible('section:alerts') && alerts.length))}
   <details class="tracker-section" class:tracker-hidden={!isVisible('section:alerts')}
     open={!collapsed.includes('alerts')} ontoggle={(event) => saveCollapsed('alerts', event.currentTarget.open)}>
-    <summary>Alertes</summary>
+    <summary>{@render groupTitle('Alertes')}</summary>
   <section class="world-tracker" aria-label="Alertes">
     {@render groupProgress('Alertes', alerts.filter(alert => progressAt(tracker.progress, alert, now, alert.end) === 1).length, alerts.length)}
     {@render groupCustomization('alerts', 'Alertes')}
@@ -630,20 +638,37 @@
   .week-task-heading span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
   .week-tasks p { margin: .4rem 0 0; overflow-wrap: anywhere; }
   .week-tasks .week-task-reset { padding-block-start: .25rem; }
-  .week-task-heading .completed, .tracker-heading .completed { color: var(--success, #a5d296); }
-  .tracker-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem 1.5rem; align-items: start; }
-  @media (width > 1100px) {
+  .week-task-heading .completed { color: var(--success, #a5d296); }
+  .tracker-heading .completed { color: var(--accent); }
+  .tracker-grid { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 1.5rem; align-items: start; }
+  @media (width >= 1100px) {
     .tracker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  .tracker-column { display: grid; gap: .85rem; min-inline-size: 0; align-content: start; }
-  .tracker-section > summary { font-family: var(--electron-display, inherit); font-size: .96rem; font-weight: 700; padding-block: .25rem .4rem; }
-  .tracker-section > summary::marker { color: var(--muted); }
-  .world-tracker { border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); min-inline-size: 0; overflow-wrap: anywhere; }
+  .tracker-column { min-inline-size: 0; }
+  .tracker-section { padding-block: .35rem .85rem; }
+  .tracker-section > summary {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    inline-size: fit-content;
+    font: 700 .84rem/1 var(--electron-display, sans-serif);
+    letter-spacing: .08em;
+    margin-block-end: .55rem;
+    list-style: none;
+    cursor: pointer;
+  }
+  .tracker-section > summary::-webkit-details-marker { display: none; }
+  .tracker-disclosure { flex: none; display: block; inline-size: .8rem; block-size: .8rem; color: var(--muted); }
+  .tracker-section:not([open]) .tracker-disclosure { transform: rotate(-90deg); }
+  @media (prefers-reduced-motion: no-preference) {
+    .tracker-disclosure { transition: transform .15s ease; }
+  }
+  .world-tracker { border: 1px solid var(--border); border-radius: .4rem; background: var(--panel); min-inline-size: 0; overflow-wrap: anywhere; }
   .world-tracker > :not(.tracker-heading, .tracker-list) { margin-inline: .8rem; }
   .world-tracker > p:last-child { margin-block-end: .65rem; }
-  .tracker-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .42rem .75rem; background: var(--reward-card); border-block-end: 1px solid var(--border); border-radius: .6rem .6rem 0 0; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
-  .tracker-heading progress { flex: 1 1 2rem; min-inline-size: 1rem; block-size: .2rem; appearance: none; border: 0; border-radius: 2px; background: var(--border); accent-color: var(--accent); }
-  .tracker-heading progress::-webkit-progress-bar { background: var(--border); }
+  .tracker-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .42rem .75rem; background: color-mix(in srgb, var(--sidebar) 45%, transparent); border-block-end: 1px solid var(--border); border-radius: .4rem .4rem 0 0; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+  .tracker-heading progress { flex: 1 1 2rem; min-inline-size: 1rem; block-size: 3px; appearance: none; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--border) 55%, transparent); accent-color: var(--accent); }
+  .tracker-heading progress::-webkit-progress-bar { background: transparent; }
   .tracker-heading progress::-webkit-progress-value { background: var(--accent); }
   .tracker-heading progress::-moz-progress-bar { background: var(--accent); }
   .tracker-reset { margin-inline-start: auto; }
@@ -667,12 +692,44 @@
   .tracker-list { list-style: none; padding: 0; margin: 0; }
   .tracker-list > li { padding: .32rem .75rem; }
   .tracker-list > li + li { border-block-start: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+  .tracker-list > li:hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
   .tracker-control, .tracker-counter { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
   .tracker-control { min-block-size: 1.43rem; font-size: .86rem; }
   .tracker-task-name { display: flex; flex: 1 1 auto; min-inline-size: 7rem; align-items: center; gap: .55rem; cursor: pointer; }
   .tracker-task-name small { display: block; color: var(--muted); font-size: .73rem; }
   .tracker-task-complete { color: var(--muted); text-decoration: line-through; }
   .tracker-control input { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
+  @media (forced-colors: none) {
+    .tracker-control input[type='checkbox'] {
+      appearance: none;
+      display: inline-grid;
+      place-content: center;
+      inline-size: 1rem;
+      block-size: 1rem;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: .25rem;
+      background: var(--control);
+      cursor: pointer;
+    }
+    .tracker-control input[type='checkbox']::after {
+      content: '';
+      inline-size: .55rem;
+      block-size: .3rem;
+      border: solid var(--sidebar);
+      border-width: 0 0 2px 2px;
+      transform: translateY(-15%) rotate(-45deg);
+      visibility: hidden;
+    }
+    .tracker-control input[type='checkbox']:checked { background: var(--accent); border-color: var(--accent); }
+    .tracker-control input[type='checkbox']:checked::after { visibility: visible; }
+    .tracker-control input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .tracker-control input[type='checkbox']:disabled { opacity: .45; cursor: not-allowed; }
+    .tracker-control input[type='checkbox']:checked:disabled {
+      opacity: 1;
+      box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
+    }
+  }
   .tracker-control button { min-inline-size: 1.32rem; padding: 0 .2rem; font-size: .76rem; }
   .tracker-icon { display: inline-grid; place-items: center; min-block-size: 1.3rem; color: var(--muted); }
   .tracker-expiry { color: var(--muted); font-size: .73rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -681,5 +738,4 @@
   .tracker-task-info :is(ul, ol) { margin-block: .4rem; }
   .tracker-rewards { display: flex; flex-wrap: wrap; gap: .45rem; padding: 0; list-style: none; }
   .tracker-rewards button { display: grid; justify-items: center; min-inline-size: 5rem; padding: .3rem; font-size: .76rem; }
-  summary { cursor: pointer; }
 </style>

@@ -80,7 +80,8 @@
     lastRecipeRefresh = key;
     untrack(() => void recalculateRecipe());
   });
-  const priceTarget = $derived(selectedComponent?.node ?? (recipeHistory.length ? recipeTree.root : item));
+  const showItemDetails = $derived(!recipeVisible && selectedComponent === null);
+  const priceTarget = $derived(selectedComponent?.node ?? (showItemDetails ? item : null));
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = (target, page, ownedRelicSources) => invoke('wiki_search', {
@@ -188,7 +189,8 @@
   });
 
   $effect(() => {
-    const id = priceTarget.id;
+    const id = priceTarget?.id;
+    if (!id) return;
     untrack(() => {
       if (!prices[id]) void loadAverage(id);
     });
@@ -709,10 +711,10 @@
   {/if}
 {/snippet}
 
-<dialog bind:this={dialog} data-sacrifice-detail aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
+<dialog bind:this={dialog} data-sacrifice-detail class:recipe-mode={recipeVisible && !parentDetail} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
   <header class="sacrifice-header">
     <div class="sacrifice-image">
-      <RelicImage image={item.image} fallback={item.fallback_image} size={94} />
+      <RelicImage image={item.image} fallback={item.fallback_image} size={recipeVisible ? 40 : 94} />
     </div>
     <div class="sacrifice-identity">
       <div class="sacrifice-title-row">
@@ -739,7 +741,7 @@
           </form>
         </div>
       </div>
-      {#if !parentDetail && !selectedComponent}
+      {#if !parentDetail && showItemDetails}
         {#if itemPreview?.detail}
           <div class="sacrifice-tags">
             {#if itemPreview.detail.prime}<span class="prime">Prime</span>{/if}
@@ -769,47 +771,47 @@
     </section>
   {/if}
   <div class="sacrifice-body" hidden={parentDetail !== null} inert={parentDetail !== null}>
-  <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
-    <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
-    <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
-    <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
-  </dl>
-  {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
-  <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
+  <div hidden={!showItemDetails}>
+    <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
+      <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
+      <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
+      <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
+    </dl>
+    {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
+    <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
 
-  {#if !recipeVisible && !selectedComponent && componentRecipes.length}
-    <section aria-labelledby="sacrifice-components-title">
-      <h3 id="sacrifice-components-title">Composants</h3>
-      {#if item.count > 1}<p class="components-note">Quantités pour une fabrication.</p>{/if}
-      {#each componentRecipes as recipe (recipe.blueprint)}
-        {#if componentRecipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
-        <dl class="component-list">
-          {#each recipe.materials as material (material.id)}
-            {@const available = stockFresh && itemPreview.revision === inventoryRevision ? material.available : null}
-            {@const covered = available != null && BigInt(available) >= BigInt(material.needed)}
-            <div>
-              <dt>{material.name}</dt>
-              <dd class:covered class:missing={available != null && !covered}
-                title={available == null ? 'Quantité disponible inconnue' : undefined}>
-                {available == null ? '—' : treeAmount(available)} / {treeAmount(material.needed)}
-              </dd>
-            </div>
-          {/each}
-        </dl>
-      {/each}
-    </section>
-  {/if}
+    {#if componentRecipes.length}
+      <section aria-labelledby="sacrifice-components-title">
+        <h3 id="sacrifice-components-title">Composants</h3>
+        {#if item.count > 1}<p class="components-note">Quantités pour une fabrication.</p>{/if}
+        {#each componentRecipes as recipe (recipe.blueprint)}
+          {#if componentRecipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
+          <dl class="component-list">
+            {#each recipe.materials as material (material.id)}
+              {@const available = stockFresh && itemPreview.revision === inventoryRevision ? material.available : null}
+              {@const covered = available != null && BigInt(available) >= BigInt(material.needed)}
+              <div>
+                <dt>{material.name}</dt>
+                <dd class:covered class:missing={available != null && !covered}
+                  title={available == null ? 'Quantité disponible inconnue' : undefined}>
+                  {available == null ? '—' : treeAmount(available)} / {treeAmount(material.needed)}
+                </dd>
+              </div>
+            {/each}
+          </dl>
+        {/each}
+      </section>
+    {/if}
 
-  <h3>Sources d’acquisition</h3>
-  {@render acquisitionList(item, acquisition[item.id])}
-  {#if !selectedComponent}
+    <h3>Sources d’acquisition</h3>
+    {@render acquisitionList(item, acquisition[item.id])}
     {#if parents[item.id]}
       <button type="button" onclick={(event) => openParent(parents[item.id], event.currentTarget)}>
         Objet parent · {parents[item.id].name}
       </button>
     {/if}
-  {/if}
-  {#if recipeStale}
+  </div>
+  {#if recipeStale && !showItemDetails}
     <p role="status">Les quantités de cet arbre proviennent d’un instantané précédent.</p>
     <button type="button" aria-disabled={!stockFresh || recipeBusy} onclick={recalculateRecipe}>Recalculer l’arbre de fabrication</button>
   {/if}
@@ -836,7 +838,7 @@
       {@render marketPrice(node, prices[node.id])}
     </section>
   {/if}
-  {#if !selectedComponent && recipeHistory.length}
+  {#if recipeVisible && !selectedComponent && recipeHistory.length}
     <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
   {/if}
   {#if recipeTree}
@@ -894,9 +896,11 @@
   {/if}
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
   <p role="status">{recipeStatus}</p>
-  {#if !selectedComponent}{@render marketPrice(priceTarget, prices[priceTarget.id])}{/if}
-  {#if acquisition[item.id]?.rows?.length}
-    <footer><button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button></footer>
+  {#if showItemDetails}
+    {@render marketPrice(item, prices[item.id])}
+    {#if acquisition[item.id]?.rows?.length}
+      <footer><button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button></footer>
+    {/if}
   {/if}
   </div>
   {#if wikiError}<p class="notice wiki-error" role="alert">{wikiError}</p>{/if}
@@ -921,6 +925,7 @@
     border-radius: .78rem;
     padding: 0;
   }
+  dialog.recipe-mode { inline-size: min(1100px, 90vw); }
   dialog:modal { overscroll-behavior: contain; }
   dialog::backdrop { background: rgb(6 10 18 / 60%); overflow: hidden; overscroll-behavior: contain; }
   .sacrifice-header { align-items: flex-start; gap: .85rem; padding: 1rem 1rem 0; }
@@ -933,6 +938,12 @@
     background: var(--control);
     border-radius: .62rem;
   }
+  .recipe-mode .sacrifice-header {
+    align-items: center;
+    padding-block: .5rem;
+    border-block-end: 1px solid var(--border);
+  }
+  .recipe-mode .sacrifice-image { inline-size: 2.5rem; }
   .sacrifice-image :global(img) { max-inline-size: 87%; max-block-size: 87%; }
   .sacrifice-identity { flex: 1; min-inline-size: 0; }
   .sacrifice-title-row, .sacrifice-header-actions, .detail-title {

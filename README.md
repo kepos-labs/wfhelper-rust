@@ -28,7 +28,7 @@ Sous Linux, les imports JSON et AlecaFrame permettent de connecter l’inventair
 
 ### Scans du Codex
 
-Dans **Maîtrise → Codex**, ouvrez **Actualisation manuelle depuis Warframe**. Si l’inventaire indique le compte ou si WFHelper a écrit une liaison correspondant à l’instantané, **Consulter le profil associé à l’inventaire** utilise ce compte. Vous pouvez aussi saisir directement l’identifiant de votre profil Warframe.
+Dans **Maîtrise → Codex → Sources et profil du Codex**, ouvrez **Actualisation manuelle depuis Warframe**. Si l’inventaire indique le compte ou si WFHelper a écrit une liaison correspondant à l’instantané, **Consulter le profil associé à l’inventaire** utilise ce compte. Vous pouvez aussi saisir directement l’identifiant de votre profil Warframe.
 
 Dans **Réglages du profil Codex**, enregistrez l’identifiant à utiliser pour vos scans. Ce choix local reste actif après redémarrage et après une mise à jour de l’inventaire. Si vous changez de compte, choisissez **Changer de profil** ou **Retirer le profil enregistré** pour revenir au profil proposé par l’inventaire.
 

@@ -574,6 +574,8 @@ if mode == "mastery-cached-codex":
     button(window, "Codex")
     includes_content(window, "Profil Warframe consulté · 2 relevés")
     includes_content(window, "Copie locale")
+    click(find(window, "Codex sources disclosure", lambda _, name: name == "Sources et profil du Codex"),
+          "Sources et profil du Codex")
     button(window, "Revenir à l’inventaire")
     cache = Path(os.environ["XDG_CONFIG_HOME"]) / "lab.kepos.wfhelper" / "codex-bound-scans.json"
     if cache.exists():
@@ -584,6 +586,8 @@ if mode == "mastery-cached-codex":
 if mode == "mastery-producer-codex":
     button(window, "Maîtrise")
     button(window, "Codex")
+    click(find(window, "Codex sources disclosure", lambda _, name: name == "Sources et profil du Codex"),
+          "Sources et profil du Codex")
     summary = find(window, "manual Codex profile disclosure", lambda _, name:
                    name == "Actualisation manuelle depuis Warframe · Expérimental")
     click(summary, "Actualisation manuelle depuis Warframe")
@@ -595,6 +599,8 @@ if mode == "mastery-producer-codex":
 if mode in {"mastery-online-codex", "mastery-link-codex"}:
     button(window, "Maîtrise")
     button(window, "Codex")
+    click(find(window, "Codex sources disclosure", lambda _, name: name == "Sources et profil du Codex"),
+          "Sources et profil du Codex")
     summary = find(window, "manual Codex profile disclosure", lambda _, name:
                    name == "Actualisation manuelle depuis Warframe · Expérimental")
     click(summary, "Actualisation manuelle depuis Warframe")
@@ -620,9 +626,8 @@ if mode in {"mastery-online-codex", "mastery-link-codex"}:
     except RuntimeError as error:
         alerts = [name for _, role, name in descendants(window) if role == "alert" and name]
         raise RuntimeError(f"Codex did not display the fixture. Visible alerts: {alerts}") from error
-    includes_content(window, "Nouvelle requête dans")
     refresh = find(window, "Codex refresh button", lambda role, name:
-                   role in BUTTON_ROLES and name == "Actualiser les scans")
+                   role in BUTTON_ROLES and name.startswith("Nouvelle requête dans "))
     if refresh.getState().contains(pyatspi.STATE_SENSITIVE):
         raise RuntimeError("The Codex refresh is available during the cooldown.")
     includes_content(window, "Profil Warframe consulté · 2 relevés")

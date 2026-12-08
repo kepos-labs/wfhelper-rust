@@ -129,7 +129,7 @@
   let codexImportError = $state('');
   let codexImportBusy = $state(false);
   let codexWarning = $state('');
-  let codexPolling = false;
+  let codexPolling = $state(false);
   let codexGeneration = 0;
   let disposed = false;
   const completionGroups = [
@@ -162,6 +162,8 @@
   const codexRows = $derived(selectCodexRows(codexAvailable, { faction: family, filter, query, sort: codexSort }));
   const codexKnown = $derived(codexAvailable.filter(row => scanProgress(row) != null).length);
   const codexComplete = $derived(codexAvailable.filter(row => scanProgress(row) === 1).length);
+  const codexRefreshBlocked = $derived(busy || onlineCodexBusy || codexPolling || codexImportBusy
+    || onlineCodexLinkBusy || Boolean(onlineCodex && onlineCodexWait));
 
   const match = (text) => fold(text ?? '').includes(fold(query.trim()));
   const categories = $derived.by(() => {
@@ -595,6 +597,17 @@
     } finally { onlineCodexBusy = false; }
   }
 
+  async function refreshCodex() {
+    if (codexRefreshBlocked) return;
+    await refresh();
+    if (disposed || tab !== 'Codex') return;
+    if (onlineCodex) await fetchOnlineCodex();
+    else {
+      await pollCodexProfile();
+      await restoreOnlineCodex();
+    }
+  }
+
   async function clearOnlineCodex() {
     try {
       await invoke('forget_online_codex');
@@ -985,11 +998,12 @@
 <div class="mastery-view" class:mastery-collection-scroll={tab === 'Collection' && windowedCards} bind:this={viewRoot}>
 <header class="mastery-header">
   <h1>Maîtrise</h1>
+  {#if tab !== 'Codex'}
   <button title={data?.source ? `Inventaire du ${date.format(data.source * 1000)}` : 'Inventaire indisponible'} onclick={() => {
     refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'),
       acquisitionsLoaded, completionOpen && tab === 'Collection').then(refreshRoadmapPrices);
-    if (tab === 'Codex') pollCodexProfile();
   }} disabled={busy}>Actualiser</button>
+  {/if}
 </header>
 <div class="mastery-tabs" role="group" aria-label="Vues de maîtrise">
   {#each views as name}
@@ -1020,41 +1034,26 @@
   {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
 {/snippet}
 
-{#snippet masteryFilters()}
-{#if tab !== 'Objectifs'}
+{#snippet collectionFilters()}
 <div class="collection-filter-row">
-    {#if tab === 'Collection'}
     <div class="collection-search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.65 16.65 4.35 4.35" /></svg>
       <input type="search" aria-label="Recherche" placeholder="Rechercher…" bind:this={searchInput} bind:value={query}
         oninput={() => { limit = 40; linkedId = null; }} />
       {#if query}<button type="button" aria-label="Effacer la recherche" onclick={clearSearch}>×</button>{/if}
     </div>
-  {:else}
-    <label class="search">Recherche<input type="search" placeholder="Rechercher une entrée…" bind:value={query} oninput={() => { limit = 40; }}></label>
-    <label><input type="checkbox" checked={filter === 'incomplete'} onchange={event => { filter = event.currentTarget.checked ? 'incomplete' : 'all'; limit = 40; }} /> Entrées incomplètes</label>
-  {/if}
-  {#if tab !== 'Feuille de route' && tab !== 'Incarnon'}
-    <label class:advanced-filter={tab === 'Collection'} for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
+    <label class="advanced-filter" for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
       filter = event.currentTarget.value;
       limit = 40;
       saveCollectionFilters();
     }}>
       <option value="all">Tous</option>
-      {#if tab === 'Collection'}
         <option value="missing">Manquants</option><option value="mastered">Maîtrisés</option><option value="progress">En cours</option><option value="owned">Possédés à terminer</option><option value="history">Historique sans exemplaire</option><option value="untracked">Sans progression connue</option>
         {#if family !== setCategory}
           <option value="subsumed">Absorbés par le Helminth</option><option value="not-subsumed">À absorber par le Helminth</option>
           <option value="shards">Avec éclats d’Archonte</option>
         {/if}
-      {:else if tab === 'Codex'}
-        <option value="incomplete">Incomplets seulement</option>
-        <option value="complete">Complets</option>
-        <option value="observed">Nombre de scans connu</option>
-      {/if}
     </select></label>
-  {/if}
-  {#if tab === 'Collection'}
     <div class="advanced-filter"><label for="mastery-category">Catégorie</label>
     <select id="mastery-category" value={family} disabled={busy} onchange={(event) => chooseFamily(event.currentTarget.value)}><option value="">Toutes</option>
       <option value={setCategory}>Ensembles incomplets</option>
@@ -1096,18 +1095,9 @@
         <path d="M2 4.5h9M13 4.5h1M2 11.5h3M7 11.5h7" /><circle cx="12" cy="4.5" r="1.6" /><circle cx="6" cy="11.5" r="1.6" />
       </svg>
     </button>
-  {:else if tab === 'Codex'}
-    <label>Tri<select bind:value={codexSort} onchange={() => { limit = 40; }}>
-      <option value="name">Nom</option><option value="scans">Nombre de scans</option><option value="progress">Progression</option>
-    </select></label>
-  {/if}
 </div>
-{/if}
 {/snippet}
-{#if tab !== 'Collection'}
-  {#if tab === 'Feuille de route' || tab === 'Objectifs'}{@render masteryOverview()}{/if}
-  {#if tab === 'Codex'}{@render masteryFilters()}{/if}
-{/if}
+{#if tab === 'Feuille de route' || tab === 'Objectifs'}{@render masteryOverview()}{/if}
 
 {#if tab === 'Collection'}
   {@render masteryOverview()}
@@ -1198,7 +1188,7 @@
     </details>
   {/if}
   <div class="collection-controls" class:filters-expanded={filtersExpanded}>
-    {@render masteryFilters()}
+      {@render collectionFilters()}
     <div class="mastery-tabs" role="group" aria-label="Catégories de la collection">
       {#each categoryTabs as group (group)}
         <button type="button" aria-pressed={family === group} disabled={busy} onclick={() => chooseFamily(group)}>
@@ -1733,23 +1723,52 @@
   {/if}
 {:else if tab === 'Codex'}
   <section class="codex-section" aria-labelledby="codex-heading">
-    <div class="roadmap-heading"><h2 id="codex-heading" tabindex="-1" bind:this={codexHeading}>Catalogue du Codex</h2><button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button></div>
+    <h2 class="visually-hidden" id="codex-heading" tabindex="-1" bind:this={codexHeading}>Catalogue du Codex</h2>
+    <div class="collection-filter-row codex-toolbar">
+      <div class="collection-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.65 16.65 4.35 4.35"/></svg>
+        <input bind:this={searchInput} type="search" aria-label="Recherche" placeholder="Rechercher une entrée…"
+          bind:value={query} oninput={() => { limit = 40; }} />
+        {#if query}<button type="button" aria-label="Effacer la recherche" onclick={clearSearch}>×</button>{/if}
+      </div>
+      <label><input type="checkbox" checked={filter === 'incomplete'} onchange={event => {
+        filter = event.currentTarget.checked ? 'incomplete' : 'all';
+        limit = 40;
+      }} /> Entrées incomplètes</label>
+      <label>Tri<select bind:value={codexSort} onchange={() => { limit = 40; }}>
+        <option value="name">Nom</option><option value="scans">Nombre de scans</option><option value="progress">Progression</option>
+      </select></label>
+      <div class="codex-toolbar-actions">
+        {#if onlineCodex?.fetchedAt || codexProfile?.fetchedAt}
+          <span>Mis à jour le {date.format(onlineCodex?.fetchedAt ?? codexProfile.fetchedAt)}</span>
+        {/if}
+        <button data-codex-refresh type="button" aria-disabled={codexRefreshBlocked} onclick={refreshCodex}>
+          {busy || onlineCodexBusy ? 'Actualisation…'
+            : onlineCodex && onlineCodexWait ? 'Nouvelle requête dans ' + onlineCodexWait + ' s'
+            : onlineCodex ? 'Actualiser les scans' : 'Actualiser'}
+        </button>
+      </div>
+    </div>
     {#if codexProfile}
       <p>{codexProfile.fromCache ? 'Cache WFHelper suivi' : 'Fichier suivi'} · {codexProfile.name} · {count.format(codexProfile.scans.size)} relevés
         {#if codexProfile.fetchedAt != null} · Synchronisé le {date.format(codexProfile.fetchedAt)}{/if}</p>
     {:else if onlineCodex}
-      <p>Profil Warframe consulté · {count.format(onlineCodex.scans.size)} relevés · {date.format(onlineCodex.fetchedAt)}{onlineCodex.cached ? ' · Copie locale' : ''}</p>
-    {:else}
-      <p>Les scans connus proviennent des fragments de l’instantané local. Les autres entrées indiquent une progression inconnue.</p>
-      <p>Tu peux aussi suivre un export de profil ou le fichier codex-scans.json de WFHelper.</p>
+      <p class="codex-quiet">Profil Warframe consulté · {count.format(onlineCodex.scans.size)} relevés{onlineCodex.cached ? ' · Copie locale' : ''}</p>
     {/if}
+    {#if onlineCodexWait && !onlineCodex}<p id="codex-refresh-delay" class="codex-quiet">Nouvelle requête dans {onlineCodexWait} s.</p>{/if}
+    {#if onlineCodexError}<p class="notice" role="alert">{onlineCodexError}</p>{/if}
+    <details class="codex-sources">
+      <summary>Sources et profil du Codex</summary>
+    <p>Les scans connus proviennent des fragments de l’inventaire et du profil connecté. Le Codex indique les autres scans comme inconnus.</p>
     <div class="filters">
+      <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
+        <option value="all">Tous</option><option value="incomplete">Incomplets seulement</option>
+        <option value="complete">Complets</option><option value="observed">Nombre de scans connu</option>
+      </select></label>
+      <button type="button" onclick={() => openWiki('Codex')}>Ouvrir le Codex sur le Wiki</button>
       <button type="button" disabled={codexImportBusy || onlineCodexBusy} onclick={importCodex}>{codexProfile ? 'Changer de fichier JSON…' : 'Suivre un fichier de scans JSON…'}</button>
       {#if codexProfile}<button type="button" disabled={codexImportBusy} onclick={clearCodexProfile}>Revenir à l’inventaire</button>{/if}
       {#if onlineCodex}
-        <button type="button" aria-disabled={onlineCodexBusy || onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined} onclick={() => fetchOnlineCodex()}>
-          {onlineCodexBusy ? 'Actualisation…' : 'Actualiser les scans'}
-        </button>
         <button type="button" disabled={onlineCodexBusy || onlineCodexLinkBusy} onclick={clearOnlineCodex}>Revenir à l’inventaire</button>
       {/if}
     </div>
@@ -1785,11 +1804,12 @@
         <p>Saisis l’identifiant de ton propre profil. Il est transmis uniquement à Warframe. Les scans d’un profil associé à l’inventaire sont enregistrés sur cet appareil.</p>
         <form class="filters" onsubmit={submitOnlineCodex}>
           <label>Identifiant du profil <input name="profile-id" type="password" autocomplete="off" required minlength="24" maxlength="24" pattern={'[a-fA-F0-9]{24}'} /></label>
-          <button type="submit" disabled={onlineCodexBusy || codexImportBusy} aria-disabled={onlineCodexWait > 0} aria-describedby={onlineCodexWait ? "codex-refresh-delay" : undefined}>{onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}</button>
+          <button type="submit" disabled={onlineCodexBusy || codexImportBusy || onlineCodexWait > 0}>
+            {onlineCodexBusy ? 'Consultation…' : 'Consulter mon profil'}
+          </button>
         </form>
       {/if}
-      {#if onlineCodexWait}<p id="codex-refresh-delay">Nouvelle requête dans {onlineCodexWait} s.</p>{/if}
-      {#if onlineCodexError}<p class="notice" role="alert">{onlineCodexError}</p>{/if}
+    </details>
     </details>
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
     <p class:notice={Boolean(codexWarning)} role="status">{codexWarning ? `Dernier relevé conservé · ${codexWarning}` : ''}</p>
@@ -1834,9 +1854,10 @@
         <div class="codex-grid" data-tour="mastery-codex-list">
           {#each codexRows.slice(0, limit) as row, index (row.id)}
             {@const complete = scanProgress(row) === 1}
+            {@const nameId = 'codex-card-name-' + index}
             {@const scansId = 'codex-card-scans-' + index}
             <button type="button" class="codex-card mastery-panel" title={row.id} aria-haspopup="dialog" disabled={busy}
-              aria-label={row.name} aria-describedby={scansId} data-codex-entry={row.id}
+              aria-labelledby={nameId} aria-describedby={scansId} data-codex-entry={row.id}
               onclick={event => showCodexDetail(row.id, event)}>
               <span class="codex-art">
                 <RelicImage image={row.image} size={112} />
@@ -1844,7 +1865,7 @@
                 {#if complete}<span class="codex-complete" aria-label="Complet">✓</span>{/if}
               </span>
               <span class="codex-body">
-                <strong title={row.name} data-codex-card-name>{row.name}</strong>
+                <strong id={nameId} title={row.name} data-codex-card-name>{row.name}</strong>
                 <span id={scansId} class:complete title="Scans"><span data-codex-scans>{row.scans == null ? 'Inconnus' : count.format(row.scans)}</span>
                   {#if row.required != null} / {count.format(row.required)}{/if}
                 </span>
@@ -2324,6 +2345,15 @@
   .planner-tile button { padding: .25rem .4rem; }
   .planner-materials { padding: .75rem; margin-block: .75rem; }
   .planner-materials > h3 { margin: 0; font: 600 .875rem var(--mastery-display); }
+  .codex-section { position: relative; }
+  .codex-toolbar { margin-block: .65rem; }
+  .codex-toolbar .collection-search { flex-basis: 15rem; }
+  .codex-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-inline-start: auto; }
+  .codex-toolbar-actions > span, .codex-quiet { color: var(--mastery-secondary); font-size: .75rem; }
+  .codex-toolbar-actions button, .codex-sources button { padding: .3rem .55rem; font-size: .8rem; }
+  .codex-sources { margin-block: .5rem; color: var(--mastery-secondary); font-size: .825rem; }
+  .codex-sources > summary { cursor: pointer; }
+  .codex-sources[open] { padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .4rem; }
   .codex-factions { margin-block: .65rem; }
   .codex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-block: .55rem; }
   .codex-card { padding: 0; overflow: hidden; color: inherit; text-align: start; }

@@ -496,6 +496,13 @@ async function exerciseSyndicateRecipe() {
   const changed = stock(27, 9, 4, 4);
   await writeSnapshot(changed);
   await waitFor('the same focused Gallium component updated without reopening the tree', () => hasGallium(4));
+  await click('dialog[open] button', 'Revenir à l’arbre de fabrication');
+  await click('dialog[open] button', 'Revenir aux détails');
+  await waitFor('the sacrifice details with focus back on the tree control', () => evaluate(`
+    document.activeElement?.textContent.trim() === 'Afficher l’arbre de fabrication' &&
+    document.activeElement.getAttribute('aria-expanded') === 'false' &&
+    document.querySelector('#sacrifice-recipe-content').hidden
+  `));
   await closeSacrifice();
   await waitFor('the Keratinos sacrifice dialog to close and restore focus', () => evaluate(`
     !document.querySelector('dialog[open]') &&
@@ -860,6 +867,7 @@ async function exerciseInventoryAndWorkspace() {
   console.log('Installed Windows inventory follows synthetic snapshots, survives corruption and restart, and disconnects without touching the source.');
   await exerciseDetachedAlertSettings();
   await exerciseDetachedWorld();
+  await exerciseWorldTrackerSearch();
 
   await closeInstalledApp();
   await writeFile(workspaces, JSON.stringify({
@@ -982,6 +990,45 @@ async function exerciseDetachedWorld() {
   }
 }
 
+async function exerciseWorldTrackerSearch() {
+  await click('main [aria-label="Vues du monde"] button', 'Quotidien / Hebdo');
+  const search = term => evaluate(`
+    (() => {
+      const field = document.getElementById('tracker-search');
+      if (!field) return false;
+      field.value = ${text(term)};
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `);
+  const trackerGroup = `document.querySelector('[data-task="netracells"]')?.closest('details')`;
+  await waitFor('the installed World tracker search', () => search('NETRA'));
+  await waitFor('Netra alone among the tracker groups', () => evaluate(`
+    document.querySelectorAll('.tracker-grid .tracker-section').length === 1 &&
+    document.querySelectorAll('.tracker-grid .tracker-list > li').length === 1 &&
+    (${trackerGroup})?.open
+  `));
+  await click('.tracker-grid summary', 'Hebdomadaires');
+  await waitFor('the weekly disclosure saved after closing', () => evaluate(`
+    (${trackerGroup})?.open === false &&
+    JSON.parse(localStorage.getItem('wfhelper-rust:world-tracker-collapsed') ?? '[]').includes('weekly')
+  `));
+  assert.equal(await search(''), true);
+  await waitFor('the restored daily and weekly tracker groups', () =>
+    evaluate(`document.querySelectorAll('.tracker-grid .tracker-section').length > 1`));
+  assert.equal(await search('NETRA'), true);
+  await waitFor('the weekly disclosure retaining its closed state after filtering', () => evaluate(`
+    document.querySelectorAll('.tracker-grid .tracker-section').length === 1 && (${trackerGroup})?.open === false
+  `));
+  await click('.tracker-grid summary', 'Hebdomadaires');
+  await waitFor('the weekly disclosure saved after reopening', () => evaluate(`
+    (${trackerGroup})?.open === true &&
+    !JSON.parse(localStorage.getItem('wfhelper-rust:world-tracker-collapsed') ?? '[]').includes('weekly')
+  `));
+  assert.equal(await search(''), true);
+  console.log('Installed Windows World tracker searched for Netra and retained the closed weekly section across filtering.');
+}
+
 async function exerciseWorldNotifications() {
   // The upgrade fixture can contain a BOM from PowerShell. Use canonical JSON
   // for this independent launch and restore the original bytes in finally.
@@ -1094,8 +1141,10 @@ async function exerciseWorldNotifications() {
 }
 
 async function exerciseOnlineCodex() {
+  const openSources = () => click('.codex-sources:not([open]) > summary', 'Sources et profil du Codex');
   await clickView('Maîtrise');
   await click('main button', 'Codex');
+  await openSources();
   await click('.codex-section summary', 'Actualisation manuelle depuis Warframe · Expérimental');
   await waitFor('the synthetic Codex profile form', () => evaluate(`
     (() => {
@@ -1123,18 +1172,17 @@ async function exerciseOnlineCodex() {
     card.querySelector('[data-codex-scans]')?.textContent.trim() === ${text(value)})`);
   await waitFor('the base Narmer scan count', () => scansFor('Narmer Prod Crewman', '11'));
   await waitFor('the independent Eximus scan count', () => scansFor('Narmer Prod Crewman Eximus', '2'));
-  await waitFor('the cooldown retaining the current Codex scans', () => evaluate(`
-    [...document.querySelectorAll('.codex-section button')].some(button =>
-      button.textContent.trim() === 'Actualiser les scans' &&
+  const codexCooldownVisible = `[...document.querySelectorAll('[data-codex-refresh]')].some(button =>
       button.getAttribute('aria-disabled') === 'true' &&
-      /^Nouvelle requête dans/.test(document.getElementById(button.getAttribute('aria-describedby'))?.textContent ?? ''))`));
+      /^Nouvelle requête dans \\d+ s$/.test(button.textContent.trim()))`;
+  await waitFor('the cooldown retaining the current Codex scans', () => evaluate(codexCooldownVisible));
   assert(await scansFor('Narmer Prod Crewman', '11'), 'An early refresh must retain the current Codex count.');
   await clickView('Inventaire');
   await clickView('Maîtrise');
   await waitFor('the previously loaded Codex profile after reopening Mastery', () => evaluate(`
     [...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés')) &&
-    document.querySelector('#codex-refresh-delay')?.textContent.includes('Nouvelle requête dans')`));
+    (${codexCooldownVisible})`));
   await waitFor('the restored Codex search input', () => evaluate(`
     (() => {
       const search = document.querySelector('main input[type="search"]');
@@ -1144,6 +1192,7 @@ async function exerciseOnlineCodex() {
       return true;
     })()
   `));
+  await openSources();
   await click('.codex-section button', 'Revenir à l’inventaire');
   await waitFor('unknown scans after leaving the synthetic online profile', () =>
     scansFor('Narmer Prod Crewman', 'Inconnus'));
@@ -1162,6 +1211,7 @@ async function exerciseOnlineCodex() {
   await openInstalledApp({ reuseProfile: true });
   await clickView('Maîtrise');
   await click('main button', 'Codex');
+  await openSources();
   await click('.codex-section details:not([open]) summary', 'Actualisation manuelle depuis Warframe · Expérimental');
   await click('.codex-section details button', 'Consulter le profil associé à l’inventaire');
   await waitFor('the associated Codex scans after restart', () =>
@@ -1188,6 +1238,7 @@ async function exerciseOnlineCodex() {
   await openInstalledApp({ reuseProfile: true });
   await clickView('Maîtrise');
   await click('main button', 'Codex');
+  await openSources();
   await click('.codex-section details:not([open]) summary', 'Actualisation manuelle depuis Warframe · Expérimental');
   await waitFor('the manual profile form for the unassociated snapshot', () => evaluate(`
     (() => {
@@ -1210,6 +1261,7 @@ async function exerciseOnlineCodex() {
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
       row.textContent.includes('Copie locale'))`));
+  await openSources();
   await click('.codex-section summary', 'Réglages du profil Codex');
   await waitFor('the saved profile form', () => evaluate(`
     (() => {
@@ -1230,6 +1282,7 @@ async function exerciseOnlineCodex() {
     evaluate(`[...document.querySelectorAll('.codex-section > p')].some(row =>
       row.textContent.trim().startsWith('Profil Warframe consulté · 2 relevés') &&
       row.textContent.includes('Copie locale'))`));
+  await openSources();
   await click('.codex-section summary', 'Réglages du profil Codex');
   await click('.codex-section form button', 'Retirer le profil enregistré');
   await waitFor('the removed profile is no longer shown after the unmarked inventory rewrite', () =>
