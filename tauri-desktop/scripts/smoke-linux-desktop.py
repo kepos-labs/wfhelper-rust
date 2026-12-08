@@ -112,42 +112,23 @@ def search_text(window, label_prefix, text):
     subprocess.run(["xdotool", "type", "--clearmodifiers", text], check=True, timeout=5)
 
 
-def incarnon_detail(window, weapon):
-    card = find(window, f"{weapon} Incarnon control",
-                lambda role, name: role in DIALOG_TRIGGER_ROLES and name == weapon, enabled=True)
-    # WebKitGTK exposes the HTML button's activation. Mouse coordinates can drift
-    # when the asynchronous Circuit update changes content above this card.
-    activate_button(card, weapon)
+def open_item_dialog(window, label):
+    trigger = find(window, f"{label} dialog trigger", lambda role, name:
+                   role in DIALOG_TRIGGER_ROLES and bool(name) and name.casefold() == label.casefold(),
+                   enabled=True)
+    # WebKit's combo-box role need not expose the Action interface's click.
+    if not trigger.queryComponent().grabFocus():
+        raise RuntimeError(f"Could not focus {label!r}")
+    subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
+    return find(window, f"{label} dialog", lambda role, name:
+                role == "dialog" and bool(name) and name.casefold() == label.casefold(), timeout=12)
 
-    # GTK can leave the labelled section unnamed, or expose the heading as a
-    # generic text node. Work upwards from the close button and require the
-    # title plus the detail's ownership line and Wiki action in the same scope.
-    ownership = {"Arme possédée", "Arme non possédée", "Possession inconnue"}
-    controls = BUTTON_ROLES | {"link", "menu item"}
-    deadline = time.monotonic() + 10
-    scopes = []
-    while time.monotonic() < deadline:
-        for close, role, name in descendants(window):
-            if role not in BUTTON_ROLES or name != "Fermer la fiche":
-                continue
-            ancestors = []
-            detail = close.parent
-            while detail is not None and detail != window:
-                nodes = list(descendants(detail))
-                labelled = [(kind, label) for _, kind, label in nodes if label]
-                text = {label for kind, label in labelled if kind not in controls}
-                wiki = ("Ouvrir sur le Wiki" in {label for kind, label in labelled if kind in BUTTON_ROLES})
-                contains_card = any(kind in DIALOG_TRIGGER_ROLES and label == weapon for kind, label in labelled)
-                ancestors.append((detail.getRoleName(), detail.name, labelled[:14],
-                                  sorted(text & (ownership | {weapon})), wiki, contains_card))
-                if contains_card:
-                    break
-                if weapon in text and ownership & text and wiki:
-                    return detail
-                detail = detail.parent
-            scopes = ancestors
-        time.sleep(0.25)
-    raise RuntimeError(f"No scoped {weapon} Incarnon detail panel; close-button ancestors: {scopes}")
+
+def incarnon_detail(window, weapon):
+    detail = open_item_dialog(window, weapon)
+    find(detail, "the Incarnon Wiki action", lambda role, name:
+         role in BUTTON_ROLES and name == "Ouvrir sur le Wiki")
+    return detail
 
 
 def verify_foundry_set(window, inventory):
@@ -675,19 +656,13 @@ fragments = find(window, "the Codex Fragments filter", lambda role, name:
                  role in BUTTON_ROLES and name == "Fragments", enabled=True)
 click(fragments, "Fragments")
 includes_content(window, "entrées complètes sur")
-entry = find(window, "Archaic Weapons card", lambda role, name:
-             role in DIALOG_TRIGGER_ROLES and bool(name) and name.casefold() == "archaic weapons", enabled=True)
-activate_button(entry, "Archaic Weapons")
-visible_content(window, "Archaic Weapons")
+detail = open_item_dialog(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
-includes_content(window, fragment_progress)
-button(window, "Fermer la fiche")
-entry = find(window, "Archwing card", lambda role, name:
-             role in DIALOG_TRIGGER_ROLES and bool(name) and name.casefold() == "archwing", enabled=True)
-activate_button(entry, "Archwing")
-visible_content(window, "Archwing")
-includes_content(window, "Scans inconnus / 4 requis")
-button(window, "Fermer la fiche")
+includes_content(detail, fragment_progress)
+button(detail, "Fermer la fiche")
+detail = open_item_dialog(window, "Archwing")
+includes_content(detail, "Scans inconnus / 4 requis")
+button(detail, "Fermer la fiche")
 
 button(window, "Incarnon")
 visible_content(window, "État des armes Incarnon")
