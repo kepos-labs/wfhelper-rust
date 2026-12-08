@@ -356,6 +356,21 @@ async function exerciseMasteryNestedObjective() {
         && card.querySelector('button[aria-label="Sources · Gallium"]');
     })()
   `));
+  const galliumTrigger = 'main .objective-list > li button[aria-label="Sources · Gallium"]';
+  await click(galliumTrigger, 'Gallium');
+  await waitFor('the exact Gallium detail inside the current Mastery objective', () => evaluate(`
+    (() => {
+      const dialog = document.querySelector('main dialog[open][aria-labelledby="mastery-component-heading"]');
+      return dialog?.querySelector('h2')?.textContent.trim() === 'Gallium'
+        && dialog.querySelector('[data-part-quantity]')?.textContent.replace(/\\s+/g, ' ').trim() === '1 en stock · 8 requis'
+        && document.querySelector('main h1')?.textContent.trim() === 'Maîtrise';
+    })()
+  `));
+  await click('main dialog[open] button[aria-label="Fermer la fiche"]', '×');
+  await waitFor('the open objective and its Gallium button regain focus', () => evaluate(`
+    document.activeElement?.matches(${text(galliumTrigger)})
+      && document.activeElement.closest('details')?.open === true
+  `));
   await click('main button[aria-label="Retirer Keratinos"]', 'Retirer');
   await waitFor('the removed synthetic Mastery objective', () =>
     evaluate('!document.querySelector(\'main button[aria-label="Retirer Keratinos"]\')'));
@@ -605,6 +620,21 @@ async function exerciseSharedSyndicateSacrifice() {
         && credits.getAttribute('aria-label').replace(/\\s+/g, ' ') === '100 000 crédits · 95 000 manquant(s)';
     })()
   `));
+  const savedGoals = JSON.stringify({ ArbitersSyndicate: '2', CephalonSudaSyndicate: { $numberInt: '2' } });
+  await clickView('Inventaire');
+  await evaluate(`localStorage.setItem('wfhelper-rust:syndicate-goals', ${text(savedGoals)})`);
+  await clickView('Syndicats');
+  await waitFor('encoded rank-two goals recover the planned stock without rewriting the saved preferences',
+    () => evaluate(`
+      (() => {
+        const selected = tag => document.querySelector('[data-syndicate-card="' + tag + '"] [data-syndicate-goal="2"]')
+          ?.getAttribute('aria-pressed') === 'true';
+        const forma = document.querySelector('.syndicate-plan [data-syndicate-total-item="/Lotus/Types/Items/MiscItems/Forma"]');
+        return selected('ArbitersSyndicate') && selected('CephalonSudaSyndicate')
+          && forma?.querySelector('.shortage')?.textContent.trim() === '1 / 2'
+          && localStorage.getItem('wfhelper-rust:syndicate-goals') === ${text(savedGoals)};
+      })()
+    `));
   await click('main button', 'Effacer les objectifs');
   await waitFor('the rank goals are cleared', () =>
     hasText('.syndicate-plan p', 'Aucun objectif de rang sélectionné.'));

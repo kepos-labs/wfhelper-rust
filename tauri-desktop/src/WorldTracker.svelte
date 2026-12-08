@@ -2,7 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { addTask, alertTasks, bird3Shard, evidenceAt, matchesTrackerStatus, MAX_TASK_NAME, MAX_TASK_TARGET, MAX_TASKS, nightwaveAccountAt,
     nightwaveTasks, periodEnd, progressAt, removeTask, resetTrackerCustomization, restoreTracker, setNightwaveVisible,
-    setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress, vendorVisit } from './worldTracker.js';
+    setTrackerPeriod, setTrackerTarget, trackerTask, upcomingCalendarDays, updateProgress, vendorVisit } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
   import RelicImage from './RelicImage.svelte';
@@ -178,7 +178,8 @@
   function rowsFor(group, rows = tasksFor(group), showHidden = false) {
     if (!showHidden && !isVisible('section:' + (group.period ?? 'vendors'))) return [];
     return rows.filter(row => showHidden || isVisible(row.id)).map(row => {
-      const live = liveData(row.id);
+      const rotation = liveData(row.id);
+      const live = rotation?.days ? { ...rotation, days: upcomingCalendarDays(rotation.days, now) } : rotation;
       const end = periodEnd(row.period, now, live?.end);
       const manual = progressAt(tracker.progress, row, now, live?.end);
       const automatic = evidenceAt(evidence, row, now, live?.end);
@@ -492,7 +493,7 @@
               {#if vendorWeapons}
                 <AdversaryVendors sellerId={row.id} rotations={{ [row.id]: live }} {now} {onEquipment} {onItem} />
               {/if}
-              {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} embedded />{/if}
+              {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} {onItem} embedded />{/if}
               {#if live?.missions?.length}
                   <ol>{#each live.missions as mission}
                     <li>{[mission.type, mission.node, mission.modifier].filter(Boolean).join(' · ')}</li>

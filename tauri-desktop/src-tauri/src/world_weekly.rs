@@ -1,4 +1,5 @@
-use super::{rows, text, time};
+use super::{rows, text, time, vendors::canonical_id};
+use crate::item_catalog;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -53,7 +54,25 @@ fn calendar(entry: &Value, now: i64) -> Option<Value> {
                 "Big Prize!" => ("reward", text(&row["reward"])?, None),
                 _ => return None,
             };
-            Some(json!({"kind":kind,"title":title,"description":description}))
+            let mut event = json!({"kind":kind,"title":title,"description":description});
+            if kind == "reward" {
+                // WFCD DayEvent carries the raw reward path separately from its translated title.
+                let id = text(&row["uniqueName"])
+                    .filter(|id| {
+                        id.starts_with("/Lotus/")
+                            && id.len() <= 500
+                            && !id.chars().any(char::is_control)
+                    })
+                    .map(canonical_id)
+                    .filter(|id| item_catalog::contains(id));
+                if let Some(id) = id {
+                    let item = item_catalog::presentation(&id);
+                    event["item"] = json!({
+                        "id":id,"name":title,"image":item.image,"fallbackImage":item.fallback_image,
+                    });
+                }
+            }
+            Some(event)
         });
         days.entry(date).or_default().extend(events);
     }
@@ -81,6 +100,30 @@ pub(super) fn project(payload: &Value, now: i64) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_rewards_use_source_identity_and_leave_label_only_rewards_unlinked() {
+        let payload = json!({"calendar":{
+            "activation":"2026-08-24T00:00:00Z", "expiry":"2026-08-31T00:00:00Z",
+            "days":[{"date":"1999-08-28T00:00:00Z","events":[
+                {"type":"Big Prize!","reward":"Primary Arcane Adapter","uniqueName":"/Lotus/StoreItems/Types/Items/MiscItems/WeaponPrimaryArcaneUnlocker"},
+                {"type":"Big Prize!","reward":"Primary Arcane Adapter"},
+                {"type":"Big Prize!","reward":"Mystery reward","uniqueName":"/Lotus/Types/Items/UnknownCalendarReward"}
+            ]}]
+        }});
+        let now = time(&payload["calendar"]["activation"]).unwrap();
+        let data = project(&payload, now);
+        let events = &data[0]["days"][0]["events"];
+        assert_eq!(
+            events[0]["item"]["id"],
+            "/Lotus/Types/Items/MiscItems/WeaponPrimaryArcaneUnlocker"
+        );
+        assert!(events[0]["item"]["image"].is_string());
+        assert!(events[1]["item"].is_null());
+        assert!(events[2]["item"].is_null());
+        assert_eq!(events[1]["title"], "Primary Arcane Adapter");
+        assert_eq!(events[2]["title"], "Mystery reward");
+    }
 
     #[test]
     fn weekly_windows_order_floors_and_preserve_same_day_choices() {

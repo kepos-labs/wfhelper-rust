@@ -358,6 +358,18 @@
     partDetail = { part, parent };
   }
 
+  function showObjectiveComponent(part, parent, event) {
+    const component = parent.components?.find(row => row.id === part.id);
+    let state = 'owned';
+    if (BigInt(part.missing) > 0n) {
+      state = component?.state === 'blueprint' || component?.state === 'building' ? component.state : 'missing';
+    }
+    showComponent({
+      id: part.id, name: part.name, available: part.owned, needed: BigInt(part.needed),
+      state, tradable: component?.tradable,
+    }, parent, event);
+  }
+
   function closeComponent() {
     partDetail = null;
     if (partTrigger?.isConnected) partTrigger.focus({ preventScroll: true });
@@ -1624,8 +1636,8 @@
               <summary>{percent.format(item.plan.completeness)} des composants directs disponibles</summary>
               <dl class="objective-parts">
                 {#each item.plan.parts as part (part.id)}
-                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
-                    onclick={() => showMaterialSources(part)}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
+                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name} aria-haspopup="dialog"
+                    onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
                 {/each}
               </dl>
             </details>
@@ -1635,8 +1647,8 @@
               <summary>Besoins restants, sous-recettes comprises</summary>
               <dl class="objective-parts">
                 {#each goalMaterials as part}
-                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
-                    onclick={() => showMaterialSources(part)}>{part.name}</button></dt><dd>{count.format(BigInt(part.missing))} à obtenir</dd></div>
+                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name} aria-haspopup="dialog"
+                    onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button></dt><dd>{count.format(BigInt(part.missing))} à obtenir</dd></div>
                 {/each}
               </dl>
             </details>

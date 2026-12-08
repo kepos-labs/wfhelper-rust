@@ -2,9 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addTask, alertTasks, evidenceAt, matchesTrackerStatus, nightwaveAccountAt, nightwaveTasks, periodEnd, progressAt, removeTask, setNightwaveVisible,
   resetTrackerCustomization, restoreTracker, setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress,
-  bird3Shard, vendorVisit } from './worldTracker.js';
+  bird3Shard, upcomingCalendarDays, vendorVisit } from './worldTracker.js';
 
 const instant = (value) => Date.parse(value);
+
+test('1999 calendar shows up to fifteen upcoming UTC days and falls back for other season numbering', () => {
+  const now = instant('2026-08-24T00:10:00Z');
+  const days = Array.from({ length: 20 }, (_, index) => ({ date: Date.UTC(1999, 0, 235 + index) }));
+  const upcoming = upcomingCalendarDays(days, now);
+  assert.equal(upcoming.length, 15);
+  assert.equal(upcoming[0].number, 236);
+  assert.equal(upcoming.at(-1).number, 250);
+  assert.equal(upcoming[0].date, days[1].date);
+  const season = [{ date: Date.UTC(1999, 0, 1) }, { date: Date.UTC(1999, 0, 2) }];
+  assert.deepEqual(upcomingCalendarDays(season, now).map(day => day.number), [1, 2]);
+});
 
 test('automatic progress expires and cannot complete a different live rotation', () => {
   const task = { id: 'archonHunt', target: 1, period: 'live' };

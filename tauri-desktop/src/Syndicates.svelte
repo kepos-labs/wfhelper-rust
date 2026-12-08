@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { toFiniteNumber } from '../../config/shared/numeric.ts';
   import RelicImage from './RelicImage.svelte';
   import SyndicateSacrificeDetail from './SyndicateSacrificeDetail.svelte';
   import { dailyPools, estimateAdditionalDays } from './syndicatePools.js';
@@ -154,7 +155,12 @@
   onMount(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(goalKey) ?? '{}');
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) targets = stored;
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        targets = Object.fromEntries(Object.entries(stored).flatMap(([tag, value]) => {
+          const rank = toFiniteNumber(value);
+          return Number.isSafeInteger(rank) && rank > 0 ? [[tag, rank]] : [];
+        }));
+      }
     } catch {}
     refresh();
     const timer = setInterval(() => {
