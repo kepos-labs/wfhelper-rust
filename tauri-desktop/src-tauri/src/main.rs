@@ -4,6 +4,7 @@ mod activity_log;
 mod activity_view;
 mod arbitration_replay;
 mod personal_loadouts;
+mod api_helper_install;
 mod arbitration_reminders;
 mod foundry_view;
 mod history_view;
@@ -257,6 +258,10 @@ fn refresh_inventory(library: &mut Library) -> Result<bool, String> {
 fn default_inventory_path() -> Option<PathBuf> {
     #[cfg(windows)]
     let roaming = PathBuf::from(std::env::var_os("APPDATA")?);
+    #[cfg(windows)]
+    if let Some(snapshot) = api_helper_install::managed_snapshot(&roaming) {
+        return Some(snapshot);
+    }
     #[cfg(not(windows))]
     let roaming = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -784,6 +789,9 @@ fn main() {
             inventory_snapshot,
             market_view::inventory_market_values,
             inventory_source::inventory_source,
+            api_helper_install::api_helper_install_status,
+            api_helper_install::install_api_helper,
+            api_helper_install::open_api_helper_folder,
             inventory_source::change_inventory_source,
             inventory_source::set_inventory_disabled,
             inventory_source::pick_inventory_file,

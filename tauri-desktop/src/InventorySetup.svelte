@@ -23,12 +23,18 @@
   let heading = $state();
   let busy = $state('');
   let error = $state('');
+  let helperStatus = $state.raw(null);
+  let helperInstallFailed = $state(false);
+  let helperFolderButton = $state();
+  const canDownloadHelper = $derived(helperStatus?.available && !helperStatus.installed);
   const progress = {
     automatic: 'Activation du suivi de l’inventaire…',
     json: 'Sélection et lecture de l’inventaire…',
     aleca: 'Sélection et lecture du cache AlecaFrame…',
     skip: 'Enregistrement du choix…',
     helper: 'Ouverture de la page des versions…',
+    installHelper: 'Téléchargement de Warframe API Helper et vérification du fichier…',
+    openHelperFolder: 'Ouverture du dossier du helper…',
     overlay: 'Enregistrement de la position de l’overlay…',
   };
 
@@ -36,6 +42,9 @@
     const element = dialog;
     element.showModal();
     heading?.focus();
+    if (windows) {
+      invoke('api_helper_install_status').then(status => { helperStatus = status; }).catch(() => {});
+    }
     return () => {
       if (element.open) element.close();
     };
@@ -76,6 +85,17 @@
         await invoke('about_open_link', { key: 'helper' });
         return;
       }
+      if (action === 'installHelper') {
+        const status = await invoke('install_api_helper');
+        if (!status?.installed) throw new Error('Le téléchargement du helper est incomplet.');
+        helperStatus = status;
+        helperInstallFailed = false;
+        return;
+      }
+      if (action === 'openHelperFolder') {
+        await invoke('open_api_helper_folder');
+        return;
+      }
       if (action === 'skip') {
         await onComplete(await invoke('set_inventory_disabled', { disabled: true }));
         return;
@@ -102,8 +122,17 @@
       try { overlay = await invoke('overlay_layout', { panel: 'relics' }); }
       catch { error = 'Les réglages de l’overlay sont indisponibles pour le moment.'; }
     } catch (reason) {
+      if (action === 'installHelper') {
+        helperInstallFailed = true;
+      }
       error = reason instanceof Error ? reason.message : String(reason);
-    } finally { busy = ''; }
+    } finally {
+      busy = '';
+      if (action === 'installHelper' && helperStatus?.installed) {
+        await tick();
+        helperFolderButton?.focus();
+      }
+    }
   }
 
   async function saveOverlay(event) {
@@ -189,6 +218,13 @@
   </fieldset>
 
   {#if !windows}<p>La collecte directe depuis Warframe sous Linux reste indisponible.</p>{/if}
+  {#if selected === 'automatic'}
+    <p role="status">{#if helperStatus?.installed}
+      Helper{helperStatus.version ? ' ' + helperStatus.version : ''} téléchargé.
+      Ouvre son dossier et lance <code>warframe-api-helper.exe</code> pendant que Warframe est ouvert.
+      Ensuite, choisis Suivre l’instantané.
+    {/if}</p>
+  {/if}
   <p>Monde et les offres publiques du Marché restent accessibles sans inventaire. Tu peux connecter ton stock plus tard dans Réglages.</p>
   <footer>
     {#if firstRun}<button type="button" disabled={Boolean(busy)} onclick={() => go('appearance')}>Retour</button>{/if}
@@ -196,10 +232,21 @@
     <button type="button" disabled={Boolean(busy)} onclick={() => choose('skip')}>Continuer sans inventaire</button>
     {#if selected === 'automatic'}
       <button type="button" disabled={Boolean(busy)} onclick={() => choose('helper')}>Versions officielles du helper</button>
+      {#if helperStatus?.installed}
+        <button type="button" bind:this={helperFolderButton} disabled={Boolean(busy)} onclick={() => choose('openHelperFolder')}>
+          Ouvrir le dossier du helper
+        </button>
+      {/if}
     {/if}
-    <button type="button" class="setup-primary" disabled={Boolean(busy)} onclick={() => choose(selected)}>
+    <button type="button" class:setup-primary={selected !== 'automatic' || !canDownloadHelper} disabled={Boolean(busy)}
+      onclick={() => choose(selected)}>
       {selected === 'automatic' ? 'Suivre l’instantané' : selected === 'json' ? 'Choisir un fichier JSON…' : 'Choisir le cache AlecaFrame…'}
     </button>
+    {#if selected === 'automatic' && canDownloadHelper}
+      <button type="button" class="setup-primary" disabled={Boolean(busy)} onclick={() => choose('installHelper')}>
+        {helperInstallFailed ? 'Réessayer le téléchargement' : 'Télécharger le helper'}
+      </button>
+    {/if}
   </footer>
   {:else if step === 'overlays'}
     <p>Ce réglage place le panneau de reliques. Les blocs de récompenses s’alignent sur les cartes détectées à l’écran.</p>

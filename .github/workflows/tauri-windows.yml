@@ -188,6 +188,13 @@ jobs:
           } finally {
             Remove-Item Env:WFHELPER_SMOKE_MASTERY_CACHE -ErrorAction SilentlyContinue
           }
+          $env:WFHELPER_SMOKE_MANAGED_HELPER = 'true'
+          try {
+            node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows managed helper download or inventory tracking failed.' }
+          } finally {
+            Remove-Item Env:WFHELPER_SMOKE_MANAGED_HELPER -ErrorAction SilentlyContinue
+          }
           node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
           # Confine the synthetic World and Codex responses to the disposable runner.

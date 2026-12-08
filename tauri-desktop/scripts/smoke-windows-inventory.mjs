@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { basename, dirname, join, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -42,8 +42,8 @@ let launch = 0;
 let workspaceFixtureCreated = false;
 let offlineProxy;
 
-async function waitFor(description, check) {
-  const deadline = Date.now() + 25_000;
+async function waitFor(description, check, timeout = 25_000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (child && (child.exitCode !== null || child.signalCode !== null)) {
       throw new Error('The installed app stopped during the inventory smoke.');
@@ -152,7 +152,7 @@ const hasSyntheticStock = count => evaluate(`
     row.lastElementChild.textContent.trim() === ${text(String(count))})
 `);
 
-async function waitForAutomaticSource(description, expectedStatus) {
+async function waitForAutomaticSource(description, expectedStatus, expectedPath = snapshot) {
   const normalizePath = value => win32.normalize(value).toLowerCase();
   let state;
   try {
@@ -161,7 +161,7 @@ async function waitForAutomaticSource(description, expectedStatus) {
       state = {
         settingsVisible: await evaluate(`Boolean(document.querySelector('${settings}'))`),
         expectedStatus: await hasText(`${settings} [role="status"]`, expectedStatus),
-        fixturePath: Boolean(displayedPath) && normalizePath(displayedPath) === normalizePath(snapshot),
+        fixturePath: Boolean(displayedPath) && normalizePath(displayedPath) === normalizePath(expectedPath),
         hasSourceError: await evaluate(`Boolean(document.querySelector('${settings} [role=alert]'))`),
       };
       return state.expectedStatus && state.fixturePath;
@@ -172,10 +172,10 @@ async function waitForAutomaticSource(description, expectedStatus) {
   }
 }
 
-async function writeSnapshot(raw) {
-  const pending = `${snapshot}.next`;
+async function writeSnapshot(raw, path = snapshot) {
+  const pending = `${path}.next`;
   await writeFile(pending, raw, { flag: 'wx' });
-  await rename(pending, snapshot);
+  await rename(pending, path);
 }
 
 const stock = (count, rank, forma = 1, bladeGallium = null) => JSON.stringify({
@@ -719,6 +719,51 @@ async function exerciseNativeRivenPreview() {
     }
   }
   console.log('Installed Windows Riven preview opened one roll, expanded for comparison, returned to one roll, and closed the click-through non-activating panel.');
+}
+
+async function exerciseManagedHelper() {
+  const helperDir = join(appdata, applicationId, 'api-helper');
+  const helper = join(helperDir, 'warframe-api-helper.exe');
+  const managedSnapshot = join(helperDir, 'inventory.json');
+
+  await openInstalledApp();
+  await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await click(`${settings} button`, 'Choisir un mode d’inventaire…');
+  await waitFor('the available helper download in Inventory Setup', () =>
+    hasText('dialog[open] button', 'Télécharger le helper'));
+  await assert.rejects(lstat(helper), { code: 'ENOENT' });
+
+  await clickWizard('Télécharger le helper');
+  await waitFor('verified helper version 1.1.2 in Inventory Setup', async () => {
+    if (await hasText('dialog[open] button', 'Réessayer le téléchargement')) {
+      throw new Error('The packaged application reported a helper download failure.');
+    }
+    return evaluate(`
+      [...document.querySelectorAll('dialog[open] [role="status"]')].some(node =>
+        node.textContent.includes('Helper 1.1.2 téléchargé.'))
+    `);
+  }, 65_000);
+  assert((await lstat(helper)).isFile(), 'The packaged application did not install a regular file.');
+  const bytes = await readFile(helper);
+  assert.equal(bytes.length, 912_896, 'Unexpected size for the pinned Windows helper.');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),
+    '549814f2a13f6f0754fdf25a8611ba05a897ce45b66802c641a9982ae99e28fc',
+    'Unexpected SHA-256 for the pinned Windows helper.');
+  await assert.rejects(lstat(managedSnapshot), { code: 'ENOENT' });
+
+  await clickWizard('Suivre l’instantané');
+  await waitFor('the inventory configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  await clickView('Inventaire');
+  // Simulate the output file in the managed folder without starting the downloaded helper.
+  await writeSnapshot(stock(31, 8), managedSnapshot);
+  await waitFor('stock from the managed snapshot on the open Inventory view', () => hasSyntheticStock(31));
+  await writeSnapshot(stock(47, 8), managedSnapshot);
+  await waitFor('a second managed snapshot without reconnecting the source', () => hasSyntheticStock(47));
+  await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await waitForAutomaticSource('the managed automatic inventory source', 'Inventaire chargé', managedSnapshot);
+  console.log('Installed Windows downloaded the verified Warframe API Helper 1.1.2 and followed two synthetic snapshots from its managed folder.');
 }
 
 async function exerciseInventoryAndWorkspace() {
@@ -1295,6 +1340,8 @@ try {
     await exerciseUpgradedTradeLedger();
   } else if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
     await exerciseOfflineMasteryPrices();
+  } else if (process.env.WFHELPER_SMOKE_MANAGED_HELPER === 'true') {
+    await exerciseManagedHelper();
   } else if (process.env.WFHELPER_SMOKE_BARO_MARKER) {
     await exerciseWorldNotifications();
     await exerciseOnlineCodex();
