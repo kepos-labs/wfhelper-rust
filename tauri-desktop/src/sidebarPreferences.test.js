@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSidebar, moveSidebarView, visibleSidebarViews, toggleSidebarCompact } from './sidebarPreferences.js';
+import { normalizeSidebar, moveSidebarView, visibleSidebarViews, toggleSidebarCompact, resizeSidebar } from './sidebarPreferences.js';
 
 test('restoring old preferences keeps new views in their default slot and settings reachable', () => {
   const saved = normalizeSidebar({
@@ -35,6 +35,15 @@ test('compact mode preserves the preferred width and corrupt values are bounded'
   assert.deepEqual(toggleSidebarCompact(compact), expanded);
   assert.equal(normalizeSidebar({ width: 580 }).width, 480);
   assert.equal(normalizeSidebar({ width: 30 }).width, 150);
-  assert.equal(normalizeSidebar({ width: '231', compact: 'false' }).width, 196);
+  assert.equal(normalizeSidebar({ width: '231', compact: 'false' }).width, 300);
   assert.equal(normalizeSidebar({ compact: 'false' }).compact, false);
+});
+
+test('resizing snaps to the rail, preserves a saved width and clamps expansion', () => {
+  const saved = normalizeSidebar({ width: 196, labels: { Wiki: 'Butin' } });
+  assert.equal(saved.width, 196);
+  assert.deepEqual(toggleSidebarCompact(resizeSidebar(saved, 149)), saved);
+  assert.equal(resizeSidebar(saved, 150).width, 150);
+  assert.equal(resizeSidebar(saved, 700).width, 480);
+  assert.equal(resizeSidebar(saved, Infinity), saved);
 });

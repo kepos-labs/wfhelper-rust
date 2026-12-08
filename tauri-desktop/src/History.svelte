@@ -1,41 +1,82 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
+  import { fillTradeChartMonths } from './historyChart.js';
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import HistoryChart from './HistoryChart.svelte';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, fifoCostBasis, summarizeTradeItems } from './tradeItems.js';
+  import platinumIcon from '../../assets/Platinum.png?no-inline';
+  import ducatsIcon from '../../assets/icons/misc/ducats.png?no-inline';
+  import ayaIcon from '../../assets/icons/misc/aya.webp?no-inline';
+  import creditsIcon from '../../assets/Bounties/Credits.png?no-inline';
+  import endoIcon from '../../assets/Bounties/Endo.png?no-inline';
+  import vitusIcon from '../../assets/icons/misc/vitus.png?no-inline';
+  import kuvaIcon from '../../assets/icons/misc/KuvaVariantIconRendered.png?no-inline';
+  import relicIcon from '../../assets/world-icons/relic-lith.png?no-inline';
+  import tradeIcon from '../../assets/icons/misc/trade.png?no-inline';
 
   let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger') } = $props();
   const trading = $derived(mode === 'trades');
-  let profile = $state(false);
+  const statsViewKey = 'wfhelper-rust:stats-view';
+  const statsChartsKey = 'wfhelper-rust:stats-chart-resources';
+  const defaultChartResources = [
+    ['plat', 'Platine'], ['ducats', 'Ducats'], ['aya', 'Aya'], ['credits', 'Crédits'],
+    ['endo', 'Endo'], ['vitus', 'Essences de Vitus'], ['kuva', 'Kuva'],
+  ];
+  const chartIcons = { plat: platinumIcon, ducats: ducatsIcon, aya: ayaIcon, credits: creditsIcon,
+    endo: endoIcon, vitus: vitusIcon, kuva: kuvaIcon, relics: relicIcon, trades: tradeIcon };
+  let profile = $state(readStatsProfile());
+
+  function readStatsProfile() {
+    try { return localStorage.getItem(statsViewKey) === 'profile'; }
+    catch { return false; }
+  }
+
+  function selectStatsView(next) {
+    profile = next;
+    try { localStorage.setItem(statsViewKey, next ? 'profile' : 'tracking'); }
+    catch {}
+    if (!next && !localTrades) void loadLedger();
+  }
   const count = new Intl.NumberFormat('fr-FR');
   const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
   const display = (amount, formatter = count) => amount == null ? '—' : formatter.format(BigInt(amount));
   const time = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const tradeDay = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
   const tradeMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const presets = [
+  const tradePresets = [
     ['all', 'Tout'], [30, '30 jours'], [90, '90 jours'], [365, '365 jours'],
     ['ytd', 'Depuis janvier'], ['lastYear', 'Année précédente'],
   ];
+  const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' jours']);
+  const presets = $derived(trading ? tradePresets : [['all', 'Tout'], ...statsPresets]);
+  const startingPreset = untrack(() => trading ? 'ytd' : 30);
+  const startingRange = untrack(() => historyRange(
+    typeof startingPreset === 'number' ? startingPreset + 1 : startingPreset, new Date(), data?.basis === 'Jours UTC'));
   const pageSize = 40;
   let busy = $state(false);
   let exporting = $state(false);
   let exportStatus = $state('');
   let exportError = $state('');
   let error = $state('');
-  let start = $state('');
-  let end = $state('');
-  let preset = $state('all');
+  let start = $state(startingRange.from);
+  let end = $state(startingRange.to);
+  let preset = $state(startingPreset);
   const reversed = $derived(Boolean(start && end && start > end));
   let partnerQuery = $state('');
   let query = $state('');
   let type = $state('');
   let resource = $state('');
   let metric = $state('delta');
+  let showBalance = $state(true);
+  let showChange = $state(true);
+  let chartSelection = $state.raw(readChartSelection());
+  let picker = $state(null);
+  let expanded = $state(null);
+  let expandedKey = $state('');
   let page = $state(0);
   let granularity = $state('day');
   let flowPage = $state(0);
@@ -51,14 +92,32 @@
   let ledgerBusy = $state(false);
   let ledgerError = $state('');
   let ledgerMessage = $state('');
+  let railKind = $state('');
+  let railQuery = $state('');
+  let railLimit = $state(pageSize);
   let pendingImport = $state.raw(null);
   let ledgerFileInput = $state(null);
   let ledgerPreviewHeading = $state(null);
+  let ledgerPreviewDialog = $state(null);
   let editRow = $state.raw(null);
   let editForm = $state(null);
+  let editDialog = $state(null);
   let editButton = null;
   const tradeKinds = { Vente: 'sale', Achat: 'purchase', Échange: 'trade' };
   const usingLedger = $derived(trading && tradeSource === 'ledger');
+  const railCounts = $derived.by(() => {
+    const all = !trading ? localTrades?.rows ?? [] : [];
+    const counts = { '': all.length };
+    for (const row of all) counts[row.kind] = (counts[row.kind] ?? 0) + 1;
+    return counts;
+  });
+  const railRows = $derived.by(() => {
+    if (trading) return [];
+    const search = railQuery.toLocaleLowerCase().trim();
+    return (localTrades?.rows ?? []).filter(row => (!railKind || row.kind === railKind)
+      && (!search || row.partner?.toLocaleLowerCase().includes(search)
+        || row.items.some(item => item.name.toLocaleLowerCase().includes(search))));
+  });
   const activeData = $derived(trading ? (usingLedger ? localTrades : data) : showArchive ? data : localStats?.snapshot);
   const session = $derived(!trading && !showArchive
     ? localSession(localStats?.snapshot, localClock) : null);
@@ -101,7 +160,8 @@
   const yearComparison = $derived(trading && activeData?.rows.length ? compareTradeYears(activeData.rows) : null);
   const tradeItems = $derived(trading ? summarizeTradeItems(rows) : null);
   let showCostBasis = $state(false);
-  const costBasis = $derived(showCostBasis && trading && activeData ? fifoCostBasis(activeData.rows) : null);
+  const costBasis = $derived(trading && activeData?.rows.length ? fifoCostBasis(activeData.rows) : null);
+  const monthlyFlows = $derived(trading ? fillTradeChartMonths(groupTradeFlows(filtered, 'month'), start, end) : []);
   function displayTradeCents(value) {
     if (value === null) return 'Inconnue';
     const magnitude = value < 0n ? -value : value;
@@ -115,9 +175,60 @@
   const itemPages = $derived(Math.max(1, Math.ceil(matchingItems.length / pageSize)));
   const activeItemPage = $derived(Math.min(itemPage, itemPages - 1));
   const visibleItems = $derived(matchingItems.slice(activeItemPage * pageSize, (activeItemPage + 1) * pageSize));
-  const chartResource = $derived(!trading ? resources.find(([id]) => id === resource) : null);
   const activityRows = $derived(trading ? [] : (activeData?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
   const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
+  const chartResources = $derived([...new Map([...defaultChartResources, ...resources])]);
+  const selectedChartIds = $derived(chartSelection ?? defaultChartResources.map(([id]) => id));
+  const chartCards = $derived([
+    ...selectedChartIds.flatMap(id => chartResources.filter(([key]) => id === key).map(entry => ({ key: entry[0], resource: entry }))),
+    ...activityCounters.map(counter => ({ key: counter[0], counter })),
+  ]);
+  const expandedChart = $derived(chartCards.find(card => card.key === expandedKey));
+  const bestSold = $derived(rankItems('sold'));
+  const bestBought = $derived(rankItems('bought'));
+  const topMoved = $derived(rankItems('moved'));
+  const tradePartners = $derived.by(() => {
+    const totals = new Map();
+    for (const { partner } of rows) {
+      if (partner?.trim()) totals.set(partner, (totals.get(partner) ?? 0) + 1);
+    }
+    return [...totals].sort(([first, a], [second, b]) => b - a || first.localeCompare(second, 'fr')).slice(0, 8);
+  });
+
+  function rankItems(kind) {
+    const quantity = item => kind === 'moved' ? item.sold + item.bought + item.swappedIn + item.swappedOut : item[kind];
+    return (tradeItems?.items ?? []).map(item => ({ ...item, quantity: quantity(item) }))
+      .filter(item => item.quantity > 0n)
+      .sort((a, b) => a.quantity === b.quantity ? a.name.localeCompare(b.name, 'fr') : a.quantity > b.quantity ? -1 : 1)
+      .slice(0, 8);
+  }
+
+  function readChartSelection() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(statsChartsKey) ?? 'null');
+      return Array.isArray(saved) ? [...new Set(saved.filter(id => typeof id === 'string').slice(0, 100))] : null;
+    } catch { return null; }
+  }
+
+  function chooseChartResources(next) {
+    chartSelection = next;
+    try { localStorage.setItem(statsChartsKey, JSON.stringify(next)); } catch {}
+  }
+
+  function toggleChartResource(id) {
+    chooseChartResources(selectedChartIds.includes(id) ? selectedChartIds.filter(key => key !== id) : [...selectedChartIds, id]);
+  }
+
+  async function expandChart(key) {
+    expandedKey = key;
+    await tick();
+    if (expanded?.isConnected && !expanded.open) expanded.showModal();
+  }
+
+  function moveExpanded(delta) {
+    const index = chartCards.findIndex(card => card.key === expandedKey);
+    if (index >= 0) expandedKey = chartCards[(index + delta + chartCards.length) % chartCards.length].key;
+  }
 
   function flowLabel(period, grouping = granularity) {
     return grouping === 'month' ? tradeMonth.format(new Date(period + '-01T00:00:00Z'))
@@ -149,7 +260,8 @@
   }
 
   function applyPreset(value) {
-    const range = historyRange(value, new Date(), !trading && activeData?.basis === 'Jours UTC');
+    const calendarDays = !trading && typeof value === 'number' ? value + 1 : value;
+    const range = historyRange(calendarDays, new Date(), !trading && activeData?.basis === 'Jours UTC');
     start = range.from;
     end = range.to;
     preset = value;
@@ -231,6 +343,7 @@
       const clock = setInterval(() => { localClock = new Date(); }, 60_000);
       return () => { unmounted = true; clearInterval(clock); };
     }
+    if (!profile) void loadLedger();
     void pollStats();
     void pollLocalStats();
     const timer = setInterval(() => {
@@ -311,6 +424,7 @@
       if (unmounted) return;
       pendingImport = { name: file.name, content, report };
       await tick();
+      ledgerPreviewDialog?.showModal();
       ledgerPreviewHeading?.focus();
     } catch (reason) {
       if (!unmounted) ledgerError = String(reason);
@@ -318,6 +432,7 @@
   }
 
   async function cancelLedgerPreview() {
+    ledgerPreviewDialog?.close();
     pendingImport = null;
     ledgerError = '';
     await tick();
@@ -335,6 +450,7 @@
       const { report, snapshot } = await invoke('trade_ledger_import', { content: pendingImport.content });
       if (unmounted) return;
       localTrades = snapshot;
+      ledgerPreviewDialog?.close();
       pendingImport = null;
       ledgerMessage = `${report.added} ajoutés · ${report.duplicates} doublons · ${report.conflicts} conflits ignorés · ${report.rejected} échanges écartés · ${report.rejected_items} objets écartés`;
       page = 0;
@@ -353,10 +469,12 @@
     editRow = row;
     ledgerError = ledgerMessage = '';
     await tick();
+    editDialog?.showModal();
     editForm?.elements.type.focus();
   }
 
   async function finishTradeEdit() {
+    editDialog?.close();
     editRow = null;
     await tick();
     (editButton?.isConnected ? editButton : status)?.focus();
@@ -412,22 +530,27 @@
   }
 </script>
 
-<header>
-  <div><h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
-    <p>{trading ? 'Journal des transactions' : profile ? 'Profil local' : activeData?.basis ?? 'Historique des ressources'}</p>
-  </div>
-  {#if activeData && (trading || !profile)}
-    <div class="history-export">
-      {#if trading}<button disabled={busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
-      <button disabled={busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>{usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}</button>
+<header class="history-heading">
+  <h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
+  {#if trading}
+    <div class="history-toolbar history-actions">
+      {#if usingLedger}
+        <label class="history-import">Importer des échanges…
+          <input type="file" accept=".json,application/json" onchange={previewLedger} bind:this={ledgerFileInput}
+            aria-describedby="ledger-format" disabled={ledgerBusy || Boolean(editRow) || exporting} />
+        </label>
+      {:else}
+        {@render archiveImport('Ouvrir une archive JSON…')}
+      {/if}
+      {@render exports()}
     </div>
   {/if}
 </header>
 
 {#if !trading}
-  <div class="eras" aria-label="Vues des statistiques">
-    <button type="button" aria-pressed={!profile} onclick={() => { profile = false; }}>Historique</button>
-    <button type="button" aria-pressed={profile} onclick={() => { profile = true; }}>Profil</button>
+  <div class="history-tabs" role="group" aria-label="Vues des statistiques">
+    <button type="button" aria-pressed={!profile} onclick={() => selectStatsView(false)}>Historique</button>
+    <button type="button" aria-pressed={profile} onclick={() => selectStatsView(true)}>Profil</button>
   </div>
 {/if}
 {#if !trading && profile}
@@ -435,29 +558,38 @@
 {:else}
 
 {#if trading}
-  <fieldset class="stats-mode">
-    <legend>Source des échanges</legend>
+  <div class="trade-range">
+    <div class="history-toolbar trade-range-presets" role="group" aria-label="Période">
+      {#each tradePresets as [value, label] (value)}
+        <button type="button" aria-pressed={preset === value} onclick={() => applyPreset(value)}>{label}</button>
+      {/each}
+      <button type="button" aria-pressed={preset === 'custom'} onclick={() => { preset = 'custom'; }}>Personnalisée</button>
+    </div>
+    {@render rangeBoundaries()}
+  </div>
+  {#if reversed}<p class="notice" id="history-date-error" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
+  <fieldset class="stats-mode source-toggle" aria-label="Source des échanges">
     <label><input type="radio" name="trade-source" checked={usingLedger} onchange={() => chooseTradeSource('ledger')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Registre local</label>
     <label><input type="radio" name="trade-source" checked={!usingLedger} onchange={() => chooseTradeSource('archive')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Archive en lecture seule</label>
   </fieldset>
 {/if}
 {#if usingLedger}
-  <label class="history-import">Prévisualiser un export JSON d’échanges WFHelper
-    <input type="file" accept=".json,application/json" onchange={previewLedger} bind:this={ledgerFileInput}
-      aria-describedby="ledger-format" disabled={ledgerBusy || Boolean(editRow) || exporting} />
-  </label>
-  <p id="ledger-format">Les échanges RGPD déjà normalisés par WFHelper sont acceptés. Le format brut fourni par Digital Extremes reste à vérifier.</p>
+  <p class="history-note" id="ledger-format">Prévisualise un export JSON WFHelper avant de l’ajouter. Les échanges RGPD déjà normalisés sont acceptés. Le format brut de Digital Extremes reste à vérifier.</p>
   {#if pendingImport}
     {@const report = pendingImport.report}
+    <dialog class="history-dialog ledger-dialog" bind:this={ledgerPreviewDialog} aria-labelledby="ledger-preview-title"
+      oncancel={(event) => { event.preventDefault(); if (!ledgerBusy) void cancelLedgerPreview(); }}>
     <form class="ledger-edit" aria-labelledby="ledger-preview-title" onsubmit={confirmLedgerImport}>
       <h2 id="ledger-preview-title" tabindex="-1" bind:this={ledgerPreviewHeading}>Aperçu de l’import</h2>
       <p>{pendingImport.name}</p>
       <p>{report.added} à ajouter · {report.duplicates} doublons · {report.conflicts} conflits à ignorer · {report.rejected} échanges écartés · {report.rejected_items} objets écartés</p>
+      {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
       <div class="trade-flow-controls">
         {#if report.added}<button type="submit" disabled={ledgerBusy}>Confirmer l’ajout au registre</button>{/if}
         <button type="button" disabled={ledgerBusy} onclick={cancelLedgerPreview}>Annuler l’aperçu</button>
       </div>
     </form>
+    </dialog>
   {/if}
   {#if !localTrades && ledgerError}
     <button type="button" disabled={ledgerBusy} onclick={loadLedger}>Réessayer la lecture</button>
@@ -465,6 +597,8 @@
     <p>Le registre est vide. Ajoute un export d’échanges WFHelper pour commencer.</p>
   {/if}
   {#if editRow}
+    <dialog class="history-dialog ledger-dialog" bind:this={editDialog} aria-labelledby="ledger-edit-title"
+      oncancel={(event) => { event.preventDefault(); if (!ledgerBusy) void finishTradeEdit(); }}>
     <form class="ledger-edit" aria-labelledby="ledger-edit-title" onsubmit={saveTrade} bind:this={editForm}>
       <h2 id="ledger-edit-title">Corriger l’échange du {time.format(new Date(editRow.date))}</h2>
       <p id="ledger-optional">Laisse les crédits ou la taxe vides si le montant est inconnu.</p>
@@ -497,23 +631,28 @@
           </div>
         </div>
       </fieldset>
+      {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
       <div class="trade-flow-controls">
         <button type="submit" disabled={ledgerBusy}>Enregistrer la correction</button>
         <button type="button" disabled={ledgerBusy} onclick={finishTradeEdit}>Annuler</button>
       </div>
     </form>
+    </dialog>
   {/if}
-  <p role="status">{ledgerBusy ? 'Traitement du registre…' : ledgerMessage}</p>
-  {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
-{:else}
-  <label class="history-import">{trading ? 'Ouvrir une archive JSON en lecture seule' : 'Importer un historique JSON'}
-    <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy || exporting} />
-  </label>
+  <p class="history-status" role="status">{ledgerBusy ? 'Traitement du registre…' : ledgerMessage}</p>
+  {#if ledgerError && !pendingImport && !editRow}<p class="notice" role="alert">{ledgerError}</p>{/if}
 {/if}
 {#if !trading}
-  <section class="inventory-detail stats-follow" aria-labelledby="stats-follow-title">
-    <div>
-      <h2 id="stats-follow-title">Suivi des statistiques</h2>
+  <div class="history-toolbar history-actions stats-controls">
+    {@render chartDisplay()}
+    <button type="button" aria-haspopup="dialog" onclick={() => picker?.showModal()}>Ressources</button>
+    {@render rangePreset()}
+    {@render exports()}
+    {@render archiveImport('Importer un historique JSON…')}
+  </div>
+  <details class="stats-follow">
+    <summary>Source et suivi des statistiques <small>· {activeData?.basis ?? 'Historique des ressources'}</small></summary>
+    <div class="stats-follow-body">
       <p>Les soldes et variations sont enregistrés sur cet appareil à partir des instantanés d’inventaire acceptés.</p>
       <fieldset class="stats-mode">
         <legend>Historique affiché</legend>
@@ -521,28 +660,51 @@
         <label><input type="radio" name="stats-mode" checked={showArchive} onchange={() => chooseStatsMode(true)} /> Archives importées</label>
       </fieldset>
       {#if !showArchive}
-        <p role="status">{localWarning || (localStats?.recording === false
+        <p class="history-status" role="status">{localWarning || (localStats?.recording === false
           ? 'Connecte une source d’inventaire pour enregistrer de nouveaux relevés.'
-          : localStats && !localStats.snapshot.rows.length ? 'En attente d’un instantané d’inventaire récent.' : '')}</p>
+          : localStats && !localStats.snapshot?.rows.length ? 'En attente d’un instantané d’inventaire récent.' : '')}</p>
       {/if}
       <p>{followedFile ? `Source suivie · ${followedFile}` : 'Choisis le fichier stats-history.json de WFHelper.'}</p>
       <p class="notice" role="status">{followWarning}</p>
     </div>
-    <div class="history-export">
+    <div class="history-toolbar history-actions">
       <button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(false)}>
         {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
       </button>
       {#if followedFile}<button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(true)}>Arrêter le suivi</button>{/if}
     </div>
-  </section>
+  </details>
 {/if}
 {#if busy}<p role="status">Lecture de l’historique…</p>{/if}
 {#if error}<p class="notice" role="alert">{data ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
-<p role="status">{exportStatus}</p>
+<p class="history-status" role="status">{exportStatus}</p>
 {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
 
+{#if trading}
+  {@render historyContent()}
+{:else}
+  <div class="stats-content-frame">
+    <div class="stats-content">
+      <div class="stats-primary">{@render historyContent()}</div>
+      {@render statsTradeRail()}
+    </div>
+  </div>
+{/if}
+{/if}
+
+{#snippet historyContent()}
 {#if !trading && !showArchive && localStats}
-  <details class="session-summary" open>
+  {#if session}
+    <dl class="trade-totals session-strip" aria-label="Résumé du jour">
+      {#each session.resources.filter(entry => selectedChartIds.includes(entry.id)) as entry (entry.id)}
+        <div><dt>{entry.label}</dt><dd class:positive={BigInt(entry.delta ?? '0') > 0n} class:negative={BigInt(entry.delta ?? '0') < 0n}>{display(entry.delta, signed)}</dd>
+          <small>Solde · {display(entry.balance)}</small></div>
+      {/each}
+      {#if session.relics != null}<div><dt>Reliques ouvertes (estimation)</dt><dd>{display(session.relics)}</dd></div>{/if}
+      {#if session.trades != null}<div><dt>Échanges du registre</dt><dd>{display(session.trades)}</dd></div>{/if}
+    </dl>
+  {/if}
+  <details class="session-summary">
     <summary>Résumé du jour · relevés locaux</summary>
     {#if session}
       {#if session.resources.length}
@@ -569,101 +731,54 @@
   </details>
 {/if}
 
-{#if todayTrades}
-  <section class="inventory-detail recent-trades" aria-labelledby="recent-trades-title">
-    <h2 id="recent-trades-title">Échanges des dix derniers jours</h2>
-    <p>{usingLedger ? 'Registre local' : 'Archive en lecture seule'} · Tous les échanges de cette source sur la période.</p>
-    <dl class="trade-totals" aria-label="Échanges d’aujourd’hui">
-      <div><dt>Ventes aujourd’hui</dt><dd>{count.format(todayTrades.sales)}</dd></div>
-      <div><dt>Achats aujourd’hui</dt><dd>{count.format(todayTrades.purchases)}</dd></div>
-      <div><dt>Trocs aujourd’hui</dt><dd>{count.format(todayTrades.swaps)}</dd></div>
-      <div><dt>Solde de platine aujourd’hui</dt><dd>{display(todayTrades.balance, signed)}</dd></div>
-    </dl>
-    <details class="trade-flow">
-      <summary id="recent-trades-detail">Détail jour par jour</summary>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-      <div class="inventory-table trade-years-table" role="region" aria-labelledby="recent-trades-detail" tabindex="0">
-        <table>
-          <thead><tr><th scope="col">Jour</th><th scope="col">Platine reçu</th><th scope="col">Platine dépensé</th>
-            <th scope="col">Solde</th><th scope="col">Transactions</th></tr></thead>
-          <tbody>
-            {#each recentDays as day (day.period)}
-              <tr>
-                <th scope="row"><time datetime={day.period}>{flowLabel(day.period, 'day')}</time></th>
-                {#if day.transactions}
-                  <td>{display(day.received)}</td><td>{display(day.spent)}</td>
-                  <td>{display(day.balance, signed)}</td><td>{count.format(day.transactions)}</td>
-                {:else}
-                  <td colspan="4">Aucune transaction dans cette source</td>
-                {/if}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  </section>
-{/if}
-
 {#if activeData}
+  {#if !trading && preset === 'custom'}
   <fieldset class="history-dates">
     <legend>Période</legend>
-    <div class="history-presets">
-      {#each presets as [value, label] (value)}
-        <button type="button" aria-pressed={preset === value} onclick={() => applyPreset(value)}>{label}</button>
-      {/each}
-    </div>
-    <div class="history-boundaries">
-      <div>
-        <label for="history-start">Du</label>
-        <input id="history-start" type="date" bind:value={start} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
-          aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} />
-      </div>
-      <div>
-        <label for="history-end">Au</label>
-        <input id="history-end" type="date" bind:value={end} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
-          aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} />
-      </div>
-    </div>
+    {@render rangeBoundaries()}
     {#if reversed}<p class="notice" id="history-date-error" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
   </fieldset>
-  <div class="filters" oninput={() => { page = 0; }} onchange={() => { page = 0; }}>
-    {#if trading}
-      <label>Type<select bind:value={type} onchange={resetFlow}><option value="">Tous</option>
-        {#each ['Vente', 'Achat', 'Échange'] as value (value)}<option {value}>{value}</option>{/each}
-      </select></label>
-      <label>Objet<input type="search" bind:value={query} oninput={resetFlow} /></label>
-      {#if usingLedger}<label>Partenaire<input type="search" bind:value={partnerQuery} oninput={resetFlow} spellcheck="false" /></label>{/if}
-    {:else}
-      <label>Ressource<select bind:value={resource}><option value="">Toutes</option>
-        {#each resources as [id, label] (id)}<option value={id}>{label}</option>{/each}
-      </select></label>
-      <label>Mesure<select bind:value={metric}><option value="delta">Variation</option><option value="balance">Solde</option></select></label>
-    {/if}
-  </div>
+  {/if}
   {#if selectedFlow}
     <p class="trade-flow-controls">Période sélectionnée · {flowLabel(selectedFlow.period)}
       <button type="button" onclick={() => selectFlow('')}>Retirer le filtre</button>
     </p>
   {/if}
-  {#if !reversed}<p id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(activeData.rows.length)} {trading ? 'transactions' : 'relevés'}</p>{/if}
-  {#if tradeTotals && !reversed}
-    <dl class="trade-totals" aria-label="Bilan des transactions filtrées">
-      <div><dt>Platine reçu</dt><dd>{display(tradeTotals.received)}</dd></div>
-      <div><dt>Platine dépensé</dt><dd>{display(tradeTotals.spent)}</dd></div>
-      <div><dt>Solde</dt><dd>{display(tradeTotals.balance, signed)}</dd></div>
-      <div><dt>Volume</dt><dd>{display(tradeTotals.volume)}</dd></div>
-      <div><dt>Ventes</dt><dd>{display(tradeTotals.sales)}</dd></div>
-      <div><dt>Achats</dt><dd>{display(tradeTotals.purchases)}</dd></div>
-      <div><dt>Échanges</dt><dd>{display(tradeTotals.swaps)}</dd></div>
-      <div><dt>Jours actifs</dt><dd>{count.format(activeDays)}</dd></div>
+  {#if !reversed && trading}<p class="history-note" id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(activeData.rows.length)} transactions</p>{/if}
+  {#if tradeTotals && !reversed && activeData.rows.length}
+    <dl class="trade-totals primary-totals" aria-label="Bilan des transactions filtrées">
+      <div><dt>Platine reçu</dt><dd class="positive">{display(tradeTotals.received)} p</dd><small>{display(tradeTotals.sales)} ventes</small></div>
+      <div><dt>Platine dépensé</dt><dd class="negative">{display(tradeTotals.spent)} p</dd><small>{display(tradeTotals.purchases)} achats</small></div>
+      <div><dt>Solde</dt><dd class:positive={tradeTotals.balance >= 0n} class:negative={tradeTotals.balance < 0n}>{display(tradeTotals.balance, signed)} p</dd><small>{count.format(activeDays)} jours actifs</small></div>
+      <div><dt>Volume</dt><dd>{display(tradeTotals.volume)} p</dd><small>{count.format(rows.length)} transactions</small></div>
+      <div><dt>Marge FIFO estimée</dt><dd>{displayTradeCents(costBasis?.margin ?? null)}</dd>
+        <small>{costBasis?.unknown ? display(costBasis.unknown) + ' unité(s) sans coût calculable' : 'Journal complet'}</small></div>
+      <div><dt>Meilleure vente par quantité</dt><dd class="trade-name">{bestSold[0]?.name ?? '—'}</dd>
+        {#if bestSold[0]}<small>{display(bestSold[0].quantity)} unité(s)</small>{/if}</div>
     </dl>
+    {@render tradeHighlights()}
+  {/if}
+  {#if !trading && !reversed && activityRows.length}
+    <div class="history-charts-frame">
+      <div class="history-charts" aria-label="Graphiques des statistiques">
+        {#each chartCards as card (card.key)}
+          <HistoryChart rows={activityRows} resource={card.resource} counter={card.counter} icon={chartIcons[card.key]} {showBalance} {showChange}
+            onExpand={() => expandChart(card.key)} />
+        {/each}
+      </div>
+    </div>
+    <p class="history-note">
+      Les compteurs couvrent tous les relevés de la période.
+      {#if !showArchive && activityRows.some(row => row.relics != null)}
+        Les reliques ouvertes sont estimées à partir des baisses du stock entre deux relevés.
+      {/if}
+    </p>
   {/if}
   {#if trading && activeData?.rows.length}
     <details class="trade-flow" bind:open={showCostBasis}>
       <summary>Coût de revient des ventes</summary>
       <p>Les ventes sont rapprochées des achats les plus anciens dans tout le journal importé. Le résultat couvre les unités pour lesquelles un coût a pu être établi.</p>
-      {#if costBasis}
+      {#if showCostBasis && costBasis}
         <dl class="trade-totals" aria-label="Coût de revient estimé">
           <div><dt>Unités rapprochées</dt><dd>{count.format(costBasis.matched)}</dd></div>
           <div><dt>Unités sans marge calculable</dt><dd>{count.format(costBasis.unknown)}</dd></div>
@@ -742,24 +857,6 @@
       {/if}
     </details>
   {/if}
-  {#if chartResource && !reversed}<HistoryChart {rows} resource={chartResource} {metric} />{/if}
-  {#if !trading && !reversed && activityRows.length}
-    <details class="trade-flow">
-      <summary>Compteurs de la période</summary>
-      <div class="history-counters">
-        {#each activityCounters as counter (counter[0])}
-          <HistoryChart rows={activityRows} {counter} />
-        {/each}
-      </div>
-      <p>Les compteurs couvrent tous les relevés de la période, même si le tableau est filtré par ressource.</p>
-      {#if !showArchive && activityRows.some(row => row.relics != null)}
-        <p>Le nombre de reliques ouvertes est estimé à partir des baisses du stock total entre deux relevés.</p>
-      {/if}
-      {#if resource}
-        <button type="button" onclick={() => { resource = ''; page = 0; }}>Voir tous les relevés</button>
-      {/if}
-    </details>
-  {/if}
   {#if trading && rows.length}
     <details class="trade-flow">
       <summary id="trade-items-summary">Bilan par objet · {count.format(matchingItems.length)} objets</summary>
@@ -807,6 +904,238 @@
   {#if trading && !usingLedger && (data?.duplicates || data?.rejected || data?.rejectedItems)}
     <p>{data.duplicates} doublons · {data.rejected} transactions écartées · {data.rejectedItems} objets écartés</p>
   {/if}
+  {#if trading && activeData.rows.length && !reversed}
+    <h2 class="history-section-title">Journal des transactions</h2>
+    <div class="filters" oninput={() => { page = 0; }} onchange={() => { page = 0; }}>
+      <label>Type<select bind:value={type} onchange={resetFlow}><option value="">Tous</option>
+        {#each ['Vente', 'Achat', 'Échange'] as value (value)}<option {value}>{value}</option>{/each}
+      </select></label>
+      <label>Objet<input type="search" bind:value={query} oninput={resetFlow} /></label>
+      {#if usingLedger}<label>Partenaire<input type="search" bind:value={partnerQuery} oninput={resetFlow} spellcheck="false" /></label>{/if}
+    </div>
+    {#if !rows.length}<p class="history-note">Aucune transaction pour cette sélection.</p>{/if}
+    {@render historyTable()}
+  {:else if !trading && !reversed && activityRows.length}
+    <details class="trade-flow history-readings">
+      <summary>Relevés du tableau</summary>
+      <div class="filters" onchange={() => { page = 0; }}>
+        <label>Ressource<select bind:value={resource}><option value="">Toutes</option>
+          {#each resources as [id, label] (id)}<option value={id}>{label}</option>{/each}
+        </select></label>
+        <label>Mesure<select bind:value={metric}><option value="delta">Variation</option><option value="balance">Solde</option></select></label>
+      </div>
+      <p class="history-note" id="history-results" role="status">{count.format(rows.length)} / {count.format(activeData.rows.length)} relevés</p>
+      {@render historyTable()}
+    </details>
+  {:else if !trading && !reversed}<p class="history-note">Aucun relevé sur cette période.</p>{/if}
+{/if}
+{/snippet}
+
+{#if !trading && !profile}
+  <dialog class="history-dialog resource-picker" bind:this={picker} aria-labelledby="history-picker-title">
+    <header>
+      <h2 id="history-picker-title">Ressources affichées</h2>
+      <form method="dialog"><button type="submit">Fermer</button></form>
+    </header>
+    {#if chartResources.length}
+      <div class="history-toolbar">
+        <button type="button" onclick={() => chooseChartResources(chartResources.map(([id]) => id))}>Tout sélectionner</button>
+        <button type="button" onclick={() => chooseChartResources(null)}>Rétablir les ressources par défaut</button>
+      </div>
+      <div class="resource-options">
+        {#each chartResources as [id, label] (id)}
+          <label><input type="checkbox" checked={selectedChartIds.includes(id)} onchange={() => toggleChartResource(id)}> {label}</label>
+        {/each}
+      </div>
+    {:else}<p>Aucune ressource disponible dans les relevés.</p>{/if}
+  </dialog>
+  {#if expandedChart}
+    <dialog class="history-dialog expanded-chart" bind:this={expanded} aria-label="Graphique agrandi"
+      onclose={() => { expandedKey = ''; }}>
+      <div class="expanded-chart-body">
+        <header class="history-toolbar" aria-label="Commandes du graphique">
+          <div class="history-toolbar">
+            <button type="button" onclick={() => moveExpanded(-1)} aria-label="Graphique précédent">‹</button>
+            <button type="button" onclick={() => moveExpanded(1)} aria-label="Graphique suivant">›</button>
+          </div>
+          <div class="history-toolbar">
+            {@render chartDisplay()}
+            <form method="dialog"><button type="submit">Fermer</button></form>
+          </div>
+        </header>
+        <HistoryChart rows={activityRows} resource={expandedChart.resource} counter={expandedChart.counter} icon={chartIcons[expandedChart.key]}
+          {showBalance} {showChange} expanded />
+      </div>
+    </dialog>
+  {/if}
+{/if}
+
+{#snippet rangePreset()}
+  <label class="period-control">
+    Période
+    <select value={preset} onchange={(event) => {
+      const option = event.currentTarget.value;
+      if (option === 'custom') preset = 'custom';
+      else applyPreset(presets.find(([value]) => String(value) === option)?.[0] ?? 'all');
+    }}>
+      {#each presets as [value, label] (value)}<option {value}>{label}</option>{/each}
+      <option value="custom">Dates personnalisées</option>
+    </select>
+  </label>
+{/snippet}
+
+{#snippet rangeBoundaries()}
+  <div class="history-boundaries">
+    <label>Du <input id="history-start" type="date" bind:value={start} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
+      aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} /></label>
+    <label>Au <input id="history-end" type="date" bind:value={end} oninput={() => { preset = 'custom'; page = 0; resetFlow(); }}
+      aria-invalid={reversed} aria-describedby={reversed ? 'history-date-error' : undefined} /></label>
+  </div>
+{/snippet}
+
+{#snippet chartDisplay()}
+  <div class="chart-display" role="group" aria-label="Séries des graphiques">
+    <button type="button" aria-pressed={showBalance} onclick={() => { showBalance = !showBalance; }}>Solde</button>
+    <button type="button" aria-pressed={showChange} onclick={() => { showChange = !showChange; }}>Variation</button>
+  </div>
+{/snippet}
+
+{#snippet exports()}
+  {@const unavailable = busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length}
+  {#if trading}<button type="button" disabled={unavailable} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
+  <button type="button" disabled={unavailable} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>
+    {usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}
+  </button>
+{/snippet}
+
+{#snippet archiveImport(label)}
+  <label class="history-import">{label}
+    <input type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followBusy || exporting} />
+  </label>
+{/snippet}
+
+{#snippet tradeHighlights()}
+  {@render rankedItems('Objets les plus échangés dans le journal', topMoved)}
+  <div class="history-pair">
+    <HistoryChart
+      rows={monthlyFlows.map(flow => ({ date: flow.period + '-01', value: flow.balance }))}
+      counter={['value', 'Solde de platine par mois']} periodLabels
+      describeDay={(date, label) => {
+        const flow = monthlyFlows.find(entry => entry.period === date.slice(0, 7));
+        return label + ' · Reçu ' + display(flow.received) + ' p · Dépensé ' + display(flow.spent) + ' p · Solde ' + display(flow.balance, signed) + ' p';
+      }} />
+    <div class="recent-trades">
+      <HistoryChart rows={recentDays.map(day => ({ date: day.period, value: day.balance }))}
+        counter={['value', 'Échanges des dix derniers jours']}
+        describeDay={(date, label) => {
+          const flow = recentDays.find(entry => entry.period === date);
+          const countText = count.format(flow.transactions) + ' transaction(s)';
+          return label + ' · ' + countText + ' · Solde ' + display(flow.balance, signed) + ' p';
+        }} />
+      {#if todayTrades}
+        <p class="history-note">Aujourd’hui · {todayTrades.sales} ventes · {todayTrades.purchases} achats · {todayTrades.swaps} trocs</p>
+        <details class="trade-flow">
+          <summary>Détail jour par jour</summary>
+          <div class="inventory-table trade-years-table">
+            <table>
+              <thead><tr><th scope="col">Jour</th><th scope="col">Reçu</th><th scope="col">Dépensé</th><th scope="col">Solde</th><th scope="col">Transactions</th></tr></thead>
+              <tbody>
+              {#each recentDays as day (day.period)}
+                <tr><th scope="row">{flowLabel(day.period, 'day')}</th>
+                  {#if day.transactions}
+                    <td>{display(day.received)}</td><td>{display(day.spent)}</td>
+                    <td>{display(day.balance, signed)}</td><td>{count.format(day.transactions)}</td>
+                  {:else}<td colspan="4">Aucune transaction dans cette source</td>{/if}
+                </tr>
+              {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {/if}
+    </div>
+  </div>
+  <div class="history-pair">
+    {@render rankedItems('Objets les plus vendus', bestSold)}
+    {@render rankedItems('Objets les plus achetés', bestBought)}
+  </div>
+  <div class="history-pair">
+    <section class="history-panel" aria-label="Ventilation des transactions">
+      <h2>Transactions par type</h2>
+      <ul class="trade-ranking">
+        <li><span>Ventes</span><strong>{display(tradeTotals.sales)}</strong></li>
+        <li><span>Achats</span><strong>{display(tradeTotals.purchases)}</strong></li>
+        <li><span>Trocs</span><strong>{display(tradeTotals.swaps)}</strong></li>
+      </ul>
+    </section>
+    {#if usingLedger && tradePartners.length}
+      <section class="history-panel" aria-label="Partenaires les plus fréquents">
+        <h2>Partenaires les plus fréquents</h2>
+        <ul class="trade-ranking">
+          {#each tradePartners as [name, transactions] (name)}
+            <li><span>{name}</span><strong>{count.format(transactions)}</strong></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet rankedItems(title, items)}
+  <section class="history-panel" aria-label={title}>
+    <h2>{title}</h2>
+    {#if items.length}
+      <ul class="trade-ranking" class:ranking-grid={items === topMoved}>
+        {#each items as item (item.key)}
+          <li><span>{item.name}</span><strong>{display(item.quantity)}</strong></li>
+        {/each}
+      </ul>
+    {:else}<p>Aucun objet identifiable pour cette sélection.</p>{/if}
+  </section>
+{/snippet}
+
+{#snippet statsTradeRail()}
+  <section class="stats-trade-rail" aria-labelledby="stats-trade-title">
+    <div class="stats-trade-header">
+      <h2 id="stats-trade-title">Échanges du registre</h2>
+      <button type="button" disabled={ledgerBusy} onclick={loadLedger}>Actualiser</button>
+    </div>
+    <div class="stats-trade-types" role="group" aria-label="Type d’échange">
+      {#each [['', 'Tous'], ['Vente', 'Ventes'], ['Achat', 'Achats'], ['Échange', 'Trocs']] as [value, label] (value)}
+        <button type="button" aria-pressed={railKind === value} onclick={() => { railKind = value; railLimit = pageSize; }}>
+          {label} <small>{count.format(railCounts[value] ?? 0)}</small>
+        </button>
+      {/each}
+    </div>
+    <label class="rail-search">
+      <span class="sr-only">Rechercher un objet ou un partenaire</span>
+      <input type="search" bind:value={railQuery} placeholder="Objet ou partenaire…" oninput={() => { railLimit = pageSize; }}>
+    </label>
+    {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
+    {#if ledgerBusy && !localTrades}<p class="history-note" role="status">Lecture du registre…</p>
+    {:else if !railRows.length}<p class="history-note">{localTrades?.rows.length ? 'Aucun échange pour cette sélection.' : 'Aucun échange enregistré.'}</p>{/if}
+    <ul class="stats-trade-list">
+      {#each railRows.slice(0, railLimit) as row (row.id)}
+        <li>
+          <div class="rail-entry-title">
+            <span class="trade-kind" data-kind={row.kind}>{row.kind}</span>
+            <strong>{display(row.platinum)} p</strong>
+            <time datetime={new Date(row.date).toISOString()}>{time.format(new Date(row.date))}</time>
+          </div>
+          {#if row.partner}<p>{row.partner}</p>{/if}
+          <ul class="ledger-items">
+            {#each row.items as item}<li><small>{item.direction}</small> {item.name} ×{display(item.quantity)}</li>{/each}
+          </ul>
+        </li>
+      {/each}
+    </ul>
+    {#if railRows.length > railLimit}
+      <button type="button" onclick={() => { railLimit += pageSize; }}>Afficher plus d’échanges</button>
+    {/if}
+  </section>
+{/snippet}
+
+{#snippet historyTable()}
   {#if rows.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
     <div class="inventory-table history-table" role="region" aria-labelledby="history-results" tabindex="0">
@@ -824,7 +1153,12 @@
             <tr>
               <th scope="row">{trading ? time.format(new Date(row.date)) : row.date}</th>
               {#if trading}
-                <td>{row.kind}</td><td>{row.items.map(item => item.direction + ' · ' + item.name + ' ×' + display(item.quantity)).join(' / ') || '—'}</td>
+                <td><span class="trade-kind" data-kind={row.kind}>{row.kind}</span></td>
+                <td>{#if row.items.length}
+                  <ul class="ledger-items">
+                    {#each row.items as item}<li><small>{item.direction}</small> {item.name} ×{display(item.quantity)}</li>{/each}
+                  </ul>
+                {:else}—{/if}</td>
                 <td>{display(row.platinum)}</td><td>{display(row.credits)}</td><td>{display(row.tax)}</td>
                 {#if usingLedger}
                   <td>{row.partner ?? '—'}</td>
@@ -848,27 +1182,89 @@
       <button onclick={() => { page = activePage + 1; }} disabled={activePage + 1 === pages}>Suivante</button>
     </div>
   {/if}
-{/if}
-
-{/if}
+{/snippet}
 
 <style>
-  .history-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: 1rem; }
-  .history-import input { max-width: 100%; }
+  .history-heading { flex-wrap: wrap; align-items: center; gap: .55rem 1rem; }
+  .history-heading h1 { margin-block: 0; }
+  .history-tabs { display: flex; flex-wrap: wrap; border-block-end: 1px solid var(--border); margin-block: .45rem .85rem; }
+  .history-tabs button { border: 0; border-radius: 0; border-block-end: 3px solid transparent; background: transparent; padding: .5rem 1rem; color: var(--muted); font: 500 1rem/1.5 var(--electron-display); }
+  .history-tabs button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
+  .history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .history-actions { justify-content: flex-end; }
+  .history-toolbar button, .period-control select, .history-import { padding: .36rem .62rem; font-size: .84rem; }
+  .history-import { position: relative; display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: .4rem; background: var(--control); }
+  .history-import:has(input:enabled):hover { border-color: var(--accent); color: var(--accent); }
+  .history-import:has(input:disabled) { opacity: .48; }
+  .history-import:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .history-import input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; }
+  .stats-controls { margin-block: .5rem .85rem; }
+  .chart-display { display: flex; gap: .25rem; }
+  .chart-display button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
+  .period-control { display: inline-flex; align-items: center; gap: .35rem; font-size: .86rem; }
+  .stats-follow, .session-summary { margin-block: .65rem; }
+  .stats-follow-body { margin-block: .45rem; padding: .65rem .85rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--panel); }
   .stats-follow .notice:empty { margin: 0; }
-  .stats-mode { display: flex; flex-wrap: wrap; gap: .75rem; }
-  .session-summary { margin-block: 1rem; }
-  .history-export { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
-  .history-dates { min-inline-size: 0; margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; }
-  .history-presets, .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }
-  .history-boundaries { margin-top: .65rem; }
-  .history-boundaries > div { display: grid; gap: .25rem; }
-  .history-boundaries label { font-size: .86rem; color: var(--muted); }
-  .recent-trades { display: block; margin-block: 1rem; }
-  .trade-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; }
-  .trade-totals > div { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .65rem; }
-  .trade-totals dt { color: var(--muted); }
+  .stats-mode { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem; min-inline-size: 0; }
+  .source-toggle { border: 0; padding: 0; margin: .75rem 0 .45rem; }
+  .trade-range { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .9rem .35rem; }
+  .trade-range-presets button { padding: .2rem .4rem; }
+  .trade-range-presets button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
+  .stats-mode legend { color: var(--muted); font-size: .8rem; }
+  .history-dates { min-inline-size: 0; margin: .5rem 0 1rem; border: 1px solid var(--border); border-radius: .45rem; }
+  .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }
+  .history-boundaries label { display: flex; align-items: center; gap: .3rem; font-size: .8rem; color: var(--muted); }
+  .history-boundaries input { padding: .18rem .35rem; }
+  .history-status:empty { margin: 0; }
+  .history-note { color: var(--muted); font-size: .84rem; }
+  .history-panel { min-inline-size: 0; padding: .65rem .8rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
+  .history-panel h2 { color: var(--muted); font-size: .88rem; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; margin: 0 0 .35rem; }
+  .history-section-title { margin-block-start: 1.25rem; }
+  .history-charts-frame { container: history-charts / inline-size; }
+  .stats-content-frame { container: stats-content / inline-size; }
+  .stats-content { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .8rem 1rem; }
+  @container stats-content (inline-size >= 67rem) {
+    .stats-content { grid-template-columns: minmax(0, 1fr) 20rem; }
+    .stats-trade-rail { border-inline-start: 1px solid var(--border); padding-inline-start: .8rem; }
+  }
+  .stats-primary, .stats-trade-rail { min-inline-size: 0; }
+  .stats-trade-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .stats-trade-header h2 { margin: 0; font-size: .79rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .stats-trade-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; margin-block: .4rem; }
+  .stats-trade-types button, .stats-trade-header button { padding: .2rem .4rem; font-size: .78rem; }
+  .stats-trade-types button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
+  .stats-trade-types small { color: var(--muted); }
+  .rail-search input { inline-size: 100%; padding: .3rem .5rem; font-size: .83rem; }
+  .stats-trade-list { list-style: none; padding: 0; margin: .55rem 0; max-block-size: 64dvh; overflow-y: auto; }
+  .stats-trade-list > li { padding: .5rem; margin-block-end: .4rem; background: var(--panel); border: 1px solid var(--border); border-radius: .4rem; font-size: .8rem; overflow-wrap: anywhere; }
+  .rail-entry-title { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .4rem; }
+  .rail-entry-title time { margin-inline-start: auto; color: var(--muted); font-size: .72rem; white-space: nowrap; }
+  .stats-trade-list p { margin-block: .15rem; }
+  .history-charts, .history-pair { display: grid; gap: .75rem; margin-block: .75rem; }
+  .history-charts { grid-template-columns: minmax(0, 1fr); }
+  .history-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); }
+  @container history-charts (inline-size >= 42rem) {
+    .history-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .recent-trades { min-inline-size: 0; }
+  .recent-trades :is(.history-note, details) { margin: .35rem 0 0; }
+  .trade-ranking { display: grid; gap: 0 .85rem; list-style: none; padding: 0; margin: 0; }
+  .ranking-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+  .trade-ranking li { display: flex; gap: .6rem; justify-content: space-between; align-items: baseline; padding-block: .38rem; border-block-end: 1px solid var(--border); }
+  .trade-ranking li span { min-inline-size: 0; overflow-wrap: anywhere; }
+  .trade-ranking li strong { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .trade-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .5rem; }
+  .trade-totals > div { min-inline-size: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; }
+  .trade-totals dt { color: var(--muted); font-size: .79rem; }
   .trade-totals dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .primary-totals dd, .session-strip dd { font-family: var(--electron-display, inherit); font-size: 1.4rem; line-height: 1.2; }
+  .trade-totals.primary-totals { gap: .25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; padding: .55rem; text-align: center; }
+  .primary-totals > div { border: 0; border-inline-end: 1px solid var(--border); border-radius: 0; }
+  .primary-totals > div:last-child { border-inline-end: 0; }
+  .primary-totals .trade-name { font-size: 1rem; }
+  .trade-totals small { color: var(--muted); font-size: .76rem; }
+  .positive { color: var(--success); }
+  .negative { color: var(--electron-danger, #c55664); }
   .trade-flow { margin-block: 1rem; }
   .trade-flow summary { cursor: pointer; }
   .trade-flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .6rem; }
@@ -885,5 +1281,20 @@
   .trade-items-table small { display: block; color: var(--muted); overflow-wrap: anywhere; }
   .history-table table { min-inline-size: 32rem; }
   .history-table th:first-child { white-space: nowrap; }
-  .history-counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem; }
+  .trade-kind { display: inline-block; padding: .15rem .4rem; border-radius: .25rem; background: var(--control); color: var(--muted); font-size: .76rem; }
+  .trade-kind[data-kind='Vente'] { color: var(--success); }
+  .trade-kind[data-kind='Achat'] { color: var(--electron-blue, var(--accent)); }
+  .ledger-items { list-style: none; margin: 0; padding: 0; }
+  .ledger-items small { color: var(--muted); }
+  .history-dialog { max-inline-size: calc(100vw - 2rem); color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .65rem; padding: .85rem; }
+  .history-dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .history-dialog header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem; }
+  .history-dialog header h2 { margin: 0; font-size: 1rem; }
+  .resource-picker { inline-size: min(45rem, calc(100vw - 2rem)); max-block-size: min(82dvh, 36rem); overflow: auto; }
+  .ledger-dialog { inline-size: min(44rem, calc(100vw - 2rem)); max-block-size: 85dvh; overflow: auto; }
+  .ledger-dialog h2 { margin-block: 0 .3rem; font-size: 1.15rem; }
+  .resource-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .4rem; margin-block-start: .7rem; }
+  .resource-options label { padding: .35rem .45rem; background: var(--control); border: 1px solid var(--border); border-radius: .35rem; }
+  .expanded-chart { inline-size: 86vw; block-size: 72dvh; }
+  .expanded-chart-body { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; }
 </style>

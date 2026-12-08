@@ -17,6 +17,9 @@
   let dialog;
   const acquisition = $state({});
   let modalClosed = false;
+  const previewId = $derived(item.id);
+  let itemPreview = $state.raw(null);
+  const componentRecipes = $derived(itemPreview?.detail?.recipes?.filter(recipe => recipe.materials.length) ?? []);
   let wikiError = $state('');
   const prices = $state({});
   const relicSources = $state({});
@@ -165,11 +168,23 @@
     if ('closedBy' in dialog) dialog.closedBy = 'any';
     else removeBackdropFallback = listenForBackdropDismiss(dialog);
     dialog.showModal();
+    void showBaro();
     void loadSources(item);
     return () => {
       modalClosed = true;
       removeBackdropFallback?.();
     };
+  });
+
+  $effect(() => {
+    const id = previewId;
+    const revision = inventoryRevision;
+    if (typeof id !== 'string' || !id.startsWith('/Lotus/')) return;
+    let active = true;
+    void invoke('world_item_detail', { id }).then(detail => {
+      if (active && !modalClosed) itemPreview = { detail, revision };
+    }).catch(() => {});
+    return () => { active = false; };
   });
 
   $effect(() => {
@@ -669,7 +684,7 @@
   </li>
 {/snippet}
 
-{#snippet baroDetails(target)}
+{#snippet baroDetails(target, showSummary = false)}
   {@const current = baroCurrentOffer(baroHistory, target.id, baroNow)}
   {@const seen = baroLastSeen(baroHistory, target.id, baroNow)}
   <details ontoggle={(event) => { if (event.currentTarget.open) void showBaro(); }}>
@@ -682,21 +697,70 @@
       <button type="button" onclick={showBaro}>Réessayer</button>
     {:else if !current}<p>Aucune apparition de cet objet dans l’historique disponible.</p>{/if}
   </details>
+  {#if showSummary}
+    <span class="baro-summary" role="status">
+      {#if current}<span class="baro-active">En vente</span>
+      {:else if seen != null}Dernière apparition le {baroDate.format(seen)}
+      {:else if baroBusy}Chargement…
+      {:else if baroError || baroHistory?.historyWarning || !baroHistory?.history}Historique indisponible
+      {:else}Aucune apparition enregistrée
+      {/if}
+    </span>
+  {/if}
 {/snippet}
 
-<dialog bind:this={dialog} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
-  <header>
-    <div class="detail-title">
-      <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-      <h2 id="sacrifice-detail-title">{item.name}</h2>
+<dialog bind:this={dialog} data-sacrifice-detail aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
+  <header class="sacrifice-header">
+    <div class="sacrifice-image">
+      <RelicImage image={item.image} fallback={item.fallback_image} size={94} />
     </div>
-    <!-- svelte-ignore a11y_autofocus (A native modal starts on its close control.) -->
-    <form method="dialog"><button autofocus>Fermer</button></form>
+    <div class="sacrifice-identity">
+      <div class="sacrifice-title-row">
+        <h2 id="sacrifice-detail-title">{item.name}</h2>
+        <div class="sacrifice-header-actions">
+          {#if !parentDetail}
+            {#if !selectedComponent}
+              <button class="header-button recipe-button" type="button" bind:this={recipeToggle}
+                aria-disabled={!recipeTree && (recipeBusy || !stockFresh)}
+                aria-expanded={recipeVisible} aria-controls={recipeTree ? 'sacrifice-recipe-content' : undefined}
+                onclick={toggleRecipeVisibility}>{recipeVisible ? 'Revenir aux détails' : 'Afficher l’arbre de fabrication'}</button>
+            {/if}
+            <button type="button" class="header-button wiki-button" aria-label="Ouvrir sur le Wiki"
+              title="Ouvrir sur le Wiki" onclick={() => openWiki(item)}>
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+                <path d="M9 2h5v5l-1.8-1.8L9 8.4 7.6 7l3.2-3.2L9 2zM4 4h3v1.5H4v7h7V9.5h1.5V13a.5.5 0 0 1-.5.5H3.5A.5.5 0 0 1 3 13V4.5A.5.5 0 0 1 3.5 4H4z" />
+              </svg>
+              Wiki
+            </button>
+          {/if}
+          <form method="dialog">
+            <!-- svelte-ignore a11y_autofocus (A native modal starts on its close control.) -->
+            <button class="header-button close-button" aria-label="Fermer" title="Fermer" autofocus>×</button>
+          </form>
+        </div>
+      </div>
+      {#if !parentDetail && !selectedComponent}
+        {#if itemPreview?.detail}
+          <div class="sacrifice-tags">
+            {#if itemPreview.detail.prime}<span class="prime">Prime</span>{/if}
+            {#if itemPreview.detail.vaulted}<span class="vaulted">En voûte</span>{/if}
+            {#if itemPreview.detail.mastered && stockFresh && itemPreview.revision === inventoryRevision}
+              <span class="mastered">Maîtrisé</span>
+            {/if}
+            {#if itemPreview.detail.category}<small>{itemPreview.detail.category}</small>{/if}
+          </div>
+        {/if}
+        <div class="sacrifice-meta">{@render baroDetails(item, true)}</div>
+        {#if itemPreview?.detail?.description}
+          <p class="sacrifice-description">{itemPreview.detail.description}</p>
+        {/if}
+      {/if}
+    </div>
   </header>
 
   {#if parentDetail}
     {@const parent = parentDetail.parent}
-    <section aria-labelledby="sacrifice-parent-title">
+    <section class="sacrifice-body" aria-labelledby="sacrifice-parent-title">
       <button type="button" onclick={closeParent}>Revenir à la fiche précédente</button>
       <h2 id="sacrifice-parent-title" tabindex="-1" bind:this={parentHeading}>{parent.name}</h2>
       {@render acquisitionList(parent, acquisition[parent.id])}
@@ -704,14 +768,37 @@
       <button type="button" onclick={() => openWiki(parent)}>Ouvrir cet objet sur le Wiki</button>
     </section>
   {/if}
-  <div hidden={parentDetail !== null} inert={parentDetail !== null}>
-  <dl aria-label="Quantités du sacrifice">
+  <div class="sacrifice-body" hidden={parentDetail !== null} inert={parentDetail !== null}>
+  <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
     <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
     <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
     <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
   </dl>
   {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
   <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
+
+  {#if !recipeVisible && !selectedComponent && componentRecipes.length}
+    <section aria-labelledby="sacrifice-components-title">
+      <h3 id="sacrifice-components-title">Composants</h3>
+      {#if item.count > 1}<p class="components-note">Quantités pour une fabrication.</p>{/if}
+      {#each componentRecipes as recipe (recipe.blueprint)}
+        {#if componentRecipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
+        <dl class="component-list">
+          {#each recipe.materials as material (material.id)}
+            {@const available = stockFresh && itemPreview.revision === inventoryRevision ? material.available : null}
+            {@const covered = available != null && BigInt(available) >= BigInt(material.needed)}
+            <div>
+              <dt>{material.name}</dt>
+              <dd class:covered class:missing={available != null && !covered}
+                title={available == null ? 'Quantité disponible inconnue' : undefined}>
+                {available == null ? '—' : treeAmount(available)} / {treeAmount(material.needed)}
+              </dd>
+            </div>
+          {/each}
+        </dl>
+      {/each}
+    </section>
+  {/if}
 
   <h3>Sources d’acquisition</h3>
   {@render acquisitionList(item, acquisition[item.id])}
@@ -721,9 +808,7 @@
         Objet parent · {parents[item.id].name}
       </button>
     {/if}
-    {@render baroDetails(item)}
   {/if}
-  <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
   {#if recipeStale}
     <p role="status">Les quantités de cet arbre proviennent d’un instantané précédent.</p>
     <button type="button" aria-disabled={!stockFresh || recipeBusy} onclick={recalculateRecipe}>Recalculer l’arbre de fabrication</button>
@@ -751,19 +836,13 @@
       {@render marketPrice(node, prices[node.id])}
     </section>
   {/if}
-  {#if !selectedComponent}
-    <div class="detail-title">
-      {#if recipeHistory.length}
-        <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
-      {/if}
-      <button type="button" bind:this={recipeToggle} aria-disabled={!recipeTree && (recipeBusy || !stockFresh)}
-        aria-expanded={recipeVisible} aria-controls={recipeTree ? 'sacrifice-recipe-content' : undefined}
-        onclick={toggleRecipeVisibility}>{recipeVisible ? 'Revenir aux détails' : 'Afficher l’arbre de fabrication'}</button>
-    </div>
+  {#if !selectedComponent && recipeHistory.length}
+    <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
   {/if}
   {#if recipeTree}
     <section id="sacrifice-recipe-content" aria-labelledby="sacrifice-recipe-title"
       hidden={!recipeVisible || selectedComponent !== null}>
+      <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
       <h4 tabindex="-1" bind:this={recipeHeading}>{recipeTree.root.name}</h4>
       {#if recipeTree.requested_is_blueprint}
         <p>Ce schéma permet de fabriquer {recipeTree.root.name}.{recipeHistory.length
@@ -816,12 +895,11 @@
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
   <p role="status">{recipeStatus}</p>
   {#if !selectedComponent}{@render marketPrice(priceTarget, prices[priceTarget.id])}{/if}
-  <footer>
-    {#if acquisition[item.id]?.rows?.length}<button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button>{/if}
-    <button type="button" onclick={() => openWiki(item)}>Ouvrir sur le Wiki</button>
-  </footer>
+  {#if acquisition[item.id]?.rows?.length}
+    <footer><button type="button" onclick={() => navigate(onSources)}>Consulter les sources dans l’onglet Wiki</button></footer>
+  {/if}
   </div>
-  {#if wikiError}<p class="notice" role="alert">{wikiError}</p>{/if}
+  {#if wikiError}<p class="notice wiki-error" role="alert">{wikiError}</p>{/if}
 </dialog>
 
 {#if detailedSource}
@@ -833,13 +911,106 @@
 {/if}
 
 <style>
-  dialog { inline-size: min(36rem, calc(100% - 2rem)); max-block-size: calc(100% - 2rem); overflow: auto;
-    color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; padding: 1rem; }
+  dialog {
+    inline-size: min(620px, 90vw);
+    max-block-size: 85vh;
+    overflow-y: auto;
+    color: inherit;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: .78rem;
+    padding: 0;
+  }
   dialog:modal { overscroll-behavior: contain; }
-  dialog::backdrop { background: rgb(0 0 0 / 55%); overflow: hidden; overscroll-behavior: contain; }
-  header, footer, .detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
-  header { justify-content: space-between; }
-  h2 { margin: 0; }
+  dialog::backdrop { background: rgb(6 10 18 / 60%); overflow: hidden; overscroll-behavior: contain; }
+  .sacrifice-header { align-items: flex-start; gap: .85rem; padding: 1rem 1rem 0; }
+  .sacrifice-image {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: min(108px, 24%);
+    aspect-ratio: 1;
+    background: var(--control);
+    border-radius: .62rem;
+  }
+  .sacrifice-image :global(img) { max-inline-size: 87%; max-block-size: 87%; }
+  .sacrifice-identity { flex: 1; min-inline-size: 0; }
+  .sacrifice-title-row, .sacrifice-header-actions, .detail-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+  }
+  .sacrifice-header-actions { gap: .2rem; margin-inline-start: auto; }
+  h2 {
+    margin: 0;
+    font: 700 1.4rem/1.25 var(--electron-display);
+    overflow-wrap: anywhere;
+  }
+  .header-button {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    block-size: 2rem;
+    padding: 0 .5rem;
+    border: 0;
+    border-radius: .42rem;
+    background: transparent;
+    color: var(--muted);
+    font: .75rem var(--electron-display);
+  }
+  .header-button:hover { background: var(--control); color: inherit; }
+  .recipe-button {
+    block-size: auto;
+    min-block-size: 1.45rem;
+    border: 1px solid var(--border);
+    border-radius: .25rem;
+    font-family: inherit;
+  }
+  .recipe-button[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+  .recipe-button[aria-disabled=true] { opacity: .5; cursor: not-allowed; }
+  .close-button { font-size: 1.5rem; line-height: 1; }
+  .sacrifice-tags, .sacrifice-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem; }
+  .sacrifice-tags:not(:empty) { margin-block-start: .3rem; }
+  .sacrifice-tags { font: 600 .64rem/1.5 var(--electron-display); letter-spacing: .03em; }
+  .sacrifice-tags span {
+    padding: .14rem .4rem;
+    border-radius: .28rem;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    text-transform: uppercase;
+  }
+  .sacrifice-tags small { font-size: inherit; color: var(--muted); }
+  .sacrifice-tags .prime { color: var(--accent); }
+  .sacrifice-tags .vaulted { color: var(--electron-danger); }
+  .sacrifice-tags .mastered, .baro-active { color: var(--success); }
+  .sacrifice-meta { margin-block-start: .45rem; color: var(--muted); font-size: .82rem; }
+  .sacrifice-meta :global(summary) { cursor: pointer; }
+  .sacrifice-meta:has(:global(details[open])) .baro-summary { display: none; }
+  .sacrifice-description { margin-block: .3rem 0; font-size: .82rem; line-height: 1.35; }
+  .sacrifice-body, .wiki-error { padding: .8rem 1rem 1rem; }
+  .sacrifice-body h3 {
+    margin-block: .7rem .42rem;
+    font: 600 .95rem/1.5 var(--electron-display);
+    letter-spacing: .03em;
+  }
+  .sacrifice-quantity { margin: 0 0 .7rem; font-size: .82rem; }
+  .sacrifice-quantity dd { font-variant-numeric: tabular-nums; }
+  .components-note { font-size: .82rem; }
+  .component-list { display: block; margin: 0; }
+  .component-list > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .5rem;
+    padding-block: .35rem;
+    border-block-end: 1px dashed var(--border);
+  }
+  .component-list > div:last-child { border-block-end: 0; }
+  .component-list dt { color: inherit; }
+  .component-list dd { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .component-list .covered { color: var(--success); }
+  .component-list .missing { color: var(--electron-danger); }
+  footer { margin-block-start: .6rem; }
   dl { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; }
   dt, .sources span { color: var(--muted); }
   dd { margin: 0; }

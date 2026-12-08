@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { projectHistoryChart, projectHistoryCounter, summarizeHistoryCounter } from './historyChart.js';
+import { fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
 
 const row = (date, balance) => ({ date, resources: [{ id: 'plat', balance }] });
 
@@ -22,6 +22,20 @@ test('A measured zero stays visible and missing balances are never fabricated', 
   assert.equal(model.points[0].value, 0n);
 });
 
+test('a balance and a change share the labelled axis without treating missing values as zero', () => {
+  const rows = [
+    { date: '2026-01-01', resources: [{ id: 'plat', balance: '200', delta: '-50' }] },
+    { date: '2026-01-02', resources: [{ id: 'plat', balance: null, delta: '0' }] },
+    { date: '2026-01-03', resources: [{ id: 'plat', balance: '250', delta: null }] },
+  ];
+  const model = projectHistoryResources(rows, 'plat', true, true);
+  assert.deepEqual([model.low, model.high, model.zero], [-50n, 250n, 83.34]);
+  assert.deepEqual(model.bars.map(({ value, y }) => [value, y]), [[-50n, 100], [0n, 83.34]]);
+  assert.deepEqual(model.line.map(({ value, date }) => [value, date]), [[200n, '2026-01-01'], [250n, '2026-01-03']]);
+  assert.deepEqual(model.paths.map(path => path.length), [1, 1]);
+  assert.equal(projectHistoryResources(rows, 'plat', false, false), null);
+});
+
 test('daily counters preserve large totals, measured zeros and missing dates', () => {
   const rows = [
     { date: '2024-03-01', relics: '9007199254740993', trades: null },
@@ -37,4 +51,14 @@ test('daily counters preserve large totals, measured zeros and missing dates', (
     ['2024-02-27', 10n], ['2024-02-28', 0n], ['2024-03-01', 9007199254740993n],
   ]);
   assert.deepEqual(model.paths.map(path => path.length), [2, 1]);
+});
+
+test('the monthly ledger chart includes empty calendar months across a year boundary', () => {
+  const february = { period: '2026-02', received: 45n, spent: 36n, balance: 9n };
+  assert.deepEqual(fillTradeChartMonths([february], '2025-12-29', '2026-02-02'), [
+    { period: '2025-12', received: 0n, spent: 0n, balance: 0n },
+    { period: '2026-01', received: 0n, spent: 0n, balance: 0n },
+    february,
+  ]);
+  assert.deepEqual(fillTradeChartMonths([], '2025-12-29', '2026-02-02'), []);
 });

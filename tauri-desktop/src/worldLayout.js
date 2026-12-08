@@ -2,11 +2,13 @@ export const WORLD_MODULES = {
   week: 'Cette semaine',
   cycles: 'Cycles planétaires',
   resets: 'Réinitialisations',
+  darvo: 'Offre de Darvo',
   vendors: 'Vendeurs',
   resurgence: 'Résurgence Prime',
   circuit: 'Circuit',
+  teshin: 'Offre hebdomadaire de Teshin',
   fissures: 'Fissures',
-  activities: 'Activités',
+  'fissure-alerts': 'Alertes de fissures',
   invasions: 'Invasions',
   nightwave: 'Boutique des Ondes nocturnes',
   baro: 'Baro Ki’Teer',
@@ -14,11 +16,13 @@ export const WORLD_MODULES = {
 };
 
 const moduleIds = Object.keys(WORLD_MODULES);
+const leftColumn = ['cycles', 'resets', 'resurgence', 'circuit', 'teshin', 'fissures'];
+const rightColumn = ['fissure-alerts', 'invasions', 'darvo', 'vendors', 'nightwave'];
 export const DEFAULT_WORLD_LAYOUT = {
-  order: moduleIds,
+  order: ['week', ...leftColumn, ...rightColumn, 'baro', 'bounties'],
   hidden: [],
-  wide: ['week', 'vendors', 'baro', 'bounties'],
-  columns: {},
+  wide: ['week', 'baro', 'bounties'],
+  columns: Object.fromEntries([...leftColumn.map(id => [id, 1]), ...rightColumn.map(id => [id, 2])]),
 };
 const MAX_WORLD_PRESETS = 24;
 export const MAX_WORLD_PRESET_NAME = 60;
@@ -31,18 +35,39 @@ export function normalizeWorldLayout(value) {
   const oldLayout = Array.isArray(value?.order) && value.order.includes('activities') && !value.order.includes('invasions');
   const order = oldLayout ? value.order.flatMap(id => id === 'activities' ? [id, 'invasions'] : [id]) : value?.order;
   const hidden = knownIds(value?.hidden);
-  if (oldLayout && hidden.includes('activities') && !hidden.includes('invasions')) hidden.push('invasions');
+  if (oldLayout && Array.isArray(value.hidden) && value.hidden.includes('activities') && !hidden.includes('invasions')) hidden.push('invasions');
   const wide = Array.isArray(value?.wide) ? knownIds(value.wide) : DEFAULT_WORLD_LAYOUT.wide;
+  const savedOrder = knownIds(order);
   const columns = Object.fromEntries(moduleIds.flatMap(id => {
-    const column = value?.columns?.[id];
+    const column = savedOrder.includes(id) ? value?.columns?.[id] : DEFAULT_WORLD_LAYOUT.columns[id];
     return !wide.includes(id) && (column === 1 || column === 2) ? [[id, column]] : [];
   }));
   return {
-    order: [...new Set([...knownIds(order), ...moduleIds])],
+    order: [...new Set([...savedOrder, ...DEFAULT_WORLD_LAYOUT.order])],
     hidden: hidden.length < moduleIds.length ? hidden : [],
     wide,
     columns,
   };
+}
+
+// Make each column a single grid child so opening a panel never shifts the other column.
+export function planWorldOverview(layout, modules, wide) {
+  const rows = [];
+  let columns = null;
+  for (const id of modules) {
+    if (!wide || layout.wide.includes(id)) {
+      columns = null;
+      rows.push({ id });
+      continue;
+    }
+    if (!columns) {
+      columns = [[], []];
+      rows.push({ id, columns });
+    }
+    const automatic = columns[0].length <= columns[1].length ? 1 : 2;
+    columns[(layout.columns[id] ?? automatic) - 1].push(id);
+  }
+  return rows;
 }
 
 export function normalizeWorldLayouts(value) {
@@ -55,11 +80,11 @@ export function normalizeWorldLayouts(value) {
 
 // Project the World part of WFHelper's presets onto the Rust panels.
 export const WORLD_LAYOUT_PRESETS = [
-  ['compactTrader', 'Échanges', ['fissures', 'cycles', 'vendors', 'activities', 'baro'], ['resets', 'circuit', 'bounties']],
-  ['dailyChecklist', 'Suivi quotidien', ['resets', 'cycles', 'fissures', 'activities', 'vendors', 'bounties', 'baro'], ['circuit']],
-  ['relicFarmer', 'Collecte de reliques', ['fissures', 'cycles', 'vendors', 'circuit', 'bounties', 'baro'], ['activities', 'resets']],
-  ['masteryFocus', 'Maîtrise', ['circuit', 'vendors', 'cycles', 'fissures', 'resets', 'baro'], ['activities', 'bounties']],
-  ['runAnalyst', 'Analyse de partie', ['cycles', 'resets', 'fissures', 'activities'], ['vendors', 'circuit', 'baro', 'bounties']],
+  ['compactTrader', 'Échanges', ['fissures', 'cycles', 'vendors', 'invasions', 'baro'], ['resets', 'circuit', 'bounties']],
+  ['dailyChecklist', 'Suivi quotidien', ['resets', 'cycles', 'fissures', 'invasions', 'vendors', 'bounties', 'baro'], ['circuit']],
+  ['relicFarmer', 'Collecte de reliques', ['fissures', 'cycles', 'vendors', 'circuit', 'bounties', 'baro'], ['invasions', 'resets']],
+  ['masteryFocus', 'Maîtrise', ['circuit', 'vendors', 'cycles', 'fissures', 'resets', 'baro'], ['invasions', 'bounties']],
+  ['runAnalyst', 'Analyse de partie', ['cycles', 'resets', 'fissures', 'invasions'], ['vendors', 'circuit', 'baro', 'bounties']],
 ].map(([id, name, order, hidden]) => ({
   id, name, layout: normalizeWorldLayout({ order, hidden }),
 }));

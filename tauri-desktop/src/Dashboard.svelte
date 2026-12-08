@@ -8,11 +8,20 @@
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
+  import { cycleDisplay } from './worldCycles.js';
+  import { NAV_ICON_URLS } from '../../src/lib/navIconUrls.js';
 
   let { data, busy, error, refresh, openWorld, openFoundry, tradeHistory = null,
     activityHistory = $bindable({}), openHistory, marketObservations, openMarket, openMasteryGoals } = $props();
 
   const preference = 'wfhelper-dashboard-layout-v1';
+  const fissurePreference = 'wfhelper-dashboard-fissures-v1';
+  const fissureEras = ['Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia'];
+  const widgetIcons = {
+    cycles: 'world', fissures: 'world', baro: 'world', foundry: 'foundry',
+    goals: 'foundry', masteryGoals: 'mastery', inventoryValue: 'inventory',
+    marketAlerts: 'market', trades: 'analytics', mission: 'missions', arbitration: 'arbi',
+  };
   const destinations = {
     trades: ['Analyse des échanges', 'Voir les échanges'],
     mission: ['Missions', 'Voir les missions'],
@@ -34,6 +43,7 @@
   }
 
   let layouts = $state.raw(loadLayouts());
+  let fissureOptions = $state.raw(loadFissureOptions());
   let breakpoint = $state('narrow');
   let grid = $state(null);
   const layout = $derived(layouts[breakpoint]);
@@ -55,7 +65,9 @@
   const showArbitrations = $derived(sections.includes('arbitration'));
   const ready = $derived((foundry?.orders ?? []).filter(order =>
     Number.isFinite(order.deadline) && Math.abs(order.deadline) <= 8.64e15 && order.deadline <= now));
-  const fissures = $derived((data?.fissures ?? []).filter(row => row.end > now).sort((a, b) => a.end - b.end));
+  const fissures = $derived((data?.fissures ?? [])
+    .filter(row => row.end > now && !fissureOptions.hidden.includes(row.tier))
+    .sort((a, b) => a.end - b.end));
   const visit = $derived(data?.baro);
   const baroPresent = $derived(visit != null && now >= visit.start && now < visit.end);
   const tradeMonth = $derived(tradePeriod(now, 'month'));
@@ -66,6 +78,22 @@
   const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, 5));
   const duration = (seconds) => Number.isFinite(seconds) && seconds >= 0
     ? `${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s` : null;
+
+  function loadFissureOptions() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(fissurePreference) ?? 'null');
+      return {
+        limit: Number.isInteger(saved?.limit) && saved.limit >= 1 && saved.limit <= 20 ? saved.limit : 5,
+        hidden: Array.isArray(saved?.hidden) ? fissureEras.filter(era => saved.hidden.includes(era)) : [],
+      };
+    } catch { return { limit: 5, hidden: [] }; }
+  }
+
+  function saveFissureOptions(next) {
+    fissureOptions = next;
+    try { localStorage.setItem(fissurePreference, JSON.stringify(next)); }
+    catch { layoutError = 'Réglages de fissures conservés pour cette session.'; }
+  }
 
   function saveLayout(next) {
     layouts = { ...layouts, [breakpoint]: next };
@@ -150,7 +178,8 @@
   });
 </script>
 
-<header>
+<div class="dashboard-width">
+<header class="dashboard-heading">
   <div><h1>Tableau de bord</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}</p></div>
   <button type="button" onclick={refreshDashboard} disabled={busy || foundryBusy}>Actualiser</button>
 </header>
@@ -198,10 +227,27 @@
       </div>
     {/each}
   </fieldset>
+  {#if sections.includes('fissures')}
+    <fieldset class="fissure-options">
+      <legend>Carte Fissures</legend>
+      <label>Nombre de fissures affichées <input type="number" min="1" max="20" value={fissureOptions.limit}
+        onchange={(event) => {
+          const number = event.currentTarget.valueAsNumber;
+          if (Number.isInteger(number) && number >= 1 && number <= 20) saveFissureOptions({ ...fissureOptions, limit: number });
+          else event.currentTarget.value = fissureOptions.limit;
+        }}></label>
+      <div role="group" aria-label="Ères affichées">
+        {#each fissureEras as era (era)}
+          <label><input type="checkbox" checked={!fissureOptions.hidden.includes(era)}
+            onchange={(event) => saveFissureOptions({ ...fissureOptions,
+              hidden: event.currentTarget.checked ? fissureOptions.hidden.filter(item => item !== era) : [...fissureOptions.hidden, era] })}>{era}</label>
+        {/each}
+      </div>
+    </fieldset>
+  {/if}
   {#if layoutError}<p role="status">{layoutError}</p>{/if}
 </details>
 
-<div class="dashboard-width">
 <div class="dashboard-grid" bind:this={grid}>
 {#if breakpoint === 'wide'}
   {#each columnGroups as group (group.id)}
@@ -223,46 +269,71 @@
 </div>
 </div>
 
+{#snippet widgetAction(label, action)}
+  <button class="widget-open" type="button" aria-label={label} title={label} onclick={action}>
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+      stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9.5 2.5h4v4M13.5 2.5 8 8M12.5 9.5V13H3V3.5h3.5" />
+    </svg>
+  </button>
+{/snippet}
+
 {#snippet dashboardWidget(section)}
   <section class="dashboard-block" data-span={layout.spans[section]} aria-label={labels[section]}>
     <header>
+      <img src={NAV_ICON_URLS[widgetIcons[section]]} alt="" width="17" height="17" />
       <h2>{labels[section]}</h2>
       {#if section === 'cycles'}
-        <button type="button" onclick={() => openWorld('Cycles')}>Voir les cycles</button>
+        {@render widgetAction('Voir les cycles', () => openWorld('Cycles'))}
       {:else if section === 'fissures'}
-        <button type="button" onclick={() => openWorld('Fissures')}>Voir les fissures</button>
+        {@render widgetAction('Voir les fissures', () => openWorld('Fissures'))}
       {:else if section === 'baro'}
-        <button type="button" onclick={() => openWorld('Baro')}>Voir les offres de Baro</button>
+        {@render widgetAction('Voir les offres de Baro', () => openWorld('Baro'))}
       {:else if section === 'foundry'}
-        <button type="button" onclick={() => openFoundry('En cours')}>Voir les fabrications</button>
+        {@render widgetAction('Voir les fabrications', () => openFoundry('En cours'))}
       {:else if section === 'goals'}
-        <button type="button" onclick={() => openFoundry('Objectifs')}>Voir les objectifs</button>
+        {@render widgetAction('Voir les objectifs', () => openFoundry('Objectifs'))}
       {:else if section === 'masteryGoals' && openMasteryGoals}
-        <button type="button" onclick={openMasteryGoals}>Voir les objectifs de Maîtrise</button>
+        {@render widgetAction('Voir les objectifs de Maîtrise', openMasteryGoals)}
       {:else if section === 'inventoryValue' && openHistory}
-        <button type="button" onclick={() => openHistory('Inventaire')}>Voir l’inventaire</button>
+        {@render widgetAction('Voir l’inventaire', () => openHistory('Inventaire'))}
       {:else if section === 'marketAlerts' && openMarket}
-        <button type="button" onclick={() => openMarket(null)}>Voir le Marché</button>
+        {@render widgetAction('Voir le Marché', () => openMarket(null))}
       {:else if openHistory && destinations[section]}
-        <button type="button" onclick={() => openHistory(destinations[section][0])}>{destinations[section][1]}</button>
+        {@render widgetAction(destinations[section][1], () => openHistory(destinations[section][0]))}
       {/if}
     </header>
     {#if section === 'arbitration' && arbitrationWarning}
       <p class="notice" role="status">{activityHistory.arbitrations ? 'Dernier historique valide conservé · ' : ''}{arbitrationWarning}</p>
     {/if}
-    <div class="cards dashboard-cards">
+    <div class="dashboard-cards">
       {#if section === 'cycles'}
-        {#each data?.cycles ?? [] as cycle (cycle.name)}
-          <article><h3>{cycle.name}</h3><p>{cycle.end > now ? cycle.phase + ' · ' : ''}{remaining(cycle.end, now)}</p></article>
+        {#if data?.cycles?.length}
+          <ul class="widget-rows">
+            {#each data.cycles as cycle (cycle.name)}
+              {@const status = cycleDisplay(cycle, now)}
+              <li><strong>{cycle.name}</strong><span>{status?.phase ?? 'Périmé'}{status?.next ? ' → ' + status.next : ''}</span>
+                <time class:urgent={status?.urgent}>{status?.time ?? '—'}</time></li>
+            {/each}
+          </ul>
         {:else}
           <p>{data ? 'Aucun cycle renseigné.' : 'Relevé des cycles indisponible.'}</p>
-        {/each}
+        {/if}
       {:else if section === 'fissures'}
-        {#each fissures.slice(0, 6) as row}
-          <article><h3>{row.node}</h3><p>{row.tier} · {row.mission} · {row.mode}</p><p>{remaining(row.end, now)}</p></article>
+        {#if fissures.length}
+          <ul class="widget-rows">
+            {#each fissures.slice(0, fissureOptions.limit) as row}
+              <li><strong class="era-badge">{row.tier}</strong><span>{row.mission} · {row.node} · {row.mode}</span>
+                <time>{remaining(row.end, now)}</time></li>
+            {/each}
+          </ul>
+          {#if fissures.length > fissureOptions.limit}
+            {@const overflow = fissures.length - fissureOptions.limit}
+            <button type="button" class="widget-more" onclick={() => openWorld('Fissures')}>+ {overflow} {overflow === 1 ? 'autre fissure' : 'autres fissures'}</button>
+          {/if}
         {:else}
           <p>{data ? 'Aucune fissure active dans ce relevé.' : 'Relevé des fissures indisponible.'}</p>
-        {/each}
+        {/if}
       {:else if section === 'baro'}
         {#if visit}
           <article>
@@ -355,23 +426,40 @@
   .layout-options { margin-block-start: 1rem; }
   .layout-options summary { width: fit-content; color: var(--accent); cursor: pointer; }
   .presets { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
-  .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; border: 1px solid var(--border); }
+  .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; min-inline-size: 0; border: 1px solid var(--border); }
+  .fissure-options { margin-block-start: .55rem; }
+  .fissure-options > div { display: flex; flex-wrap: wrap; gap: .3rem .6rem; }
+  .fissure-options input[type="number"] { inline-size: 4.5rem; }
   .module-option { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(2, auto); align-items: center; gap: .45rem; }
   .module-option:has(select) { grid-template-columns: auto minmax(0, 1fr) repeat(3, auto); }
   .module-option:has(select + select) { grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); }
   .module-option input { accent-color: var(--accent); margin: 0; }
   .module-option label { padding-block: .35rem; }
   .module-option button { min-inline-size: 2rem; }
-  .dashboard-width { container: dashboard / inline-size; }
-  .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.4rem 1rem; margin-block-start: 1.4rem; }
-  .dashboard-block { min-inline-size: 0; }
+  .dashboard-width { container: dashboard / inline-size; max-inline-size: 1280px; margin-inline: auto; }
+  .dashboard-heading { align-items: end; }
+  .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-block-start: 1rem; }
+  .dashboard-block { min-inline-size: 0; min-block-size: 160px; padding: .75rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   @container dashboard (inline-size >= 49rem) {
     .dashboard-grid { --dashboard-layout-mode: wide; }
     .dashboard-column-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-    .dashboard-column { display: grid; align-content: start; gap: 1.4rem; min-inline-size: 0; }
+    .dashboard-column { display: grid; align-content: start; gap: 1rem; min-inline-size: 0; }
   }
-  .dashboard-block header { align-items: center; }
-  .dashboard-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin-block-start: .6rem; }
+  .dashboard-block header { justify-content: start; align-items: center; gap: .45rem; }
+  .dashboard-block header img { object-fit: contain; filter: var(--app-icon-filter, none); opacity: .8; }
+  .dashboard-block h2 { min-inline-size: 0; margin: 0; font: 650 1.05rem var(--electron-display, system-ui); }
+  .widget-open { display: grid; place-items: center; min-inline-size: 1.75rem; min-block-size: 1.75rem; margin-inline-start: auto; padding: .2rem; }
+  .dashboard-cards { display: grid; gap: .35rem; margin-block-start: .5rem; }
+  .dashboard-cards article { padding: .3rem 0; border-block-end: 1px solid var(--border); }
+  .dashboard-cards article:last-child { border-block-end: 0; }
+  .widget-rows { list-style: none; margin: 0; padding: 0; }
+  .widget-rows li { display: flex; align-items: baseline; gap: .45rem; padding-block: .3rem; border-block-end: 1px solid var(--border); }
+  .widget-rows li:last-child { border-block-end: 0; }
+  .widget-rows li span { flex: 1; min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; }
+  .widget-rows time { flex-shrink: 0; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+  .widget-rows .urgent { color: var(--warning); }
+  .widget-rows .era-badge { min-inline-size: 3.3rem; text-align: center; background: var(--control); border-radius: .25rem; color: var(--accent); }
+  .widget-more { justify-self: end; padding: .15rem .3rem; border: 0; background: transparent; color: var(--accent); }
   .trade-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .6rem; }
   .trade-summary dd { margin: .2rem 0 0; font-size: 1.15rem; font-weight: 650; overflow-wrap: anywhere; }
   .trade-summary summary { cursor: pointer; }

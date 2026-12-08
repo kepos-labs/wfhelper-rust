@@ -1,0 +1,115 @@
+# Parité visuelle de toutes les vues de WFHelper Rust
+
+> Appliquer les lots dans des branches de travail isolées lorsque des fichiers risquent de se chevaucher. Confier l’intégration des composants communs et la recette finale à un seul responsable. Utiliser `superpowers:subagent-driven-development` pour les lots indépendants ou `superpowers:executing-plans` pour l’intégration.
+
+**Objectif.** Retrouver dans WFHelper Rust la présentation et les parcours de la référence Electron, de l’ouverture de l’application aux fenêtres et overlays atteignables depuis ses vues.
+
+**Architecture.** Svelte 5, Tauri 2 et Rust. Reprendre les petits composants de présentation, les styles et les ressources de la référence quand leur licence et leurs dépendances le permettent. Passer les données et actions par les interfaces Tauri en place. Utiliser le [guide du dépôt](../../parite-visuelle.md) comme procédure de recette et l’[audit de réutilisation](2026-12-07-electron-reuse-audit.md) pour retrouver les sources et scénarios.
+
+## 0. Référence et point de départ
+
+- [ ] Figer Electron au SHA `06fa689715b0488eb6345b3b1649425cd5a268c8`. Partir du registre `src/lib/viewRegistry.ts`, ouvrir les parcours dans Electron et noter tout écart entre la version exécutée et les captures demandées. Pour le repli initial de Monde et l’ordre de navigation, la demande explicite et les captures du projet priment.
+- [ ] Préserver le candidat local `rust/mastery-visual`, base `ee1925f3` avec le lot Monde, Syndicats et Maîtrise déjà appliqué dans la copie de travail. Inspecter et inventorier les différences avant d’intégrer ce lot. Choisir ensuite une base commune avec ascendance et diff vérifiés. Au relevé du 8 décembre, `origin/rust/test-electron-reuse` était à `122d3604` et `origin/main` à `8908f4f4`. Recontrôler les refs au moment de l’intégration.
+- [ ] Construire la matrice en partant des **15 onglets du registre Electron**, de l’assistant de démarrage et des fenêtres annexes visibles. Pour chaque entrée, relever sous-vues, sections, ordre, filtres, sélecteurs, états, modales, raccourcis et persistance. Vérifier les accès indirects, dont Ressources rendu dans Inventaire par `ResourcesView.svelte`.
+- [ ] Choisir des jeux synthétiques communs avec identifiants, stocks, prix et horloge identiques. Utiliser `e2e/offlineScenario.ts` et les fixtures existantes. Relever les mêmes largeurs utiles CSS, zoom, langue disponible dans les deux builds, thème et position de défilement. Refaire une passe sur les chaînes françaises longues. Garder les captures et profils personnels hors de Git.
+
+## 1. Composants communs et fermeture du premier lot
+
+- [ ] **Cadre commun.** Comparer la barre latérale, les onglets, les filtres, les cartes, les en-têtes, les dialogues, la barre d’état et les fenêtres détachées. Reprendre les tokens de `src/styles/tokens.css`, les icônes de référence regroupées dans `src/lib/navIconUrls.js` par le lot local et les polices existantes avec leurs avis de licence. Consolider ce qui est déjà dans `tauri-desktop/src/{App.svelte,style.css,electronAppearance.css,SegmentedControl.svelte}`. Vérifier ouverture à la bonne vue, rail étroit, sidebar personnalisée au redémarrage, navigation clavier et retour de focus. Références `e2e/{tab-persistence,text-scale-layout,layout-filter-bars,popout-modals}.spec.ts`.
+- [ ] **Monde.** Comparer Vue d’ensemble, Arbitrages, Quotidien/Hebdo et Baro dans `WorldView.svelte` et `tauri-desktop/src/{World,WorldTracker,Arbitrations,Baro}.svelte`. Fermer les écarts de contrôles, densité et détails des trois sous-vues. Garder le repli initial demandé, le Circuit dans sa propre section et les échéances longues en jours. Vérifier à deux largeurs le passage 5 → 2 cartes, les colonnes, l’édition des rappels, le suivi des tâches, l’ouverture d’une fiche objet ou relique depuis une prime et Échap. Références `e2e/{world-overview,world-dailies,baro-planner}.spec.ts`.
+- [ ] **Syndicats.** Comparer `SyndicatesView.svelte` et `tauri-desktop/src/{Syndicates,SyndicateSacrificeDetail}.svelte`. Aligner les indicateurs de réputation, le détail du sacrifice, l’arbre et les contrôles visibles. Exercer un rang maximal et deux objectifs de deux paliers consommant le même Forma. Vérifier la répartition du stock, le total, le zéro et l’inconnu, le passage à une colonne, la persistance et le retour du focus. Référence `e2e/syndicates.spec.ts`.
+- [ ] **Maîtrise.** Comparer Collection, Feuille de route, Objectifs, Codex et Incarnon dans `MasteryView.svelte` et `tauri-desktop/src/Mastery.svelte`. Interroger le même instantané dans les deux builds et isoler par ID l’écart de dénominateur, de catégorie ou de statut. Porter la navigation des composants depuis la carte et le défilement continu avec coût mesuré. Comparer les contrôles de cotation, les besoins communs, le profil Codex, les sélecteurs d’adaptateur et les éclats. Vérifier filtres fixes, épinglage, XP, rang, rechargement et fiche à la même largeur. Références `e2e/{mastery-breakdown,mastery-roadmap,mastery-subsumed,codex-recovery,incarnon-tracker}.spec.ts`.
+
+## 2. Parcours inventaire et reliques
+
+Les chemins Electron sont sous `src/views/`, les chemins Rust de la deuxième colonne sous `tauri-desktop/src/`. Chaque ligne est un lot vérifiable.
+
+| Vue Electron | Entrée Rust | Travail et preuve attendue |
+| --- | --- | --- |
+| Dashboard `DashboardView.svelte` | `Dashboard.svelte`, widgets existants | Comparer widgets, ordre initial, disposition, état sans inventaire et raccourcis. Personnaliser puis relancer, vérifier que les raccourcis ouvrent les bons sous-onglets. Rejouer `dashboard.spec.ts`. |
+| Inventaire `InventoryView.svelte` | `Inventory.svelte`, `PetGenetics.svelte`, `PersonalLoadouts.svelte` | Comparer catégories, Ressources, cartes et liste, ensembles, dépôt de stock, détails, animaux et configurations accessibles. Vérifier qu’un filtre et un tri conservent les mêmes IDs, que la fiche revient à la carte et que les pièces réservées n’apparaissent pas vendables. Rejouer `inventory-card-art`, `inventory-full-sets`, `inventory-safe-to-sell` et `pet-genetics`. |
+| Fonderie `FoundryView.svelte` | `Foundry.svelte` | Comparer grilles, onglets, filtres de fabrication, fiche et arbre. Vérifier Yareli avec les trois sous-schémas, puis retirer et rétablir un schéma. Rejouer `foundry-warframe-set-chain` et `foundry-buildable-sets`, plus le stock commun de deux objectifs. |
+| Reliques `RelicsView.svelte` | `App.svelte` (branche Reliques), `RelicDetail.svelte`, `relicSort.js`, `relicMath.js` | Comparer ères, sélecteurs, cartes à six récompenses, raffinement, stock, chances, escouade et disposition. Vérifier les valeurs estimées sur le même cache, l’ordre des six objets, la différence entre prix inconnu et zéro, l’ouverture de la fiche et le retour au même filtre. Rejouer `relic-view-switch`, `relic-reward-order`, `relic-owned-sort`. |
+| Wiki `WikiView.svelte` | `Wiki.svelte` | Comparer les trois modes objet, lieu et ennemi, les résultats et le panneau de provenance. Suivre un objet depuis Inventaire ou Monde, vérifier son ID, la table de butin et le retour. Rejouer `wiki-spawn-panel` et `drop-acquisition`. |
+
+## 3. Prix, données et suivi
+
+| Vue Electron | Entrée Rust | Travail et preuve attendue |
+| --- | --- | --- |
+| Statistiques `StatsView.svelte` | `History.svelte` en mode `stats`, `HistoryChart.svelte` | Comparer graphiques, périodes, unités, imports et infobulles. Rejouer `stats-year-timeframe` et `stats-aleca-import` avec une date limite et une valeur nulle. |
+| Marché `MarketView.svelte` | `Market.svelte`, `MarketHistory.svelte` | Comparer recherche, variantes, offres, graphiques et alertes. Vérifier depuis la fiche d’inventaire l’ouverture du bon objet et le filtrage sur la variante. Recetter le cache VPS frais, expiré et indisponible. Exercer les actions connectées sur données simulées, avec mutations de compte et annonces réelles hors périmètre. Rejouer `market`, `order-variants`, `market-alert-editor`. |
+| Analyse des échanges `MarketAnalysisView.svelte` | `History.svelte` en mode `trades` | Comparer registre, période, ventilation et graphiques. Importer le même jeu de transactions fictives, vérifier les totaux FIFO et une donnée de coût manquante après redémarrage. Rejouer `market-analysis` et `stats-trade-ledger`. |
+| Rivens `RivensView.svelte` | `Rivens.svelte` | Comparer cartes, voilés, filtres, rang, jet, note et détail. Rejouer `rivens-cards`, `riven-inventory-rank` et le corpus de jets `tests/fixtures/riven/roll-scan-replay.json`. |
+| Analyse de partie `ArbiAnalyzeView.svelte` | `Activity.svelte`, `ArbitrationReplay.svelte`, composants `ProfitTaker*` | Comparer calendrier ou historique, fiches, résumés, graphiques et comparaisons Arbitrages/Profit-Taker. Rejouer un journal inédit sur un profil fictif et vérifier tri, nombre de rotations, chronologie et temps. Références `arbi-summary-grid` et `profit-taker-analytics`. |
+| Missions `MissionsView.svelte` | `Activity.svelte` en `missionMode`, `MissionReplay.svelte` | Comparer liste, filtres, détail d’une mission, récompenses et sources. Vérifier durée d’un journal connu, accès au Wiki et conservation après redémarrage. Rejouer `missions-view`. |
+| Réglages `SettingsView.svelte` | `Settings.svelte`, `SidebarSettings.svelte` | Comparer l’organisation, les contrôles, les favoris de navigation, le thème, l’échelle et les langues. Vérifier import/export de préférences, migration et indépendance entre langue d’interface et langue des objets. Rejouer `settings-layout`, `customization-transfer`, `game-language`. |
+
+## 4. Démarrage, fenêtres et overlays
+
+- [ ] **Assistant initial.** Comparer `SetupView.svelte` et `InventorySetup.svelte`. Recetter le premier lancement, le retour arrière, chaque source prévue par plateforme, un JSON invalide, le démarrage sans inventaire et la reconnexion depuis Réglages. Utiliser les modes existants et des fichiers de recette. Vérifier que les vues publiques fonctionnent avant l’import et que les quantités inconnues sont indiquées comme telles. Référence `e2e/setup-wizard.spec.ts`.
+- [ ] **Fenêtres annexes.** Faire l’inventaire des entrées publiques dans `src/components/Sidebar.svelte` et les vues qui déclenchent un détachement ou une notification. Comparer les fenêtres atteignables et leurs actions, y compris les liens d’aide là où ils existent. Vérifier ouverture unique, titre, persistance de la géométrie, retour vers la vue source, clavier et absence de doublons. Références `e2e/{popout-sections,notification-history,community-links}.spec.ts`.
+- [ ] **Overlays.** Comparer réglages, aperçu et rendu réel de la sélection de reliques, des récompenses, des Rivens et des Arbitrages. Réutiliser les commandes de `tauri-desktop/src-tauri/src/overlay_view.rs` et le corpus existant. Vérifier annulation puis réouverture du sélecteur. Rejouer de une à quatre cartes, tailles et échelles variées, FR/EN, réussite partielle, ambiguïté et fermeture. Associer chaque récompense et chaque bloc au rectangle détecté. Garder le contrôle de déclenchement dans Warframe comme preuve distincte lorsqu’un scénario en jeu est disponible. Références `e2e/{reward-alignment,reward-preview,overlay-interaction,overlay-lang-windows}.spec.ts`.
+
+## 5. Recette et clôture
+
+- [ ] Pour chaque ligne des lots 1 à 4, lier dans la note de recette la source Electron, la paire de captures au même état et les résultats des interactions. Exercer le rendu large, la fenêtre étroite de part et d’autre du seuil, le clavier et l’état avec ou sans données concerné. Sur les vues longues, comparer aussi la partie sous la ligne de flottaison. Classer chaque scénario `conforme`, `écart constaté`, `écart demandé` ou `non vérifié`.
+- [ ] Exécuter `npm run build` et les tests Node ciblés dans `tauri-desktop`, les tests Rust verrouillés côté Tauri et cœur si concernés, puis `git diff --check`. Utiliser les recettes existantes de `.github/workflows/tauri-windows.yml` et `tauri-linux.yml`, et les scripts `tauri-desktop/scripts/smoke-windows-inventory.mjs` et `smoke-linux-desktop.py`. Vérifier les paquets Windows NSIS, Linux DEB et AppImage sur le même SHA, avec contrôles après mise à jour et inventaire isolé. Si la CI est utilisée, pousser uniquement sur la branche de test convenue.
+- [ ] Comparer taille des paquets, mémoire privée au repos et avec le même inventaire chargé, et temps d’ouverture de vues lourdes avec le candidat Rust de départ. Utiliser le même type de build et la même plateforme. Expliquer les régressions mesurées et corriger celles introduites par ce chantier.
+- [ ] Fermer les écarts constatés ou les faire accepter explicitement. Les preuves synthétiques, empaquetées et en jeu gardent leur statut propre. Le /goal reste ouvert tant qu’une vue ou une plateforme requise manque de preuve, ou qu’un écart requis reste à corriger. Aucune release ni promotion de `main` dans ce chantier.
+
+## Relevé du premier lot intégré
+
+Changements locaux sur `rust/mastery-visual`, base `ee1925f3`. Captures synthétiques et recettes locales sur D:. Les cases de clôture ci-dessus restent ouvertes.
+
+| Parcours | Vérifié dans ce passage | Encore ouvert |
+| --- | --- | --- |
+| Cadre commun et Statistiques | Barre latérale unique, rail étroit, redimensionnement à la souris et au clavier, largeur enregistrée, onglet courant, barre d’état et contrôle de version réutilisé. Historique/Profil revient sur la dernière vue, y compris au redémarrage. | Historique des notifications, fenêtres annexes, contrôles et disposition des graphiques Statistiques. |
+| Monde | Prix d’une visite Baro distinct du prix courant, filtres, tâches quotidiennes persistées, fiche du Circuit et du vendeur, horaire et rappel d’Arbitrage. | Critères précis des nœuds implicitement sélectionnés, détails d’historique, pagination et notifications de plateforme. |
+| Syndicats | Fiche avec aperçu Baro et stock mis à jour sans fermeture. Mesures des cartes et du récapitulatif appariées. | Présentation des plafonds et de la protection du stock, parité visuelle native. |
+| Maîtrise | Catalogue hors ligne comparé à la référence et écarts par ID isolés. Défilement à rendu borné, pastilles par composant, fiche chargée sur l’ID exact et retour du focus. | Comparer aussi un même instantané réel sur les deux versions. Terminer l’agencement et les contrôles des autres sous-vues. |
+| Tableau de bord, Inventaire, Fonderie | Panneaux adaptatifs, onglets et filtres, cartes de fabrication, parcours vers les composants. | Paires Electron/Rust, détails des filtres, interactions de personnalisation du tableau de bord. |
+| Reliques et Wiki | Six récompenses dans l’ordre, raffinement et retour du focus, filtres overlay transmis et restaurés. Wiki, trois modes, panneau d’apparition et recherche temporisée. | Captures appariées, écarts des filtres et du détail, contrôles d’overlay en jeu. |
+
+Justificatifs hors dépôt sous `D:/Temp/` avec les préfixes `wfhelper-parite-sidebar`, `wfhelper-world-parity`, `wfhelper-syndicates-pair-yEh7fA`, `wfhelper-mastery-window-parts`, `wfhelper-parite-reliques`, `wfhelper-dashboard-tauri` et `wfhelper-wiki-tauri`. Build local WebView2 et recette sur bureau de test isolé réussis, avec inventaire synthétique, recettes de Rhino, relique, icônes de navigation et redimensionnement. 197 tests Node, 278 tests Tauri exécutés et 100 tests du cœur réussis. Les recettes des paquets doivent être rattachées au commit qui les exécute.
+
+
+## Candidat local suivant
+
+Référence Electron recompilée depuis un worktree détaché à `06fa6897`, sur D:. Le même candidat Tauri local a été compilé et ouvert dans WebView2 avec un inventaire de recette. Les paquets et les scénarios Warframe gardent leur propre statut.
+
+| Parcours | Preuve locale | Écart ou preuve encore ouverte |
+| --- | --- | --- |
+| Marché public | Recherche clavier, ordres par côté, statut, rang et variante, prix par unité/lot, copie simulée, retour du focus, séries et alerte locale. Comparaison des ordres et statistiques sous Windows. | Actions connectées Achat/Vente/Rivens, profils, agrégat Ayatan et séries chandeliers/Donchian. |
+| Statistiques et Analyse des échanges | Période de 365 jours, zéro préservé, infobulle et retour du focus, ressource persistée, import annulé ou confirmé, correction du registre et quantités FIFO. Captures larges et étroites. | Valeur de revente, classement global et catégories personnalisées. |
+| Rivens | Cartes complètes et compactes, regroupement des voilés, défi avec zéro, filtre de grade, simulation de rang et fermeture au clavier. | Finder, actions de copie propres à Electron, paires de captures et mesures de défilement. |
+| Missions et Analyse de partie | Dernière mission, récompenses groupées, filtres, ouverture au clavier, six indicateurs Arbitrages et comparaison de relevés. | Chronologies détaillées des drones, séparation Historique/Analyse de Profit-Taker, paires de captures et recette après redémarrage. |
+| Réglages | Rubriques persistantes, thème et échelle, édition de la barre latérale, fermeture de l’aperçu en quittant Overlays, retour du sélecteur d’inventaire. | Rubriques Général et Notifications, options de personnalisation avancées et comparaison complète de la mise en page. |
+| Assistant de premier lancement | Choix d’apparence et de source, retour arrière, annulation du sélecteur, refus d’un fichier invalide, position du panneau de reliques et accès sans inventaire. Scénarios Windows et Linux simulés. | Téléchargement du helper dans l’assistant, collecte directe Linux, affichage multilingue et étapes propres à la référence. Le scénario de transition Electron a terminé avec un code 134 à la fermeture du banc, après les deux contrôles d’apparence réussis. |
+
+Les preuves synthétiques restent sur D: sous `D:/Temp/`, avec les répertoires ou préfixes `wfhelper-market-pair-`, `wfhelper-history-parity`, `wfhelper-rivens-tauri-`, `wfhelper-missions-tauri-`, `wfhelper-activity-tauri-`, `wfhelper-reference-settings-tests`, `wfhelper-reference-setup-tests`, `wfhelper-tauri-settings-` et `wfhelper-tauri-setup-`.
+
+La recette WebView2 ouvre les vues ajoutées, puis vérifie aussi la navigation, la Collection Maîtrise, les composants de Rhino et une relique à partir du backend Rust. Marché, Rivens et les deux composants d’historique n’émettent aucune requête de module au démarrage. Le JavaScript de l’entrée passe de 294,01 à 223,32 kB gzip avec le chargement à l’ouverture. Ce relevé compare deux builds locaux du même lot et ne mesure pas la RAM du paquet final.
+
+La suite locale compte 199 tests JavaScript, 278 tests Tauri et 100 tests du cœur réussis. Quatre relectures OCR Windows hors jeu ont aussi réussi explicitement, pour l’image vide, les titres français et anglais, l’ordre des captures publiques et le comptage des cartes sur cinq échelles. Les captures privées et le jeu en direct ne font pas partie de cette recette.
+
+
+Comparaison Windows des binaires optimisés, trois démarrages alternés par candidat, même instantané synthétique et nouveau profil WebView2 à chaque fois. Relevés de mémoire privée engagée avec l’inventaire ouvert, après le passage sur Maîtrise.
+
+| Mesure | Base Git `ee1925f3` | Candidat local | Évolution |
+| --- | ---: | ---: | ---: |
+| Installateur NSIS non signé | 7,55 Mio | 9,01 Mio | +1,46 Mio |
+| Mémoire privée du processus Rust | 22,2 Mio | 22,1 Mio | −0,1 Mio |
+| Mémoire privée de tout l’arbre WebView2 inclus | 261,6 Mio | 288,9 Mio | +27,3 Mio |
+| Affichage de la navigation au démarrage | 625 ms | 643 ms | +18 ms |
+| Affichage du titre de Maîtrise à la première ouverture | 190 ms | 184 ms | −6 ms |
+
+L’installateur est local sous `D:/Temp/wfhelper-perf-build/candidate-setup.exe`. Le binaire avant installation ouvre les vues dans WebView2. L’essai local de détachement a ouvert Cycles, mais l’état épinglé n’a pas été confirmé par le banc. L’installation, sa mise à niveau et Linux restent à vérifier. Le frontend embarqué passe de 1,16 à 2,57 Mio de fichiers non compressés et le catalogue ajoute les descriptions et les composants de Maîtrise. Le coût WebView2 supplémentaire reste à isoler avant de clôturer.
+
+Le banc natif a isolé le navigateur, mais Windows a conservé le répertoire de données Tauri du compte. Le lancement sur un instantané de recette daté du jour a enregistré une observation dans le journal statistique local. Le détachement a aussi rafraîchi le fichier de géométrie de Cycles. Les relevés de performance suivants ont utilisé un fichier antidaté, qui s’affiche sans enregistrer une observation du jour. Pour les essais qui écrivent des préférences ou des observations, utiliser la recette empaquetée dans un compte jetable.
+
+
+## Notifications et coût de démarrage
+
+- La cloche affiche les rappels Monde et Arbitrages conservés dans le journal local. Compteur depuis la dernière ouverture, ordre antéchronologique, suppression individuelle, effacement et fermeture au clavier. Comparaison avec le scénario Electron sur deux entrées et recette Chromium avec notification simulée. Reste à vérifier la livraison native jusqu’au journal dans les paquets et à traiter les autres producteurs de la référence.
+- Le premier rendu charge 199 ko de JavaScript décodé sur trois essais alternés dans Edge headless, contre 670 ko avant le découpage. Après ouverture de Maîtrise puis d’Inventaire, il charge 554 ko contre 670 ko. Le tas V8 est une mesure distincte de la mémoire privée agrégée WebView2.
+- Les recettes Windows et Linux doivent vérifier les entrées visibles des nouveaux écrans. La recette Linux sélectionne le filtre Manquants et attend les cartes « Non possédé », y compris après redémarrage. Le scénario Chromium confirme la persistance du filtre sur une collection synthétique.

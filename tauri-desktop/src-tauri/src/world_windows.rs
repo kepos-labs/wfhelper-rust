@@ -70,8 +70,11 @@ fn allowed(label: &str, command: &str) -> bool {
     if label == "main" {
         return !matches!(command, "world_window_pin" | "world_open_link");
     }
-    panel_for_label(label).is_some_and(|(_, _, commands)| {
-        command == "world_window_pin" || commands.contains(&command)
+    panel_for_label(label).is_some_and(|(panel, _, commands)| {
+        command == "world_window_pin" || commands.contains(&command) ||
+            (matches!(*panel, "overview" | "baro") && matches!(command,
+                "world_item_detail" | "item_recipe_tree" | "world_market_price" | "market_open_item"
+                 | "world_relic_detail" | "relic_quotes"))
     })
 }
 
@@ -619,6 +622,9 @@ mod tests {
         assert!(!allowed("world-overview", "configure_world_alerts"));
         assert!(allowed("world-overview", "world_open_link"));
         assert!(allowed("world-baro", "world_open_link"));
+        assert!(allowed("world-baro", "world_item_detail"));
+        assert!(allowed("world-overview", "world_relic_detail"));
+        assert!(!allowed("world-fissures", "world_item_detail"));
         assert!(allowed("world-tracker", "world_open_link"));
         assert!(!allowed("world-arbitrations", "world_open_link"));
         assert!(!allowed("main", "world_open_link"));

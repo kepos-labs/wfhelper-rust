@@ -216,7 +216,9 @@
   <div><h1>Fonderie</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
   <button onclick={() => update()} disabled={working}>Actualiser</button>
 </header>
-<SegmentedControl label="Vues de la fonderie" value={tab} options={tabOptions} onChange={(name) => { tab = name; }} />
+<div class="foundry-tabs">
+  <SegmentedControl label="Vues de la fonderie" value={tab} options={tabOptions} onChange={(name) => { tab = name; }} />
+</div>
 {#if error}<p class="notice" role="status">{error}</p>{/if}
 {#each data?.warnings ?? [] as warning}<p class="notice">{warning}</p>{/each}
 
@@ -231,11 +233,17 @@
     </select></label>
   </search>
   {#if data?.source && !orders.length}<p class="empty">Aucune fabrication pour ce filtre.</p>{/if}
-  <div class="cards">
+  <div class="cards foundry-cards">
     {#each orders as order}
-      <article><div class="item-heading"><RelicImage image={order.image} fallback={order.fallback_image} size={42} /><h2>{order.name}</h2></div><p>{status(order.deadline, now)}</p>
-        {#if remaining(order.deadline, now)}<p>{remaining(order.deadline, now)} restantes</p>{/if}
-        {#if validDate(order.deadline)}<p><time datetime={new Date(order.deadline).toISOString()}>{date.format(order.deadline)}</time></p>{/if}
+      <article class="foundry-card" data-foundry-state={!validDate(order.deadline) ? 'unknown' : order.deadline <= now ? 'claimable' : 'building'}>
+        <div class="item-heading">
+          <RelicImage image={order.image} fallback={order.fallback_image} size={56} />
+          <div>
+            <h2>{order.name}</h2>
+            <p class="foundry-state">{status(order.deadline, now)}{#if remaining(order.deadline, now)} · {remaining(order.deadline, now)} restantes{/if}</p>
+            {#if validDate(order.deadline)}<p><time datetime={new Date(order.deadline).toISOString()}>{date.format(order.deadline)}</time></p>{/if}
+          </div>
+        </div>
       </article>
     {/each}
   </div>
@@ -262,19 +270,25 @@
   </div>
   <p role="status">{catalogStatus}</p>
   <p role="status">{number.format(results.length)} recettes</p>
-  <div class="cards">
+  <div class="cards foundry-cards">
     {#each results.slice(0, limit) as recipe (recipe.id)}
-      <article>
-        <div class="item-heading"><RelicImage image={recipe.image} fallback={recipe.fallback_image} size={42} /><h2>{recipe.name}</h2></div>
-        <p>Production ×{amount(recipe.output)} · {recipe.credits === null ? 'Coût inconnu' : `${amount(recipe.credits)} crédits`}</p>
-        <p>{foundryDuration(recipe.duration_seconds) ?? 'Durée inconnue'}</p>
-        {#if recipe.blueprints !== null}
-          <p>Schémas disponibles · {amount(recipe.blueprints)}{recipe.reusable ? ' · Réutilisable' : ''}</p>
-          <p>{recipe.ready ? 'Fabricable directement' : 'Composants ou schémas à prévoir'}</p>
-        {/if}
-        <button onclick={() => inspect(recipe.id)} disabled={working}>Composants</button>
-        <button type="button" onclick={() => inspect(recipe.id, true)} disabled={working}>Vérifier la chaîne</button>
-        <button onclick={() => update('change_goal', { id: recipe.id, add: true })} disabled={working}>Ajouter aux objectifs</button>
+      <article class="foundry-card" data-foundry-state={recipe.ready === true ? 'ready' : recipe.ready === false ? 'missing' : 'unknown'}>
+        <div class="item-heading">
+          <RelicImage image={recipe.image} fallback={recipe.fallback_image} size={56} />
+          <div>
+            <h2><button class="recipe-title" type="button" onclick={() => inspect(recipe.id)} disabled={working}>{recipe.name}</button></h2>
+            <p class="foundry-state">{recipe.ready === true ? 'Fabricable directement' : recipe.ready === false ? 'Composants ou schémas à prévoir' : 'Stock inconnu'}</p>
+            {#if recipe.blueprints !== null}
+              <p>Schémas disponibles · {amount(recipe.blueprints)}{recipe.reusable ? ' · Réutilisable' : ''}</p>
+            {/if}
+          </div>
+        </div>
+        <p>Production ×{amount(recipe.output)} · {recipe.credits === null ? 'Coût inconnu' : `${amount(recipe.credits)} crédits`} · {foundryDuration(recipe.duration_seconds) ?? 'Durée inconnue'}</p>
+        <div class="recipe-actions">
+          <button type="button" onclick={() => inspect(recipe.id)} disabled={working}>Composants</button>
+          <button type="button" onclick={() => inspect(recipe.id, true)} disabled={working}>Vérifier la chaîne</button>
+          <button type="button" onclick={() => update('change_goal', { id: recipe.id, add: true })} disabled={working}>Ajouter aux objectifs</button>
+        </div>
         {#if selected === recipe.id && recipePlan}
           {#if planMode === 'chain'}
             <p class="chain-status" role="status">
@@ -310,6 +324,31 @@
 {/if}
 
 <style>
+  .foundry-tabs { border-block-end: 1px solid var(--border); margin-block: .85rem .65rem; }
+  .foundry-tabs :global(.eras) { margin: 0; gap: .25rem; }
+  .foundry-tabs :global(.eras > button) {
+    border: 0;
+    border-block-end: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+  .foundry-tabs :global(.eras > button[aria-pressed=true]) {
+    border-block-end-color: var(--accent);
+    color: var(--accent);
+  }
+  .foundry-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: .75rem; }
+  .foundry-cards .foundry-card { padding: .625rem .75rem; border-radius: .55rem; }
+  .foundry-card[data-foundry-state="claimable"] { --state-color: var(--accent); }
+  .foundry-card[data-foundry-state="building"] { --state-color: var(--electron-blue, var(--accent)); }
+  .foundry-card[data-foundry-state="ready"] { --state-color: var(--success); }
+  .foundry-cards .foundry-card[data-foundry-state] { border-color: color-mix(in srgb, var(--state-color, var(--border)) 55%, var(--border)); }
+  .foundry-state { color: var(--state-color, var(--muted)); font: 700 .85rem var(--electron-display, system-ui); letter-spacing: .035em; text-transform: uppercase; }
+  .foundry-card h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+  .recipe-title { padding: 0; border: 0; background: transparent; color: inherit; text-align: start; font: inherit; }
+  .recipe-title:hover { text-decoration: underline; }
+  .recipe-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-block-start: .45rem; }
+  .recipe-actions button { padding: .25rem .45rem; }
   .catalog-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem 1rem; margin-block-start: .8rem; }
   .catalog-actions label { display: grid; gap: .25rem; }
   .chain-status { color: var(--accent); margin-block-start: .65rem; }

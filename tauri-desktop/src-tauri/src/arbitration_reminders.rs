@@ -175,7 +175,6 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 use tauri::Manager;
-use tauri_plugin_notification::NotificationExt;
 
 const MINUTE: i64 = 60_000;
 const LIMIT: usize = 200;
@@ -488,12 +487,11 @@ fn wait_and_deliver(app: tauri::AppHandle) {
                     continue;
                 }
                 let minutes = (delta + MINUTE - 1) / MINUTE;
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("Arbitrage à venir")
-                    .body(format!("{} · début dans {minutes} min", slot.node))
-                    .show();
+                crate::notification_history::deliver_world(
+                    &app,
+                    "Arbitrage à venir",
+                    &format!("{} · début dans {minutes} min", slot.node),
+                );
             }
             let Ok(latest) = runtime.state.lock() else {
                 return;

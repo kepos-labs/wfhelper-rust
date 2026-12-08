@@ -1,7 +1,8 @@
 // Usage: node generate-sets.mjs <unpacked WFCD 1.1276.6 root> <unpacked PEP 0.6.8 root>
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FULL_SET_OVERRIDES } from '../../../../src/lib/inventory/fullSetOverrides.ts';
+import { mergeDuplicateIngredients } from '../../../../config/shared/recipeRows.ts';
 
 const [root, pep] = process.argv.slice(2);
 if (!root || !pep) throw new Error('Provide the unpacked @wfcd/items and Public Export Plus directories.');
@@ -132,7 +133,37 @@ const otherBlueprints = Object.entries(recipes)
 writeFileSync(new URL('./mastery-other-blueprints.tsv', import.meta.url), otherBlueprints.map(row => row + '\n').join(''));
 console.log(`mastery-other-blueprints.tsv: ${otherBlueprints.length} additional ownership links`);
 const masteryEquipment = new Map();
+const masteryCategories = new Map();
 const masteryParts = new Map();
+const masteryCardParts = new Map();
+const unshippedComponentCatalogues = new Set([
+  'Components.json', 'Enemy.json', 'Glyphs.json', 'Node.json', 'Quests.json',
+  'Railjack.json', 'SentinelWeapons.json', 'Sigils.json', 'Skins.json',
+]);
+const componentCatalogue = new Map(components);
+for (const file of readdirSync(join(root, 'data/json')).sort()) {
+  if (!file.endsWith('.json') || unshippedComponentCatalogues.has(file)) continue;
+  for (const entry of json(`data/json/${file}`)) componentCatalogue.set(entry.uniqueName, entry);
+}
+const blueprintsByProduct = new Map();
+for (const [blueprint, recipe] of Object.entries(recipes)) {
+  if (!recipe.resultType) continue;
+  const links = blueprintsByProduct.get(recipe.resultType) ?? [];
+  links.push([blueprint, recipe.consumeOnUse === false]);
+  blueprintsByProduct.set(recipe.resultType, links);
+}
+function cardPart(rootId, part) {
+  const id = part.uniqueName;
+  const product = recipes[id]?.resultType;
+  const builtId = product && product !== rootId ? product : id;
+  // Raw resources use the actual material pile even if a reusable recipe can make more.
+  const leaf = /\/(MiscItems|Research)\//i.test(id);
+  const links = leaf ? [] : product ? [[id, recipes[id].consumeOnUse === false]]
+    : blueprintsByProduct.get(id) ?? [];
+  const metadata = part.name || part.imageName || part.drops ? part : componentCatalogue.get(id) ?? part;
+  return [id, part.itemCount, metadata.tradable === true, builtId === id ? null : builtId, links];
+}
+const modularCardComponent = /\/(?:HoverboardParts\/PartComponents\/.*Deck$|OperatorAmplifiers\/.*\/Barrel\/|SUModularSecondarySet1\/Barrel\/|InfKitGun\/Barrels\/)/;
 const recipeProducts = new Set(Object.values(recipes).map(recipe => recipe.resultType));
 const equipmentLevelCaps = new Map();
 for (const name of ['Weapons', 'Warframes', 'Sentinels', 'RailjackWeapons']) {
@@ -145,7 +176,21 @@ const weaponCategories = new Set(['Primary', 'Secondary', 'Melee', 'Arch-Gun', '
 for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
   for (const item of json(`data/json/${category}.json`)) {
     const id = item.uniqueName;
+    const hasCardComponents = (masterable.has(id) || category === 'Misc' && modularCardComponent.test(id))
+      && category !== 'SentinelWeapons' && Array.isArray(item.components);
+    if (hasCardComponents && !masteryCardParts.has(id)) {
+      const source = item.components.filter(part => part.uniqueName?.startsWith('/Lotus/'));
+      const merged = mergeDuplicateIngredients(source, part => part.itemCount,
+        (part, itemCount) => ({ ...part, itemCount }));
+      if (merged.length) masteryCardParts.set(id, merged.slice(0, 8).map(part => cardPart(id, part)));
+    }
     if (!masterable.has(id) && !sets.has(id) && !masterySets.has(id)) continue;
+    const display = {
+      Warframes: 'Warframes', Primary: 'Principales', Secondary: 'Secondaires', Melee: 'Mêlée',
+      Sentinels: 'Compagnons', SentinelWeapons: 'Compagnons', Pets: 'Compagnons',
+      Archwing: 'Archwing', 'Arch-Gun': 'Archwing', 'Arch-Melee': 'Archwing',
+    }[category];
+    if (display && !masteryCategories.has(id)) masteryCategories.set(id, display);
     if (masterable.has(id) && !sets.has(id) && !masterySets.has(id) && Array.isArray(item.components)) {
       const parts = new Map();
       for (const part of item.components) {
@@ -175,7 +220,13 @@ for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
 const masteryStatus = [...masteryEquipment.keys()].sort().map(id => [id, ...masteryEquipment.get(id)].join('\t')).join('\n') + '\n';
 writeFileSync(new URL('./mastery-equipment-status.tsv', import.meta.url), masteryStatus);
 console.log(`mastery-equipment-status.tsv: ${masteryEquipment.size} exact equipment records`);
+writeFileSync(new URL('./mastery-categories.tsv', import.meta.url),
+  [...masteryCategories.keys()].sort().map(id => `${id}\t${masteryCategories.get(id)}`).join('\n') + '\n');
 
 const masteryPartRows = [...masteryParts.keys()].sort().map(id => JSON.stringify([id, masteryParts.get(id)]));
 writeFileSync(new URL('./mastery-component-counts.json', import.meta.url), '[\n' + masteryPartRows.join(',\n') + '\n]\n');
 console.log(`mastery-component-counts.json: ${masteryPartRows.length} additional equipment records`);
+
+const cardRows = [...masteryCardParts.keys()].sort().map(id => JSON.stringify([id, masteryCardParts.get(id)]));
+writeFileSync(new URL('./mastery-card-components.json', import.meta.url), '[\n' + cardRows.join(',\n') + '\n]\n');
+console.log(`mastery-card-components.json: ${cardRows.length} equipment records`);

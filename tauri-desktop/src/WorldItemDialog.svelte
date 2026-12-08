@@ -1,0 +1,263 @@
+<script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import RelicImage from './RelicImage.svelte';
+  import RelicDetail from './RelicDetail.svelte';
+
+  let { item, onEquipment, onSources, onClose } = $props();
+  let dialog = $state();
+  let equipment = $state.raw(null);
+  let description = $state('');
+  let recipes = $state.raw([]);
+  let market = $state.raw(null);
+  let relic = $state.raw(null);
+  let relicLoading = $state(false);
+  let relicQuote = $state.raw(null);
+  let relicQuoteBusy = $state(false);
+  let relicQuoteIssue = $state('');
+  let tree = $state.raw(null);
+  let treeOpen = $state(false);
+  let treeStatus = $state('');
+  let baroStatus = $state('Recherche dans l’historique…');
+  let recipeStatus = $state('Chargement des composants…');
+  let marketStatus = $state('Recherche d’une cotation…');
+  const format = new Intl.NumberFormat('fr-FR');
+  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
+  const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+  const canonical = $derived(typeof item.id === 'string' && item.id.startsWith('/Lotus/'));
+  const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
+  const rarityNames = { Common: 'Commune', Uncommon: 'Peu commune', Rare: 'Rare', Legendary: 'Légendaire' };
+  const relicId = $derived(canonical && /\/Lotus\/(?:Relics\/|Types\/Game\/Projections\/)/u.test(item.id));
+  const relicGrade = $derived(
+    /(?:Silver|Exceptional)$/u.test(item.id ?? '') ? 1 :
+      /(?:Gold|Flawless)$/u.test(item.id ?? '') ? 2 :
+        /(?:Platinum|Radiant)$/u.test(item.id ?? '') ? 3 : 0
+  );
+
+  let trigger;
+  onMount(() => {
+    trigger = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector('.close')?.focus();
+    let active = true;
+    if (relicId) {
+      relicLoading = true;
+      void invoke('world_relic_detail', { id: item.id }).then(value => {
+        if (active) relic = value;
+      }).catch(() => {
+        if (active) relic = null;
+      }).finally(() => { if (active) relicLoading = false; });
+      return () => { active = false; };
+    }
+    if (!canonical) {
+      recipeStatus = 'Composants indisponibles pour cet objet.';
+      marketStatus = 'Cotation indisponible pour cet objet.';
+      baroStatus = 'Historique indisponible pour cet objet.';
+      return;
+    }
+    const id = item.id;
+    void invoke('world_item_detail', { id }).then(detail => {
+      if (!active) return;
+      equipment = detail;
+      description = detail?.description ?? '';
+      recipes = detail?.recipes ?? [];
+      recipeStatus = recipes.length ? '' : detail?.recipes == null && detail
+        ? 'Catalogue de recettes indisponible.' : 'Aucune recette disponible pour cet objet.';
+    }).catch(() => { if (active) recipeStatus = 'Impossible de charger les composants.'; });
+    void invoke('world_market_price', { gameRef: id }).then(quote => {
+      if (!active) return;
+      market = quote;
+      marketStatus = !quote ? 'Aucune correspondance dans le catalogue du marché.'
+        : quote.average == null ? 'Aucune cotation disponible dans le relevé.' : '';
+    }).catch(() => { if (active) marketStatus = 'Cotation indisponible.'; });
+    void invoke('baro_catalog', { reload: false }).then(result => {
+      if (!active) return;
+      const offered = result.history?.rows?.find(row => row.id === id);
+      baroStatus = Number.isFinite(offered?.lastSeen) ? `Dernière apparition le ${date.format(offered.lastSeen)}`
+        : result.history ? 'Aucune apparition enregistrée' : 'Historique indisponible';
+    }).catch(() => { if (active) baroStatus = 'Historique indisponible'; });
+    return () => { active = false; };
+  });
+
+  function quantity(value) {
+    return value == null ? '—' : format.format(BigInt(value));
+  }
+
+  function navigate(action) {
+    dialog.close();
+    action(item);
+  }
+
+  function close() {
+    onClose();
+    trigger?.focus();
+  }
+
+  async function toggleTree() {
+    treeOpen = !treeOpen;
+    if (!treeOpen || tree || treeStatus === 'Chargement de l’arbre…') return;
+    treeStatus = 'Chargement de l’arbre…';
+    try {
+      tree = await invoke('item_recipe_tree', { itemId: item.id, quantity: '1' });
+      treeStatus = tree?.root?.children?.length ? '' : 'Aucune sous-recette disponible.';
+    } catch { treeStatus = 'Impossible de charger l’arbre.'; }
+  }
+
+  async function openMarket() {
+    try { await invoke('market_open_item', { slug: market.slug }); }
+    catch { marketStatus = 'Impossible d’ouvrir warframe.market pour cet objet.'; }
+  }
+
+  async function loadRelicQuotes(drops) {
+    if (relicQuoteBusy) return;
+    const ids = [...new Set(drops.map(reward => reward.item_id).filter(Boolean))];
+    relicQuoteBusy = true;
+    relicQuoteIssue = '';
+    try {
+      const quote = await invoke('relic_quotes', { ids });
+      relicQuote = {
+        ...quote, complete: ids.every(id => quote.prices?.[id] != null || quote.ducats?.[id] != null),
+        sourceLabel: quote.from_snapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité',
+        observed: new Date().toLocaleTimeString('fr-FR'),
+      };
+      relicQuoteIssue = quote.warning ?? '';
+    } catch { relicQuoteIssue = 'Cotation indisponible.'; }
+    finally { relicQuoteBusy = false; }
+  }
+
+  function openRewardMarket(reward) {
+    void invoke('market_open_item', { gameRef: reward.id }).catch(() => {});
+  }
+</script>
+
+{#snippet recipeBranch(node)}
+  <li>
+    <span>{node.name} · {quantity(node.needed)}</span>
+    {#if node.children?.length}
+      <ul>{#each node.children as child}{@render recipeBranch(child)}{/each}</ul>
+    {/if}
+  </li>
+{/snippet}
+
+{#if relic}
+  <RelicDetail {relic} initialGrade={relicGrade} initialSquad={1} {grades}
+    quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
+    onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
+    {onSources} onClose={close} />
+{:else}
+<dialog bind:this={dialog} onclose={close} aria-labelledby="world-item-title">
+  <header>
+    <RelicImage image={item.image ?? equipment?.image}
+      fallback={item.fallbackImage ?? equipment?.fallback_image} size={112} />
+    <div class="item-heading">
+      <div class="item-title-row">
+        <h2 id="world-item-title">{item.name}</h2>
+        <div class="item-actions">
+          {#if canonical && !relicId}
+            <button type="button" aria-expanded={treeOpen} onclick={toggleTree}>Arbre de fabrication</button>
+          {/if}
+          {#if onSources && item.name}
+            <button type="button" onclick={() => navigate(onSources)}>Wiki</button>
+          {/if}
+          <button type="button" class="close" aria-label="Fermer la fiche" onclick={() => dialog.close()}>×</button>
+        </div>
+      </div>
+      <p class="item-status">
+        {#if equipment?.prime}<span class="prime">Prime</span>{/if}
+        {#if equipment?.vaulted}<span class="vault">En voûte</span>{/if}
+        {#if equipment?.mastered}<span class="owned">Maîtrisé</span>
+        {:else if (equipment?.owned ?? item.owned) === true}<span class="owned">Possédé</span>{/if}
+        {#if equipment?.category}<small>{equipment.category}</small>{/if}
+      </p>
+      {#if !relicId}<p class="item-meta">Baro · {baroStatus}</p>{/if}
+      {#if description}<p class="item-meta">{description}</p>{/if}
+      {#if item.vendorOffer}
+        {@const offer = item.vendorOffer}
+        <p class="item-meta">
+          {offer.name}{offer.cost ? ' · ' + offer.cost : ''}
+          {#if Number.isFinite(offer.bonus)} · {offer.element ? offer.element + ' ' : ''}{format.format(offer.bonus)} %{/if}
+          {#if Number.isFinite(offer.end)} · Jusqu’au {dateTime.format(offer.end)}{/if}
+        </p>
+      {/if}
+    </div>
+  </header>
+  {#if relicId}
+    <p role="status">{relicLoading ? 'Chargement des récompenses…' : 'Tables de récompenses indisponibles pour cette relique.'}</p>
+  {:else}
+  {#if treeOpen}
+    <section aria-label="Arbre de fabrication">
+      <h3>Arbre de fabrication</h3>
+      {#if treeStatus}<p role="status">{treeStatus}</p>{/if}
+      {#if tree?.root?.children?.length}
+        <ul class="recipe-tree">{#each tree.root.children as node}{@render recipeBranch(node)}{/each}</ul>
+      {/if}
+      {#if onEquipment && (item.masterable || equipment?.category)}
+        <button type="button" onclick={() => navigate(onEquipment)}>Ouvrir dans Maîtrise</button>
+      {/if}
+    </section>
+  {/if}
+  <section aria-label="Composants">
+    <h3>Composants</h3>
+    {#if recipeStatus}<p role="status">{recipeStatus}</p>{/if}
+    {#each recipes as recipe (recipe.blueprint)}
+      {#if recipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
+      <dl>
+        {#each recipe.materials as material (material.id)}
+          <div>
+            <dt>{material.name}</dt>
+            <dd class:owned={material.available != null && BigInt(material.available) >= BigInt(material.needed)}
+              class:missing={material.available != null && BigInt(material.available) < BigInt(material.needed)}>
+              {quantity(material.available)} / {quantity(material.needed)}
+            </dd>
+          </div>
+        {:else}<div><dt>Aucun composant renseigné</dt></div>{/each}
+      </dl>
+    {/each}
+  </section>
+  {#if item.bounty}
+    {@const drop = item.bounty}
+    <section aria-label="Source de récompense">
+      <h3>Source de récompense</h3>
+      <p>{[drop.syndicate, drop.job, drop.levels, drop.stage, drop.rotation].filter(Boolean).join(' · ')}</p>
+      {#if Number.isFinite(drop.chance) || drop.rarity}
+        <p>{[rarityNames[drop.rarity] ?? drop.rarity, Number.isFinite(drop.chance) ? format.format(drop.chance) + ' %' : ''].filter(Boolean).join(' · ')}</p>
+      {/if}
+    </section>
+  {/if}
+  <section aria-label="warframe.market">
+    <h3>warframe.market</h3>
+    {#if marketStatus}<p role="status">{marketStatus}</p>{/if}
+    {#if market?.average != null}
+      <p>≈ {format.format(market.average)} platines · moyenne des ventes sur 48 h</p>
+    {/if}
+    {#if market?.slug}<button type="button" onclick={openMarket}>Ouvrir sur warframe.market</button>{/if}
+  </section>
+  {/if}
+</dialog>
+{/if}
+
+<style>
+  dialog { inline-size: min(44rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; padding: 1.15rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
+  dialog::backdrop { background: rgb(0 0 0 / .55); }
+  header { display: flex; gap: .9rem; align-items: flex-start; }
+  header :global(img) { inline-size: min(7.5rem, 26%); block-size: auto; aspect-ratio: 1; background: var(--reward-card); border-radius: .65rem; }
+  .item-heading { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  .item-heading h2 { margin: 0; font-size: 1.45rem; line-height: 1.15; }
+  .item-title-row, .item-status, .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .item-title-row { justify-content: space-between; }
+  .item-actions { margin-inline-start: auto; }
+  .item-actions button { padding: .1rem .42rem; background: none; font-size: .85rem; }
+  .item-status { margin-block: .45rem .2rem; }
+  .item-status span { background: color-mix(in srgb, currentColor 12%, var(--panel)); border-radius: .25rem; padding: .1rem .4rem; font-size: .75rem; font-weight: 700; text-transform: uppercase; }
+  .item-status small, .item-meta { color: var(--muted); }
+  .item-meta { margin-block: .25rem; }
+  .owned { color: var(--success); }
+  .prime { color: var(--accent); }
+  .vault, .missing { color: var(--electron-danger); }
+  section { margin-block-start: 1rem; }
+  section :is(h3, h4, p) { margin-block: .4rem; }
+  dl { margin: .4rem 0; }
+  dl > div { display: flex; justify-content: space-between; gap: .8rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
+  dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .recipe-tree { padding-inline-start: 1.2rem; }
+</style>

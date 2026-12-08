@@ -362,6 +362,7 @@
 </details>
 {/if}
 
+<div class="inventory-toolbar">
 <SegmentedControl label="Groupes de l’inventaire" value={group} options={inventoryOptions} onChange={chooseGroup} />
 <search class="filters inventory-filters" onchange={() => { page = 0; }}>
   <label class="search">Recherche<input type="search" name="inventory" bind:value={query} placeholder="Objet ou identifiant" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }}></label>
@@ -383,6 +384,7 @@
   <label>Affichage<select bind:value={mode}><option value="table">Liste</option><option value="cards">Cartes</option></select></label>
   {/if}
 </search>
+</div>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
 {/if}
@@ -593,6 +595,42 @@
 {/snippet}
 
 <style>
+  .inventory-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .45rem .8rem;
+    margin-block: 1rem .75rem;
+    padding-block-end: .5rem;
+    border-block-end: 1px solid var(--border);
+  }
+  .inventory-toolbar :global(.eras) { flex: 1 1 max-content; min-inline-size: 0; margin: 0; gap: .25rem; }
+  .inventory-toolbar :global(.eras > button) {
+    min-block-size: 2rem;
+    padding: .3rem .6rem;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+  .inventory-toolbar :global(.eras > button[aria-pressed=true]) {
+    border-block-end-color: var(--accent);
+    color: var(--accent);
+  }
+  .inventory-toolbar .inventory-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: flex-end;
+    gap: .35rem .5rem;
+    margin-inline-start: auto;
+    max-inline-size: 100%;
+    padding: 0;
+    border: 0;
+  }
+  .inventory-toolbar .inventory-filters :is(input, select) { min-block-size: 2rem; max-inline-size: 100%; padding: .25rem .4rem; }
+  .inventory-toolbar .inventory-filters label { min-inline-size: 0; }
   .inventory-value { margin-block: .7rem; }
   .inventory-value p { margin-block: .35rem; }
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }

@@ -573,6 +573,33 @@ pub(crate) async fn market_closed_average(
         .await.map_err(|error| error.to_string())?
 }
 
+#[derive(Serialize)]
+pub(crate) struct WorldMarketPrice {
+    slug: String,
+    average: Option<f64>,
+}
+
+#[tauri::command]
+pub(crate) async fn world_market_price(
+    app: tauri::AppHandle,
+    game_ref: String,
+) -> Result<Option<WorldMarketPrice>, String> {
+    if !game_ref.starts_with("/Lotus/") || game_ref.len() > 240 || game_ref.chars().any(char::is_control) {
+        return Err("Identifiant d’objet Warframe invalide.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = catalog(&app)?;
+        let Some(item) = catalog.by_game_ref(&game_ref) else { return Ok(None) };
+        snapshot::refresh(&app, false);
+        let (quotes, _) = snapshot::current(&app);
+        let quote = WorldMarketPrice {
+            slug: item.slug.clone(),
+            average: quotes.get(&game_ref).and_then(|price| price.price),
+        };
+        Ok(Some(quote))
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn load_closed_average(app: &tauri::AppHandle, game_ref: String) -> Result<MarketClosedAverage, String> {
     if !game_ref.starts_with("/Lotus/") || game_ref.len() > 240 {
         return Err("Identifiant d’objet Warframe invalide.".into());

@@ -75,7 +75,7 @@
 
 <svelte:window onfocus={readPin} />
 
-<main class="detached">
+<main class="detached electron-appearance">
   <div class="detached-pin">
     <label for="detached-pin">Toujours au premier plan</label>
     <input id="detached-pin" type="checkbox" checked={pinned} disabled={pinBusy}

@@ -12,6 +12,9 @@ use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, reci
 #[path = "mastery_codex.rs"]
 pub(crate) mod codex;
 
+#[path = "mastery_card_parts.rs"]
+mod card_parts;
+
 #[path = "mastery_completion.rs"]
 mod completion;
 
@@ -71,6 +74,8 @@ struct Equipment {
     mastery_required: Option<u16>,
     parts_owned: Option<usize>,
     parts_progress: Option<crate::inventory_sets::MasteryParts>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    components: Vec<card_parts::CardPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dojo_research: Option<Option<u64>>,
 }
@@ -267,9 +272,26 @@ struct Acquisition {
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
-    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
+    // Omit catalogue-only rows absent from the bundled Electron 06fa6897 view.
+    // Observed equipment is projected separately, so its progression stays visible.
+    MASTERABLE_IDS.lines().filter(|id| !matches!(*id,
+        "/Lotus/Powersuits/SiriusOrion/OrionSuit" // SpecialItems
+        | "/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon" // Arch-Melee
+        | "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire" // Canonical Grimoire
+    )).chain(crate::inventory_sets::VENARI_MASTERY_IDS)
         .chain(mastery::modular_weapon_ids()).chain([mastery::PLEXUS_ID])
         .chain(mastery::K_DRIVE_DECKS)
+}
+
+#[cfg(test)]
+#[test]
+fn bundled_mastery_matches_the_electron_catalogue_without_unobserved_variants() {
+    let catalogue: BTreeSet<_> = masterable_ids().collect();
+    assert_eq!(catalogue.len(), 819);
+    assert!(catalogue.contains("/Lotus/Weapons/Tenno/Grimoire/TnGrimoire"));
+    assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire"));
+    assert!(!catalogue.contains("/Lotus/Powersuits/SiriusOrion/OrionSuit"));
+    assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon"));
 }
 
 pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
@@ -596,6 +618,65 @@ struct EquipmentMaterial {
     available: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct WorldItemDetail {
+    description: Option<&'static str>,
+    image: Option<String>,
+    fallback_image: Option<String>,
+    category: Option<&'static str>,
+    prime: Option<bool>,
+    vaulted: Option<bool>,
+    mastered: bool,
+    owned: Option<bool>,
+    recipes: Option<Vec<EquipmentRecipe>>,
+}
+
+#[tauri::command]
+pub(crate) async fn world_item_detail(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<WorldItemDetail>, String> {
+    if !id.starts_with("/Lotus/") || id.len() > 500 || id.chars().any(char::is_control) {
+        return Err("Identifiant d’objet Warframe invalide.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let masterable = masterable_ids().any(|known| known == id);
+        if !masterable && !crate::item_catalog::contains(&id) { return Ok(None) }
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        let recipes_available = crate::foundry_view::load_mastery_recipes(&mut library).is_ok();
+        let fresh = refresh_inventory(&mut library).is_ok();
+        let inventory = &library.inventory;
+        let trusted = fresh && source_time(inventory).is_some();
+        let tracked = mastery::tracked_with_catalog(inventory.snapshot(), |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let equipment = tracked.iter().find(|row| row.item_type == id);
+        let observed_category = inventory.rows.iter().find(|(_, candidate, _)| candidate == &id)
+            .map(|(group, _, _)| group.as_str());
+        let status = mastery_equipment_status(&id);
+        let presentation = crate::item_catalog::presentation(&id);
+        let stock = trusted.then(|| crate::foundry_view::craft_inventory(inventory));
+        let recipes = library.recipes.as_ref().filter(|_| recipes_available)
+            .map(|book| equipment_recipes(&id, book, stock.as_ref()));
+        Ok(Some(WorldItemDetail {
+            description: crate::item_catalog::description(&id),
+            image: presentation.image,
+            fallback_image: presentation.fallback_image,
+            category: (masterable || equipment.is_some()).then(|| category(&id, observed_category)),
+            prime: status.prime,
+            vaulted: status.vaulted,
+            mastered: trusted && equipment.is_some_and(|row| {
+                matches!((row.mastery_rank, row.max_rank), (Some(rank), Some(max)) if rank >= max)
+            }),
+            owned: trusted.then(|| equipment.is_some_and(|row| row.owned))
+                .filter(|_| masterable || equipment.is_some()),
+            recipes,
+        }))
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn equipment_recipes(
     id: &str,
     book: &recipes::RecipeBook,
@@ -682,12 +763,15 @@ fn category(id: &str, observed: Option<&str>) -> &'static str {
         return "Principales";
     }
     if mastery::K_DRIVE_DECKS.contains(&id) {
-        return "K-Drives";
+        return "Autres";
     }
     match mastery::modular_weapon_kind(id) {
         Some(mastery::ModularWeaponPart::AmpPrism) => return "Amplificateurs",
         Some(mastery::ModularWeaponPart::KitgunChamber) => return "Secondaires",
         None => {}
+    }
+    if let Some(category) = crate::item_catalog::mastery_category(id) {
+        return category;
     }
     match observed {
         Some("Suits") => "Warframes",
@@ -1508,7 +1592,7 @@ mod tests {
             (true, Some(4000), false));
         assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(8400));
         assert!(masterable_ids().any(|id| id == bad_baby));
-        assert_eq!(category(bad_baby, None), "K-Drives");
+        assert_eq!(category(bad_baby, None), "Autres");
         assert_eq!(untracked_mastery_xp(mastery_equipment_status(bad_baby), true), (Some(30), Some(6000)));
         let routes = roadmap::owned_candidates(&snapshot, &tracked);
         assert_eq!((routes[0].item_type, routes[0].remaining_xp), (bad_baby, Some(2000)));
@@ -2062,6 +2146,8 @@ pub async fn mastery_snapshot(
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
+        let card_stock = (source_time(inventory).is_some() && warning.is_none())
+            .then(|| crate::foundry_view::craft_inventory(inventory));
         let parts = if source_time(inventory).is_some() && warning.is_none() {
             crate::inventory_sets::mastery_parts(inventory, library.recipes.as_ref())
         } else {
@@ -2098,6 +2184,7 @@ pub async fn mastery_snapshot(
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
             prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).map(|row| row.collection_owned),
             parts_progress: parts.get(item.item_type).copied(),
+            components: card_parts::project(item.item_type, card_stock.as_ref()),
             dojo_research: crate::inventory_sets::dojo_research(item.item_type),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
@@ -2114,6 +2201,7 @@ pub async fn mastery_snapshot(
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,
                     parts_owned: parts.get(id).map(|row| row.collection_owned), parts_progress: parts.get(id).copied(),
+                    components: card_parts::project(id, card_stock.as_ref()),
                     dojo_research: crate::inventory_sets::dojo_research(id),
             }}));
         }

@@ -1,9 +1,9 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { worldDate, remaining } from './worldDisplay.js';
+  import { worldDate, secondsRemaining } from './worldDisplay.js';
   import {
-    ARBITRATION_DAYS as DAYS, ARBITRATION_HOUR as HOUR, arbitrationSearch, filterArbitrations,
+    ARBITRATION_DAYS as DAYS, ARBITRATION_DEFAULT_DAYS, ARBITRATION_HOUR as HOUR, arbitrationSearch, filterArbitrations,
     readArbitrationPreferences, removeArbitrationPreset, saveArbitrationPreset, toggleArbitrationNode,
   } from './arbitrationFilters.js';
   import {
@@ -21,7 +21,7 @@
   let data = $state.raw(null);
   let warning = $state('');
   let busy = $state(false);
-  let days = $state(7);
+  let days = $state(ARBITRATION_DEFAULT_DAYS);
   let query = $state('');
   let mission = $state('');
   let faction = $state('');
@@ -46,11 +46,12 @@
   const options = (key) => [...new Set(catalog.map(row => row[key]).filter(Boolean))].sort(collator.compare);
   const missions = $derived(options('mission'));
   const factions = $derived(options('faction'));
-  const nodes = $derived([...new Map(catalog.map(row => [row.nodeId, row.node]))].sort((a, b) => collator.compare(a[1], b[1])));
+  const nodes = $derived([...new Map(catalog.map(row => [row.nodeId, row]))].sort((a, b) => collator.compare(a[1].node, b[1].node)));
   const search = $derived(arbitrationSearch(catalog, query));
   const nodeSearch = $derived(arbitrationSearch(catalog, nodeQuery));
   const shownNodes = $derived(nodes.filter(([id]) => (search.nodes === null || search.nodes.has(id))
-    && (nodeSearch.nodes === null || nodeSearch.nodes.has(id))));
+    && (nodeSearch.nodes === null || nodeSearch.nodes.has(id)))
+    .sort(([first], [second]) => Number(Boolean(nodeSelection?.has(second))) - Number(Boolean(nodeSelection?.has(first)))));
   const nodeSelection = $derived(selectedNodes === null ? null : new Set(selectedNodes));
   const starred = $derived(new Set(favorites));
   const filters = $derived({ query, mission, faction, nodes: selectedNodes, days, favoritesOnly });
@@ -59,6 +60,15 @@
   const pages = $derived(Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = $derived(Math.min(page, Math.max(0, pages - 1)));
   const paged = $derived(rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE));
+  const dayGroups = $derived.by(() => {
+    const groups = new Map();
+    for (const row of paged) {
+      const label = day.format(row.epochMs);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(row);
+    }
+    return groups;
+  });
   const noticeRows = $derived(new Map((reminders?.rows ?? []).map(row => [row.key, row])));
 
   async function loadReminders(changes = {}) {
@@ -86,6 +96,12 @@
   function changeNotice(row) {
     const key = arbitrationSlotKey(row);
     loadReminders({ key, enabled: !noticeRows.has(key) });
+  }
+
+  function changeLeadTime(input) {
+    if (input.reportValidity() && Number.isInteger(input.valueAsNumber) && input.valueAsNumber !== reminders?.leadMinutes) {
+      loadReminders({ leadMinutes: input.valueAsNumber });
+    }
   }
 
   async function refresh() {
@@ -224,18 +240,92 @@
 </script>
 
 <section aria-labelledby="arbitration-title">
-  <header>
-    <div><h2 id="arbitration-title">Arbitrages</h2><p>{data ? 'browse.wf · ' + worldDate.format(data.source) : 'Calendrier browse.wf'}</p></div>
-    <button type="button" disabled={busy} onclick={refresh}>Actualiser le calendrier</button>
-  </header>
+  <h2 id="arbitration-title" class="sr-only">Arbitrages</h2>
   {#if warning}<p class="notice" role="status">{warning}</p>{/if}
   {#if busy && !data}<p role="status">Chargement du calendrier…</p>{/if}
+  {#if !busy && !data}<button type="button" onclick={refresh}>Actualiser le calendrier</button>{/if}
   {#if data}
-    <search class="arbitration-filters" aria-label="Filtrer les arbitrages">
-      <label for="arbi-query">Recherche<input id="arbi-query" type="search" maxlength="160" bind:value={query} oninput={() => goTo(0)} onchange={persist}></label>
-      <label for="arbi-days">Période<select id="arbi-days" bind:value={days} onchange={changeFilters}>
+    <div class="arbitration-layout">
+    <div class="arbitration-grid">
+    <aside class="arbitration-sidebar" aria-labelledby="arbitration-nodes">
+      <div class="nodes-heading">
+        <h3 id="arbitration-nodes">Nœuds</h3>
+        <span>{nodeSelection === null ? number.format(nodes.length) :
+          number.format(nodes.filter(([id]) => nodeSelection.has(id)).length) + '/' + number.format(nodes.length)}</span>
+      </div>
+      <div class="arbitration-node-search">
+        <label for="arbi-query" class="sr-only">Rechercher un nœud ou une mission</label>
+        <input id="arbi-query" type="search" maxlength="160" placeholder="Rechercher un nœud…"
+          bind:value={query} oninput={() => goTo(0)} onchange={persist}>
+      </div>
+      <ul class="node-list">
+        {#each shownNodes as [id, node] (id)}
+          {@const active = nodeSelection === null || nodeSelection.has(id)}
+          <li class:chosen={active && nodeSelection !== null}>
+            <label class="inline"><input type="checkbox" checked={active} aria-label={node.node}
+              onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, nodes.map(([entry]) => entry)))}>
+              <span>{node.node}{#if node.mission}<small>{node.mission}</small>{/if}</span></label>
+            {#if node.faction}<span class="faction-dot" data-faction={node.faction} title={node.faction}></span>{/if}
+            <button type="button" class="favorite" aria-label={'Favori · ' + node.node} aria-pressed={starred.has(id)}
+              disabled={reminders?.favoriteEnabled && remindersBusy}
+              onclick={() => toggleFavorite(id)}>{@render bell(starred.has(id))}</button>
+          </li>
+        {:else}
+          <li>Aucun nœud pour cette recherche.</li>
+        {/each}
+      </ul>
+      <div class="node-buttons">
+        <button type="button" onclick={() => setNodes(null)}>Tous les nœuds</button>
+        <button type="button" onclick={() => setNodes([])}>Aucun nœud</button>
+      </div>
+    <section class="arbitration-panel" aria-label="Préréglages">
+      <h3>Préréglages</h3>
+      <div class="arbitration-presets">
+          <label for="arbi-presets" class="sr-only">Préréglage</label>
+          <select id="arbi-presets" bind:value={selected} disabled={!presets.length}>
+            <option value="">Sélectionner</option>
+            {#each presets as preset (preset.name)}<option value={preset.name}>{preset.name}</option>{/each}
+          </select>
+          <div class="preset-actions">
+            <button type="button" onclick={apply} disabled={!selected}>Appliquer</button>
+            <button type="button" onclick={removePreset} disabled={!selected}>Supprimer</button>
+          </div>
+          <form class="preset-actions" onsubmit={(event) => { event.preventDefault(); save(); }}>
+            <label for="arbi-save" class="sr-only">Nom du préréglage</label>
+            <input id="arbi-save" maxlength="60" placeholder="Nom du préréglage…" bind:value={presetName}>
+            <button type="submit" disabled={!presetName.trim()}>Enregistrer</button>
+          </form>
+      </div>
+      {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
+    </section>
+    </aside>
+    <div class="arbitration-schedule">
+    <div class="arbitration-toolbar">
+      <label for="arbi-days" class="sr-only">Période</label>
+      <select id="arbi-days" bind:value={days} onchange={changeFilters}>
         {#each DAYS as length}<option value={length}>{length} jours</option>{/each}
-      </select></label>
+      </select>
+      <span id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}</span>
+      {#if Number.isFinite(data.source)}
+        <span title={'browse.wf · ' + worldDate.format(data.source)}>Mis à jour il y a {secondsRemaining(now, data.source)}</span>
+      {/if}
+      <button class="copy-slots" type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage()}>
+        Copier l’image ({exportRows.length})
+      </button>
+      <label class="notice-lead" title="Anticipation du rappel">
+        {@render bell(false)}
+        <input aria-label="Minutes avant le début" type="number" min="1" max="120" required
+          disabled={!reminders || remindersBusy} bind:value={noticeMinutes}
+          onchange={(event) => changeLeadTime(event.currentTarget)}>
+        min avant
+      </label>
+    </div>
+    {#if search.unknown.length}<p class="search-miss">Termes non reconnus · {search.unknown.join(', ')}</p>{/if}
+    <details class="arbitration-options">
+    <summary>Filtres et rappels</summary>
+    <button class="schedule-refresh" type="button" disabled={busy} onclick={refresh}>Actualiser le calendrier</button>
+    <search class="arbitration-filters" aria-label="Filtrer les arbitrages">
+      <label for="arbi-node">Limiter les nœuds affichés<input id="arbi-node" type="search" bind:value={nodeQuery}></label>
       <label for="arbi-mission">Mission<select id="arbi-mission" bind:value={mission} onchange={changeFilters}>
         <option value="">Toutes</option>
         {#each missions as value}<option value={value}>{value}</option>{/each}
@@ -246,47 +336,7 @@
       </select></label>
       <label class="inline"><input type="checkbox" bind:checked={favoritesOnly} onchange={changeFilters}> Favoris seulement</label>
     </search>
-    <details class="node-filters">
-      <summary>Nœuds · {nodeSelection === null ? 'Tous' : number.format(nodes.filter(([id]) => nodeSelection.has(id)).length) + ' sélectionnés'}</summary>
-      <div class="arbitration-filters">
-        <label for="arbi-node">Rechercher un nœud<input id="arbi-node" type="search" bind:value={nodeQuery}></label>
-        <button type="button" onclick={() => setNodes(null)}>Tous les nœuds</button>
-        <button type="button" onclick={() => setNodes([])}>Aucun nœud</button>
-      </div>
-      <ul class="node-list">
-        {#each shownNodes as [id, label] (id)}
-          <li>
-            <label class="inline"><input type="checkbox" checked={nodeSelection === null || nodeSelection.has(id)}
-              onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, nodes.map(([node]) => node)))}>{label}</label>
-            <button type="button" class="favorite" aria-label={'Favori · ' + label} aria-pressed={starred.has(id)}
-              disabled={reminders?.favoriteEnabled && remindersBusy}
-              onclick={() => toggleFavorite(id)}>{starred.has(id) ? '★' : '☆'}</button>
-          </li>
-        {:else}
-          <li>Aucun nœud pour cette recherche.</li>
-        {/each}
-      </ul>
-    </details>
-    <details>
-      <summary>Préréglages</summary>
-      <div class="arbitration-presets">
-        <label for="arbi-save">Nom du préréglage<input id="arbi-save" maxlength="60" bind:value={presetName}></label>
-        <button type="button" onclick={save} disabled={!presetName.trim()}>Enregistrer les filtres</button>
-        {#if presets.length}
-          <label for="arbi-presets">Préréglage<select id="arbi-presets" bind:value={selected}>
-            <option value="">Sélectionner</option>
-            {#each presets as preset (preset.name)}<option value={preset.name}>{preset.name}</option>{/each}
-          </select></label>
-          <button type="button" onclick={apply} disabled={!selected}>Appliquer</button>
-          <button type="button" onclick={removePreset} disabled={!selected}>Supprimer</button>
-        {/if}
-      </div>
-      {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
-    </details>
-    <p id="arbitration-results" role="status">{number.format(rows.length)} créneau{rows.length === 1 ? '' : 'x'}{#if search.unknown.length} · Termes non reconnus : {search.unknown.join(', ')}{/if}</p>
-    <details class="node-filters">
-      <summary>Rappels système</summary>
-      <p>Les rappels sont envoyés avant le créneau pendant que WFHelper Rust est ouvert, y compris depuis un autre onglet.</p>
+    <div class="node-filters">
       <label><input type="checkbox" checked={reminders?.systemEnabled !== false} disabled={!reminders || remindersBusy}
         onchange={(event) => loadReminders({ systemEnabled: event.currentTarget.checked })}>
         Activer les notifications système des Arbitrages</label>
@@ -301,39 +351,40 @@
       {#if reminders?.favoriteEnabled}
         <p>{favorites.length ? number.format(favorites.length) + ' nœud(s) suivi(s).' : 'Ajoute un favori dans « Nœuds » pour recevoir ses rappels.'}</p>
       {/if}
-      <form class="arbitration-filters" onsubmit={(event) => {
-        event.preventDefault();
-        loadReminders({ leadMinutes: noticeMinutes });
-      }}>
-        <label for="arbi-reminder-lead">Minutes avant le début<input id="arbi-reminder-lead" type="number" min="1" max="120" required bind:value={noticeMinutes}></label>
-        <button type="submit" disabled={!reminders || remindersBusy}>Enregistrer le délai</button>
-      </form>
-    </details>
-    {#if remindersMessage}<p role="status">{remindersMessage}</p>{/if}
+    </div>
     <div class="arbitration-export" aria-label="Partager les créneaux">
-      <button type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage()}>
-        Copier l’image ({exportRows.length})
-      </button>
       <button type="button" disabled={!exportRows.length || exportBusy} onclick={() => shareImage(true)}>Enregistrer le PNG</button>
       <button type="button" disabled={!exportSelection.size} onclick={() => { exportSelection = new Set(); exportStatus = ''; }}>Effacer la sélection</button>
-      <span role="status">{exportStatus}</span>
     </div>
+    </details>
+    <span class="arbitration-status" role="status">{remindersMessage}</span>
+    <span class="arbitration-status" role="status">{exportStatus}</span>
     {#if paged.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable results need a keyboard focus target.) -->
       <div class="inventory-table arbitration-table" bind:this={table} tabindex="0" role="region" aria-labelledby="arbitration-results">
         <table>
-          <thead><tr><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th><th scope="col">Heure locale</th><th scope="col">Créneau</th><th scope="col">Rappel</th><th scope="col">Image</th></tr></thead>
+          <colgroup><col class="hour-column"><col><col><col class="faction-column"><col class="countdown-column">
+            <col class="action-column"><col class="action-column"></colgroup>
+          <thead><tr><th scope="col">Heure locale</th><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Faction</th>
+            <th scope="col" class="slot-time">Créneau</th><th scope="col"><span class="sr-only">Rappel</span></th><th scope="col"><span class="sr-only">Image</span></th></tr></thead>
+          {#each dayGroups as [label, entries] (label)}
           <tbody>
-            {#each paged as row (arbitrationSlotKey(row))}
+            <tr class="arbitration-day"><th scope="rowgroup" colspan="7">{label}</th></tr>
+            {#each entries as row (arbitrationSlotKey(row))}
               {@const reminder = noticeRows.get(arbitrationSlotKey(row))}
-              <tr><th scope="row">{row.node}</th><td>{row.mission ?? '—'}</td><td>{row.faction ?? '—'}</td>
-                <td>{day.format(row.epochMs)} · {time.format(row.epochMs)}</td>
-                <td>{row.epochMs <= now ? 'En cours · ' + remaining(row.epochMs + HOUR, now) : 'Dans ' + remaining(row.epochMs, now)}</td>
+              <tr class:chosen={exportSelection.has(arbitrationSlotKey(row))}>
+                <td><time datetime={new Date(row.epochMs).toISOString()}>{time.format(row.epochMs)}</time></td>
+                <th scope="row">{row.node}{#if starred.has(row.nodeId)}<span class="favorite-mark" title="Favori">{@render bell(true)}</span>{/if}</th><td>{row.mission ?? '—'}</td>
+                <td><span class="faction-label" data-faction={row.faction}>{row.faction ?? '—'}</span></td>
+                <td class="slot-time" class:current={row.epochMs <= now}>
+                  {row.epochMs <= now ? 'En cours · ' + secondsRemaining(row.epochMs + HOUR, now) : secondsRemaining(row.epochMs, now)}
+                </td>
                 <td>{#if reminder?.sent}Traité
                   {:else if row.epochMs > now}
                     <button type="button" disabled={!reminders || remindersBusy} aria-pressed={Boolean(reminder)}
                       aria-label={'Rappel · ' + row.node + ' · ' + day.format(row.epochMs) + ' · ' + time.format(row.epochMs)}
-                      onclick={() => changeNotice(row)}>{reminder ? 'Activé' : 'Activer'}</button>
+                      title={reminder ? 'Retirer le rappel' : 'Activer le rappel'} class="slot-reminder"
+                      onclick={() => changeNotice(row)}>{@render bell(Boolean(reminder))}</button>
                   {:else}—{/if}</td>
                 <td><input type="checkbox" checked={exportSelection.has(arbitrationSlotKey(row))}
                   aria-label={'Inclure ' + row.node + ' · ' + day.format(row.epochMs) + ' · ' + time.format(row.epochMs)}
@@ -341,6 +392,7 @@
               </tr>
             {/each}
           </tbody>
+          {/each}
         </table>
       </div>
       {#if pages > 1}
@@ -351,25 +403,93 @@
         </div>
       {/if}
     {:else}<p>Aucun créneau ne correspond à ces filtres.</p>{/if}
+    </div>
+    </div>
+    </div>
   {/if}
 </section>
 
+{#snippet bell(active)}
+  <svg viewBox="0 0 24 24" width="14" height="14" fill={active ? "currentColor" : "none"} stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+  </svg>
+{/snippet}
+
 <style>
-  .arbitration-filters, .arbitration-presets {
+  .arbitration-layout { container: arbitration / inline-size; }
+  .arbitration-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1.25rem; }
+  @container arbitration (inline-size >= 56rem) {
+    .arbitration-grid { grid-template-columns: 18rem minmax(0, 1fr); }
+  }
+  .arbitration-sidebar, .arbitration-schedule { min-inline-size: 0; }
+  .arbitration-sidebar { background: transparent; padding: 0; border: 0; }
+  .nodes-heading { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .75rem; }
+  .nodes-heading h3 { margin: 0; font-size: inherit; letter-spacing: .06em; text-transform: uppercase; }
+  .arbitration-node-search { margin-block: .5rem; }
+  .arbitration-node-search input { inline-size: 100%; }
+  .node-buttons { display: flex; gap: .5rem; margin-block: .5rem; }
+  .node-buttons button { flex: 1 1 0; }
+  .arbitration-filters {
     display: flex; flex-wrap: wrap; align-items: end; gap: .55rem;
     margin-block: .8rem;
   }
-  .arbitration-export { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; margin-block: .8rem; }
+  .arbitration-toolbar, .arbitration-export { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+  .arbitration-toolbar, .arbitration-options { margin-block-end: .5rem; }
+  .arbitration-options[open] { border-block: 1px solid var(--border); padding-block: .5rem; }
+  .schedule-refresh { margin-block-start: .45rem; }
+  .arbitration-export { margin-block: .65rem .15rem; }
+  .copy-slots { margin-inline-start: auto; }
+  .arbitration-toolbar :is(button, input, select), .arbitration-node-search input, .node-buttons button,
+  .arbitration-presets :is(input, button, select) { padding: .3rem .55rem; font-size: .82rem; }
+  .arbitration-toolbar > span, .notice-lead, .arbitration-options summary { color: var(--muted); font-size: .78rem; }
+  .notice-lead { display: inline-flex; align-items: center; white-space: nowrap; gap: .3rem; }
+  .notice-lead input { inline-size: 3.4rem; }
+  .arbitration-status { display: block; padding-block-end: .45rem; color: var(--muted); font-size: .84rem; }
+  .arbitration-status:empty { display: none; }
+  .search-miss { color: var(--warning); font-size: .82rem; margin-block: .3rem; }
   label { display: grid; gap: .25rem; min-inline-size: 0; color: var(--muted); }
   select, input { max-inline-size: 100%; }
   summary { cursor: pointer; }
   .inline { display: flex; align-items: center; gap: .45rem; }
   .node-filters { margin-block: .8rem; }
-  .node-list { max-block-size: 15rem; overflow: auto; margin: .55rem 0; padding: 0; list-style: none; }
-  .node-list li { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .2rem .5rem; border-block-end: 1px solid var(--border); }
-  .favorite { min-inline-size: 2rem; }
-  .favorite[aria-pressed='true'] { color: var(--accent); }
+  .arbitration-panel { margin-block: .8rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; }
+  .arbitration-panel h3 { margin: 0 0 .45rem; font-size: .76rem; letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
+  .arbitration-presets { display: grid; min-inline-size: 0; gap: .4rem; }
+  .preset-actions { display: flex; gap: .35rem; }
+  .preset-actions button, .preset-actions input { min-inline-size: 0; flex: 1 1 auto; }
+  .preset-actions button { flex-shrink: 0; }
+  .node-list { max-block-size: min(26rem, 50vh); overflow: auto; margin: .55rem 0 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: .45rem; }
+  @container arbitration (inline-size >= 56rem) {
+    .arbitration-sidebar { display: flex; flex-direction: column; block-size: max(28rem, calc(100dvh - 13rem)); }
+    .node-list { flex: 1 1 12rem; min-block-size: 0; max-block-size: none; }
+  }
+  .node-list li { display: flex; align-items: center; gap: .45rem; padding: .3rem .5rem; border-block-end: 1px solid var(--border); }
+  .node-list li .inline { flex: 1 1 auto; min-inline-size: 0; cursor: pointer; color: inherit; font-size: .86rem; }
+  .node-list li .inline small { display: block; color: var(--muted); font-size: .74rem; }
+  .node-list li .inline input { flex-shrink: 0; }
+  .favorite, .slot-reminder { display: inline-grid; place-items: center; flex: 0 0 auto; padding: .2rem; background: transparent; color: var(--muted); border-color: transparent; }
+  .favorite[aria-pressed='true'], .favorite-mark { color: var(--warning); }
+  .favorite-mark { display: inline-flex; margin-inline-start: .25rem; vertical-align: middle; }
+  .slot-reminder[aria-pressed='true'] { color: var(--accent); }
   .arbitration-table { max-block-size: 55vh; }
   .arbitration-table table { min-inline-size: 34rem; }
-  tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .hour-column { inline-size: 6rem; }
+  .faction-column { inline-size: 7rem; }
+  .countdown-column { inline-size: 8.5rem; }
+  .action-column { inline-size: 2rem; }
+  .arbitration-table thead th { font-size: .75rem; text-transform: uppercase; color: var(--muted); }
+  .arbitration-table tbody :is(td, th) { padding: .3rem .55rem; }
+  .arbitration-day th { background: var(--control); color: var(--muted); font-size: .75rem; text-transform: uppercase; }
+  .arbitration-table time { font-family: var(--electron-display, inherit); white-space: nowrap; }
+  .chosen { background: var(--nav-selected); }
+  .slot-time { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .slot-time.current { color: var(--success); }
+  .faction-dot { inline-size: .5rem; block-size: .5rem; flex-shrink: 0; border-radius: 50%; background: var(--faction, var(--muted)); }
+  .faction-label { display: inline-block; padding: .14rem .35rem; border-radius: .25rem; background: var(--control); font-size: .82rem; }
+  .faction-label[data-faction] { color: var(--faction, inherit); }
+  [data-faction*="grineer" i] { --faction: var(--electron-danger); }
+  [data-faction*="corpus" i] { --faction: var(--electron-blue); }
+  [data-faction*="infest" i] { --faction: var(--success); }
+  [data-faction*="corromp" i], [data-faction*="corrupt" i] { --faction: var(--warning); }
 </style>

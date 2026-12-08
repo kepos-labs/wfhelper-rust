@@ -5,13 +5,15 @@
     setTrackerPeriod, setTrackerTarget, trackerTask, updateProgress, vendorVisit } from './worldTracker.js';
   import { remaining } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
+  import RelicImage from './RelicImage.svelte';
   import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
   import { trackerWikiArticle } from './worldTrackerWiki.js';
 
-  let { activities, baroVisit, circuitSteel, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning,
-    rotations, onEquipment, openTracker = undefined } = $props();
+  let { activities, baroVisit, circuitSteel, source, now, evidence, evidenceWarning, nightwaveProgress, nightwaveWarning,
+    rotations, onEquipment, onItem, openTracker = undefined } = $props();
   const legacyStorageKey = 'wfhelper-rust:world-tracker-v1';
   const storageKey = 'wfhelper-rust:world-tracker-v2';
+  const disclosuresKey = 'wfhelper-rust:world-tracker-collapsed';
   const task = (id, name, period, target = 1) => ({ id, name, period, target });
   const groups = [
     { name: 'Quotidiennes', period: 'daily', tasks: [
@@ -39,18 +41,13 @@
     { name: 'Vendeurs', tasks: [
       task('palladino', 'Palladino', 'weekly'), task('acrithis', 'Acrithis', 'weekly'),
       task('bird3', 'Oiseau 3', 'weekly'), task('yonta', 'Archimédienne Yonta', 'weekly'),
+      task('tenet', 'Armes Principe', 'live'), task('coda', 'Armes Coda', 'live'),
       task('baro', 'Baro Ki’Teer', 'live'), task('varzia', 'Varzia', 'live'), task('darvo', 'Darvo', 'live'),
-      task('coda', 'Armes Coda', 'live'), task('tenet', 'Armes Principe', 'live'),
     ] },
   ];
   const builtIn = groups.flatMap(group => group.tasks);
   const builtInIds = builtIn.map(task => task.id);
   const vendorGroup = groups.find(group => !group.period);
-  const sections = [
-    ...groups.map(group => ({ id: 'section:' + (group.period ?? 'vendors'), name: group.name, group })),
-    { id: 'section:nightwave', name: 'Ondes nocturnes' },
-    { id: 'section:alerts', name: 'Alertes' },
-  ];
   const weekIds = ['archonHunt', 'circuitNormal', 'circuitSteel', 'netracells', 'steel'];
   const weekTasks = weekIds.map(id => groups[1].tasks.find(task => task.id === id));
   let tracker = $state.raw(load());
@@ -58,8 +55,16 @@
   let formMessage = $state('');
   let wikiWarning = $state('');
   let nameInput = $state(null);
+  let customizing = $state(false);
+  let customizationToggle = $state(null);
   let status = $state('all');
   let search = $state('');
+  let collapsed = $state.raw(readCollapsed());
+  let expandedTasks = $state({});
+  const trackerModified = $derived(tracker.hidden.length > 0 || Object.keys(tracker.periods).length > 0
+    || acts.some(actHidden));
+  const currentCircuit = $derived(Number.isFinite(source) && source <= now
+    && periodEnd('weekly', source) === periodEnd('weekly', now) ? activities?.circuitCalendar : null);
   const acts = $derived(nightwaveTasks(activities?.nightwave, now));
   const alerts = $derived(alertTasks(activities?.alerts, now));
   const visibleAlerts = $derived(alerts.filter(alert => matchesRow(alert, progressAt(tracker.progress, alert, now, alert.end))));
@@ -67,11 +72,11 @@
   const account = $derived(nightwaveAccountAt(nightwaveProgress, season, now));
   const actCategories = ['Quotidiens', 'Hebdomadaires', 'Hebdomadaires élite'];
   const visibleWeek = $derived(rowsFor(groups[1], weekTasks.map(row => trackerTask(tracker, row))
-    .filter(row => row.period !== 'daily'), false));
+    .filter(row => row.period !== 'daily')));
   const displayedActs = $derived(acts.filter(act => !actHidden(act)));
   const groupedActs = $derived(actCategories.map((name, category) => ({
     name,
-    acts: displayedActs.filter(act => (act.daily ? 0 : act.elite ? 2 : 1) === category
+    acts: (customizing ? acts : displayedActs).filter(act => (act.daily ? 0 : act.elite ? 2 : 1) === category
       && matchesRow(act, progressAt(tracker.progress, act, now, act.end))),
   })).filter(group => group.acts.length));
   const actPoints = $derived(acts.reduce((sum, act) =>
@@ -99,6 +104,17 @@
     return restoreTracker(read(storageKey), builtInIds, read(legacyStorageKey));
   }
 
+  function readCollapsed() {
+    const saved = read(disclosuresKey);
+    return Array.isArray(saved) ? saved.filter(id => ['daily', 'weekly', 'vendors', 'nightwave', 'alerts'].includes(id)) : [];
+  }
+
+  function saveCollapsed(id, open) {
+    if (open !== collapsed.includes(id)) return;
+    collapsed = open ? collapsed.filter(entry => entry !== id) : [...collapsed, id];
+    try { localStorage.setItem(disclosuresKey, JSON.stringify(collapsed)); } catch {}
+  }
+
   function liveData(id, time = now) {
     if (id === 'steel') return activities?.steel;
     if (id === 'baro' || id === 'varzia') {
@@ -117,7 +133,9 @@
   }
 
   function syncStorage(event) {
-    if (!storageWarning && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) tracker = load();
+    if (event.storageArea !== localStorage) return;
+    if (!storageWarning && (event.key === storageKey || event.key === null)) tracker = load();
+    if (event.key === disclosuresKey || event.key === null) collapsed = readCollapsed();
   }
 
   function syncBeforeEdit() {
@@ -140,9 +158,14 @@
     save(setNightwaveVisible(tracker, act, visible, Date.now()));
   }
 
-  function matchesRow(row, current) {
-    return row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
-      && matchesTrackerStatus(status, current, row.target);
+  function matchesRow(row, current, detail, live) {
+    const query = search.trim().toLocaleLowerCase();
+    return matchesTrackerStatus(status, current, row.target)
+      && (!query || [row.name, row.detail, detail, live?.boss, live?.reward, ...(row.rewards ?? []),
+        ...((live?.missions ?? []).map(mission => [mission.node, mission.type, mission.modifier].filter(Boolean).join(' '))),
+        ...((live?.floors ?? []).map(floor => floor.challenge)),
+        ...((live?.days ?? []).flatMap(day => day.events.map(event => event.title))),
+      ].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)));
   }
 
   function tasksFor(group) {
@@ -152,16 +175,21 @@
     });
   }
 
-  function rowsFor(group, rows = tasksFor(group), filter = true) {
-    if (!isVisible('section:' + (group.period ?? 'vendors'))) return [];
-    return rows.filter(row => isVisible(row.id)).map(row => {
+  function rowsFor(group, rows = tasksFor(group), showHidden = false) {
+    if (!showHidden && !isVisible('section:' + (group.period ?? 'vendors'))) return [];
+    return rows.filter(row => showHidden || isVisible(row.id)).map(row => {
       const live = liveData(row.id);
       const end = periodEnd(row.period, now, live?.end);
       const manual = progressAt(tracker.progress, row, now, live?.end);
       const automatic = evidenceAt(evidence, row, now, live?.end);
       const current = manual === null ? null : Math.max(manual, automatic?.count ?? 0);
       return { row, live, end, automatic, current };
-    }).filter(({ row, current }) => !filter || matchesRow(row, current));
+    });
+  }
+
+  function circuitRewards(id) {
+    const mode = id === 'circuitNormal' ? 'normal' : id === 'circuitSteel' ? 'steel' : null;
+    return mode ? currentCircuit?.[mode]?.rewards ?? [] : [];
   }
 
   function details(id) {
@@ -230,7 +258,7 @@
     syncBeforeEdit();
     save(removeTask(tracker, row.id));
     formMessage = 'Tâche retirée · ' + row.name;
-    nameInput?.focus();
+    (customizing ? nameInput : customizationToggle)?.focus();
   }
 
   function changePeriod(row, period) {
@@ -254,58 +282,49 @@
 <svelte:window onstorage={syncStorage} />
 
 {#if openTracker}
-  <section class="week-overview" aria-labelledby="week-overview-title">
+  <section class="week-overview" aria-labelledby="week-overview-title" data-world-week-overview>
     <header>
-      <div>
-        <h2 id="week-overview-title">Cette semaine</h2>
-        <p>Réinitialisation quotidienne dans {remaining(periodEnd('daily', now), now)} · Hebdomadaire dans {remaining(periodEnd('weekly', now), now)}</p>
-      </div>
+      <h2 id="week-overview-title">Cette semaine</h2>
       <button type="button" onclick={() => openTracker()}>Ouvrir le suivi</button>
     </header>
+    <div class="week-resets">
+      <span>Réinitialisation quotidienne · {remaining(periodEnd('daily', now), now)}</span>
+      <span>Réinitialisation hebdomadaire · {remaining(periodEnd('weekly', now), now)}</span>
+    </div>
     <ul class="week-tasks">
       {#each visibleWeek as { row, live, end, automatic, current } (row.id)}
         <li>
           <button type="button" onclick={() => openTracker(row.id)}>
-            <strong>{row.name}</strong>
-            <span class:completed={current === row.target}>{current === null ? 'Progression indisponible' : current + ' / ' + row.target}</span>
-            {#if automatic?.detail}<span>{automatic.detail}</span>{/if}
+            <div class="week-task-heading">
+              <strong>{row.name}</strong>
+              <span class:completed={current === row.target} title={current === null ? 'Progression indisponible' : undefined}>
+                {current === null ? '—' : current}/{row.target}
+              </span>
+            </div>
+            {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
             {#if (end !== null && (live?.boss || live?.reward || (row.id === 'steel' && live?.name))) || details(row.id)}
-              <span>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
-                end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</span>
+              <p>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
+                end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</p>
             {/if}
-            <span>{end === null ? 'Rotation indisponible' : remaining(end, now)}</span>
+            {#if end !== null}<p class="week-task-reset">Réinitialisation dans {remaining(end, now)}</p>{/if}
           </button>
         </li>
       {/each}
     </ul>
   </section>
 {:else}
-<p>Le suivi combine les données de l’inventaire et les pointages enregistrés sur cet appareil.</p>
 {#if evidenceWarning}<p role="status">{evidenceWarning}</p>{/if}
 {#if storageWarning}<p role="status">{storageWarning}</p>{/if}
-<form class="tracker-form" aria-labelledby="tracker-add-title" onsubmit={submitTask}>
-  <h2 id="tracker-add-title">Ajouter une tâche</h2>
-  <div class="tracker-fields">
-    <div><label for="tracker-name">Nom</label>
-      <input id="tracker-name" name="name" required maxlength={MAX_TASK_NAME} bind:this={nameInput}
-        oninput={(event) => event.currentTarget.setCustomValidity('')}></div>
-    <div><label for="tracker-period">Fréquence</label>
-      <select id="tracker-period" name="period"><option value="daily">Quotidienne</option>
-        <option value="weekly">Hebdomadaire</option></select></div>
-    <div><label for="tracker-target">Nombre à faire</label>
-      <input id="tracker-target" name="target" type="number" min="1" max={MAX_TASK_TARGET} value="1" required></div>
-    <button type="submit" disabled={tracker.tasks.length >= MAX_TASKS}>Ajouter</button>
-  </div>
-  {#if tracker.tasks.length >= MAX_TASKS}<p>Limite de {MAX_TASKS} tâches personnalisées atteinte.</p>{/if}
-  <p role="status">{formMessage}</p>
-</form>
-<div class="tracker-fields">
+<div class="tracker-toolbar">
+  <p>{activities ? (evidence ? 'Les tâches détectées dans l’inventaire sont mises à jour automatiquement.' :
+    'Coche les tâches terminées pour suivre ta progression.') : 'En attente du relevé du monde.'}</p>
+  <div class="tracker-fields tracker-filters">
   <div>
-    <label for="tracker-search">Rechercher une tâche</label>
-    <input id="tracker-search" type="search" bind:value={search}>
+    <label for="tracker-search" class="tracker-field-label">Rechercher une tâche</label>
+    <input id="tracker-search" type="search" placeholder="Rechercher…" bind:value={search}>
   </div>
   <div>
-    <label for="tracker-status">Progression</label>
+    <label for="tracker-status" class="tracker-field-label">Progression</label>
     <select id="tracker-status" bind:value={status}>
       <option value="all">Toutes</option>
       <option value="pending">À faire</option>
@@ -313,136 +332,209 @@
       <option value="unavailable">Indisponibles</option>
     </select>
   </div>
-</div>
-<details class="tracker-customize">
-  <summary>Personnaliser le suivi</summary>
-  <button type="button" disabled={!tracker.hidden.length && !Object.keys(tracker.periods).length && !acts.some(actHidden)}
-    onclick={resetCustomization}>Rétablir la visibilité et les fréquences par défaut</button>
-  <div class="tracker-fields">
-    {#each sections as section (section.id)}
-      <fieldset>
-        <legend>{section.name}</legend>
-        <div>
-          <input id={'visibility-' + section.id} type="checkbox" checked={isVisible(section.id)}
-            onchange={(event) => setVisible(section.id, event.currentTarget.checked)}>
-          <label for={'visibility-' + section.id}>Afficher {section.name}</label>
-        </div>
-        {#if section.group}
-          {#each tasksFor(section.group) as row (row.id)}
-            <div class="tracker-custom-row">
-              <input id={'visibility-' + row.id} type="checkbox" checked={isVisible(row.id)}
-                onchange={(event) => setVisible(row.id, event.currentTarget.checked)}>
-              <label for={'visibility-' + row.id}>{row.name}</label>
-              {#if row.period === 'daily' || row.period === 'weekly'}
-                <label for={'period-' + row.id} class="tracker-field-label">Fréquence de {row.name}</label>
-                <select id={'period-' + row.id} value={row.period}
-                  onchange={(event) => changePeriod(row, event.currentTarget.value)}>
-                  <option value="daily">Quotidienne</option>
-                  <option value="weekly">Hebdomadaire</option>
-                </select>
-              {/if}
-              {#if row.id.startsWith('user-')}
-                <label for={'target-' + row.id} class="tracker-field-label">Objectif de {row.name}</label>
-                <input id={'target-' + row.id} type="number" min="1" max={MAX_TASK_TARGET} value={row.target}
-                  onchange={(event) => changeTarget(row, event.currentTarget)}>
-              {/if}
-            </div>
-          {/each}
-        {:else if section.id === 'section:nightwave'}
-          {#each acts as act (act.id)}
-            <div class="tracker-custom-row">
-              <input id={'visibility-' + act.id} type="checkbox" checked={!actHidden(act)}
-                onchange={(event) => changeActVisibility(act, event.currentTarget.checked)}>
-              <label for={'visibility-' + act.id}>{act.name}</label>
-            </div>
-          {/each}
-        {/if}
-      </fieldset>
-    {/each}
+  {#if customizing && trackerModified}
+    <button type="button" onclick={resetCustomization}>Rétablir les réglages du suivi</button>
+  {/if}
+  <button type="button" bind:this={customizationToggle} aria-expanded={customizing}
+    aria-controls="world-tracker-customize" onclick={() => { customizing = !customizing; }}>
+    {customizing ? 'Terminer' : 'Personnaliser le suivi'}
+  </button>
   </div>
-</details>
-{#each groups as group (group.name)}
-  {@const rows = rowsFor(group)}
-  {#if isVisible('section:' + (group.period ?? 'vendors'))}
-  <section class="world-tracker" aria-label={group.name}>
-    <h2>{group.name}</h2>
-    {#if group.period}<p>Réinitialisation UTC dans {remaining(periodEnd(group.period, now), now)}</p>{/if}
+</div>
+{#if wikiWarning}<p role="status">{wikiWarning}</p>{/if}
+<div class="tracker-layout">
+  <div class="tracker-grid">
+    <div class="tracker-column">
+      {@render taskGroup(groups[0])}
+      {@render nightwaveGroup()}
+      {@render alertsGroup()}
+    </div>
+    <div class="tracker-column">
+      {@render taskGroup(groups[1])}
+      {@render taskGroup(vendorGroup)}
+    </div>
+  </div>
+</div>
+<div class="tracker-customize" id="world-tracker-customize" hidden={!customizing}>
+  <form class="tracker-form" aria-label="Ajouter une tâche" onsubmit={submitTask}>
+    <div class="tracker-fields">
+      <label class="tracker-field-label" for="tracker-name">Nom</label>
+      <input id="tracker-name" name="name" required maxlength={MAX_TASK_NAME} bind:this={nameInput}
+        placeholder="Nouvelle tâche…" oninput={(event) => event.currentTarget.setCustomValidity('')}>
+      <label class="tracker-field-label" for="tracker-period">Fréquence</label>
+      <select id="tracker-period" name="period"><option value="daily">Quotidienne</option>
+        <option value="weekly">Hebdomadaire</option></select>
+      <label for="tracker-target">Objectif</label>
+      <input id="tracker-target" name="target" type="number" min="1" max={MAX_TASK_TARGET} value="1" required>
+      <button type="submit" disabled={tracker.tasks.length >= MAX_TASKS}>Ajouter</button>
+    </div>
+    {#if tracker.tasks.length >= MAX_TASKS}<p>Limite de {MAX_TASKS} tâches personnalisées atteinte.</p>{/if}
+  </form>
+</div>
+<p class="tracker-feedback" role="status">{formMessage}</p>
+{/if}
+
+{#snippet groupProgress(name, done, total, reset = '')}
+  {#if total > 0 || reset}
+    <div class="tracker-heading">
+      {#if total > 0}
+      <span class:completed={done === total}>{done}/{total}</span>
+      <progress aria-label={'Tâches terminées · ' + name} value={done} max={total}></progress>
+      {/if}
+      {#if reset}<span class="tracker-reset">{reset}</span>{/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet taskGroup(group)}
+  {@const groupId = group.period ?? 'vendors'}
+  {@const hidden = !isVisible('section:' + groupId)}
+  {#if !hidden || customizing}
+  {@const groupRows = rowsFor(group)}
+  {@const rows = (customizing ? rowsFor(group, tasksFor(group), true) : groupRows)
+    .filter(({ row, current, live }) => matchesRow(row, current, details(row.id), live))}
+  <details class="tracker-section" class:tracker-hidden={hidden} open={!collapsed.includes(groupId)}
+    ontoggle={(event) => saveCollapsed(groupId, event.currentTarget.open)}>
+    <summary>{group.name}</summary>
+    <section class="world-tracker" aria-label={group.name}>
+    {@render groupProgress(group.name, groupRows.filter(({ row, current }) => current !== null && current >= row.target).length,
+      groupRows.length, group.period ? 'Réinitialisation dans ' + remaining(periodEnd(group.period, now), now) : '')}
+    {@render groupCustomization(groupId, group.name)}
     <ul class="tracker-list">
       {#each rows as { row, live, end, automatic, current } (row.id)}
-        <li id={'tracker-task-' + row.id} tabindex="-1">
+        {@const extra = details(row.id)}
+        {@const rewards = circuitRewards(row.id)}
+        {@const showRotation = end !== null && row.period === 'live'}
+        {@const vendorWeapons = (row.id === 'tenet' || row.id === 'coda') && showRotation && live?.weapons?.length}
+        {@const hasDetails = rewards.length || (showRotation && (live?.missions?.length
+          || live?.days?.length || (row.id !== 'descendiaSteel' && live?.floors?.length) || vendorWeapons))}
+        <li id={'tracker-task-' + row.id} tabindex="-1" class:tracker-hidden={!isVisible(row.id)}>
           <div class="tracker-control">
-            {#if row.target === 1}
-              <input id={'tracker-' + row.id} type="checkbox" checked={current === 1}
-                disabled={current === null || automatic?.count === 1} onchange={(event) => change(row, event.currentTarget.checked ? 1 : -1)}>
-              <label for={'tracker-' + row.id}>{row.name}</label>
-            {:else}
-              <span>{row.name}</span>
+            <label class="tracker-task-name" class:tracker-task-complete={current === row.target}>
+              <input id={'tracker-' + row.id} type="checkbox" checked={current === row.target}
+                aria-label={row.name} data-task={row.id}
+                title={current === null ? 'Progression indisponible pour ce relevé' : undefined}
+                disabled={current === null || (automatic?.count ?? 0) >= row.target}
+                onchange={(event) => change(row, event.currentTarget.checked ? row.target : -row.target)}>
+              <span>
+                <span>{row.name}</span>
+                {#if extra}<small>{extra}</small>{/if}
+                {#if automatic?.detail}<small>{automatic.detail}</small>{/if}
+                {#if showRotation}
+                  {#if row.id === 'baro' || row.id === 'varzia'}
+                    {@const visitDetail = [live.location, live.offerCount == null ? null :
+                      number.format(live.offerCount) + (live.offerCount > 1 ? ' offres' : ' offre')].filter(Boolean).join(' · ')}
+                    {#if visitDetail}<small>{visitDetail}</small>{/if}
+                  {:else if row.id === 'darvo'}
+                    <small>{[live.name, live.salePrice == null ? null : number.format(live.salePrice) + ' platinum',
+                      live.discount == null ? null : '−' + number.format(live.discount) + ' %',
+                      live.remainingStock == null ? null : number.format(live.remainingStock) + ' en stock'].filter(Boolean).join(' · ')}</small>
+                  {:else if live?.boss || live?.reward || live?.season || (row.id === 'steel' && live?.name)}
+                    <small>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward, live?.season].filter(Boolean).join(' · ')}</small>
+                  {/if}
+                {/if}
+              </span>
+            </label>
+            {#if row.target > 1}
               <div class="tracker-counter" role="group" aria-label={row.name}>
                 <button type="button" aria-label={'Diminuer · ' + row.name} onclick={() => change(row, -1)} disabled={!current || current <= (automatic?.count ?? 0)}>−</button>
-                <span aria-live="polite">{current ?? 0} / {row.target}</span>
-                <button type="button" aria-label={'Augmenter · ' + row.name} onclick={() => change(row, 1)} disabled={current === row.target}>+</button>
+                <span aria-live="polite">{current ?? '—'}/{row.target}</span>
+                <button type="button" aria-label={'Augmenter · ' + row.name} onclick={() => change(row, 1)}
+                  disabled={current === null || current === row.target}>+</button>
               </div>
             {/if}
-            {#if row.id.startsWith('user-')}
-              <button type="button" class="tracker-remove" onclick={() => deleteTask(row)}
-                aria-label={'Retirer la tâche ' + row.name}>Retirer</button>
+            {#if showRotation}<span class="tracker-expiry">{remaining(live?.countdownEnd ?? end, now)}</span>{/if}
+            {#if hasDetails}
+              <button type="button" class="tracker-icon" aria-label={(expandedTasks[row.id] ? 'Replier ' : 'Développer ') + row.name}
+                aria-expanded={Boolean(expandedTasks[row.id])}
+                onclick={() => { expandedTasks[row.id] = !expandedTasks[row.id]; }}>{expandedTasks[row.id] ? '▾' : '▸'}</button>
             {/if}
             {#if trackerWikiArticle(row.id)}
-              <button type="button" aria-label={'Ouvrir le Wiki pour ' + row.name} onclick={() => openWiki(row.id)}>Wiki</button>
+              <button type="button" class="tracker-icon" title="Ouvrir le Wiki"
+                aria-label={'Ouvrir le Wiki pour ' + row.name} onclick={() => openWiki(row.id)}>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                  <path d="M9 2h5v5l-1.8-1.8L8.4 9 7 7.6l3.8-3.8L9 2zM4 4h3v1.5H4v7h7V9.5h1.5V13a.5.5 0 0 1-.5.5H4A1.5 1.5 0 0 1 2.5 12V5.5A1.5 1.5 0 0 1 4 4z" />
+                </svg>
+              </button>
+            {/if}
+            {#if customizing}
+              {@render editTask(row)}
             {/if}
           </div>
-          {#if details(row.id)}<p>{details(row.id)}</p>{/if}
-          {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
-          {#if row.period === 'live'}
-            {#if end === null}
-              <p>Rotation indisponible · actualise le relevé.</p>
-            {:else}
-              {#if row.id === 'baro' || row.id === 'varzia'}
-                <p>{[live.location, live.offerCount == null ? null :
-                  number.format(live.offerCount) + (live.offerCount > 1 ? ' offres' : ' offre'),
-                  (live.active ? 'Fin dans ' : 'Arrivée dans ') + remaining(live.countdownEnd, now)].filter(Boolean).join(' · ')}</p>
-              {:else if row.id === 'darvo'}
-                <p>{[live.name, live.salePrice == null ? null : number.format(live.salePrice) + ' platinum',
-                  live.discount == null ? null : '−' + number.format(live.discount) + ' %',
-                  live.remainingStock == null ? null : number.format(live.remainingStock) + ' en stock',
-                  'Fin dans ' + remaining(end, now)].filter(Boolean).join(' · ')}</p>
-              {:else}
-                <p>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward,
-                  live?.season, remaining(end, now)].filter(Boolean).join(' · ')}</p>
+          {#if hasDetails && expandedTasks[row.id]}
+            <div class="tracker-task-info">
+              {#if rewards.length}
+                <ul class="tracker-rewards">
+                  {#each rewards as reward (reward.id ?? reward.name)}
+                    <li>
+                      {#if onItem && reward.id}
+                        <button type="button" onclick={() => onItem(reward)}>
+                          <RelicImage image={reward.image} fallback={reward.fallbackImage} size={48} />
+                          {reward.name}
+                        </button>
+                      {:else}{reward.name}{/if}
+                    </li>
+                  {/each}
+                </ul>
               {/if}
-              {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} />{/if}
+              {#if vendorWeapons}
+                <AdversaryVendors sellerId={row.id} rotations={{ [row.id]: live }} {now} {onEquipment} {onItem} />
+              {/if}
+              {#if row.id !== 'descendiaSteel'}<WorldWeeklyDetails rotation={live} embedded />{/if}
               {#if live?.missions?.length}
-                <details>
-                  <summary>Missions de {row.name}</summary>
                   <ol>{#each live.missions as mission}
                     <li>{[mission.type, mission.node, mission.modifier].filter(Boolean).join(' · ')}</li>
                   {/each}</ol>
-                </details>
               {/if}
-            {/if}
+            </div>
           {/if}
         </li>
       {:else}
         <li>Aucune tâche à afficher.</li>
       {/each}
     </ul>
-    {#if !group.period}
-      <details>
-        <summary>Voir les armes et les bonus des vendeurs</summary>
-        <AdversaryVendors {rotations} {now} {onEquipment} />
-      </details>
-    {/if}
-  </section>
+    </section>
+  </details>
   {/if}
-{/each}
-{#if wikiWarning}<p role="status">{wikiWarning}</p>{/if}
+{/snippet}
 
-{#if isVisible('section:nightwave')}
-<section class="world-tracker" aria-labelledby="tracker-nightwave">
-  <h2 id="tracker-nightwave">Ondes nocturnes</h2>
-  {#if season?.start <= now && now < season.end}
-    <p>Saison {season.number} · Fin dans {remaining(season.end, now)}</p>
+{#snippet groupCustomization(id, name)}
+  {#if customizing}
+    {@const section = 'section:' + id}
+    <div class="tracker-group-customization">
+      <label><input type="checkbox" checked={isVisible(section)}
+        onchange={(event) => setVisible(section, event.currentTarget.checked)}> Afficher {name}</label>
+    </div>
   {/if}
+{/snippet}
+
+{#snippet editTask(row)}
+  {#if row.period === 'daily' || row.period === 'weekly'}
+    <select aria-label={'Fréquence de ' + row.name} value={row.period}
+      onchange={(event) => changePeriod(row, event.currentTarget.value)}>
+      <option value="daily">Quotidienne</option>
+      <option value="weekly">Hebdomadaire</option>
+    </select>
+  {/if}
+  <button type="button" class="tracker-icon" aria-label={(isVisible(row.id) ? 'Masquer ' : 'Afficher ') + row.name}
+    onclick={() => setVisible(row.id, !isVisible(row.id))}>{isVisible(row.id) ? '×' : '+'}</button>
+  {#if row.id.startsWith('user-')}
+    <input class="tracker-task-target" aria-label={'Objectif de ' + row.name} type="number" min="1" max={MAX_TASK_TARGET} value={row.target}
+      onchange={(event) => changeTarget(row, event.currentTarget)}>
+    <button type="button" class="tracker-icon" onclick={() => deleteTask(row)}
+      aria-label={'Retirer la tâche ' + row.name}>−</button>
+  {/if}
+{/snippet}
+
+{#snippet nightwaveGroup()}
+{#if customizing || (isVisible('section:nightwave') && (displayedActs.length || account?.standing != null || nightwaveWarning))}
+<details class="tracker-section" class:tracker-hidden={!isVisible('section:nightwave')}
+  open={!collapsed.includes('nightwave')} ontoggle={(event) => saveCollapsed('nightwave', event.currentTarget.open)}>
+  <summary>Ondes nocturnes</summary>
+<section class="world-tracker" aria-label="Ondes nocturnes">
+  {@render groupProgress('Ondes nocturnes', displayedActs.filter(act => progressAt(tracker.progress, act, now, act.end) === 1).length,
+    displayedActs.length, season?.start <= now && now < season.end ? 'Saison ' + season.number + ' · Fin dans ' + remaining(season.end, now) : '')}
+  {@render groupCustomization('nightwave', 'Ondes nocturnes')}
   {#if account?.standing != null}
     <p>{number.format(account.standing)} points de réputation relevés dans l’inventaire</p>
   {/if}
@@ -450,23 +542,27 @@
   {#if acts.length}
     <p role="status">{number.format(actPoints)} points dans les défis cochés</p>
     {#each groupedActs as group (group.name)}
-      <h3>{group.name}</h3>
+      <h3 class="tracker-subheading">{group.name}</h3>
       <ul class="tracker-list">
       {#each group.acts as act (act.id)}
         {@const partial = account?.acts?.[act.id]}
-        <li>
+        <li class:tracker-hidden={actHidden(act)}>
           <div class="tracker-control">
-            <input id={'tracker-' + act.id} type="checkbox"
-              checked={progressAt(tracker.progress, act, now, act.end) === 1}
-              onchange={(event) => change(act, event.currentTarget.checked ? 1 : -1)}>
-            <label for={'tracker-' + act.id}>{act.name}</label>
+            <label class="tracker-task-name" class:tracker-task-complete={progressAt(tracker.progress, act, now, act.end) === 1}>
+              <input type="checkbox" aria-label={act.name} checked={progressAt(tracker.progress, act, now, act.end) === 1}
+                onchange={(event) => change(act, event.currentTarget.checked ? 1 : -1)}>
+              <span>{act.name}{#if act.detail}<small>{act.detail}</small>{/if}</span>
+            </label>
+            {#if partial?.end === act.end && partial.end > now}
+              <span class="tracker-expiry">{number.format(partial.current)}/{number.format(partial.required)}</span>
+            {/if}
+            {#if act.points != null}<span class="tracker-expiry">{number.format(act.points)} points</span>{/if}
+            <span class="tracker-expiry">{remaining(act.end, now)}</span>
+            {#if customizing}
+              <button type="button" class="tracker-icon" aria-label={(actHidden(act) ? 'Afficher ' : 'Masquer ') + act.name}
+                onclick={() => changeActVisibility(act, actHidden(act))}>{actHidden(act) ? '+' : '×'}</button>
+            {/if}
           </div>
-          {#if act.detail}<p>{act.detail}</p>{/if}
-          {#if partial?.end === act.end && partial.end > now}
-            <p>Progression relevée · {number.format(partial.current)} / {number.format(partial.required)}</p>
-          {/if}
-          <p>{remaining(act.end, now)}
-            {#if act.points != null} · {number.format(act.points)} points{/if}</p>
         </li>
       {/each}
       </ul>
@@ -477,62 +573,113 @@
     <p>Aucun défi actif dans le relevé disponible.</p>
   {/if}
 </section>
+</details>
 {/if}
-{#if isVisible('section:alerts')}
-  <section class="world-tracker" aria-labelledby="tracker-alerts">
-    <h2 id="tracker-alerts">Alertes</h2>
+{/snippet}
+
+{#snippet alertsGroup()}
+{#if customizing || (isVisible('section:alerts') && alerts.length)}
+  <details class="tracker-section" class:tracker-hidden={!isVisible('section:alerts')}
+    open={!collapsed.includes('alerts')} ontoggle={(event) => saveCollapsed('alerts', event.currentTarget.open)}>
+    <summary>Alertes</summary>
+  <section class="world-tracker" aria-label="Alertes">
+    {@render groupProgress('Alertes', alerts.filter(alert => progressAt(tracker.progress, alert, now, alert.end) === 1).length, alerts.length)}
+    {@render groupCustomization('alerts', 'Alertes')}
     <ul class="tracker-list">
       {#each visibleAlerts as alert (alert.id)}
         <li>
           <div class="tracker-control">
-            <input id={'tracker-' + alert.id} type="checkbox"
-              checked={progressAt(tracker.progress, alert, now, alert.end) === 1}
-              onchange={(event) => change(alert, event.currentTarget.checked ? 1 : -1)}>
-            <label for={'tracker-' + alert.id}>{alert.name}</label>
-          </div>
-          {#if alert.rewards?.length}<p>{alert.rewards.join(' · ')}</p>{/if}
-          <p>
+            <label class="tracker-task-name" class:tracker-task-complete={progressAt(tracker.progress, alert, now, alert.end) === 1}>
+              <input type="checkbox" aria-label={alert.name} checked={progressAt(tracker.progress, alert, now, alert.end) === 1}
+                onchange={(event) => change(alert, event.currentTarget.checked ? 1 : -1)}>
+              <span>{alert.name}{#if alert.rewards?.length}<small>{alert.rewards.join(' · ')}</small>{/if}</span>
+            </label>
             {#if alert.minLevel != null && alert.maxLevel != null}
-              Niveau {alert.minLevel === alert.maxLevel ? alert.minLevel : alert.minLevel + '–' + alert.maxLevel} ·
+              <span class="tracker-expiry">Niveau {alert.minLevel === alert.maxLevel ? alert.minLevel : alert.minLevel + '–' + alert.maxLevel}</span>
             {/if}
-            {remaining(alert.end, now)}
-          </p>
+            <span class="tracker-expiry">{remaining(alert.end, now)}</span>
+          </div>
         </li>
       {:else}
         <li>{alerts.length ? 'Aucune alerte ne correspond aux filtres.' : 'Aucune alerte active dans le relevé disponible.'}</li>
       {/each}
     </ul>
   </section>
+  </details>
 {/if}
-{/if}
+{/snippet}
 
 <style>
-  .week-overview { margin-block: 1.25rem 1.5rem; }
-  .week-overview h2 { margin: 0; }
-  .week-overview p { margin-block: .35rem 0; }
-  .week-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .6rem; padding: 0; list-style: none; }
-  .week-tasks button { inline-size: 100%; block-size: 100%; padding: .65rem .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; text-align: start; font-weight: normal; }
+  .week-overview { container: world-week / inline-size; padding-block: .85rem; }
+  .week-overview header { align-items: center; flex-wrap: wrap; gap: .5rem; margin-block-end: .75rem; }
+  .week-overview header button { padding: .25rem .55rem; font-size: .82rem; }
+  .week-overview h2 { margin: 0; font-size: 1rem; }
+  .week-resets { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin-block-end: .75rem; color: var(--muted); font-size: .75rem; }
+  .week-tasks { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: 0; margin: 0; list-style: none; }
+  @container world-week (inline-size >= 36rem) {
+    .week-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container world-week (inline-size >= 66rem) {
+    .week-tasks { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  }
+  .week-tasks button { display: flex; flex-direction: column; inline-size: 100%; block-size: 100%; padding: .75rem; background: var(--reward-card); border: 1px solid var(--border); border-radius: .5rem; text-align: start; font-weight: normal; }
   .week-tasks button:hover { border-color: var(--accent); }
-  .week-tasks .completed { color: var(--success, #a5d296); }
-  .week-tasks span { display: block; margin-block-start: .25rem; }
-  .world-tracker { margin-block: 1.25rem; }
-  .tracker-form { margin-block-start: 1.25rem; }
+  .week-task-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; inline-size: 100%; }
+  .week-task-heading strong { min-inline-size: 0; font-size: .875rem; overflow-wrap: anywhere; }
+  .week-task-heading span, .week-tasks p { color: var(--muted); font-size: .75rem; }
+  .week-task-heading span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .week-tasks p { margin: .4rem 0 0; overflow-wrap: anywhere; }
+  .week-tasks .week-task-reset { padding-block-start: .25rem; }
+  .week-task-heading .completed, .tracker-heading .completed { color: var(--success, #a5d296); }
+  .tracker-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem 1.5rem; align-items: start; }
+  @media (width > 1100px) {
+    .tracker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .tracker-column { display: grid; gap: .85rem; min-inline-size: 0; align-content: start; }
+  .tracker-section > summary { font-family: var(--electron-display, inherit); font-size: .96rem; font-weight: 700; padding-block: .25rem .4rem; }
+  .tracker-section > summary::marker { color: var(--muted); }
+  .world-tracker { border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); min-inline-size: 0; overflow-wrap: anywhere; }
+  .world-tracker > :not(.tracker-heading, .tracker-list) { margin-inline: .8rem; }
+  .world-tracker > p:last-child { margin-block-end: .65rem; }
+  .tracker-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .42rem .75rem; background: var(--reward-card); border-block-end: 1px solid var(--border); border-radius: .6rem .6rem 0 0; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+  .tracker-heading progress { flex: 1 1 2rem; min-inline-size: 1rem; block-size: .2rem; appearance: none; border: 0; border-radius: 2px; background: var(--border); accent-color: var(--accent); }
+  .tracker-heading progress::-webkit-progress-bar { background: var(--border); }
+  .tracker-heading progress::-webkit-progress-value { background: var(--accent); }
+  .tracker-heading progress::-moz-progress-bar { background: var(--accent); }
+  .tracker-reset { margin-inline-start: auto; }
+  .tracker-form { margin-block: .8rem .15rem; }
   .tracker-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
-  .tracker-fields > div { display: grid; gap: .2rem; }
-  .tracker-fields input[type='number'] { inline-size: 7rem; }
-  .tracker-customize { margin-block: .8rem 1rem; }
-  .tracker-customize .tracker-fields { align-items: start; margin-block-start: .55rem; }
-  .tracker-customize button { margin-block-start: .5rem; }
-  .tracker-customize fieldset { border: 1px solid var(--border); border-radius: .4rem; margin: 0; }
-  .tracker-custom-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .35rem; }
-  .tracker-custom-row input[type='number'] { inline-size: 4.5rem; }
+  .tracker-fields input[type='number'] { inline-size: 4.5rem; }
+  .tracker-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .55rem 1rem; margin-block-end: .75rem; }
+  .tracker-toolbar p { color: var(--muted); font-size: .875rem; margin: 0; }
+  .tracker-filters { margin-inline-start: auto; }
+  .tracker-filters :is(input, select, button), .tracker-form :is(input, select, button),
+  .tracker-control :is(input[type='number'], select) { padding: .28rem .55rem; font-size: .82rem; }
+  .tracker-filters > div { min-inline-size: 0; }
+  .tracker-filters input, .tracker-form input { max-inline-size: 100%; }
+  .tracker-customize { margin-block: .65rem .85rem; }
+  .tracker-form .tracker-fields { align-items: center; }
+  .tracker-group-customization { padding-block: .3rem; font-size: .78rem; }
+  .tracker-hidden > summary, .tracker-hidden .tracker-task-name { opacity: .58; }
+  .tracker-task-target { inline-size: 4rem; }
   .tracker-field-label { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; }
-  .tracker-remove { margin-inline-start: auto; }
-  .tracker-list { list-style: none; padding: 0; display: grid; gap: .45rem; }
-  .tracker-list > li { background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; padding: .6rem .8rem; }
+  .tracker-feedback:empty { margin: 0; }
+  .tracker-list { list-style: none; padding: 0; margin: 0; }
+  .tracker-list > li { padding: .32rem .75rem; }
+  .tracker-list > li + li { border-block-start: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
   .tracker-control, .tracker-counter { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-  .tracker-control { min-block-size: 2rem; }
-  .tracker-control input { margin: 0; accent-color: var(--accent); }
-  .tracker-counter button { padding: .2rem .55rem; }
+  .tracker-control { min-block-size: 1.43rem; font-size: .86rem; }
+  .tracker-task-name { display: flex; flex: 1 1 auto; min-inline-size: 7rem; align-items: center; gap: .55rem; cursor: pointer; }
+  .tracker-task-name small { display: block; color: var(--muted); font-size: .73rem; }
+  .tracker-task-complete { color: var(--muted); text-decoration: line-through; }
+  .tracker-control input { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
+  .tracker-control button { min-inline-size: 1.32rem; padding: 0 .2rem; font-size: .76rem; }
+  .tracker-icon { display: inline-grid; place-items: center; min-block-size: 1.3rem; color: var(--muted); }
+  .tracker-expiry { color: var(--muted); font-size: .73rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tracker-subheading { margin-block: 0; padding-block: .3rem; color: var(--muted); font-size: .74rem; text-transform: uppercase; }
+  .tracker-task-info { margin-block-start: .35rem; margin-inline-start: .43rem; padding-inline-start: .9rem; border-inline-start: 2px solid var(--accent); }
+  .tracker-task-info :is(ul, ol) { margin-block: .4rem; }
+  .tracker-rewards { display: flex; flex-wrap: wrap; gap: .45rem; padding: 0; list-style: none; }
+  .tracker-rewards button { display: grid; justify-items: center; min-inline-size: 5rem; padding: .3rem; font-size: .76rem; }
   summary { cursor: pointer; }
 </style>

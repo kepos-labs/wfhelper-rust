@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::Manager;
-use tauri_plugin_notification::NotificationExt;
 use wfhelper_rust::world::{self, FissureMode};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -633,12 +632,7 @@ fn run_world_alerts(app: tauri::AppHandle, directory: std::path::PathBuf) {
                 let left = (alert.occurrence.end - delivery_time + 59_999) / 60_000;
                 format!("{} · dans {left} min", alert.body)
             };
-            let _ = app
-                .notification()
-                .builder()
-                .title(alert.title)
-                .body(body)
-                .show();
+            crate::notification_history::deliver_world(&app, &alert.title, &body);
         }
         let Ok(next) = WORLD_ALERTS.lock() else {
             return;

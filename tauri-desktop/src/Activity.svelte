@@ -312,12 +312,16 @@
 {/snippet}
 
 {#snippet missionItems(items)}
-  <ul>{#each items as item (item.key)}
-    <li>{item.name} ×{number.format(BigInt(item.quantity))} {@render rewardSources(item)}</li>
+  <ul class="activity-rewards">{#each items as item (item.key)}
+    <li>
+      <span>{item.name} <strong>×{number.format(BigInt(item.quantity))}</strong></span>
+      {@render rewardSources(item)}
+    </li>
   {/each}</ul>
 {/snippet}
 
-<header>
+<section class="activity-page">
+<header class="activity-heading">
   <div>
     <h1>{missionMode ? 'Missions' : 'Analyse de partie'}</h1>
     <p>{source ? source.filename : 'Historique local de WFHelper'}</p>
@@ -329,38 +333,43 @@
 </header>
 
 {#if !missionMode}
-  <div class="eras" aria-label="Type de partie">
+  <div class="eras activity-tabs" role="group" aria-label="Type de partie">
     <button aria-pressed={kind === 'arbitrations'} disabled={busy || followAction} onclick={() => chooseRunKind('arbitrations')}>Arbitrages</button>
     <button aria-pressed={kind === 'profit-taker'} disabled={busy || followAction} onclick={() => chooseRunKind('profit-taker')}>Profit-Taker</button>
   </div>
 {/if}
 
-<div class="activity-import">
-  <label for="activity-file">Importer {fileNames[kind]}</label>
-  <input id="activity-file" type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followAction} />
-</div>
-{#if missionMode}
-  <MissionReplay rewardReports={source?.rows ?? []} {onRewardSources} />
-{:else if kind === 'profit-taker'}
-  <ProfitTakerReplay />
-{:else if kind === 'arbitrations'}
-  <ArbitrationReplay />
-{/if}
-<section class="inventory-detail activity-follow" aria-labelledby="activity-follow-title">
-  <div>
-    <h2 id="activity-follow-title">Suivi de l’historique</h2>
-    <p>{followedFile ? `Source suivie · ${followedFile}` : `Choisis le fichier ${fileNames[kind]} de WFHelper.`}</p>
-    <p class="notice" role="status">{followWarning}</p>
-  </div>
-  <div class="activity-follow-actions">
-    <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(false)}>
-      {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
-    </button>
-    {#if followedFile}
-      <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(true)}>Arrêter le suivi</button>
+<details class="activity-tools" open={!source}>
+  <summary>Importer et rejouer un historique</summary>
+  <div class="activity-tool-body">
+    <div class="activity-import">
+      <label for="activity-file">Importer {fileNames[kind]}</label>
+      <input id="activity-file" type="file" accept=".json,application/json" onchange={importFile} disabled={busy || followAction} />
+    </div>
+    {#if missionMode}
+      <MissionReplay rewardReports={source?.rows ?? []} {onRewardSources} />
+    {:else if kind === 'profit-taker'}
+      <ProfitTakerReplay />
+    {:else if kind === 'arbitrations'}
+      <ArbitrationReplay />
     {/if}
+    <section class="inventory-detail activity-follow" aria-labelledby="activity-follow-title">
+      <div>
+        <h2 id="activity-follow-title">Suivi de l’historique</h2>
+        <p>{followedFile ? `Source suivie · ${followedFile}` : `Choisis le fichier ${fileNames[kind]} de WFHelper.`}</p>
+      </div>
+      <div class="activity-follow-actions">
+        <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(false)}>
+          {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
+        </button>
+        {#if followedFile}
+          <button type="button" disabled={busy || followAction} onclick={() => changeActivityFollow(true)}>Arrêter le suivi</button>
+        {/if}
+      </div>
+    </section>
   </div>
-</section>
+</details>
+{#if followWarning}<p class="notice" role="status">{followWarning}</p>{/if}
 {#if busy}<p role="status">Lecture de l’historique…</p>{/if}
 {#if error}<p class="notice" role="alert">{source ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
 
@@ -369,7 +378,10 @@
   <section class="inventory-detail latest-mission" aria-labelledby="latest-mission-title">
     <h2 id="latest-mission-title">Dernier relevé de mission</h2>
     {#if latest}
-      <p>{date.format(latest.date)} · {typeName(latest.type)}{latest.node ? ` · ${latest.node}` : ''}</p>
+      <div class="latest-mission-heading">
+        <strong>{latest.node ?? typeName(latest.type)}</strong>
+        <span>{latest.node ? `${typeName(latest.type)} · ` : ''}{date.format(latest.date)}</span>
+      </div>
       {#if BigInt(latest.count) > 1n}<p>Relevé groupé · {number.format(BigInt(latest.count))} missions</p>{/if}
       {#if latest.items.length || latest.credits !== '0' || latest.endo !== '0'}
         <dl class="activity-totals" aria-label="Récompenses du dernier relevé">
@@ -377,7 +389,7 @@
           <div><dt>Endo</dt><dd>{number.format(BigInt(latest.endo))}</dd></div>
         </dl>
         {#if latest.items.length}
-          <details open>
+          <details class="latest-mission-rewards" open>
             <summary>{number.format(latest.items.length)} {latest.items.length === 1 ? 'type de récompense' : 'types de récompenses'}</summary>
             {@render missionItems(latest.items)}
           </details>
@@ -392,7 +404,7 @@
 {/if}
 
 {#if source}
-  <div class="eras" aria-label="Période">
+  <div class="eras activity-tabs" role="group" aria-label="Période">
     {#each periods as [value, label] (value)}
       <button aria-pressed={period === value} onclick={() => { period = value; resetResults(); }}>{label}</button>
     {/each}
@@ -416,7 +428,7 @@
       {#if reversedPeriod}<p id="profit-taker-date-error" class="notice" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
     </fieldset>
   {/if}
-  <search class="filters" aria-label="Filtres de l’historique">
+  <search class="filters activity-filters" aria-label="Filtres de l’historique">
     <div class="filter-field">
       <label for="activity-search">Recherche</label>
       <input id="activity-search" type="search" bind:value={search} oninput={resetResults}
@@ -607,73 +619,94 @@
     {/if}
   {/if}
 
+  <h2 class="activity-history-title">{missionMode ? 'Historique des missions' : 'Historique des parties'}</h2>
+  {#if !visible.length}<p>Aucun résultat pour les filtres choisis.</p>{/if}
   <div class="activity-entries" bind:this={entries}>
     {#each visible as row (row.id)}
       {@const noteKey = activityNoteKey(kind, row)}
       <details data-run-id={row.id} ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
         <summary>
-          <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
-          <span>{date.format(row.date)} · {missionMode ? number.format(BigInt(row.count)) + ' mission(s)' : duration(row.duration)}</span>
+          <span class="activity-row-heading">
+            <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
+            <span class="activity-row-type">{#if kind !== 'profit-taker' && (row.node || row.label)}{typeName(row.type)}{/if}</span>
+            <span class="activity-row-date">{date.format(row.date)}</span>
+            <span class="activity-row-count">
+              {#if missionMode}
+                {number.format(BigInt(row.count))} {row.count === '1' ? 'mission' : 'missions'}
+              {:else}
+                {duration(row.duration)}
+              {/if}
+            </span>
+          </span>
         </summary>
-        {#if missionMode}
-          <p>{typeName(row.type)} · {number.format(BigInt(row.credits))} crédits · {number.format(BigInt(row.endo))} endo</p>
-          {#if row.items.length}{@render missionItems(row.items)}{/if}
-        {:else if kind === 'arbitrations'}
-          {#if source.rows.length >= 2 && !row.duplicate}
-            <button type="button" aria-pressed={selectedRuns.includes(row.id)}
-              disabled={selectedRuns.length === maxSelectedRuns && !selectedRuns.includes(row.id)}
-              aria-label={`Comparer cette partie · ${row.node ?? typeName(row.type)} · ${date.format(row.date)}`}
-              onclick={() => toggleRun(row.id)}>Comparer cette partie</button>
+        <div class="activity-entry-body">
+          {#if missionMode}
+            <p>{typeName(row.type)} · {number.format(BigInt(row.credits))} crédits · {number.format(BigInt(row.endo))} endo</p>
+            {#if row.items.length}{@render missionItems(row.items)}{/if}
+          {:else if kind === 'arbitrations'}
+            {#if source.rows.length >= 2 && !row.duplicate}
+              <button type="button" aria-pressed={selectedRuns.includes(row.id)}
+                disabled={selectedRuns.length === maxSelectedRuns && !selectedRuns.includes(row.id)}
+                aria-label={`Comparer cette partie · ${row.node ?? typeName(row.type)} · ${date.format(row.date)}`}
+                onclick={() => toggleRun(row.id)}>Comparer cette partie</button>
+            {/if}
+            <dl class="arbitration-summary-grid" aria-label="Bilan de l’arbitrage">
+              <div><dt>Drones</dt><dd>{row.drones == null ? '—' : number.format(row.drones)}</dd></div>
+              <div><dt>Ennemis</dt><dd>{row.enemies == null ? '—' : number.format(row.enemies)}</dd></div>
+              <div><dt>Durée</dt><dd>{duration(row.duration)}</dd></div>
+              <div><dt>Rotations</dt><dd>{number.format(row.rotations)}</dd></div>
+              <div><dt>Essence de Vitus</dt><dd>{row.vitus == null ? '—' : number.format(row.vitus)}</dd></div>
+              <div><dt>Vitus/min</dt><dd>{row.duplicate || row.truncated ? '—' : perMinute(row.vitus, row.duration)}</dd></div>
+            </dl>
+            <p>{arbitrationSources[row.source] ?? 'Provenance inconnue'}</p>
+            {#if row.duplicate}<p>Doublon · hors des statistiques</p>
+            {:else if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
+              <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min</p>
+            {/if}
+          {:else}
+            <p>{row.phase_count} phases · {row.timings?.exclusion ?? 'Terminée'}{row.timings?.exclusion ? ' · hors des statistiques' : ''}</p>
+            <p>{row.squad_size == null ? 'Nombre de joueurs inconnu' : row.squad_size === 1 ? '1 joueur relevé' : `${row.squad_size} joueurs relevés`}</p>
+            {#if openProfitTaker.includes(row.id)}
+              <ProfitTakerComparison run={row} rows={source.rows} {duration} />
+            {/if}
+            {#if row.timings?.flight != null}<p>Trajet · {duration(row.timings.flight)}</p>{/if}
+            {#if row.timings?.phases.length}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
+              <div class="activity-table" role="region" aria-label="Chronos par phase" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Phase</th><th scope="col">Temps écoulé</th><th scope="col">Durée de phase</th><th scope="col">Boucliers</th><th scope="col">Pattes</th><th scope="col">Corps</th><th scope="col">Pylônes</th></tr></thead>
+                  <tbody>{#each profitTakerPhaseRows(row.timings) as { index, phase, elapsed } (index)}
+                    <tr><th scope="row">{index}</th><td>{duration(elapsed)}</td><td>{duration(phase?.total)}</td><td>{duration(phase?.shield)}</td><td>{duration(phase?.leg)}</td><td>{duration(phase?.body)}</td><td>{duration(phase?.pylon)}</td></tr>
+                  {/each}</tbody>
+                </table>
+              </div>
+              <details class="activity-parts">
+                <summary>Détail des boucliers et des pattes</summary>
+                {#each row.timings.phases as phase (phase.index)}
+                  <p>Phase {phase.index}</p>
+                  <ul>
+                    {#each [...phase.shields, ...phase.legs] as [name, seconds]}
+                      <li>{name} · {duration(seconds)}</li>
+                    {/each}
+                  </ul>
+                {/each}
+              </details>
+            {/if}
           {/if}
-          <p>{typeName(row.type)} · {number.format(row.rotations)} rotations · {row.drones ?? '—'} drones · {row.vitus ?? '—'} essence de Vitus</p>
-          <p>{arbitrationSources[row.source] ?? 'Provenance inconnue'}</p>
-          {#if row.duplicate}<p>Doublon · hors des statistiques</p>
-          {:else if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
-            <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min · {perMinute(row.vitus, row.duration)} Vitus/min</p>
+          {#if kind === 'profit-taker' && openProfitTaker.includes(row.id)}
+            {@const tagStorageKey = profitTakerTagStorageKey(row)}
+            {#if tagStorageKey}
+              <ProfitTakerTags tags={tagsFor(row)} override={tagOverrides.has(tagStorageKey)} onSave={tags => saveTags(row, tags)} />
+            {:else if row.tags?.length}
+              <p>Étiquettes importées · {row.tags.join(', ')}</p>
+            {/if}
           {/if}
-        {:else}
-          <p>{row.phase_count} phases · {row.timings?.exclusion ?? 'Terminée'}{row.timings?.exclusion ? ' · hors des statistiques' : ''}</p>
-          <p>{row.squad_size == null ? 'Nombre de joueurs inconnu' : row.squad_size === 1 ? '1 joueur relevé' : `${row.squad_size} joueurs relevés`}</p>
-          {#if openProfitTaker.includes(row.id)}
-            <ProfitTakerComparison run={row} rows={source.rows} {duration} />
+          {#if noteKey}
+            {#key noteKey}<ActivityNote {noteKey} />{/key}
+          {:else if !missionMode}
+            <p>Cette partie n’a pas d’identifiant compatible avec les notes locales.</p>
           {/if}
-          {#if row.timings?.flight != null}<p>Trajet · {duration(row.timings.flight)}</p>{/if}
-          {#if row.timings?.phases.length}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
-            <div class="activity-table" role="region" aria-label="Chronos par phase" tabindex="0">
-              <table>
-                <thead><tr><th scope="col">Phase</th><th scope="col">Temps écoulé</th><th scope="col">Durée de phase</th><th scope="col">Boucliers</th><th scope="col">Pattes</th><th scope="col">Corps</th><th scope="col">Pylônes</th></tr></thead>
-                <tbody>{#each profitTakerPhaseRows(row.timings) as { index, phase, elapsed } (index)}
-                  <tr><th scope="row">{index}</th><td>{duration(elapsed)}</td><td>{duration(phase?.total)}</td><td>{duration(phase?.shield)}</td><td>{duration(phase?.leg)}</td><td>{duration(phase?.body)}</td><td>{duration(phase?.pylon)}</td></tr>
-                {/each}</tbody>
-              </table>
-            </div>
-            <details class="activity-parts">
-              <summary>Détail des boucliers et des pattes</summary>
-              {#each row.timings.phases as phase (phase.index)}
-                <p>Phase {phase.index}</p>
-                <ul>
-                  {#each [...phase.shields, ...phase.legs] as [name, seconds]}
-                    <li>{name} · {duration(seconds)}</li>
-                  {/each}
-                </ul>
-              {/each}
-            </details>
-          {/if}
-        {/if}
-        {#if kind === 'profit-taker' && openProfitTaker.includes(row.id)}
-          {@const tagStorageKey = profitTakerTagStorageKey(row)}
-          {#if tagStorageKey}
-            <ProfitTakerTags tags={tagsFor(row)} override={tagOverrides.has(tagStorageKey)} onSave={tags => saveTags(row, tags)} />
-          {:else if row.tags?.length}
-            <p>Étiquettes importées · {row.tags.join(', ')}</p>
-          {/if}
-        {/if}
-        {#if noteKey}
-          {#key noteKey}<ActivityNote {noteKey} />{/key}
-        {:else if !missionMode}
-          <p>Cette partie n’a pas d’identifiant compatible avec les notes locales.</p>
-        {/if}
+        </div>
       </details>
     {/each}
   </div>
@@ -685,20 +718,60 @@
     </div>
   {/if}
 {/if}
+</section>
 
 <style>
-  .activity-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: 1rem; }
+  .activity-page { max-inline-size: 68rem; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
+  .activity-heading p { margin-block: .2rem; }
+  .activity-tools { border: 1px solid var(--border); border-radius: 8px; margin-block: .65rem; background: var(--panel); }
+  .activity-tools > summary { padding: .55rem .85rem; font-weight: 650; }
+  .activity-tool-body { padding: .6rem .85rem .85rem; border-block-start: 1px solid var(--border); }
+  .activity-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: .25rem .75rem; }
   .activity-import input { max-width: 100%; }
-  .activity-follow .notice:empty { margin: 0; }
   .activity-follow-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-  .latest-mission { display: block; }
+  .activity-tabs { gap: .25rem; margin-block: .75rem .65rem; border-block-end: 1px solid var(--border); }
+  .activity-tabs button { border: 0; border-radius: 0; background: transparent; padding: .55rem .7rem; border-block-end: 2px solid transparent; }
+  .activity-tabs button[aria-pressed="true"] { border-block-end-color: var(--accent); color: var(--accent); }
+  .activity-filters { border: 1px solid var(--border); padding: .75rem; border-radius: 8px; background: var(--panel); }
+  .activity-filters input[type="checkbox"] { width: auto; justify-self: start; }
+  .latest-mission { display: block; box-shadow: inset 3px 0 var(--accent); }
+  .latest-mission h2 { margin-block: 0 .45rem; }
+  .latest-mission-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; }
+  .latest-mission-heading span, .activity-row-type, .activity-row-date { color: var(--muted); }
+  .latest-mission-rewards { margin-block-start: .55rem; }
+  .activity-rewards { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .45rem; }
+  .activity-rewards li { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; padding: .25rem .5rem; border: 1px solid var(--border); border-radius: .45rem; }
+  .activity-rewards strong { white-space: nowrap; color: var(--accent); }
   .activity-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
-  .activity-totals > div, .activity-entries details { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
-  .activity-totals dt, summary span { color: var(--muted); }
+  .activity-totals > div { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
+  .activity-totals dt, .arbitration-summary-grid dt { color: var(--muted); font-size: .85rem; }
   .activity-totals dd { margin: .2rem 0 0; font-weight: 650; }
-  .activity-entries { display: grid; gap: .45rem; }
+  .activity-history-title { margin-block: 1.15rem .55rem; }
+  .activity-entries { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+  .activity-entries:empty { display: none; }
+  .activity-entries > details + details { border-block-start: 1px solid var(--border); }
   summary { cursor: pointer; }
-  summary span { margin-inline-start: .65rem; }
+  .activity-entries > details > summary { padding: .6rem .85rem; }
+  .activity-entries > details[open] > summary { border-block-end: 1px solid var(--border); }
+  .activity-row-heading { display: inline-flex; vertical-align: middle; width: calc(100% - 1.4rem); gap: .25rem .8rem; flex-wrap: wrap; align-items: baseline; }
+  .activity-row-heading strong { overflow-wrap: anywhere; }
+  .activity-row-type:empty { display: none; }
+  .activity-row-date { margin-inline-start: auto; }
+  .activity-row-count { min-inline-size: 6rem; text-align: end; white-space: nowrap; }
+  .activity-entry-body { padding: .6rem .85rem .85rem; min-inline-size: 0; }
+  .arbitration-summary-grid {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 1px; border: 1px solid var(--border); border-radius: 8px; background: var(--border); overflow: hidden;
+  }
+  .arbitration-summary-grid > div { min-inline-size: 0; padding: .55rem .65rem; background: var(--panel); }
+  .arbitration-summary-grid dt { overflow-wrap: anywhere; }
+  .arbitration-summary-grid dd { margin: .2rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
+  @container (max-width: 46rem) {
+    .arbitration-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @container (max-width: 24rem) {
+    .arbitration-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .activity-comparison { margin-block: .7rem; }
   .activity-comparison th small { display: block; color: var(--muted); font-weight: normal; }
   .arbitration-best { color: var(--accent); }

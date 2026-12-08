@@ -4,7 +4,7 @@
 
   import RelicImage from './RelicImage.svelte';
 
-  let { calendar, source, now, onEquipment, onSources } = $props();
+  let { calendar, source, now, onEquipment, onSources, onItem, compact = false } = $props();
   const valid = $derived(Number.isFinite(source) && source <= now
     && periodEnd('weekly', source) === periodEnd('weekly', now));
   const modes = [
@@ -14,7 +14,7 @@
 </script>
 
 {#if valid}
-  <p>Réinitialisation hebdomadaire dans {remaining(periodEnd('weekly', now), now)}.</p>
+  {#if !compact}<p>Réinitialisation hebdomadaire dans {remaining(periodEnd('weekly', now), now)}.</p>{/if}
 {:else}
   <p>Relevé de la semaine indisponible. Actualise Monde pour vérifier les choix du Circuit.</p>
 {/if}
@@ -22,12 +22,19 @@
   {@const rotation = valid ? calendar?.[mode.id] : null}
   <section class="circuit-mode" aria-labelledby={'circuit-' + mode.id}>
     <h2 id={'circuit-' + mode.id}>{mode.label}</h2>
-    <p>{mode.detail}</p>
+    {#if !compact}<p>{mode.detail}</p>{/if}
     {#if rotation?.current.length}
-      <h3>Choix de la semaine</h3>
+      {#if !compact}<h3>Choix de la semaine</h3>{/if}
       <ul class="circuit-current">
         {#each rotation.rewards ?? rotation.current.map(name => ({ name })) as reward}
           <li>
+            {#if onItem}
+              <button type="button" class="circuit-item" onclick={() => onItem(reward)}>
+                <RelicImage image={reward.image} fallback={reward.fallbackImage} size={66} />
+                <strong>{reward.name}</strong>
+                {#if reward.owned === true}<span>Possédé</span>{/if}
+              </button>
+            {:else}
             {#if reward.image || reward.fallbackImage}
               <RelicImage image={reward.image} fallback={reward.fallbackImage} size={48} />
             {/if}
@@ -39,6 +46,7 @@
             {:else if reward.id && onSources}
               <button type="button" aria-label={'Voir les sources de ' + reward.name}
                 onclick={() => onSources(reward)}>Sources dans le Wiki</button>
+            {/if}
             {/if}
           </li>
         {/each}
@@ -63,13 +71,16 @@
     {/if}
   </section>
 {/each}
-<p><a href="https://www.warframe.com/droptables" target="_blank" rel="noreferrer">Tables officielles des récompenses du Circuit</a></p>
+{#if !compact}<p><a href="https://www.warframe.com/droptables" target="_blank" rel="noreferrer">Tables officielles des récompenses du Circuit</a></p>{/if}
 
 <style>
   .circuit-mode { margin-block: 1.25rem; }
   .circuit-mode h3 { margin-block: .6rem .25rem; font-size: 1rem; }
   .circuit-current { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .4rem; padding: 0; list-style: none; }
   .circuit-current li { display: grid; align-content: start; gap: .25rem; min-inline-size: 7rem; border: 1px solid var(--border); background: var(--panel); padding: .3rem .6rem; border-radius: .4rem; }
+  .circuit-current li:has(.circuit-item) { padding: 0; min-inline-size: 0; border: 0; background: transparent; }
+  .circuit-item { display: grid; justify-items: center; gap: .2rem; inline-size: 7rem; block-size: 100%; padding: .45rem; }
+  .circuit-item span { font-size: .77rem; color: var(--success); }
   .circuit-mode details { margin-block-start: .65rem; }
   .circuit-mode summary { cursor: pointer; }
   .circuit-mode table { inline-size: 100%; margin-block: .5rem; }

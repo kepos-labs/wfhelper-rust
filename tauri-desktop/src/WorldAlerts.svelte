@@ -6,15 +6,17 @@
   import { worldDate } from './worldDisplay.js';
   import { WORLD_ALERT_REFRESH_MS } from './worldRefresh.js';
 
-  let { data, refresh, controls, showMessages, navigateToSettings, standalone = false } = $props();
+  let { data, refresh, controls, showMessages, navigateToSettings, standalone = false,
+    inline = false, scope = 'all' } = $props();
   const key = 'wfhelper-rust:rotation-alerts-v1';
+  const settingsEvent = 'wfhelper-world-alert-settings';
   let state = $state.raw(load());
   let pending = $state.raw([]);
   let warning = $state('');
   let announcement = $state('');
   let notificationWarning = $state('');
   let settingsControl = $state(null);
-  let settingsExpanded = $state(untrack(() => standalone));
+  let settingsExpanded = $state(untrack(() => standalone && !inline));
   let messagesControl = $state(null);
   let windowError = $state('');
   let openingWindow = $state(false);
@@ -48,9 +50,11 @@
 
   function setPreferences(value) {
     const latest = load(state);
-    save({ ...latest, settings: {
+    const next = { ...latest, settings: {
       ...latest.settings, ...(typeof value === 'function' ? value(latest.settings) : value),
-    } });
+    } };
+    save(next);
+    window.dispatchEvent(new CustomEvent(settingsEvent, { detail: next }));
   }
 
   function toggle(field, value, checked) {
@@ -62,6 +66,12 @@
   function syncPreferences(event) {
     if (event.storageArea === localStorage && (event.key === key || event.key === null)) state = load();
   }
+
+  $effect(() => {
+    const sync = (event) => { state = event.detail; };
+    window.addEventListener(settingsEvent, sync);
+    return () => window.removeEventListener(settingsEvent, sync);
+  });
 
   async function openWindow() {
     if (openingWindow) return;
@@ -143,67 +153,29 @@
 
 <svelte:window onstorage={syncPreferences} />
 {#if controls || (showMessages && pending.length)}
-<section class="world-alerts" aria-label="Alertes de rotation" bind:this={messagesControl} tabindex="-1">
+<section class="world-alerts" class:inline aria-label={scope === 'fissures' ? 'Alertes de fissures' : 'Alertes de rotation'} bind:this={messagesControl} tabindex="-1">
   {#if controls}
-  <details bind:open={settingsExpanded}>
-    <summary bind:this={settingsControl}>Alertes de rotation</summary>
-    {#if !standalone}
-      <button type="button" disabled={openingWindow} onclick={openWindow}>Ouvrir les alertes en fenêtre</button>
-      {#if windowError}<p class="notice" role="status">{windowError}</p>{/if}
+    {#if scope === 'all'}
+      <details bind:open={settingsExpanded}>
+        <summary bind:this={settingsControl}>Alertes de rotation</summary>
+        {@render windowButton()}
+        <p>Les rappels apparaissent dans la fenêtre principale et dans les notifications système.</p>
+        {@render reminders()}
+        {@render fissureRules()}
+        {#if warning}<p role="status">{warning}</p>{/if}
+      </details>
+    {:else if scope === 'cycles'}
+      {@render cycleReminders()}
+      {@render leadTime()}
+    {:else if scope === 'fissures'}
+      <div class="alerts-heading">
+        <h3>Alertes de fissures</h3>
+        {@render windowButton()}
+      </div>
+      <p class="alerts-description">Une notification s’affiche lorsqu’une fissure correspond à tes critères.</p>
+      {@render fissureRules()}
     {/if}
-    <p>{standalone ? 'Les rappels apparaissent dans la fenêtre principale et dans les notifications système.'
-      : 'Les rappels restent visibles dans les autres onglets et déclenchent aussi une notification système.'}</p>
-    <label for="rotation-minutes">Anticipation</label>
-    <select id="rotation-minutes" value={state.settings.minutes}
-      onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>
-      {#each MINUTES as minutes}<option value={minutes}>{minutes} min avant la fin</option>{/each}
-    </select>
-    <fieldset>
-      <legend>Vendeurs</legend>
-      <label><input type="checkbox" checked={state.settings.baro}
-        onchange={(event) => setPreferences({ baro: event.currentTarget.checked })}> Départ de Baro</label>
-      <label><input type="checkbox" checked={state.settings.baroArrival}
-        onchange={(event) => setPreferences({ baroArrival: event.currentTarget.checked })}> Arrivée de Baro</label>
-      <label><input type="checkbox" checked={state.settings.varziaRotation}
-        onchange={(event) => setPreferences({ varziaRotation: event.currentTarget.checked })}> Nouvelle rotation de Varzia</label>
-    </fieldset>
-    <fieldset>
-      <legend>Cycles · rappel avant la fin et nouvelle phase</legend>
-      {#each CYCLES as cycle}<label><input type="checkbox" checked={state.settings.cycles.includes(cycle)}
-        onchange={(event) => toggle('cycles', cycle, event.currentTarget.checked)}> {cycle}</label>{/each}
-    </fieldset>
-    <fieldset>
-      <legend>Fin de fissure</legend>
-      {#each TIERS as tier}<label><input type="checkbox" checked={state.settings.tiers.includes(tier)}
-        onchange={(event) => toggle('tiers', tier, event.currentTarget.checked)}> {tier}</label>{/each}
-    </fieldset>
-    <form onsubmit={addRule}>
-      <fieldset>
-        <legend>Apparition de fissures</legend>
-        {#each fields as field (field.key)}
-          <div class="rule-field">
-            <label for={'appearance-' + field.key}>{field.label}</label>
-            <select id={'appearance-' + field.key} bind:value={rule[field.key]}>
-              <option value="any">{field.any}</option>
-              {#each field.choices as value}<option {value}>{fieldLabel(field, value)}</option>{/each}
-            </select>
-          </div>
-        {/each}
-        <button type="submit" disabled={state.settings.rules.length >= MAX_RULES ||
-          state.settings.rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))}>Ajouter la règle</button>
-      </fieldset>
-    </form>
-    {#if state.settings.rules.length}
-      <ul class="appearance-rules">
-        {#each state.settings.rules as entry (fissureRuleKey(entry))}
-          {@const label = fields.map(field => fieldLabel(field, entry[field.key])).join(' · ')}
-          <li>{label} <button type="button" aria-label={'Retirer la règle ' + label}
-            onclick={() => removeRule(fissureRuleKey(entry))}>Retirer</button></li>
-        {/each}
-      </ul>
-    {/if}
-    {#if warning}<p role="status">{warning}</p>{/if}
-  </details>
+    {#if scope !== 'all' && warning}<p role="status">{warning}</p>{/if}
   {/if}
   <span class="sr-only" role="status">{announcement}</span>
   {#if showMessages && pending.length}
@@ -221,10 +193,91 @@
 </section>
 {/if}
 
+{#snippet windowButton()}
+  {#if !standalone || inline}
+    <button class="alerts-window" type="button" disabled={openingWindow} onclick={openWindow}>Ouvrir les alertes en fenêtre</button>
+    {#if windowError}<p class="notice" role="status">{windowError}</p>{/if}
+  {/if}
+{/snippet}
+
+{#snippet leadTime()}
+  <label class="lead-time">
+    Anticipation des rappels
+    <select id="rotation-minutes" value={state.settings.minutes}
+      onchange={(event) => setPreferences({ minutes: Number(event.currentTarget.value) })}>
+      {#each MINUTES as minutes}<option value={minutes}>{minutes} min avant la fin</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
+{#snippet cycleReminders()}
+  <fieldset>
+    <legend>Cycles · rappel avant la fin et nouvelle phase</legend>
+    {#each CYCLES as cycle}<label><input type="checkbox" checked={state.settings.cycles.includes(cycle)}
+      onchange={(event) => toggle('cycles', cycle, event.currentTarget.checked)}> {cycle}</label>{/each}
+  </fieldset>
+{/snippet}
+
+{#snippet reminders()}
+    {@render leadTime()}
+    <fieldset>
+      <legend>Vendeurs</legend>
+      <label><input type="checkbox" checked={state.settings.baro}
+        onchange={(event) => setPreferences({ baro: event.currentTarget.checked })}> Départ de Baro</label>
+      <label><input type="checkbox" checked={state.settings.baroArrival}
+        onchange={(event) => setPreferences({ baroArrival: event.currentTarget.checked })}> Arrivée de Baro</label>
+      <label><input type="checkbox" checked={state.settings.varziaRotation}
+        onchange={(event) => setPreferences({ varziaRotation: event.currentTarget.checked })}> Nouvelle rotation de Varzia</label>
+    </fieldset>
+    {@render cycleReminders()}
+    <fieldset>
+      <legend>Fin de fissure</legend>
+      {#each TIERS as tier}<label><input type="checkbox" checked={state.settings.tiers.includes(tier)}
+        onchange={(event) => toggle('tiers', tier, event.currentTarget.checked)}> {tier}</label>{/each}
+    </fieldset>
+{/snippet}
+
+{#snippet fissureRules()}
+    <form onsubmit={addRule}>
+      <fieldset>
+        <legend>Apparition de fissures</legend>
+        {#each fields as field (field.key)}
+          <div class="rule-field">
+            <label>
+              <span class="sr-only">{field.label}</span>
+              <select bind:value={rule[field.key]}>
+                <option value="any">{field.any}</option>
+                {#each field.choices as value}<option {value}>{fieldLabel(field, value)}</option>{/each}
+              </select>
+            </label>
+          </div>
+        {/each}
+        <button type="submit" disabled={state.settings.rules.length >= MAX_RULES ||
+          state.settings.rules.some(row => fissureRuleKey(row) === fissureRuleKey(rule))}>Ajouter la règle</button>
+      </fieldset>
+    </form>
+    {#if state.settings.rules.length}
+      <ul class="appearance-rules">
+        {#each state.settings.rules as entry (fissureRuleKey(entry))}
+          {@const label = fields.map(field => fieldLabel(field, entry[field.key])).join(' · ')}
+          <li>{label} <button type="button" aria-label={'Retirer la règle ' + label}
+            onclick={() => removeRule(fissureRuleKey(entry))}>Retirer</button></li>
+        {/each}
+      </ul>
+    {/if}
+{/snippet}
+
 <style>
   .world-alerts { margin-block: 1rem; }
+  .world-alerts.inline { margin-block: .6rem; font-size: .82rem; }
   .world-alerts summary { cursor: pointer; color: var(--accent); }
   .world-alerts fieldset { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-block: .55rem; border: 1px solid var(--border); }
+  .world-alerts.inline fieldset { align-items: flex-end; gap: .35rem; padding: 0; border: 0; min-inline-size: 0; }
+  .world-alerts.inline select, .world-alerts.inline button { font-size: inherit; padding: .24rem .44rem; }
+  .alerts-heading, .lead-time { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; }
+  .alerts-heading { justify-content: space-between; }
+  .alerts-heading h3 { margin: 0; font-size: .875rem; }
+  .alerts-description { margin-block: .4rem; color: var(--muted); }
   .world-alerts input { accent-color: var(--accent); }
   .rule-field { display: grid; align-content: end; gap: .25rem; }
   .rotation-messages { margin-block-start: .55rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; padding: .55rem .8rem; }

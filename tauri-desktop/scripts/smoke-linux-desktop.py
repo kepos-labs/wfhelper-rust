@@ -63,7 +63,8 @@ def verify_sidebar_modes(window):
     find(window, "the compact sidebar expand control",
          lambda role, name: role in BUTTON_ROLES and name == "Développer la barre latérale")
     button(window, "Réglages")
-    visible_content(window, "Apparence")
+    button(window, "Apparence")
+    visible_content(window, "Thème")
     button(window, "Développer la barre latérale")
     find(window, "the expanded sidebar collapse control",
          lambda role, name: role in BUTTON_ROLES and name == "Réduire la barre latérale")
@@ -216,7 +217,7 @@ def choose_syndicate_rank(window, faction, rank=1):
 def shared_syndicate_costs(window):
     includes_content(window, "180 000 crédits · 100 000 manquant(s)")
     includes_content(window, "50 000 points · Arbiters of Hexis, Cephalon Suda · 2 j après aujourd’hui")
-    includes_content(window, "1 / 2 en stock · 1 manquant(s)")
+    includes_content(window, "Forma · 1 / 2 en stock · 1 manquant(s)")
 
 
 def syndicate_rank_flow(window):
@@ -374,27 +375,24 @@ if mode in {"mastery-collection", "mastery-collection-restart"}:
     button(window, "Collection")
 
     if mode == "mastery-collection":
-        status = find(window, "mastery status selector",
-                      lambda role, name: role == "combo box" and "État" in name, enabled=True)
-        if not status.queryComponent().grabFocus():
-            raise RuntimeError("Could not focus the Collection status selector.")
-        # Open the native popup and select « Manquants », the second option.
-        subprocess.run(["xdotool", "key", "space"], check=True, timeout=5)
-        subprocess.run(["xdotool", "key", "Home", "Down", "Return"], check=True, timeout=5)
-
-    def verify_missing(node):
-        labels = {(role, name) for _, role, name in descendants(node) if name}
-        return any(name == "Manquant" and role not in BUTTON_ROLES for role, name in labels)
+        button(window, "Manquants")
 
     cards = find(window, "mastery collection cards",
                  lambda role, name: role == "list" and name == "Collection de maîtrise")
     deadline = time.monotonic() + 10
-    while not verify_missing(cards):
+    while True:
+        entries = [node for node, role, _ in descendants(cards) if role == "list item"]
+        # Inspect actual equipment cards, excluding the virtual grid's spacers.
+        equipment = []
+        for entry in entries:
+            labels = [(role, name) for _, role, name in descendants(entry)]
+            if any(role in BUTTON_ROLES for role, _ in labels):
+                equipment.append({name for role, name in labels if role not in BUTTON_ROLES})
+        if equipment and all("Non possédé" in labels for labels in equipment):
+            break
         if time.monotonic() >= deadline:
-            raise RuntimeError("The installed Collection did not show confirmed missing equipment.")
+            raise RuntimeError(f"The installed Collection did not show only confirmed missing equipment ({mode}).")
         time.sleep(0.25)
-    if any(name in {"Maîtrisé", "Historique", "Possédé"} for _, _, name in descendants(cards)):
-        raise RuntimeError("The missing equipment filter kept tracked gear.")
     print(f"Verified the confirmed missing equipment filter ({mode}).")
     sys.exit(0)
 
@@ -440,6 +438,8 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
     if mode == "upgrade-before":
         button(window, "Continuer sans inventaire")
     button(window, "Réglages")
+    if mode == "upgrade-after":
+        button(window, "Apparence")
     scale = find(window, "text scale slider",
                  lambda role, name: role == "slider" and name == "Taille du texte",
                  enabled=True)
@@ -500,6 +500,8 @@ if mode == "aleca-inventory":
 if mode == "world-notification":
     button(window, "Continuer sans inventaire")
     button(window, "Monde")
+    button(window, "Autres vues")
+    button(window, "Fissures")
     heading = find(window, "rotation alert settings", lambda _, name: name == "Alertes de rotation")
     click(heading, "Alertes de rotation")
     baro = find(window, "Baro reminder checkbox", lambda role, name: role == "check box" and name == "Départ de Baro")
@@ -513,7 +515,8 @@ if mode == "world-baro-wiki":
     detached = find(desktop, "detached World window",
                     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust · Monde")
     button(detached, "Baro")
-    button(detached, "Voir les sources de Rubedo")
+    button(detached, "Rubedo")
+    button(detached, "Wiki")
     visible_content(window, "Wiki")
     visible_content(window, "Rubedo")
     find(window, "the Rubedo drop source",
@@ -526,6 +529,7 @@ if mode == "world-baro-wiki":
 if mode == "world-darvo-fallback":
     scenario = Path(sys.argv[2]) / "darvo-mode"
     button(window, "Monde")
+    button(window, "Autres vues")
     button(window, "Vendeurs")
 
     def refresh_darvo():
@@ -680,6 +684,7 @@ button(detail, "Fermer la fiche")
 
 button(window, "Monde")
 visible_content(window, "Monde")
+button(window, "Autres vues")
 button(window, "Cycles")
 button(window, "Ouvrir en fenêtre")
 cycles = find(desktop, "detached planet cycles window",

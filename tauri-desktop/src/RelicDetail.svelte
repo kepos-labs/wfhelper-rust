@@ -96,7 +96,7 @@
                   <RelicImage image={reward.image} fallback={reward.fallback_image} size={32} />
                   <div>
                     {reward.name}{#if rarities[reward.rarity]}<small>{rarities[reward.rarity]}</small>{/if}
-                    {#if reward.item_id}
+                    {#if reward.item_id && onSources}
                       <button type="button" class="reward-action" aria-label={'Sources de butin pour ' + reward.name}
                         onclick={() => openReward(onSources, reward)}>Sources</button>
                     {/if}

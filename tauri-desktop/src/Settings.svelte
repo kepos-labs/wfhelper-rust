@@ -5,10 +5,18 @@
   import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
   import RewardCapture from './RewardCapture.svelte';
   import SidebarSettings from './SidebarSettings.svelte';
+  import UpdateCheck from './UpdateCheck.svelte';
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
   let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources } = $props();
+  const categories = [['inventory', 'Inventaire'], ['overlay', 'Overlays'],
+    ['appearance', 'Apparence'], ['about', 'À propos']];
+  const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
+  const categoryKey = 'wfhelper-rust:settings-category';
+  const appearanceKey = 'wfhelper-rust:settings-appearance-tab';
+  let category = $state(readTab(categoryKey, categories));
+  let appearanceTab = $state(readTab(appearanceKey, appearanceTabs));
   let visible = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -55,10 +63,6 @@
   let textScaleError = $state('');
   let versions = $state(null);
   let aboutError = $state('');
-  let updateBusy = $state(false);
-  let updateStatus = $state('');
-  let updateError = $state('');
-  let updateReleaseVersion = $state(null);
   const credits = [
     ['project', 'Code source de WFHelper Rust', 'Kêpos Labs · GitHub'],
     ['upstream', 'Projet d’origine', 'WFHelper v2.1.1 · GitHub'],
@@ -68,6 +72,29 @@
     ['browse', 'Données du jeu et icônes', 'Browse.wf · Public Export Plus'],
     ['market', 'Annonces du marché', 'Documentation de warframe.market'],
   ];
+
+  function readTab(key, options) {
+    try {
+      const value = localStorage.getItem(key);
+      if (options.some(([id]) => id === value)) return value;
+    } catch { /* The same controls remain available during this session. */ }
+    return options[0][0];
+  }
+
+  function storeTab(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* Keep the current selection. */ }
+  }
+
+  function selectCategory(next) {
+    if (category === 'overlay' && next !== 'overlay' && visible) void setPreview(false);
+    category = next;
+    storeTab(categoryKey, next);
+  }
+
+  function selectAppearanceTab(next) {
+    appearanceTab = next;
+    storeTab(appearanceKey, next);
+  }
 
   function changeAppearance(event) {
     appearance = event.currentTarget.value;
@@ -103,33 +130,6 @@
     aboutError = '';
     try { await invoke('about_open_link', { key }); }
     catch (reason) { aboutError = String(reason); }
-  }
-
-  async function checkUpdate() {
-    if (updateBusy) return;
-    updateBusy = true;
-    updateError = '';
-    updateReleaseVersion = null;
-    updateStatus = 'Vérification des versions publiées…';
-    try {
-      const { installed, status, release } = await invoke('about_check_update');
-      if (status === 'available') updateReleaseVersion = release.version;
-      updateStatus = {
-        available: () => `${release.prerelease ? 'Préversion' : 'Version'} ${release.version} disponible. Version installée ${installed}.`,
-        current: () => `Aucune version plus récente pour cette plateforme. Version installée ${installed}.`,
-        noCompatibleRelease: () => 'Aucun paquet publié pour cette plateforme.',
-        unsupportedPlatform: () => 'La vérification n’est pas disponible pour cette plateforme.',
-      }[status]();
-    } catch (reason) {
-      updateStatus = '';
-      updateError = String(reason);
-    } finally { updateBusy = false; }
-  }
-
-  async function openUpdateRelease() {
-    if (!updateReleaseVersion) return;
-    try { await invoke('about_open_release', { version: updateReleaseVersion }); }
-    catch (reason) { updateError = String(reason); }
   }
 
   async function changeSource(value) {
@@ -189,8 +189,9 @@
       if (show && !data) await refresh();
       const rows = show ? (data?.fissures ?? []).map(({tier, node, end}) => ({tier, node, end})) : [];
       await invoke('overlay_preview', { show, rows });
-      if (destroyed && show) {
+      if (show && (destroyed || category !== 'overlay')) {
         await invoke('overlay_preview', { show: false, rows: [] });
+        visible = false;
       } else {
         visible = show;
         status = show ? 'Aperçu affiché.' : 'Aperçu masqué.';
@@ -245,6 +246,20 @@
 </script>
 
 <header><h1>Réglages</h1></header>
+<div class="settings-tabs" role="group" aria-label="Rubriques des réglages">
+  {#each categories as [id, label] (id)}
+    <button type="button" data-settings-category={id} aria-pressed={category === id} onclick={() => selectCategory(id)}>{label}</button>
+  {/each}
+</div>
+
+{#if category === 'appearance'}
+<div class="settings-tabs sub-tabs" role="group" aria-label="Rubriques de l’apparence">
+  {#each appearanceTabs as [id, label] (id)}
+    <button type="button" aria-pressed={appearanceTab === id}
+      onclick={() => selectAppearanceTab(id)}>{label}</button>
+  {/each}
+</div>
+{#if appearanceTab === 'theme'}
 <section class="inventory-detail appearance-settings" aria-labelledby="appearance-title">
   <div>
     <h2 id="appearance-title">Apparence</h2>
@@ -274,7 +289,10 @@
       onclick={() => changeTextScale(textScaleRange.defaultValue)}>Rétablir 100 %</button>
   </div>
 </section>
+{:else}
 <SidebarSettings preferences={sidebar} apply={applySidebar} />
+{/if}
+{:else if category === 'inventory'}
 <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
   <h2 id="inventory-source-title">Source d’inventaire</h2>
   <div>
@@ -320,6 +338,7 @@
   <p role="status">{exportStatus}</p>
   {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
 </section>
+{:else if category === 'overlay'}
 <section class="inventory-detail settings-overlay" aria-labelledby="overlay-settings-title">
   <div>
     <h2 id="overlay-settings-title">Overlays</h2>
@@ -367,6 +386,7 @@
   {/if}
 </section>
 {#if windows}<RewardCapture {onSources} />{/if}
+{:else}
 <section class="inventory-detail about-settings" aria-labelledby="about-title">
   <h2 id="about-title">À propos</h2>
   <dl>
@@ -378,14 +398,9 @@
     <dt>Licence du projet</dt><dd>MIT · © 2026 WFHelper</dd>
   </dl>
   <div class="source-actions">
-    <button type="button" disabled={updateBusy} onclick={checkUpdate}>Vérifier les mises à jour</button>
+    <UpdateCheck />
     <button type="button" onclick={() => openAboutLink('releases')}>Voir les versions sur GitHub</button>
   </div>
-  <p role="status">{updateStatus}</p>
-  {#if updateReleaseVersion}
-    <button type="button" onclick={openUpdateRelease}>Ouvrir cette version sur GitHub</button>
-  {/if}
-  {#if updateError}<p class="notice" role="alert">{updateError}</p>{/if}
   <h3>Sources et crédits</h3>
   <dl>
     {#each credits as [key, role, label] (key)}
@@ -400,7 +415,28 @@
   </details>
 </section>
 
+{/if}
+
 <style>
+  .settings-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-block: .65rem 1rem;
+    border-block-end: 1px solid var(--border);
+  }
+  .settings-tabs button {
+    border: 0;
+    border-block-end: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: .5rem .85rem;
+  }
+  .settings-tabs button:hover { color: inherit; }
+  .settings-tabs button[aria-pressed="true"] { border-color: var(--accent); color: inherit; }
+  .settings-tabs button:focus-visible { outline-offset: -2px; }
+  .sub-tabs { margin-block-start: 0; }
   .appearance-field { display: grid; gap: .35rem; min-width: 10rem; }
   .text-scale { inline-size: min(100%, 14rem); min-inline-size: 0; justify-items: start; }
   .text-scale-control { display: flex; align-items: center; gap: .5rem; inline-size: 100%; }

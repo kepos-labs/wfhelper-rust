@@ -1,5 +1,5 @@
 export const sidebarKey = 'wfhelper-sidebar-v1';
-export const sidebarWidth = { min: 150, max: 480, defaultValue: 196 };
+export const sidebarWidth = { rail: 60, min: 150, max: 480, defaultValue: 300 };
 export const sidebarViews = ['Tableau de bord', 'Inventaire', 'Fonderie', 'Maîtrise', 'Statistiques',
   'Monde', 'Syndicats', 'Marché', 'Analyse des échanges', 'Reliques', 'Wiki', 'Rivens',
   'Analyse de partie', 'Missions', 'Réglages'];
@@ -49,4 +49,10 @@ export function visibleSidebarViews(preferences, current) {
 
 export function toggleSidebarCompact(preferences) {
   return { ...preferences, compact: !preferences.compact };
+}
+
+export function resizeSidebar(preferences, width) {
+  if (!Number.isFinite(width)) return preferences;
+  return width < sidebarWidth.min ? { ...preferences, compact: true }
+    : normalizeSidebar({ ...preferences, width, compact: false });
 }

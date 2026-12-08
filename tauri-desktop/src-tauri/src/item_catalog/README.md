@@ -6,6 +6,8 @@ Run `node generate.mjs <unpacked PEP package directory> <unpacked WFCD package d
 
 The app loads no image data with the index. It uses image references for visible inventory and foundry entries, with the WFCD image as a fallback.
 
+`descriptions.tsv` supplies item descriptions for detail dialogs. It uses the same pinned packages and is indexed when a detail first requests a description.
+
 `mastery-incarnons.tsv` comes from the same generator and package versions. Its exact weapon, adapter and recipe identifiers let Mastery resolve Incarnon ownership, evolutions and native blueprints even when public feeds are unavailable. The Circuit rotation still requires a current world-state response.
 
 `prime-sets.json` lists Prime equipment sets whose parts can be matched to the published WFCD component table. The Public Export Plus recipe link resolves crafted Warframe components back to their tradable blueprints. Ordinary resources used for fabrication do not form part of a trade set. Regenerate with `node generate-sets.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.
@@ -20,8 +22,12 @@ The app loads no image data with the index. It uses image references for visible
 
 `mastery-equipment-status.tsv` records Prime status, vault status and mastery rank requirements by exact item ID from pinned WFCD Items. It also records rank caps from Public Export Plus and affinity rates for recognized equipment categories. Missing fields remain unknown. Vault status reflects that catalogue version rather than the live Prime Resurgence rotation.
 
+`mastery-categories.tsv` maps exact equipment IDs to display categories using the pinned WFCD collection. It classifies weapons with no category in their path or no current inventory instance.
+
 The mastery ID list includes the explicitly masterable entries from WFCD’s separate `SentinelWeapons.json` catalogue. These weapons use the weapon affinity rate even when their paths contain a companion family name.
 
 `mastery-component-counts.json` supplies built-component identifiers and quantities for mastery equipment outside the set catalogues. The generator uses WFCD component rows and resolves any recipe aliases to exact Public Export Plus products. Raw resources and parent blueprints are excluded from the built count.
+
+`mastery-card-components.json` records the first eight component references for each Mastery card, in WFCD order, with duplicate ingredients merged. It includes resources and parent blueprints for the component dialog. The pinned Public Export Plus recipe links distinguish a built part from its held blueprint and from a pending build. These card references leave the built-count calculation separate.
 
 `foundry-categories.tsv` maps exact recipe and product identifiers to Foundry categories. It uses pinned WFCD item categories, Public Export Plus product types and WFCD component links. A component inherits from its equipment when the source identifies a single category, and modular and companion parts use the identifier families in WFHelper 2.1.1. Unresolved recipes appear under **Divers ou non classés**. Regenerate with `node generate-foundry-categories.mjs <unpacked WFCD package directory> <unpacked PEP package directory>`.

@@ -3,20 +3,12 @@
   import { availableBaroWishes, BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import Inventory from './Inventory.svelte';
-  import Foundry from './Foundry.svelte';
-  import Mastery from './Mastery.svelte';
-  import World from './World.svelte';
   import WorldAlerts from './WorldAlerts.svelte';
   import Dashboard from './Dashboard.svelte';
-  import Syndicates from './Syndicates.svelte';
-  import Market from './Market.svelte';
-  import Rivens from './Rivens.svelte';
-  import Wiki from './Wiki.svelte';
-  import History from './History.svelte';
-  import Activity from './Activity.svelte';
-  import Settings from './Settings.svelte';
-  import { readSidebar, sidebarKey, toggleSidebarCompact, visibleSidebarViews } from './sidebarPreferences.js';
+  import UpdateCheck from './UpdateCheck.svelte';
+  import NotificationHistory from './NotificationHistory.svelte';
+  import appManifest from '../src-tauri/tauri.conf.json';
+  import { readSidebar, resizeSidebar, sidebarKey, sidebarWidth, toggleSidebarCompact, visibleSidebarViews } from './sidebarPreferences.js';
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
@@ -25,6 +17,7 @@
   import { readRelicEra, writeRelicEra } from './relicEra.js';
   import { ducatsPerPlat, expectedValue, rewardChance } from './relicMath.js';
   import { createWorldRefresh, WORLD_ALERT_REFRESH_MS, WORLD_POLL_MS } from './worldRefresh.js';
+  import { NAV_ICON_URLS } from '../../src/lib/navIconUrls.js';
 
   const eras = ['Toutes', 'Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia', 'Vanguard'];
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
@@ -32,7 +25,7 @@
   const percentage = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const layoutKey = 'wfhelper-relic-layout-v1';
   const defaultLayout = {
-    filters: true, images: true, odds: true, market: true, wide: false,
+    filters: true, images: true, odds: false, market: true, wide: false,
     filtersAfterGrid: false, filtersCollapsed: false,
   };
   const layoutPresets = [
@@ -122,10 +115,50 @@
   let sidebar = $state.raw(initialSidebar);
   let view = $state(initialSidebar.hidden.includes('Tableau de bord') ? 'Inventaire' : 'Tableau de bord');
   const visibleNav = $derived(visibleSidebarViews(sidebar, view));
-  const compactLabels = { 'Tableau de bord': 'TB', Inventaire: 'IN', Fonderie: 'FO', Maîtrise: 'MA',
-    Statistiques: 'ST', Monde: 'MO', Syndicats: 'SY', Marché: 'MC', 'Analyse des échanges': 'ÉC',
-    Reliques: 'RE', Wiki: 'WI', Rivens: 'RI', 'Analyse de partie': 'AP', Missions: 'MI', Réglages: 'RG' };
+  const electronAppearance = $derived(['Tableau de bord', 'Inventaire', 'Fonderie', 'Monde', 'Syndicats',
+    'Maîtrise', 'Reliques', 'Wiki', 'Statistiques', 'Analyse des échanges', 'Marché', 'Rivens', 'Analyse de partie', 'Missions', 'Réglages'].includes(view));
+  const relicIcons = {
+    Lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
+    Meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
+    Neo: new URL('../../assets/world-icons/relic-neo.png', import.meta.url).href,
+    Axi: new URL('../../assets/world-icons/relic-axi.png', import.meta.url).href,
+    Requiem: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
+  };
+  const platinumIcon = new URL('../../assets/Platinum.png', import.meta.url).href;
+  const ducatIcon = new URL('../../assets/icons/misc/ducats.png?no-inline', import.meta.url).href;
+  let resizePreview = $state.raw(null);
+  let resizeStart = null;
+  const navigation = $derived(resizePreview ?? sidebar);
+  const navigationWidth = $derived(navigation.compact ? sidebarWidth.rail : navigation.width);
+  const navIcons = {
+    'Tableau de bord': NAV_ICON_URLS.dashboard, Inventaire: NAV_ICON_URLS.inventory,
+    Fonderie: NAV_ICON_URLS.foundry, Maîtrise: NAV_ICON_URLS.mastery, Statistiques: NAV_ICON_URLS.stats,
+    Monde: NAV_ICON_URLS.world, Syndicats: NAV_ICON_URLS.syndicates, Marché: NAV_ICON_URLS.market,
+    'Analyse des échanges': NAV_ICON_URLS.analytics, Reliques: NAV_ICON_URLS.relics, Wiki: NAV_ICON_URLS.wiki,
+    Rivens: NAV_ICON_URLS.rivens, 'Analyse de partie': NAV_ICON_URLS.arbi, Missions: NAV_ICON_URLS.missions,
+    Réglages: NAV_ICON_URLS.settings,
+  };
   let sidebarStatus = $state('');
+  let inventoryState = $state(null);
+  let statusRequest = null;
+  const inventoryStatus = $derived({
+    ready: 'Inventaire chargé',
+    previous: 'Dernier inventaire valide conservé',
+    unavailable: 'Inventaire indisponible',
+    disabled: 'Sans inventaire',
+  }[inventoryState] ?? '');
+
+  function updateInventoryStatus() {
+    if (statusRequest) return statusRequest;
+    statusRequest = invoke('inventory_source').then(result => {
+      inventoryState = result?.disabled ? 'disabled' : result?.state ?? null;
+      return result;
+    }).catch(() => {
+      if (inventoryState !== 'disabled') inventoryState = 'unavailable';
+      return null;
+    }).finally(() => { statusRequest = null; });
+    return statusRequest;
+  }
 
   function applySidebar(next) {
     sidebar = next;
@@ -136,6 +169,42 @@
   function toggleCompact() {
     sidebarStatus = applySidebar(toggleSidebarCompact(sidebar)) ? ''
       : 'Mode de navigation appliqué pour cette session. Enregistrement indisponible.';
+  }
+
+  function resizeByKeyboard(event) {
+    const step = event.shiftKey ? 48 : 16;
+    let width;
+    switch (event.key) {
+      case 'ArrowLeft': width = navigationWidth - step; break;
+      case 'ArrowRight': width = Math.max(sidebarWidth.min, navigationWidth + step); break;
+      case 'Home': width = sidebarWidth.rail; break;
+      case 'End': width = sidebarWidth.max; break;
+      case 'Enter':
+      case ' ': width = sidebarWidth.defaultValue; break;
+      default: return;
+    }
+    event.preventDefault();
+    applySidebar(resizeSidebar(sidebar, width));
+  }
+
+  function beginResize(event) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    resizeStart = { pointer: event.pointerId, x: event.clientX, width: navigationWidth };
+    event.preventDefault();
+  }
+
+  function dragResize(event) {
+    if (resizeStart?.pointer !== event.pointerId) return;
+    resizePreview = resizeSidebar(sidebar, resizeStart.width + event.clientX - resizeStart.x);
+  }
+
+  function endResize(event, commit) {
+    if (resizeStart?.pointer !== event.pointerId) return;
+    if (commit && resizePreview) applySidebar(resizePreview);
+    resizeStart = null;
+    resizePreview = null;
   }
   let statsHistory = $state.raw(null);
   let tradeHistory = $state.raw(null);
@@ -521,13 +590,16 @@
     window.addEventListener(BARO_WISHES_EVENT, updateWishes);
     window.addEventListener('storage', storageChanges);
     const baroTimer = setInterval(() => { if (baroAlerts) refreshWorldForAlerts(); }, WORLD_ALERT_REFRESH_MS);
-    const worldTimer = setInterval(refreshVisibleWorld, WORLD_POLL_MS);
+    const worldTimer = setInterval(() => {
+      refreshVisibleWorld();
+      if (!document.hidden) void updateInventoryStatus();
+    }, WORLD_POLL_MS);
     document.addEventListener('visibilitychange', refreshVisibleWorld);
     window.addEventListener('focus', refreshVisibleWorld);
     refreshVisibleWorld();
-    invoke('inventory_source').then((source) => {
-      if (!source.configured) inventorySetup = 'first';
-    }).catch(() => {});
+    updateInventoryStatus().then((source) => {
+      if (source && !source.configured) inventorySetup = 'first';
+    });
     const timer = setInterval(() => {
       if (view === 'Reliques') {
         quoteClock = Date.now();
@@ -548,29 +620,42 @@
   });
 </script>
 
-<div class="shell" class:compact-sidebar={sidebar.compact} style:--sidebar-width={sidebar.width + 'px'}>
+<div class="shell" inert={inventorySetup === 'first'} class:compact-sidebar={navigation.compact}
+  class:electron-appearance={electronAppearance}
+  style:--sidebar-width={navigationWidth + 'px'}>
   <aside class="app-sidebar">
-    <div class="brand" aria-label="WFHelper Rust">{sidebar.compact ? 'WF' : 'WFHelper'}{#if !sidebar.compact} <span>Rust</span>{/if}</div>
-    <button class="sidebar-toggle" type="button" aria-controls="app-navigation" aria-expanded={!sidebar.compact}
-      aria-label={sidebar.compact ? 'Développer la barre latérale' : 'Réduire la barre latérale'} onclick={toggleCompact}>
-      <span aria-hidden="true">{sidebar.compact ? '»' : '«'}</span>
-    </button>
-    <p class="sr-only" role="status">{sidebarStatus}</p>
-    <nav id="app-navigation" aria-label="Navigation">
+    <div class="sidebar-scroll">
+      <button class="sidebar-toggle" type="button" aria-controls="app-navigation" aria-expanded={!navigation.compact}
+        aria-label={navigation.compact ? 'Développer la barre latérale' : 'Réduire la barre latérale'} onclick={toggleCompact}>
+        <span class="sidebar-chevron" aria-hidden="true"></span>
+        <span class="sidebar-collapse-label">Réduire</span>
+      </button>
+      <p class="sr-only" role="status">{sidebarStatus}</p>
+      <nav id="app-navigation" aria-label="Navigation">
       {#each visibleNav as name (name)}
         {@const label = sidebar.labels[name] ?? name}
         <button class:active={view === name} aria-current={view === name ? 'page' : undefined}
-          aria-label={sidebar.compact ? label : undefined} title={sidebar.compact ? label : undefined}
+          title={label}
           onclick={() => {
             if (name === 'Marché') showMarket(null);
             else { wikiItem = null; wikiQuery = null; navigate(name); }
-          }}>{sidebar.compact ? compactLabels[name] : label}</button>
+          }}>
+          <img class="nav-icon" src={navIcons[name]} alt="" width="24" height="24">
+          <span class="nav-label">{label}</span>
+        </button>
       {/each}
-    </nav>
+      </nav>
+    </div>
+    <div class="sidebar-grip" role="slider" tabindex="0" aria-label="Redimensionner la barre latérale"
+      aria-orientation="horizontal" aria-valuemin={sidebarWidth.rail} aria-valuemax={sidebarWidth.max}
+      aria-valuenow={navigationWidth} aria-valuetext={navigationWidth + ' pixels'}
+      onkeydown={resizeByKeyboard} onpointerdown={beginResize} onpointermove={dragResize}
+      onpointerup={(event) => endResize(event, true)} onpointercancel={(event) => endResize(event, false)}
+      onlostpointercapture={(event) => endResize(event, false)}></div>
   </aside>
   <main>
     <WorldAlerts data={world} refresh={refreshWorldForAlerts} navigateToSettings={() => openWorld('Fissures')}
-      controls={view === 'Monde' && !inventorySetup} showMessages={!inventorySetup} />
+      showMessages={!inventorySetup} />
     <p class="sr-only" role="status">{baroNotice && !inventorySetup
       ? 'Baro propose ' + baroNotice.matching.length + ' de tes objets favoris.' : ''}</p>
     {#if baroNotice && !inventorySetup}
@@ -585,56 +670,113 @@
         tradeHistory={tradeHistory ?? localTradeHistory} bind:activityHistory openHistory={navigate}
         {marketObservations} openMarket={showMarket} {openMasteryGoals} />
     {:else if view === 'Inventaire'}
-      <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
+      {#await import('./Inventory.svelte') then { default: Inventory }}
+        <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Fonderie'}
-      <Foundry onSources={showItemSources} initialTab={foundryTab} />
+      {#await import('./Foundry.svelte') then { default: Foundry }}
+        <Foundry onSources={showItemSources} initialTab={foundryTab} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Maîtrise'}
-      {#key wikiItem?.destination === 'Maîtrise' ? wikiItem : null}
-        <Mastery initialTab={masteryTab} initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
-      {/key}
+      {#await import('./Mastery.svelte') then { default: Mastery }}
+        {#key wikiItem?.destination === 'Maîtrise' ? wikiItem : null}
+          <Mastery initialTab={masteryTab} initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
+        {/key}
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Monde'}
-      <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
-        onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
+      {#await import('./World.svelte') then { default: World }}
+        <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab}
+          onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Syndicats'}
-      <Syndicates onSources={showItemSources} onMarket={showMarket} {lookupLoadedRelic} {quoteFor}
-        quoteBusy={quoteJob !== null} {quoteIssue}
-        onLoadRelicQuotes={(relic, drops, force) => loadQuotes([relic], force, () => drops)} />
+      {#await import('./Syndicates.svelte') then { default: Syndicates }}
+        <Syndicates onSources={showItemSources} onMarket={showMarket} {lookupLoadedRelic} {quoteFor}
+          quoteBusy={quoteJob !== null} {quoteIssue}
+          onLoadRelicQuotes={(relic, drops, force) => loadQuotes([relic], force, () => drops)} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Marché'}
-      <Market initialItem={marketItem} bind:observed={marketObservations} />
+      {#await import('./Market.svelte') then { default: Market }}
+        <Market initialItem={marketItem} bind:observed={marketObservations} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Rivens'}
-      <Rivens />
+      {#await import('./Rivens.svelte') then { default: Rivens }}
+        <Rivens />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Wiki'}
-      {#key wikiQuery}<Wiki onItem={showWikiItem} initialQuery={wikiQuery} />{/key}
+      {#await import('./Wiki.svelte') then { default: Wiki }}
+        {#key wikiQuery}<Wiki onItem={showWikiItem} initialQuery={wikiQuery} />{/key}
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Statistiques'}
-      <History mode="stats" bind:data={statsHistory} />
+      {#await import('./History.svelte') then { default: History }}
+        <History mode="stats" bind:data={statsHistory} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Analyse des échanges'}
-      <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource />
+      {#await import('./History.svelte') then { default: History }}
+        <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Missions'}
-      <Activity missionMode bind:histories={activityHistory} onRewardSources={showItemSources} />
+      {#await import('./Activity.svelte') then { default: Activity }}
+        <Activity missionMode bind:histories={activityHistory} onRewardSources={showItemSources} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Analyse de partie'}
-      <Activity bind:histories={activityHistory} />
+      {#await import('./Activity.svelte') then { default: Activity }}
+        <Activity bind:histories={activityHistory} />
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else if view === 'Réglages'}
-      {#key inventorySetup === 'settings'}
-        <Settings data={world} refresh={refreshWorld} onSources={showItemSources}
-          openInventorySetup={() => { inventorySetup = 'settings'; }}
-          {sidebar} {applySidebar} />
-      {/key}
+      {#await import('./Settings.svelte') then { default: Settings }}
+        {#key inventorySetup === 'settings'}
+          <Settings data={world} refresh={refreshWorld} onSources={showItemSources}
+            openInventorySetup={() => { inventorySetup = 'settings'; }}
+            {sidebar} {applySidebar} />
+        {/key}
+      {:catch}
+        <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
+      {/await}
     {:else}
-    <header>
+    <header class="relic-header">
       <div>
         <h1>Planificateur de reliques</h1>
         <p>{results.length} {results.length === 1 ? 'relique' : 'reliques'} · {source ? new Date(source * 1000).toLocaleString('fr-FR') : 'Inventaire indisponible'}</p>
       </div>
       <div class="relic-header-actions">
         <button onclick={() => refresh(true)} disabled={busy}>Actualiser</button>
-        {#if nativePreview && overlayRelics.length}
-          <button type="button" disabled={shortcutBusy} onclick={chooseOverlaySelection}>Envoyer à l’overlay · {Math.min(overlayRelics.length, 6)} sur {overlayRelics.length}</button>
-        {/if}
         {#if nativePreview}
-          <button type="button" disabled={pickerFilterBusy} onclick={sendPickerFilters}>Appliquer les filtres à la sélection en mission</button>
-          {#if pickerFilters}
-            <button type="button" disabled={pickerFilterBusy} onclick={() => applyPickerFilters(null)}>Effacer les filtres de sélection en mission</button>
-          {/if}
+          <details class="relic-mission-actions">
+            <summary>En mission</summary>
+            <div>
+              {#if overlayRelics.length}
+                <button type="button" disabled={shortcutBusy} onclick={chooseOverlaySelection}>Envoyer à l’overlay · {Math.min(overlayRelics.length, 6)} sur {overlayRelics.length}</button>
+              {/if}
+              <button type="button" disabled={pickerFilterBusy} onclick={sendPickerFilters}>Appliquer les filtres à la sélection en mission</button>
+              {#if pickerFilters}
+                <button type="button" disabled={pickerFilterBusy} onclick={() => applyPickerFilters(null)}>Effacer les filtres de sélection en mission</button>
+              {/if}
+            </div>
+          </details>
         {/if}
         {#if layout.market && quoteBatch.length}
           <button type="button" disabled={quoteJob !== null} onclick={() => loadQuotes(quoteBatch)}>Charger les prix · {quoteBatch.length} {quoteBatch.length === 1 ? 'carte' : 'cartes'}</button>
@@ -712,7 +854,7 @@
         <button aria-pressed={era === label} onclick={() => { era = label; limit = 24; writeRelicEra(label, eras); }}>{label}</button>
       {/each}
     </div>
-    <search class="filters" aria-label="Filtres des reliques" onchange={(event) => {
+    <search class="filters relic-controls" aria-label="Filtres des reliques" onchange={(event) => {
       if (event.target.closest('.relic-sort')) return;
       limit = 24;
       selections = {};
@@ -723,7 +865,6 @@
           aria-describedby={refinementSearch ? 'relic-search-refinement' : undefined} oninput={() => { limit = 24; }}>
       </div>
       <label>Stock<select bind:value={ownership} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}><option value="owned">Possédées</option><option value="all">Toutes</option><option value="missing">Non possédées</option></select></label>
-      <label>Rareté<select bind:value={rarity}><option value="any">Toutes</option><option value="Common">Commune</option><option value="Uncommon">Peu commune</option><option value="Rare">Rare</option></select></label>
       <div class="filter-field">
         <label for="reward-stock">Récompenses</label>
         <select id="reward-stock" bind:value={rewardStock} aria-describedby={!source ? 'relic-stock-unavailable' : [goalsWarning && 'relic-goals-unavailable', masteryWarning && 'relic-mastery-unavailable'].filter(Boolean).join(' ') || undefined} disabled={!source}>
@@ -760,6 +901,7 @@
             onclick={() => changeSort(sort, -sortDirection)}>{sortDirection === 1 ? '↑' : '↓'}</button>
         </div>
       </div>
+      <label>Rareté<select bind:value={rarity}><option value="any">Toutes</option><option value="Common">Commune</option><option value="Uncommon">Peu commune</option><option value="Rare">Rare</option></select></label>
     </search>
     {#if refinementSearch}<p id="relic-search-refinement">Le raffinement saisi filtre les exemplaires possédés. Le sélecteur Raffinement reste appliqué à l’affichage.</p>{/if}
     {#if !source}<p id="relic-stock-unavailable">Le catalogue reste consultable. Charge un inventaire pour filtrer les reliques et les récompenses par stock.</p>{/if}
@@ -774,20 +916,24 @@
         {@const grade = selection(relic)}
         {@const drops = sortRelicRewards(rewards(relic))}
         <article>
-          <div class="card-heading">
+          <button type="button" class="card-heading relic-card-open" aria-haspopup="dialog"
+            aria-label={'Détails · ' + relic.name}
+            onclick={(event) => { event.currentTarget.focus(); detailedRelic = relic.id; }}>
             <div class="relic-title">
-              {#if layout.images}<RelicImage image={relic.image} size={36} />{/if}
-              <div><h2>{relic.name}</h2><span class:archived={relic.vaulted} class="tag">{relic.vaulted === true ? 'Archivée' : relic.vaulted === false ? 'Non archivée' : 'Disponibilité inconnue'}</span></div>
+              {#if layout.images}<RelicImage image={relic.image} fallback={relicIcons[relic.era] ?? relicIcons.Lith} size={30} />{/if}
+              <span class="relic-identity"><span class="relic-name">{relic.name}</span><span class:archived={relic.vaulted} class="tag">{relic.vaulted === true ? 'Archivée' : relic.vaulted === false ? 'Non archivée' : 'Disponibilité inconnue'}</span></span>
             </div>
             <div class="metric">
-              {relic.unrefined ? 'Sans raffinement' : grades[grade]}
+              <small>{relic.unrefined ? 'Sans raffinement' : grades[grade]}</small>
               {#if layout.market}
-                {#if ducats !== null}<small>{percentage.format(ducats)} ducats moyens</small>{/if}
-                {#if platinum !== null}<small>{percentage.format(platinum)} platines estimés</small>{/if}
-                {#if ratio !== null}<small title="Ducats moyens divisés par les platines estimés des récompenses">{percentage.format(ratio)} ducats / p</small>{/if}
+                <span class="relic-metrics">
+                  <span title="Platines estimés"><img src={platinumIcon} alt="Platines estimés" width="13" height="13">{platinum === null ? '—' : percentage.format(platinum)}</span>
+                  <span title="Ducats moyens"><img src={ducatIcon} alt="Ducats moyens" width="13" height="13">{ducats === null ? '—' : percentage.format(ducats)}</span>
+                  {#if ratio !== null}<span title="Ducats moyens divisés par les platines estimés"><img src={ducatIcon} alt="Ducats" width="13" height="13"> / <img src={platinumIcon} alt="platine" width="13" height="13"> {percentage.format(ratio)}</span>{/if}
+                </span>
               {/if}
             </div>
-          </div>
+          </button>
           {#if layout.market && drops.some((reward) => reward.item_id)}
             <details class="relic-quotes">
               <summary>Prix des récompenses</summary>
@@ -817,16 +963,16 @@
             <ul class="rewards" aria-label="Récompenses">
               {#each drops as reward}
                 <li class:rare={reward.rarity === 'Rare'} class:uncommon={reward.rarity === 'Uncommon'} class:held={reward.owned === true}
-                  title={[rarityName(reward.rarity), rewardStockName(reward.owned)].filter(Boolean).join(' · ')}>
-                  {#if layout.images}<RelicImage image={reward.image} fallback={reward.fallback_image} size={34} />{/if}
-                  <span>{reward.name}</span>
+                  title={[reward.name, rarityName(reward.rarity), rewardStockName(reward.owned)].filter(Boolean).join(' · ')}>
+                  {#if layout.images}<RelicImage image={reward.image} fallback={reward.fallback_image} size={48} />{/if}
+                  <span class:sr-only={layout.images && Boolean(reward.image || reward.fallback_image)}>{reward.name}</span>
                   {#if layout.odds}<strong>{percentage.format(chance(reward.chance))} %</strong>{/if}
                     {#if rewardStock === 'mastery' && reward.mastery_missing !== null}
                       <span class="reward-goal">Maîtrise ×{reward.mastery_missing}</span>
                     {:else if reward.goal_missing !== null}
                     <span class="reward-goal">À récolter ×{reward.goal_missing}</span>
                   {:else if reward.owned === true}
-                    <span class="reward-stock">En stock</span>
+                    <span class="sr-only">En stock</span>
                   {/if}
                 </li>
               {/each}
@@ -848,8 +994,6 @@
           {/if}
           {#if drops.length > 0}
             <div class="relic-preview">
-              <button type="button" aria-haspopup="dialog" aria-label={'Détails · ' + relic.name}
-                onclick={(event) => { event.currentTarget.focus(); detailedRelic = relic.id; }}>Détails</button>
               <button type="button" aria-label={'Sources de butin · ' + relic.name}
                 disabled={previewBusy} onclick={() => showRelicSources(relic)}>Sources de butin</button>
               {#if !relic.unrefined && nativePreview && drops.length <= 6}
@@ -875,26 +1019,66 @@
     {/if}
     {/if}
   </main>
+  <footer class="app-status">
+    <span class="inventory-status">{inventoryStatus}</span>
+    <NotificationHistory />
+    <UpdateCheck compact />
+    <span>v{appManifest.version}</span>
+  </footer>
 </div>
 
 {#if inventorySetup}
-  <InventorySetup onComplete={() => { inventorySetup = null; }}
+  <InventorySetup onComplete={(source) => {
+    const first = inventorySetup === 'first';
+    inventorySetup = null;
+    if (first) navigate(source?.disabled ? 'Monde' : 'Inventaire');
+    void updateInventoryStatus();
+  }}
     onCancel={inventorySetup === 'settings' ? () => { inventorySetup = null; } : undefined} />
 {/if}
 
 <style>
   .relic-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+  .relic-header { flex-wrap: wrap; align-items: flex-start; }
+  .relic-header-actions > button, .relic-mission-actions > summary { padding: .36rem .58rem; font-size: .88rem; }
+  .relic-mission-actions { position: relative; }
+  .relic-mission-actions > summary { cursor: pointer; border: 1px solid var(--border); border-radius: .4rem; background: var(--control); }
+  .relic-mission-actions > div { position: absolute; z-index: 4; inset: calc(100% + .35rem) 0 auto auto; display: grid; gap: .35rem; padding: .5rem; inline-size: min(16rem, 55vw); border: 1px solid var(--border); border-radius: .42rem; background: var(--panel); }
   .relic-layout { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; margin: .9rem 0 0; min-inline-size: 0; border: 1px solid var(--border); border-radius: 8px; }
   .layout-presets { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .5rem; }
   .layout-check { display: flex; align-items: center; gap: .35rem; }
   .layout-check input { accent-color: var(--accent); }
   .relic-filters { background: var(--panel); padding-block: .4rem; }
   .relic-filters > summary { cursor: pointer; margin-block-end: .4rem; }
+  .relic-filters .eras { gap: .1rem; margin-block: .15rem 0; border-block-end: 1px solid var(--border); }
+  .relic-filters .eras button { padding: .48rem .85rem; border: 0; border-radius: 0; border-block-end: 3px solid transparent; background: transparent; color: var(--muted); font: 500 1rem/1.5 var(--electron-display); }
+  .relic-filters .eras button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
+  .relic-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: .4rem .55rem; padding-block: .45rem .55rem; }
+  .relic-controls :is(label, .filter-field) { display: flex; align-items: center; gap: .3rem; }
+  .relic-controls :is(select, input) { padding: .28rem .4rem; }
+  .relic-controls .search { flex: 0 1 16rem; }
   @media (min-height: 700px) {
     .relic-filters.stick { position: sticky; inset-block-start: 0; z-index: 2; }
     [data-relic-section=grid] :is(button, summary) { scroll-margin-block-start: var(--relic-filter-offset); }
   }
+  .relic-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr)); gap: .68rem; }
   .relic-cards.wide { grid-template-columns: minmax(0, 1fr); }
+  .relic-cards article { padding: .6rem; border-radius: .78rem; background: radial-gradient(ellipse at 14% 20%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 60%), var(--panel); }
+  .relic-card-open { inline-size: 100%; padding: 0; border: 0; background: transparent; text-align: start; align-items: center; gap: .3rem .6rem; flex-wrap: wrap; }
+  .relic-title { gap: .55rem; overflow: hidden; }
+  .relic-identity { display: grid; gap: .12rem; min-inline-size: 0; }
+  .relic-name { font: 700 1.33rem/1.1 var(--electron-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .relic-card-open .tag { justify-self: start; padding-inline: .35rem; border: 1px solid currentColor; border-radius: .22rem; font: 700 .66rem/1.4 var(--electron-display); text-transform: uppercase; }
+  .relic-card-open .tag.archived { color: var(--electron-danger); }
+  .relic-card-open .metric { margin-inline-start: auto; }
+  .relic-card-open .metric > small { font: 600 .68rem/1.4 var(--electron-display); text-transform: uppercase; letter-spacing: .04em; }
+  .relic-metrics, .relic-metrics span { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem; font-weight: 700; }
+  .relic-metrics { gap: .45rem; }
+  .relic-cards .rewards { margin-block: .5rem; }
+  .relic-cards .rewards li { min-block-size: 0; align-content: center; align-items: center; padding: .2rem .12rem; border: 1px solid var(--border); }
+  .relic-cards .rewards li.held { border-color: var(--success); background: color-mix(in srgb, var(--success) 16%, var(--panel)); }
+  .relic-cards .rewards :global(img) { inline-size: min(100%, 3.2rem); block-size: auto; aspect-ratio: 1; }
+  .relic-cards .grades button { padding: .1rem 0; font: 700 .8rem/1.18 var(--electron-display); }
   .relic-cards.text-only :global(.rewards li) { min-height: 0; }
   .relic-sort-controls { display: flex; gap: .3rem; }
   .relic-sort-controls button { flex: 0 0 auto; padding-inline: .55rem; }

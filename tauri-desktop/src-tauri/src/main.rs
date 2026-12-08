@@ -14,6 +14,7 @@ mod item_catalog;
 mod market_view;
 mod mastery_view;
 mod mission_replay;
+mod notification_history;
 mod profit_taker_replay;
 mod overlay_view;
 mod reward_capture;
@@ -311,7 +312,7 @@ fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn refresh(library: &mut Library, force: bool, seen: Option<String>) -> Result<Option<Snapshot>, String> {
+fn refresh(library: &mut Library, force: bool, seen: Option<String>, detail_id: Option<&str>) -> Result<Option<Snapshot>, String> {
     let mut warning = match refresh_inventory(library) {
         Ok(_) => None,
         Err(error) => Some(format!("Inventaire local indisponible · {error}")),
@@ -392,6 +393,10 @@ fn refresh(library: &mut Library, force: bool, seen: Option<String>) -> Result<O
     }
     let relics = relics::groups(&rows, catalog)
         .into_iter()
+        .filter(|group| detail_id.is_none_or(|id| {
+            group.variants.iter().flatten().any(|variant| variant == id)
+                || group.other.as_ref().is_some_and(|(other, _)| other == id)
+        }))
         .map(|group| {
             let id = group
                 .variants
@@ -719,10 +724,25 @@ async fn relic_snapshot(app: tauri::AppHandle, force: bool, seen: Option<String>
         use tauri::Manager;
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
-        refresh(&mut library, force, seen)
+        refresh(&mut library, force, seen, None)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn world_relic_detail(app: tauri::AppHandle, id: String) -> Result<Option<Relic>, String> {
+    if id.len() > 500 || !id.starts_with("/Lotus/") || id.chars().any(char::is_control) {
+        return Err("Identifiant de relique Warframe invalide.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        let snapshot = refresh(&mut library, true, None, Some(&id))?;
+        Ok(snapshot.and_then(|snapshot| snapshot.relics.into_iter()
+            .find(|relic| relic.unrefined.is_some() || relic.variants.iter().any(Option::is_some))))
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn main() {
@@ -807,6 +827,7 @@ fn main() {
             foundry_view::recipe_plan,
             foundry_view::item_recipe_tree,
             mastery_view::mastery_snapshot,
+            mastery_view::world_item_detail,
             mastery_view::codex::choose_codex_profile,
             mastery_view::codex::refresh_online_codex,
             mastery_view::codex::current_online_codex,
@@ -818,6 +839,7 @@ fn main() {
             market_view::market_search,
             market_view::market_offers,
             market_view::market_closed_average,
+            market_view::world_market_price,
             market_view::market_closed_history,
             market_view::market_open_item,
             market_view::market_item_set,
@@ -856,8 +878,10 @@ fn main() {
             world_view::vendors::adversary::adversary_vendor_snapshot,
             world_view::nightwave::nightwave_tracker,
             world_view::arbitration_schedule,
+            notification_history::notification_history,
             arbitration_reminders::arbitration_reminders,
             world_view::baro_catalog,
+            world_relic_detail,
             world_view::syndicate_snapshot
         ]))
         .run(tauri::generate_context!())

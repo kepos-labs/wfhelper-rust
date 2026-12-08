@@ -1,0 +1,111 @@
+/* Map the Electron palette (src/styles/tokens.css) onto Tauri's shared controls. */
+:root:has(.electron-appearance) { font-size: calc(15px * var(--app-text-scale, 1)); }
+.electron-appearance {
+  --electron-display: "Rajdhani", "Segoe UI", sans-serif;
+  --electron-blue: light-dark(#255e94, #60a5fa);
+  --electron-danger: light-dark(#9e3232, #f87171);
+  --accent: light-dark(#805f1f, #d4a843);
+  --muted: light-dark(#576274, #8b93a5);
+  --border: light-dark(#cbd0d9, rgb(255 255 255 / .10));
+  --panel: light-dark(#fff, #111827);
+  --control: light-dark(#f4f5f8, #1a2234);
+  --sidebar: light-dark(#eef0f4, #0a0e17);
+  --nav-selected: light-dark(#f1e7ce, rgb(212 168 67 / .15));
+  --selected: light-dark(#eee3c5, #392e1b);
+  --selected-text: light-dark(#5c4312, #f0c95c);
+  --success: light-dark(#216938, #4ade80);
+  --warning: light-dark(#805713, #fbbf24);
+  --reward-card: var(--control);
+  font-family: "Barlow", "Segoe UI", sans-serif;
+  font-size: calc(15px * var(--app-text-scale, 1));
+  line-height: 1.5;
+  color: light-dark(#232937, #e8e4dc);
+  background: light-dark(#f8f8fa, #0a0e17);
+}
+.electron-appearance main, main.electron-appearance { padding-inline: clamp(1rem, 2.4vw, 1.75rem); }
+.electron-appearance h1 { font-family: var(--electron-display); font-size: 2rem; font-weight: 700; letter-spacing: .025em; }
+.shell { grid-template-columns: var(--sidebar-width, 300px) minmax(0, 1fr); }
+.shell.compact-sidebar { grid-template-columns: 60px minmax(0, 1fr); }
+.shell { --statusbar-height: 1.87rem; padding-block-end: var(--statusbar-height); }
+.app-status {
+  position: fixed;
+  z-index: 4;
+  inset: auto 0 0;
+  min-block-size: var(--statusbar-height);
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .12rem .875rem;
+  border-block-start: 1px solid var(--border);
+  background: light-dark(#eef0f4, #060a12);
+  color: light-dark(#576274, #8d9ab3);
+  font: 400 .8rem/1.35 "Barlow", "Segoe UI", sans-serif;
+}
+.inventory-status { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app-sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  align-self: start;
+  block-size: calc(100dvh - var(--statusbar-height));
+  min-inline-size: 0;
+  padding: .875rem .625rem;
+  background: light-dark(#eef0f4, #0a0e17);
+  border-color: light-dark(#cbd0d9, rgb(212 168 67 / .1));
+  --sidebar-text: light-dark(#576274, #8b93a5);
+  --sidebar-active: light-dark(#805f1f, #d4a843);
+  --sidebar-highlight: light-dark(#f1e7ce, rgb(212 168 67 / .15));
+  --sidebar-hover: light-dark(#e2e6ee, #1f2b3f);
+  font: 500 1rem/1.5 "Rajdhani", "Segoe UI", sans-serif;
+}
+.sidebar-scroll { max-block-size: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.app-sidebar nav { gap: .125rem; }
+.app-sidebar :is(.sidebar-toggle, nav button) {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  position: relative;
+  min-block-size: 2.75rem;
+  inline-size: 100%;
+  margin: 0;
+  padding: .625rem .875rem;
+  border: 0;
+  border-radius: .42rem;
+  background: transparent;
+  color: var(--sidebar-text);
+  letter-spacing: .025em;
+}
+.app-sidebar .sidebar-toggle { margin-block-end: .125rem; }
+.app-sidebar :is(.sidebar-toggle, nav button):hover { background: var(--sidebar-hover); color: light-dark(#232937, #e8e4dc); }
+.app-sidebar nav button[aria-current="page"] { color: var(--sidebar-active); background: var(--sidebar-highlight); }
+.app-sidebar [aria-current="page"]::before {
+  content: '';
+  position: absolute;
+  inset: .375rem auto .375rem 0;
+  inline-size: .25rem;
+  border-radius: 0 .25rem .25rem 0;
+  background: currentColor;
+}
+.app-sidebar :is(button, .sidebar-grip):focus-visible { outline-offset: -2px; }
+.app-sidebar .nav-label { padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-chevron { flex: none; inline-size: .48rem; block-size: .48rem; border-inline-start: .12rem solid; border-block-end: .12rem solid; transform: rotate(45deg); margin-inline: .5rem; }
+.compact-sidebar .sidebar-chevron { transform: rotate(225deg); }
+.nav-icon { flex: 0 0 1.5rem; inline-size: 1.5rem; block-size: 1.5rem; object-fit: contain; opacity: .85; filter: var(--app-icon-filter, none); }
+.sidebar-grip { position: absolute; inset: 0 -.3rem 0 auto; z-index: 3; inline-size: .6rem; cursor: ew-resize; touch-action: none; }
+.sidebar-grip:is(:focus-visible,:hover) { background: var(--sidebar-highlight); }
+:root:has(> head > meta[name="color-scheme"][content="light"]) .app-sidebar { --app-icon-filter: brightness(.4); }
+@media (prefers-color-scheme: light) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="dark"])) .app-sidebar { --app-icon-filter: brightness(.4); }
+}
+.compact-sidebar .app-sidebar { padding-inline: .25rem; }
+.compact-sidebar .sidebar-scroll { scrollbar-gutter: auto; }
+.compact-sidebar .app-sidebar :is(.sidebar-toggle, nav button) { justify-content: center; padding-inline: .25rem; }
+.compact-sidebar .sidebar-collapse-label { display: none; }
+.compact-sidebar .nav-label { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+@media (max-width: 800px) {
+  .shell, .shell.compact-sidebar { grid-template-columns: 60px minmax(0, 1fr); }
+  .app-sidebar { padding-inline: .25rem; }
+  .sidebar-scroll { scrollbar-gutter: auto; }
+  .app-sidebar :is(.sidebar-toggle, .sidebar-grip) { display: none; }
+  .app-sidebar nav button { justify-content: center; padding-inline: .25rem; }
+  .app-sidebar .nav-label { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+}

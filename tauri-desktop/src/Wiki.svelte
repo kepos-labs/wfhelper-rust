@@ -4,6 +4,7 @@
   let { onItem, initialQuery = null } = $props();
 
   const modes = [['item', 'Objet'], ['place', 'Lieu'], ['enemy', 'Ennemi']];
+  const placeholders = { item: 'Nom d’un objet', place: 'Nom d’un lieu ou d’un ennemi', enemy: 'Nom d’un ennemi' };
   const refinements = [['Intact', 'Intacte'], ['Exceptional', 'Exceptionnelle'], ['Flawless', 'Impeccable'], ['Radiant', 'Éclatante']];
   const savedKey = 'wfhelper.wiki.saved-searches';
   const format = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
@@ -23,6 +24,10 @@
   let saved = $state({ item: [], place: [], enemy: [] });
   let savedError = $state('');
   let refinement = $state('Intact');
+  let searchInput = $state(null);
+  let pendingSearch;
+  let request = 0;
+  let composing = false;
   const bounty = $derived((submitted ?? initialQuery)?.bounty);
   const isSaved = $derived(saved[mode].some((entry) => entry.toLowerCase() === query.trim().toLowerCase()));
 
@@ -40,6 +45,10 @@
       mode = initialQuery.mode === 'place' ? 'place' : 'item';
       void search({ query, mode, exact: true, itemId: initialQuery.id, bounty: initialQuery.bounty }, 0, false, true, initialQuery.refinement);
     }
+    return () => {
+      clearTimeout(pendingSearch);
+      request += 1;
+    };
   });
 
   function saveSearches(entries) {
@@ -52,20 +61,47 @@
   }
 
   function runSearch(text) {
-    if (busy || !text.trim()) return;
+    clearTimeout(pendingSearch);
+    if (!text.trim()) return;
     query = text;
     openError = '';
     search({ query: text.trim(), mode }).then((ok) => { if (ok) history = []; });
   }
 
+  function resetResults() {
+    clearTimeout(pendingSearch);
+    request += 1;
+    busy = false;
+    data = null;
+    submitted = null;
+    history = [];
+    error = '';
+    openError = '';
+  }
+
+  function scheduleSearch() {
+    resetResults();
+    if (!composing && query.trim()) pendingSearch = setTimeout(() => runSearch(query), 250);
+  }
+
+  function selectMode(next) {
+    if (mode === next) return;
+    mode = next;
+    resetResults();
+    runSearch(query);
+  }
+
   async function search(criteria, page = 0, reload = false, focusDetail = false, preferredRefinement = 'Intact') {
-    if (busy || !criteria.query.trim()) return false;
+    if (!criteria.query.trim()) return false;
+    const active = ++request;
     busy = true;
     error = '';
     try {
-      data = await invoke('wiki_search', {
+      const result = await invoke('wiki_search', {
         query: criteria.query, mode: criteria.mode, itemId: criteria.itemId, exact: criteria.exact ?? false, page, reload,
       });
+      if (active !== request) return false;
+      data = result;
       if (criteria !== submitted) {
         refinement = preferredRefinement;
         allSpawnNodes = false;
@@ -76,9 +112,9 @@
       if (focusDetail) requestAnimationFrame(() => (criteria.bounty ? bountyHeading : resultHeading)?.focus());
       return true;
     } catch (reason) {
-      error = String(reason);
+      if (active === request) error = String(reason);
       return false;
-    } finally { busy = false; }
+    } finally { if (active === request) busy = false; }
   }
 
   async function showDetail(query, mode) {
@@ -110,6 +146,7 @@
   }
 </script>
 
+<div class="wiki-view">
 <header>
   <div><h1>Wiki</h1><p>Tables de butin · WFCD</p></div>
   <button disabled={busy || !submitted} onclick={() => search(submitted, data.page, true)}>Actualiser les tables</button>
@@ -118,21 +155,37 @@
 <search aria-label="Recherche dans les tables de butin">
   <form class="wiki-search" onsubmit={(event) => {
     event.preventDefault();
-    runSearch(query);
+    if (!composing && !busy) runSearch(query);
   }}>
-    <div>
-      <label for="wiki-mode">Rechercher par</label>
-      <select id="wiki-mode" name="mode" bind:value={mode} disabled={busy}>
-        {#each modes as [key, label] (key)}<option value={key}>{label}</option>{/each}
-      </select>
+    <div class="wiki-query">
+      <label class="sr-only" for="wiki-query">Nom à rechercher</label>
+      <input id="wiki-query" name="query" type="search" bind:value={query} bind:this={searchInput} maxlength="120"
+        placeholder={placeholders[mode]} autocomplete="off" spellcheck="false"
+        oncompositionstart={() => { composing = true; resetResults(); }}
+        oncompositionend={() => { composing = false; scheduleSearch(); }}
+        oninput={scheduleSearch}
+        onkeydown={(event) => { if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+      {#if query}
+        <button type="button" class="query-clear" aria-label="Effacer la recherche" onclick={() => {
+          query = '';
+          resetResults();
+          searchInput?.focus();
+        }}>×</button>
+      {/if}
     </div>
-    <div><label for="wiki-query">Nom</label><input id="wiki-query" name="query" type="search" bind:value={query} maxlength="120" required /></div>
-    <button type="submit" disabled={busy}>Rechercher</button>
+    <button type="button" class="wiki-star" disabled={!query.trim() || isSaved} class:saved={isSaved}
+      aria-label={isSaved ? 'Recherche enregistrée' : 'Enregistrer la recherche'}
+      title={isSaved ? 'Recherche enregistrée' : 'Enregistrer la recherche'}
+      onclick={() => saveSearches([...saved[mode], query.trim()])}>★
+    </button>
+    <div class="wiki-modes" role="group" aria-label="Rechercher par">
+      {#each modes as [key, label] (key)}
+        <button type="button" data-wiki-mode={key} aria-pressed={mode === key} onclick={() => selectMode(key)}>{label}</button>
+      {/each}
+    </div>
+    <button type="submit" class="sr-only" disabled={busy || !query.trim()}>Rechercher</button>
   </form>
   <div class="wiki-saved">
-    <button type="button" disabled={!query.trim() || isSaved} onclick={() => saveSearches([...saved[mode], query.trim()])}>
-      {isSaved ? 'Recherche enregistrée' : 'Enregistrer la recherche'}
-    </button>
     {#if saved[mode].length}
       <ul aria-label="Recherches enregistrées">
         {#each saved[mode] as entry}
@@ -160,19 +213,29 @@
   </section>
 {/if}
 
-{#if busy}<p role="status">Recherche dans les tables de butin…</p>{/if}
+{#if busy && !data}<p class="wiki-placeholder" role="status">Recherche dans les tables de butin…</p>{/if}
 {#if error}<p class="notice" role="alert">{data ? 'Résultats précédents conservés · ' : ''}{error}</p>{/if}
+{#if !data && !busy && !error}<p class="wiki-placeholder">Saisis un nom pour chercher dans les tables de butin.</p>{/if}
 {#if data}
   {#if data.spawn_nodes?.length}
-    <details class="wiki-details" open>
-      <summary>Lieux d’apparition · {data.enemy?.name ?? submitted.query}</summary>
-      <div class="inventory-table wiki-table">
+    <section class="wiki-details spawn-panel" aria-label="Lieux d’apparition" data-wiki-spawn-panel>
+      <header class="spawn-heading">
+        {#if !submitted.exact || submitted.mode !== 'enemy'}
+          <button type="button" class="wiki-link" disabled={busy} onclick={() => showDetail(data.enemy?.name ?? submitted.query, 'enemy')}>{data.enemy?.name ?? submitted.query}</button>
+        {:else}
+          <strong>{data.enemy?.name ?? submitted.query}</strong>
+        {/if}
+        <span>Lieux d’apparition</span>
+      </header>
+      <p class="spawn-planets"><strong>Planètes</strong> {[...new Set(data.spawn_nodes.map(row => row.planet))].join(', ')}</p>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable results need a keyboard focus target.) -->
+      <div class="inventory-table wiki-table" role="region" aria-label="Nœuds du Réseau stellaire" tabindex="0">
         <table>
           <caption class="sr-only">Nœuds du Réseau stellaire référencés pour cet ennemi</caption>
           <thead><tr><th scope="col">Planète</th><th scope="col">Nœud</th><th scope="col">Mission</th><th scope="col">Niveaux</th></tr></thead>
           <tbody>
             {#each (allSpawnNodes ? data.spawn_nodes : data.spawn_nodes.slice(0, 12)) as row (row.id)}
-              <tr><td>{row.planet}</td><th scope="row">{row.node}</th>
+              <tr data-enemy-node-row={row.id}><td>{row.planet}</td><th scope="row">{row.node}</th>
                 <td>{row.mission}{row.darkSector ? ' · Secteur obscur' : ''}</td>
                 <td>{row.minLevel}–{row.maxLevel}</td></tr>
             {/each}
@@ -180,11 +243,11 @@
         </table>
       </div>
       {#if data.spawn_nodes.length > 12}
-        <button type="button" aria-expanded={allSpawnNodes} onclick={() => { allSpawnNodes = !allSpawnNodes; }}>
+        <button type="button" class="wiki-link spawn-toggle" aria-expanded={allSpawnNodes} onclick={() => { allSpawnNodes = !allSpawnNodes; }}>
           {allSpawnNodes ? 'Réduire la liste' : 'Afficher les ' + data.spawn_nodes.length + ' nœuds'}
         </button>
       {/if}
-    </details>
+    </section>
   {/if}
   {#if submitted.exact}
     <section class="wiki-details" aria-labelledby="wiki-detail">
@@ -242,12 +305,13 @@
     </div>
   {:else}
     <p id="wiki-results" role="status" tabindex="-1" bind:this={resultHeading}>{format.format(data.total)} résultat{data.total === 1 ? '' : 's'} · {submitted.query}</p>
+    {#if data.rows.length === 0 && !data.spawn_nodes?.length}<p class="wiki-placeholder">Aucun résultat pour « {submitted.query} ».</p>{/if}
   {/if}
   {#if !data.relic && data.rows.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable results need a keyboard focus target.) -->
     <div class="inventory-table wiki-table" bind:this={table} tabindex="0" role="region" aria-labelledby="wiki-results">
       <table>
-        <thead><tr><th scope="col">Récompense</th><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Rareté</th><th scope="col">Chance ou coût</th></tr></thead>
+        <thead><tr><th scope="col">Objet</th><th scope="col">Source du butin</th><th scope="col">Rareté et chance</th></tr></thead>
         <tbody>
           {#each data.rows as row}
             <tr>
@@ -264,6 +328,7 @@
                 {/if}
               </th>
               <td>
+                <span class="source-kind">{row.kind}{row.mode ? ' · ' + row.mode : ''}</span>
                 {#if submitted.exact && submitted.mode === row.place_mode}
                   {row.place}
                 {:else}
@@ -275,8 +340,8 @@
                     aria-label={'Notes officielles · ' + row.item}>Notes officielles</button>
                 {/if}
               </td>
-              <td>{row.kind}{row.mode ? ' · ' + row.mode : ''}</td><td>{row.rarity ?? '—'}</td>
               <td>
+                {#if row.rarity}<strong class="drop-rarity">{rarityLabels[row.rarity] ?? row.rarity}</strong>{/if}
                 {#if row.standing !== null}
                   {format.format(row.standing)} points de réputation
                 {:else if row.kind === 'Syndicat'}
@@ -299,29 +364,49 @@
     {/if}
   {/if}
 {/if}
+</div>
 
 <style>
-  .wiki-search { display: grid; grid-template-columns: auto minmax(0, 1fr) max-content; gap: .3rem .6rem; align-items: end; margin-block: 1.15rem; }
-  .wiki-search > div { display: grid; gap: .3rem; min-width: 0; }
+  .wiki-view { max-inline-size: 1040px; margin-inline: auto; }
+  .wiki-search { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin-block: 1rem .7rem; }
+  .wiki-query { flex: 1 1 min(100%, 240px); min-inline-size: 0; position: relative; }
+  .wiki-query input { padding-inline-end: 2rem; }
+  .wiki-query input::-webkit-search-cancel-button { display: none; }
+  .query-clear { position: absolute; inset-inline-end: .25rem; inset-block-start: 50%; transform: translateY(-50%); border: 0; background: transparent; padding: .2rem .4rem; }
+  .wiki-modes { display: flex; max-inline-size: 100%; }
+  .wiki-modes button { border-radius: 0; padding-inline: .5rem; }
+  .wiki-modes button:first-child { border-start-start-radius: .4rem; border-end-start-radius: .4rem; }
+  .wiki-modes button:last-child { border-start-end-radius: .4rem; border-end-end-radius: .4rem; }
+  .wiki-modes button + button { border-inline-start: 0; }
+  .wiki-star.saved { color: var(--accent); opacity: 1; }
   .wiki-saved, .wiki-saved ul, .wiki-saved li { display: flex; flex-wrap: wrap; gap: .3rem; align-items: start; }
   .wiki-saved ul { margin: 0; padding: 0; list-style: none; }
   label { color: var(--muted); }
   input { min-width: 0; inline-size: 100%; }
   .wiki-table { max-block-size: 55vh; }
-  .wiki-table table { min-inline-size: 33rem; }
+  .wiki-table table { min-inline-size: min(100%, 33rem); }
+  .wiki-table th, .wiki-table td { padding: .35rem .65rem; overflow-wrap: anywhere; }
+  .wiki-table thead th { color: var(--muted); font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; }
+  .wiki-placeholder { border: 1px dashed var(--border); border-radius: .55rem; padding: 1.3rem .65rem; background: var(--panel); text-align: center; }
   .wiki-relic-controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-block: .6rem; }
   .wiki-relic-controls label { display: grid; gap: .25rem; }
   .relic-rewards table { min-inline-size: 0; }
   .relic-rewards thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
   tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
-  td:last-child { white-space: nowrap; }
-  .wiki-link { border: 0; background: transparent; padding: 0; color: var(--accent); text-align: start; text-decoration: underline; text-underline-offset: .15em; }
+  td:last-child { font-variant-numeric: tabular-nums; }
+  .wiki-link { border: 0; background: transparent; padding: 0; color: inherit; text-align: start; text-underline-offset: .15em; }
+  .wiki-link:hover { color: var(--accent); text-decoration: underline; }
   .wiki-source { display: block; margin-block-start: .2rem; }
+  .source-kind { display: inline-block; margin-inline-end: .35rem; padding-inline: .25rem; border: 1px solid var(--border); border-radius: .2rem; color: var(--muted); font-size: .72rem; }
+  .drop-rarity { display: inline-block; margin-inline-end: .35rem; color: var(--accent); }
   .wiki-details { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
+  .spawn-panel { padding: .65rem .8rem; }
+  .spawn-heading { display: flex; flex-wrap: wrap; justify-content: start; align-items: baseline; gap: .35rem .65rem; }
+  .spawn-heading > span, .spawn-planets strong { color: var(--muted); font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; }
+  .spawn-planets strong { margin-inline-end: .35rem; }
+  .spawn-panel .wiki-table { margin-block-start: .6rem; }
+  .spawn-toggle { margin-block-start: .45rem; color: var(--accent); }
   .detail-title, .detail-title > div { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem; }
   details { margin-block-start: .65rem; }
   summary { cursor: pointer; }
-  @media (max-width: 620px) {
-    .wiki-search { grid-template-columns: minmax(0, 1fr); align-items: start; }
-  }
 </style>

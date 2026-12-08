@@ -11,6 +11,29 @@ static FRENCH_NAMES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
         .expect("catalogue français WFHelper")
 });
 
+static DESCRIPTIONS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    include_str!("item_catalog/descriptions.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .collect()
+});
+
+pub(crate) fn description(id: &str) -> Option<&'static str> {
+    let index = DESCRIPTIONS.binary_search_by_key(&id, |(key, _)| *key).ok()?;
+    Some(DESCRIPTIONS[index].1)
+}
+
+pub(crate) fn mastery_category(id: &str) -> Option<&'static str> {
+    static CATEGORIES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+        include_str!("item_catalog/mastery-categories.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .collect()
+    });
+    let index = CATEGORIES.binary_search_by_key(&id, |(key, _)| *key).ok()?;
+    Some(CATEGORIES[index].1)
+}
+
 struct Row {
     id: &'static str,
     name: &'static str,
@@ -152,6 +175,23 @@ mod tests {
             name("/Lotus/Language/Menu/CraftingComponent_ArchRailgunBarrel"),
             "Velocitus - Canon"
         );
+    }
+
+    #[test]
+    fn descriptions_use_the_canonical_item_and_preserve_localized_text() {
+        assert!(DESCRIPTIONS.windows(2).all(|rows| rows[0].0 < rows[1].0));
+        let rhino = description("/Lotus/Powersuits/Rhino/Rhino").unwrap();
+        let rhino_prime = description("/Lotus/Powersuits/Rhino/RhinoPrime").unwrap();
+        assert!(rhino.starts_with("Rhino a du punch"));
+        assert_ne!(rhino, rhino_prime);
+        assert_eq!(description("/Lotus/Other/Rhino"), None);
+    }
+
+    #[test]
+    fn mastery_categories_classify_weapons_without_a_slot_in_their_path() {
+        let flechette = "/Lotus/Weapons/Tenno/ThrowingWeapons/TnOraxiaFlechette/TnOraxiaFlechette";
+        assert_eq!(mastery_category(flechette), Some("Secondaires"));
+        assert_eq!(mastery_category("/Lotus/Other/TnOraxiaFlechette"), None);
     }
 
     #[test]

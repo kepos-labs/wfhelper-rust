@@ -60,6 +60,7 @@ test('Platine sorts exact confirmed prices and never re-requests a failed quote 
   const rows = ['A', 'B', 'C', 'D'].map(name => ({ name, id: '/Lotus/' + name }));
   const quotes = new Map([['/Lotus/A', null], ['/Lotus/B', 12], ['/Lotus/C', 26], ['/Lotus/DPart', 999]]);
   deepEqual(sortMasteryCollection(rows, 'platinum', new Map(), quotes).map(row => row.name), ['C', 'B', 'A', 'D']);
+  deepEqual(sortMasteryCollection(rows, 'platinum', new Map(), quotes, true).map(row => row.name), ['B', 'C', 'A', 'D']);
   deepEqual(collectionQuoteBatch([...rows, ...rows], quotes), ['/Lotus/D']);
   deepEqual(collectionQuoteBatch(rows, quotes, true), ['/Lotus/A', '/Lotus/B', '/Lotus/C', '/Lotus/D']);
   deepEqual(collectionQuoteBatch(Array.from({ length: 20 }, (_, i) => ({ id: '/Lotus/' + i })), new Map()).length, 16);

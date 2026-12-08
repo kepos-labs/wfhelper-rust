@@ -8,6 +8,28 @@ export function projectHistoryCounter(rows, field) {
   return projectHistorySeries(rows, row => row[field], true);
 }
 
+export function projectHistoryResources(rows, resource, showBalance, showChange) {
+  const balances = showBalance ? projectHistoryChart(rows, resource, 'balance') : null;
+  const changes = showChange ? projectHistoryChart(rows, resource, 'delta') : null;
+  const source = changes ?? balances;
+  if (!source) return null;
+
+  const low = balances && balances.low < source.low ? balances.low : source.low;
+  const high = balances && balances.high > source.high ? balances.high : source.high;
+  const scale = value => chartY(value, low, high);
+  const rescale = point => ({ ...point, y: scale(point.value) });
+  return {
+    ...source, low, high, zero: scale(0n),
+    bars: changes?.points.map(rescale) ?? [],
+    line: balances?.points.map(rescale) ?? [],
+    paths: balances?.paths.map(path => path.map(rescale)) ?? [],
+  };
+}
+
+function chartY(value, low, high) {
+  return high === low ? 50 : 100 - Number((value - low) * 10_000n / (high - low)) / 100;
+}
+
 export function summarizeHistoryCounter(rows, field) {
   let total = 0n;
   let known = 0;
@@ -17,6 +39,22 @@ export function summarizeHistoryCounter(rows, field) {
     known++;
   }
   return { total: known ? total : null, known };
+}
+
+export function fillTradeChartMonths(flows, start, end) {
+  if (!flows.length) return [];
+  const monthIndex = period => Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7)) - 1;
+  const first = monthIndex(start || flows.at(-1).period);
+  const last = monthIndex(end || flows[0].period);
+  if (last < first || last - first > 240) return flows;
+
+  const observed = new Map(flows.map(flow => [flow.period, flow]));
+  return Array.from({ length: last - first + 1 }, (_, offset) => {
+    const index = first + offset;
+    const period = String(Math.floor(index / 12)).padStart(4, '0') + '-'
+      + String(index % 12 + 1).padStart(2, '0');
+    return observed.get(period) ?? { period, received: 0n, spent: 0n, balance: 0n };
+  });
 }
 
 function projectHistorySeries(rows, readValue, zeroBaseline) {
@@ -38,7 +76,7 @@ function projectHistorySeries(rows, readValue, zeroBaseline) {
     if (value > high) high = value;
   }
   const span = series.at(-1).day - series[0].day;
-  const y = value => high === low ? 50 : 100 - Number((value - low) * 10_000n / (high - low)) / 100;
+  const y = value => chartY(value, low, high);
   const points = [];
   const paths = [];
   let current = null;

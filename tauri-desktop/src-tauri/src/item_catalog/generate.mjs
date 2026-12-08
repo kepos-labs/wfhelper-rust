@@ -20,6 +20,8 @@ const entries = new Map();
 const validId = (id) => typeof id === 'string' && id.startsWith('/Lotus/');
 const cleanName = (name) => typeof name === 'string' && !name.startsWith('/')
   ? name.trim().replace(/\s+/gu, ' ') : '';
+const cleanDescription = (text) => cleanName(text)
+  .replace(/<[^>]*>/gu, '').replace(/\s+/gu, ' ').trim();
 const browseTexture = (path) => typeof path === 'string' && path.startsWith('/Lotus/') ? path : '';
 const wfcdCategories = [
   'Arcanes', 'Arch-Gun', 'Arch-Melee', 'Archwing', 'Components', 'Fish', 'Gear',
@@ -36,6 +38,7 @@ for (const category of wfcdCategories) {
     if (!validId(item.uniqueName)) continue;
     entries.set(item.uniqueName, {
       name: cleanName(item.name), texture: '', image: item.imageName ?? '',
+      description: cleanDescription(item.description),
     });
   }
 }
@@ -47,7 +50,9 @@ for (const category of pepCategories) {
     const name = cleanName(french[item.name]) || previous.name || cleanName(english[item.name])
       || cleanName(item.name);
     const texture = browseTexture(item.icon) || previous.texture;
-    entries.set(id, { ...previous, name, texture });
+    const description = cleanDescription(french[item.description]) || previous.description
+      || cleanDescription(english[item.description]) || cleanDescription(item.description);
+    entries.set(id, { ...previous, name, texture, description });
   }
 }
 
@@ -69,6 +74,12 @@ const projected = [...entries]
 const output = projected.join('\n') + '\n';
 writeFileSync(new URL('./projection.tsv', import.meta.url), output);
 console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);
+
+const descriptions = [...entries]
+  .filter(([, item]) => item.description)
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([id, item]) => `${id}\t${item.description}`);
+writeFileSync(new URL('./descriptions.tsv', import.meta.url), descriptions.join('\n') + '\n');
 
 // Use the pinned game IDs for resources whose paths are not under the classic item folders.
 // Match the v2.1.1 inventory's explicit build-part exclusions even inside WFCD Resources.

@@ -2,6 +2,8 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import MasteryBreakdownRow from './MasteryBreakdownRow.svelte';
+  import MasteryComponentDialog from './MasteryComponentDialog.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
   import { mergeProfileScans, scanProgress, selectCodexRows } from './masteryCodex.js';
@@ -12,6 +14,7 @@
   import { groupMasteryObjectives, masteryObjectiveRows, selectObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
   import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
+  import { createWindowedGrid } from '../../src/lib/windowedGrid.ts';
   let { initialItem, initialTab = null, onSources } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Codex', 'Incarnon'];
@@ -20,16 +23,25 @@
   const collectionStatuses = ['all', 'mastered', 'progress', 'missing', 'owned', 'history', 'untracked', 'subsumed', 'not-subsumed', 'shards'];
   const incarnonFilterKey = 'wfhelper.mastery.incarnon.filter';
   const breakdownKey = 'wfhelper.mastery.breakdown';
+  const breakdownExpandedKey = 'wfhelper.mastery.breakdown.expanded';
+  const archonExpandedKey = 'wfhelper.mastery.archon.expanded';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
   const roadmapModeKey = 'wfhelper.mastery.roadmap.mode';
   const founderPreferenceKey = 'wfhelper.mastery.hide-founder';
+  const componentStateLabels = {
+    building: 'En fabrication', blueprint: 'Schéma possédé, composant à fabriquer',
+    owned: 'Possédé', missing: 'Manquant', unknown: 'Stock inconnu',
+  };
   const goalLabels = {
     mastered: 'Maîtrisé', owned: 'Possédé', queued: 'Déjà en Fonderie',
     unavailable: 'Recette indisponible', materials: 'Composants ou schéma manquants',
     ready: 'Prêt à fabriquer',
   };
   const count = new Intl.NumberFormat('fr-FR');
-  const masteryPercent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 });
+  const setCategory = 'incomplete-sets';
+  const categoryOrder = ['Warframes', 'Principales', 'Secondaires', 'Mêlée', 'Compagnons', 'Archwing', 'Amplificateurs', 'Nécramechs', 'Autres'];
+  const ringRadius = 52;
+  const ringLength = 2 * Math.PI * ringRadius;
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 });
   const platinumNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
@@ -43,6 +55,7 @@
   let filter = $state('all');
   let family = $state('');
   let sort = $state('name');
+  let sortReversed = $state(false);
   let savedPins = $state.raw({ ids: [], keep: [] });
   const pins = $derived(savedPins.ids);
   let completedPins = $state.raw([]);
@@ -76,16 +89,25 @@
   let bulkPriceWarning = $state('');
   let detailId = $state(null);
   let detailHeading = $state(null);
+  let detailDialog = $state(null);
   let detailTrigger;
+  let partDetail = $state.raw(null);
+  let partTrigger;
   let linkError = $state('');
   let linkedId = $state(null);
   let completionOpen = $state(false);
+  let archonOpen = $state(false);
+  let filtersExpanded = $state(false);
+  let searchInput = $state(null);
   let breakdown = $state('bars');
   let collectionLayout = $state('cards');
+  let viewRoot = $state(null);
+  const collectionGrid = createWindowedGrid();
   let incarnonFilter = $state('all');
   let incarnonRotation = $state.raw(null);
   let incarnonDetail = $state(null);
   let incarnonDetailHeading = $state(null);
+  let incarnonDialog = $state(null);
   let incarnonTrigger;
   let codexProfile = $state.raw(null);
   let onlineCodex = $state.raw(null);
@@ -101,6 +123,7 @@
   let codexHeading = $state(null);
   let codexDetailId = $state(null);
   let codexDetailHeading = $state(null);
+  let codexDialog = $state(null);
   let codexDetailTrigger;
   let codexSort = $state('name');
   let codexImportError = $state('');
@@ -111,8 +134,8 @@
   let disposed = false;
   const completionGroups = [
     { title: 'Carte céleste', rows: [
-      ['Nœuds', 'nodes'], ['Jonctions', 'junctions'],
-      ['Nœuds de la Route de l’Acier', 'steel_nodes'], ['Jonctions de la Route de l’Acier', 'steel_junctions']
+      ['Normal', 'nodes'], ['Jonctions', 'junctions'],
+      ['Route de l’Acier', 'steel_nodes'], ['Jonctions de la Route de l’Acier', 'steel_junctions']
     ] },
     { title: 'Inhérences', rows: [['Railjack', 'railjack'], ['Duviri', 'drifter']] },
   ];
@@ -121,6 +144,8 @@
     emerald: 'Émeraude', topaz: 'Topaze', violet: 'Violet',
   };
   const shardLabel = (kind, tauforged) => `${shardColors[kind] ?? 'Couleur inconnue'}${tauforged ? ' · Tauforgé' : ''}`;
+  const shardKey = (kind, tauforged) => `${kind}-${tauforged}`;
+  const shardStock = $derived(new Map((data?.archon_shards?.stock ?? []).map(row => [shardKey(row.kind, row.tauforged), row])));
   const codexFactions = {
     grineer: 'Grineer', corpus: 'Corpus', infestation: 'Infestation', orokin: 'Orokin', sentient: 'Sentients',
     narmer: 'Narmer', themurmur: 'Les Murmures', techrot: 'Techrot', scaldra: 'Scaldra', anarchs: 'Anarques',
@@ -139,7 +164,16 @@
   const codexComplete = $derived(codexAvailable.filter(row => scanProgress(row) === 1).length);
 
   const match = (text) => fold(text ?? '').includes(fold(query.trim()));
-  const categories = $derived([...new Set((data?.collection ?? []).map((row) => row.category))].sort(collator.compare));
+  const categories = $derived.by(() => {
+    const present = new Set((data?.collection ?? []).map(row => row.category));
+    return [...categoryOrder.filter(category => present.delete(category)), ...[...present].sort(collator.compare)];
+  });
+  const categoryTabs = $derived.by(() => {
+    const tabs = [...categories];
+    const misc = tabs.indexOf('Autres');
+    tabs.splice(misc < 0 ? tabs.length : misc, 0, setCategory);
+    return ['', ...tabs];
+  });
   const collectionSummary = $derived(summarizeCollection(data?.collection ?? [], data?.source != null));
   const effectiveFoundryFilter = $derived(data?.foundry_states_available ? foundryFilter : 'all');
   const foundryStateById = $derived(new Map((data?.roadmap ?? [])
@@ -151,8 +185,8 @@
     matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
     (match(row.name) || match(row.id)) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
-      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes));
-  const setCategory = 'incomplete-sets';
+      (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes, sortReversed));
+
   const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
   const incompleteSets = $derived(sortMasteryCollection((data?.incomplete_sets ?? []).filter(set => {
     const equipment = collectionById.get(set.id);
@@ -162,10 +196,17 @@
       matchesFoundryState(foundryStateById.get(set.id), effectiveFoundryFilter, data?.foundry_states_available) &&
       (matchesCollectionStatus(equipment, filter, data?.mastery_history_available === true) ||
         (filter === 'untracked' && !equipment));
-  }), sort, collectionById, platinumQuotes));
-  const collectionQuotes = $derived(family === setCategory ? incompleteSets : collection);
-  const nextCollectionQuotes = $derived(collectionQuoteBatch(collectionQuotes, platinumQuotes));
-  const visibleCollectionQuotes = $derived(collectionQuoteBatch(collectionQuotes.slice(0, limit), platinumQuotes, true));
+  }), sort, collectionById, platinumQuotes, sortReversed));
+  const collectionRows = $derived(family === setCategory ? incompleteSets : collection);
+  const windowedCards = $derived(family === setCategory || collectionLayout === 'cards');
+  const visibleCards = $derived(collectionRows.slice($collectionGrid.start, $collectionGrid.end));
+  const nextCollectionQuotes = $derived(collectionQuoteBatch(collectionRows, platinumQuotes));
+  const visibleCollectionQuotes = $derived(collectionQuoteBatch(windowedCards ? visibleCards : collectionRows.slice(0, limit), platinumQuotes, true));
+  $effect(() => {
+    if (tab !== 'Collection' || !windowedCards) return;
+    const identity = JSON.stringify([family, sort, data?.source_revision, collectionRows.map(row => row.id)]);
+    collectionGrid.setItems(collectionRows.length, identity);
+  });
   const easyCategories = $derived([...new Set((data?.roadmap ?? []).map(row => collectionById.get(row.id)?.category)
     .filter(Boolean))].sort(collator.compare));
   const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
@@ -229,9 +270,58 @@
     || (BigInt(objectiveCredits.needed ?? 0) > 0n && (showCoveredMaterials
       || objectiveCredits.missing == null || BigInt(objectiveCredits.missing) > 0n))));
   const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
-  const selectedEquipment = $derived((data?.collection ?? []).find((row) => row.id === detailId));
+  const selectedSet = $derived(data?.incomplete_sets?.find(row => row.id === detailId));
+  const selectedEquipment = $derived(collectionById.get(detailId) ?? selectedSet);
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
   const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
+
+  $effect(() => {
+    if (selectedEquipment && tab !== 'Incarnon' && detailDialog) {
+      if (!detailDialog.open) detailDialog.showModal();
+    } else if (detailDialog?.open) {
+      detailDialog.close();
+    }
+  });
+
+  $effect(() => {
+    if (selectedIncarnon && tab === 'Incarnon' && incarnonDialog) {
+      if (!incarnonDialog.open) incarnonDialog.showModal();
+    } else if (incarnonDialog?.open) {
+      incarnonDialog.close();
+    }
+  });
+
+  $effect(() => {
+    if (selectedCodex && tab === 'Codex' && codexDialog) {
+      if (!codexDialog.open) codexDialog.showModal();
+    } else if (codexDialog?.open) {
+      codexDialog.close();
+    }
+  });
+
+  function chooseStatus(value) {
+    filter = value;
+    limit = 40;
+    saveCollectionFilters();
+  }
+
+  function clearSearch() {
+    query = '';
+    limit = 40;
+    linkedId = null;
+    searchInput?.focus();
+  }
+
+  function resetCollectionFilters() {
+    clearSearch();
+    sort = 'name';
+    sortReversed = false;
+    primeFilter = 'all';
+    vaultFilter = 'all';
+    foundryFilter = 'all';
+    pinnedOnly = false;
+    chooseStatus('all');
+  }
 
   async function showEquipment(id, event, loadAcquisition = false) {
     if (busy) return;
@@ -246,7 +336,26 @@
 
   function closeEquipment() {
     detailId = null;
-    detailTrigger?.focus();
+  }
+
+  function restoreEquipmentFocus() {
+    if (detailTrigger?.isConnected) detailTrigger.focus({ preventScroll: true });
+    detailTrigger = null;
+  }
+
+  function focusCollectionCard(event) {
+    event.currentTarget.querySelector('.card-trigger')?.focus({ preventScroll: true });
+  }
+
+  function showComponent(part, parent, event) {
+    partTrigger = event.currentTarget;
+    partDetail = { part, parent };
+  }
+
+  function closeComponent() {
+    partDetail = null;
+    if (partTrigger?.isConnected) partTrigger.focus({ preventScroll: true });
+    partTrigger = null;
   }
 
   function chooseTab(name) {
@@ -279,8 +388,12 @@
 
   function closeCodexDetail() {
     codexDetailId = null;
-    if (codexDetailTrigger?.isConnected && !codexDetailTrigger.disabled) codexDetailTrigger.focus();
-    else codexHeading?.focus();
+  }
+
+  function restoreCodexFocus() {
+    if (codexDetailTrigger?.isConnected && !codexDetailTrigger.disabled) codexDetailTrigger.focus({ preventScroll: true });
+    else codexHeading?.focus({ preventScroll: true });
+    codexDetailTrigger = null;
   }
 
   function choosePlannerSort(event) {
@@ -373,7 +486,11 @@
   function closeIncarnon() {
     incarnonDetail = null;
     detailId = null;
-    incarnonTrigger?.focus();
+  }
+
+  function restoreIncarnonFocus() {
+    if (incarnonTrigger?.isConnected) incarnonTrigger.focus({ preventScroll: true });
+    incarnonTrigger = null;
   }
 
   function chooseFamily(value) {
@@ -406,6 +523,14 @@
   function chooseBreakdown(value) {
     breakdown = value;
     try { localStorage.setItem(breakdownKey, value); } catch {}
+  }
+
+  function toggleBreakdown(event) {
+    completionOpen = event.currentTarget.open;
+    try { localStorage.setItem(breakdownExpandedKey, String(completionOpen)); } catch {}
+    if (completionOpen && data?.source != null && !data.completion?.nodes && !data.completion_error) {
+      refresh(false, false, acquisitionsLoaded, true);
+    }
   }
 
   function applyCodexProfile(report) {
@@ -736,6 +861,8 @@
       if (!initialItem && views.includes(lastView)) tab = lastView;
       incarnonFilter = validIncarnonFilter(localStorage.getItem(incarnonFilterKey));
       if (localStorage.getItem(breakdownKey) === 'rings') breakdown = 'rings';
+      completionOpen = localStorage.getItem(breakdownExpandedKey) === 'true';
+      archonOpen = localStorage.getItem(archonExpandedKey) === 'true';
       plannerSort = validPlannerSort(localStorage.getItem(plannerSortKey));
       roadmapMode = validRoadmapMode(localStorage.getItem(roadmapModeKey));
       hideFounder = localStorage.getItem(founderPreferenceKey) === 'true';
@@ -751,7 +878,8 @@
         detailHeading?.focus();
       });
     } else {
-      const loaded = refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0);
+      const loaded = refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0,
+        false, tab === 'Collection' && completionOpen);
       if (tab === 'Feuille de route') loaded.then(refreshRoadmapPrices);
     }
     if (tab === 'Codex') pollCodexProfile().then(restoreOnlineCodex);
@@ -802,34 +930,62 @@
   </span>
 {/snippet}
 
+{#snippet itemArt(item)}
+  <RelicImage image={item.image} fallback={item.fallback_image} size={96} />
+  <svg class="art-placeholder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+    <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" />
+  </svg>
+{/snippet}
+
+{#snippet shardPip(shard)}
+  {@const stock = shardStock.get(shardKey(shard.kind, shard.tauforged))}
+  <span class="shard-pip" data-kind={shard.kind ?? 'unknown'} data-archon-pip={shard.kind ?? 'unknown'}
+    data-archon-tau={shard.tauforged ? 'true' : null} title={shardLabel(shard.kind, shard.tauforged)}>
+    <RelicImage image={stock?.image} fallback={stock?.fallback_image} size={16} />
+  </span>
+{/snippet}
+
 {#snippet masteryOverview()}
   {#if collectionSummary}
     {@const total = collectionSummary.overall}
     {@const rate = total.total ? total.mastered / total.total : 0}
-    <section class="mastery-overview" aria-label="Bilan de la collection">
-      <div class="mastery-ring category-ring" style:--filled={(rate * 100) + '%'}>
+    <section class="mastery-overview" aria-label="Bilan de la collection" data-mastery-summary>
+      <div class="mastery-ring">
         {#if total.total}
           <progress class="visually-hidden" aria-label="Équipements maîtrisés"
             value={total.mastered} max={total.total}></progress>
         {/if}
-        <div aria-hidden="true"><strong>{total.total ? masteryPercent.format(rate) : '—'}</strong><span>Maîtrisés</span></div>
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle cx="60" cy="60" r={ringRadius} fill="none" stroke="var(--mastery-track)" stroke-width="8" />
+          <circle cx="60" cy="60" r={ringRadius} fill="none" stroke="var(--mastery-blue)" stroke-width="8"
+            stroke-dasharray={ringLength} stroke-dashoffset={ringLength * (1 - rate)} stroke-linecap="round"
+            transform="rotate(-90 60 60)" />
+          <text class="ring-value" x="60" y="55" text-anchor="middle">{(100 * rate).toFixed(1)}%</text>
+          <text class="ring-caption" x="60" y="72" text-anchor="middle">Maîtrisés</text>
+        </svg>
       </div>
-      <dl class="mastery-metrics">
-        <div class="metric-mastered"><dt>Maîtrisés</dt><dd>{count.format(total.mastered)}</dd></div>
-        <div class="metric-progress"><dt>En cours</dt><dd>{count.format(total.progress)}</dd></div>
-        <div><dt>{data?.mastery_history_available ? 'Manquants' : 'Sans progression connue'}</dt><dd>{count.format(total.untracked)}</dd></div>
-        <div><dt>Total</dt><dd>{count.format(total.total)}</dd></div>
-        <div class="metric-rank"><dt>Rang de maîtrise</dt><dd>{earnedRank ?? '—'}</dd>
-          {#if earnedRank != null && neededXp != null}<span>{neededXp === 0 ? 'Test de rang disponible' : count.format(neededXp) + ' XP avant le prochain rang'}</span>{/if}
+      <div class="mastery-panel summary-panel">
+        <div class="mastery-metrics" data-summary-strip="mastery">
+          <div class="metric-mastered" data-summary-item="mastered"><span class="metric-value">{count.format(total.mastered)}</span><span class="metric-label">Maîtrisés</span></div>
+          <div class="metric-progress" data-summary-item="progress"><span class="metric-value">{count.format(total.progress)}</span><span class="metric-label">En cours</span></div>
+          <div class="metric-missing" data-summary-item="missing"><span class="metric-value">{count.format(total.untracked)}</span><span class="metric-label">{data?.mastery_history_available ? 'Manquants' : 'Sans progression connue'}</span></div>
+          <div data-summary-item="total"><span class="metric-value">{count.format(total.total)}</span><span class="metric-label">Total</span></div>
+          {#if earnedRank != null}
+            <div class="metric-rank" data-summary-item="mr"><span class="metric-value">MR {earnedRank}</span>
+              <span class="metric-label">{neededXp === 0 ? `Test MR ${earnedRank + 1} disponible` : neededXp != null ? `MR ${earnedRank + 1} dans ${count.format(neededXp)} XP` : 'Progression indisponible'}</span>
+              {#if readyProjection?.projected != null}<span class="metric-subtext">Projection avec les équipements prêts · MR {readyProjection.projected}</span>{/if}
+            </div>
+          {/if}
         </div>
-      </dl>
+      </div>
     </section>
   {/if}
 {/snippet}
 
-<header>
-  <div><h1>Maîtrise</h1><p>{data?.source ? date.format(data.source * 1000) : 'Inventaire indisponible'}</p></div>
-  <button onclick={() => {
+<div class="mastery-view" bind:this={viewRoot}>
+<header class="mastery-header">
+  <h1>Maîtrise</h1>
+  <button title={data?.source ? `Inventaire du ${date.format(data.source * 1000)}` : 'Inventaire indisponible'} onclick={() => {
     refresh(tab === 'Incarnon', (tab === 'Objectifs' && pins.length > 0) || (tab === 'Feuille de route' && roadmapMode !== 'easy'),
       acquisitionsLoaded, completionOpen && tab === 'Collection').then(refreshRoadmapPrices);
     if (tab === 'Codex') pollCodexProfile();
@@ -866,10 +1022,20 @@
 
 {#snippet masteryFilters()}
 {#if tab !== 'Objectifs'}
-<div class="filters">
-  <label class="search">Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }}></label>
+<div class="collection-filter-row">
+    {#if tab === 'Collection'}
+    <div class="collection-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.65 16.65 4.35 4.35" /></svg>
+      <input type="search" aria-label="Recherche" placeholder="Rechercher…" bind:this={searchInput} bind:value={query}
+        oninput={() => { limit = 40; linkedId = null; }} />
+      {#if query}<button type="button" aria-label="Effacer la recherche" onclick={clearSearch}>×</button>{/if}
+    </div>
+  {:else}
+    <label class="search">Recherche<input type="search" placeholder="Rechercher une entrée…" bind:value={query} oninput={() => { limit = 40; }}></label>
+    <label><input type="checkbox" checked={filter === 'incomplete'} onchange={event => { filter = event.currentTarget.checked ? 'incomplete' : 'all'; limit = 40; }} /> Entrées incomplètes</label>
+  {/if}
   {#if tab !== 'Feuille de route' && tab !== 'Incarnon'}
-    <label for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
+    <label class:advanced-filter={tab === 'Collection'} for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
       filter = event.currentTarget.value;
       limit = 40;
       saveCollectionFilters();
@@ -889,23 +1055,29 @@
     </select></label>
   {/if}
   {#if tab === 'Collection'}
-    <div><label for="mastery-category">Catégorie</label>
+    <div class="advanced-filter"><label for="mastery-category">Catégorie</label>
     <select id="mastery-category" value={family} disabled={busy} onchange={(event) => chooseFamily(event.currentTarget.value)}><option value="">Toutes</option>
       <option value={setCategory}>Ensembles incomplets</option>
       {#each categories as group (group)}<option value={group}>{group}</option>{/each}
     </select></div>
-    <label>Variante<select bind:value={primeFilter} onchange={() => { limit = 40; }}>
+    <label>Prime<select bind:value={primeFilter} onchange={() => { limit = 40; }}>
       <option value="all">Toutes</option><option value="prime">Prime</option><option value="regular">Non-Prime</option>
     </select></label>
     <label>Voûte<select bind:value={vaultFilter} onchange={() => { limit = 40; }}>
       <option value="all">Tous les états</option><option value="vaulted">En voûte</option><option value="unvaulted">Hors voûte</option>
     </select></label>
-    <label>Ordre<select bind:value={sort} onchange={() => { limit = 40; }}>
+    <div class="collection-sort"><label>Tri<select bind:value={sort} onchange={() => { limit = 40; sortReversed = false; }}>
       <option value="name">Nom</option><option value="rank">Rang crédité</option>
       <option value="owned">Équipements possédés</option><option value="parts">Pièces détenues</option><option value="xp">XP restants</option>
       <option value="platinum">Platine</option>
     </select></label>
-    <label>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
+        <button type="button" title={(sort === 'name') !== sortReversed ? 'Tri croissant' : 'Tri décroissant'} aria-label="Inverser le sens du tri"
+      onclick={() => { sortReversed = !sortReversed; limit = 40; }}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d={(sort === 'name') !== sortReversed ? 'M4 13V3m-2 2 2-2 2 2M8 5h4M8 8h5M8 11h6' : 'M4 3v10m-2-2 2 2 2-2M8 5h6M8 8h5M8 11h4'} />
+      </svg>
+    </button></div>
+    <label class:advanced-filter={!data?.foundry_states_available}>Fonderie<select value={effectiveFoundryFilter} disabled={busy || !data?.foundry_states_available} onchange={event => {
       foundryFilter = event.currentTarget.value;
       limit = 40;
     }}>
@@ -914,14 +1086,16 @@
       <option value="not-ready">Ni à récupérer ni fabricables</option>
     </select></label>
     {#if !data?.foundry_states_available && data?.source != null && !data?.warning}
-      <button type="button" disabled={busy} onclick={() => refresh(false, true)}>Charger les états de fabrication</button>
+      <button class="advanced-filter" type="button" disabled={busy} onclick={() => refresh(false, true)}>Charger les états de fabrication</button>
     {/if}
-    <label class="pin-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
-    <label class="pin-filter"><input type="checkbox" checked={hideFounder} disabled={busy} onchange={changeFounderPreference} /> Masquer les équipements Fondateurs</label>
-  {:else if tab === 'Incarnon'}
-    <label>Emplacement<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Tous</option>
-      <option>Principale</option><option>Secondaire</option><option>Mêlée</option>
-    </select></label>
+    <label class="pin-filter advanced-filter"><input type="checkbox" bind:checked={pinnedOnly} /> Épinglés</label>
+    <label class="pin-filter advanced-filter"><input type="checkbox" checked={hideFounder} disabled={busy} onchange={changeFounderPreference} /> Masquer les équipements Fondateurs</label>
+    <button type="button" onclick={resetCollectionFilters}>Réinitialiser</button>
+    <button type="button" aria-label="Personnaliser les filtres" aria-expanded={filtersExpanded} onclick={() => { filtersExpanded = !filtersExpanded; }}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <path d="M2 4.5h9M13 4.5h1M2 11.5h3M7 11.5h7" /><circle cx="12" cy="4.5" r="1.6" /><circle cx="6" cy="11.5" r="1.6" />
+      </svg>
+    </button>
   {:else if tab === 'Codex'}
     <label>Tri<select bind:value={codexSort} onchange={() => { limit = 40; }}>
       <option value="name">Nom</option><option value="scans">Nombre de scans</option><option value="progress">Progression</option>
@@ -932,10 +1106,11 @@
 {/snippet}
 {#if tab !== 'Collection'}
   {#if tab === 'Feuille de route' || tab === 'Objectifs'}{@render masteryOverview()}{/if}
-  {@render masteryFilters()}
+  {#if tab === 'Codex'}{@render masteryFilters()}{/if}
 {/if}
 
 {#if tab === 'Collection'}
+  {@render masteryOverview()}
   {#if sort === 'platinum'}
     <div class="roadmap-heading">
       <p>Moyenne pondérée des ventes closes sur 48 h pour l’équipement ou l’ensemble complet, du prix le plus élevé au plus bas.</p>
@@ -950,123 +1125,99 @@
     <p class="notice" role="status">{data.catalog_warning}</p>
   {/if}
   {#if collectionSummary}
-    {@render masteryOverview()}
-    <details class="acquisition-details mastery-breakdown" open>
-      <summary>Progression par catégorie</summary>
-      <div class="eras" role="group" aria-label="Présentation de la progression">
-        <button type="button" aria-pressed={breakdown === 'bars'} onclick={() => chooseBreakdown('bars')}>Barres</button>
-        <button type="button" aria-pressed={breakdown === 'rings'} onclick={() => chooseBreakdown('rings')}>Anneaux</button>
+    <div class="breakdown-region">
+      <div class="breakdown-options" role="group" aria-label="Présentation de la progression">
+        <button type="button" aria-pressed={breakdown === 'bars'} data-breakdown-style="bars" onclick={() => chooseBreakdown('bars')}>Barres</button>
+        <button type="button" aria-pressed={breakdown === 'rings'} data-breakdown-style="rings" onclick={() => chooseBreakdown('rings')}>Anneaux</button>
       </div>
-      <div class="completion-groups category-breakdown" class:category-bars={breakdown === 'bars'}>
-        {#each categories as group (group)}
-          {@const counts = collectionSummary.groups.get(group)}
-          {#if counts?.total}
-            {@const label = `${counts.mastered} sur ${counts.total} maîtrisés`}
-            <section class="category-progress">
-              <button type="button" class="equipment-link" aria-pressed={family === group} onclick={() => chooseFamily(family === group ? '' : group)}>{group}</button>
-              {#if breakdown === 'rings'}
-                <div class="category-ring" style:--filled={(100 * counts.mastered / counts.total) + '%'}>
-                  <progress class="visually-hidden" aria-label={group} aria-valuetext={label} value={counts.mastered} max={counts.total}></progress>
-                  <span aria-hidden="true">{count.format(counts.mastered)} / {count.format(counts.total)}</span>
-                </div>
-              {:else}
-                <span class="category-count">{count.format(counts.mastered)} / {count.format(counts.total)} <small>{masteryPercent.format(counts.mastered / counts.total)}</small></span>
-                <progress aria-label={group} aria-valuetext={label} value={counts.mastered} max={counts.total}></progress>
-              {/if}
-              {#if breakdown === 'rings'}<p>{count.format(counts.progress)} en cours · {count.format(counts.untracked)} sans progression connue</p>{/if}
-            </section>
-          {/if}
-        {/each}
-      </div>
-    </details>
-  {/if}
-  <details class="acquisition-details" bind:open={completionOpen}>
-    <summary>Détail de la progression</summary>
-    {#if !data?.completion?.nodes}
-      <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Charger la carte céleste</button>
-    {/if}
-    {#if data?.completion_error}<p class="notice" role="status">Carte céleste · {data.completion_error}</p>{/if}
-    <div class="completion-groups">
-      {#each completionGroups as group (group.title)}
-        <table class="completion-table">
-          <caption>{group.title}</caption>
-          <thead class="visually-hidden"><tr><th scope="col">Progression</th><th scope="col">Atteint / total</th><th scope="col">Avancement</th></tr></thead>
-          <tbody>
-            {#each group.rows as [label, key] (key)}
-              {@const progress = data?.completion?.[key]}
-              <tr><th scope="row">{label}</th>
-                <td>{progress ? `${progress.done == null ? 'Inconnu' : count.format(progress.done)} / ${count.format(progress.total)}` : 'Indisponible'}</td>
-                <td class="completion-track">{#if progress?.done != null && progress.total > 0}
-                  <progress aria-label={label} max={progress.total} value={progress.done}></progress>
-                {/if}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      {/each}
+      <details class="mastery-breakdown" open={completionOpen} ontoggle={toggleBreakdown}>
+        <summary class="mastery-section-title">Progression par catégorie</summary>
+        <div class="mastery-panel breakdown-panel" class:category-bars={breakdown === 'bars'}>
+          {#each categories as group (group)}
+            {@const counts = collectionSummary.groups.get(group)}
+            {#if counts?.total}
+              <MasteryBreakdownRow label={group} done={counts.mastered} total={counts.total} inProgress={counts.progress} display={breakdown} />
+            {/if}
+          {/each}
+        </div>
+        <div class="breakdown-pairs">
+          {#each completionGroups as group, index (group.title)}
+            {#if group.rows.some(([, key]) => data?.completion?.[key] != null)}
+              <div class="mastery-panel breakdown-panel" class:category-bars={breakdown === 'bars'} class:intrinsics={index === 1}>
+                <strong class="breakdown-title">{group.title}</strong>
+                {#each group.rows as [label, key] (key)}
+                  {@const progress = data?.completion?.[key]}
+                  <MasteryBreakdownRow {label} done={progress?.done} total={progress?.total} display={breakdown} tone={index === 0 ? 'info' : 'accent'} />
+                {/each}
+              </div>
+            {/if}
+          {/each}
+        </div>
+        {#if !data?.completion?.nodes && (!busy || data?.completion_error)}
+          <button type="button" disabled={busy} onclick={() => refresh(false, false, acquisitionsLoaded, true)}>Charger la carte céleste</button>
+        {/if}
+        {#if data?.completion_error}<p class="notice" role="status">Carte céleste · {data.completion_error}</p>{/if}
+      </details>
     </div>
-  </details>
+  {/if}
   {#if data?.archon_shards && (data.archon_shards.installed || data.archon_shards.stock.length)}
     {@const shards = data.archon_shards}
-    <details class="acquisition-details">
-      <summary>Éclats d’Archonte</summary>
-      <p>{count.format(shards.installed)} installés sur {count.format(shards.suits_with_shards)} exemplaires
-        · {count.format(BigInt(shards.unsocketed))} disponibles
-        {#if shards.unknown_installed} · {count.format(shards.unknown_installed)} installés de couleur inconnue{/if}</p>
-      {#if shards.stock.length}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-        <div class="inventory-table" role="region" aria-label="Stock d’éclats d’Archonte" tabindex="0">
-          <table>
-            <thead><tr><th scope="col">Éclat</th><th scope="col">Installés</th><th scope="col">Disponibles</th><th scope="col">Total</th><th scope="col">Équipés sur</th></tr></thead>
-            <tbody>
-              {#each shards.stock as row (`${row.kind}-${row.tauforged}`)}
-                <tr>
-                  <th scope="row"><span class="shard-kind"><RelicImage image={row.image} fallback={row.fallback_image} size={26} />{shardLabel(row.kind, row.tauforged)}</span></th>
-                  <td>{count.format(row.installed)}</td><td>{count.format(BigInt(row.unsocketed))}</td><td>{count.format(BigInt(row.total))}</td>
-                  <td>
-                    {#each row.holders as holder (`${holder.item_type}-${holder.copy}`)}
-                      {#if collectionById.has(holder.item_type)}
-                        <button class="equipment-link" type="button" aria-disabled={busy} onclick={(event) => showEquipment(holder.item_type, event)}>
-                          {holder.name} · exemplaire {holder.copy} · ×{holder.count}
-                        </button>
-                      {:else}
-                        <span>{holder.name} · exemplaire {holder.copy} · ×{holder.count}</span>
-                      {/if}
-                    {:else}—{/each}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+    <details class="mastery-archon" bind:open={archonOpen}
+      ontoggle={event => {
+        try { localStorage.setItem(archonExpandedKey, String(event.currentTarget.open)); } catch {}
+      }}>
+      <summary class="mastery-section-title">Éclats d’Archonte</summary>
+      <section class="mastery-panel shard-panel" aria-label="Stock d’éclats d’Archonte" data-archon-summary>
+        <div class="shard-overview">
+          <strong>Éclats d’Archonte</strong>
+          <span>{count.format(shards.installed)} installés sur {count.format(shards.suits_with_shards)} exemplaires
+            · {count.format(BigInt(shards.unsocketed))} disponibles
+            {#if shards.unknown_installed} · {count.format(shards.unknown_installed)} installés de couleur inconnue{/if}</span>
         </div>
-      {/if}
+        {#each shards.stock as row (shardKey(row.kind, row.tauforged))}
+          <div class="shard-stock" data-archon-stock={shardKey(row.kind, row.tauforged)}>
+            {@render shardPip(row)}
+            <span>{shardLabel(row.kind, row.tauforged)}</span>
+            <strong>{count.format(BigInt(row.total))}</strong>
+            <div class="shard-holders">
+              <span>{count.format(row.installed)} installés · {count.format(BigInt(row.unsocketed))} disponibles</span>
+              {#each row.holders as holder (shardKey(holder.item_type, holder.copy))}
+                {#if collectionById.has(holder.item_type)}
+                  <button type="button" class="equipment-link" title={'Exemplaire ' + holder.copy} aria-disabled={busy} data-archon-holder={holder.item_type}
+                    onclick={(event) => showEquipment(holder.item_type, event)}>
+                    {holder.name}{holder.count > 1 ? ' ×' + holder.count : ''}
+                  </button>
+                {:else}
+                  <span>{holder.name}{holder.count > 1 ? ' ×' + holder.count : ''}</span>
+                {/if}
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </section>
     </details>
   {/if}
-  <div class="collection-controls">
+  <div class="collection-controls" class:filters-expanded={filtersExpanded}>
     {@render masteryFilters()}
-    <div class="collection-shortcuts">
-      <div class="eras" role="group" aria-label="Catégories de la collection">
-        <button type="button" class:active={!family} aria-pressed={!family} disabled={busy} onclick={() => chooseFamily('')}>Toutes</button>
-        {#each categories as group (group)}
-          <button type="button" class:active={family === group} aria-pressed={family === group} disabled={busy} onclick={() => chooseFamily(group)}>{group}</button>
-        {/each}
-        <button type="button" class:active={family === setCategory} aria-pressed={family === setCategory} disabled={busy} onclick={() => chooseFamily(setCategory)}>Ensembles incomplets</button>
-      </div>
-      {#if family !== setCategory}
-        <SegmentedControl label="États courants" value={filter}
-          options={ [['all', 'Tous'], ['missing', 'Manquants'], ['progress', 'En cours'], ['mastered', 'Maîtrisés']] }
-          onChange={(value) => {
-            filter = value;
-            limit = 40;
-            saveCollectionFilters();
-          }} />
-        <div class="collection-layout">
-          <SegmentedControl label="Affichage de la collection" value={collectionLayout}
-            options={ [['cards', 'Cartes'], ['table', 'Tableau']] }
-            onChange={(value) => { collectionLayout = value; }} />
-        </div>
-      {/if}
+    <div class="mastery-tabs" role="group" aria-label="Catégories de la collection">
+      {#each categoryTabs as group (group)}
+        <button type="button" aria-pressed={family === group} disabled={busy} onclick={() => chooseFamily(group)}>
+          {group === setCategory ? 'Ensembles incomplets' : group || 'Tout'}
+        </button>
+      {/each}
     </div>
+    {#if family !== setCategory}
+      <div class="mastery-tabs" role="group" aria-label="États courants">
+        {#each [['all', 'Tous'], ['missing', 'Manquants'], ['progress', 'En cours'], ['mastered', 'Maîtrisés']] as [value, label] (value)}
+          <button type="button" aria-pressed={filter === value} onclick={() => chooseStatus(value)}>{label}</button>
+        {/each}
+      </div>
+      {#if filtersExpanded}
+        <SegmentedControl label="Affichage de la collection" value={collectionLayout}
+          options={ [['cards', 'Cartes'], ['table', 'Tableau']] }
+          onChange={(value) => { collectionLayout = value; }} />
+      {/if}
+    {/if}
   </div>
   {#if linkedId}<p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { linkedId = null; }}>Afficher toute la collection</button></p>{/if}
   {#if initialItem && detailId === initialItem.id && data && !selectedEquipment}
@@ -1077,67 +1228,102 @@
   {/if}
   {#if family === setCategory}
     {#if data?.source}
-      <p>{count.format(incompleteSets.length)} ensembles incomplets</p>
-      {#if !busy && data.incomplete_sets && !incompleteSets.length}<p>Aucun ensemble pour ces filtres.</p>{/if}
-      <div class="cards mastery-sets">
-        {#each incompleteSets.slice(0, limit) as set (set.id)}
-          {@const equipment = collectionById.get(set.id)}
-          <article>
-            <div class="set-heading">
-              <RelicImage image={set.image} fallback={set.fallback_image} size={44} />
-              <div>
-                <h2>{set.name}</h2>
-                <p>{equipment?.mastered ? 'Maîtrisé' : equipment?.owned ? 'Équipement possédé' : 'Maîtrise inconnue ou incomplète'}</p>
-                {#if set.parts_total != null}<p>{count.format(set.parts_owned)} / {count.format(set.parts_total)} types de pièces réunis</p>{/if}
-                {#if sort === 'platinum'}{@render collectionPrice(set.id)}{/if}
-                {#if set.vaulted}<p>En voûte</p>{/if}
-              </div>
+      {#if !busy && data.incomplete_sets && !incompleteSets.length}<p class="collection-empty">Aucun ensemble en cours.</p>{/if}
+      <ul class="collection-cards mastery-sets" data-mastery-grid data-item-count={incompleteSets.length}
+        role="list" aria-label="Ensembles incomplets" use:collectionGrid.attach={viewRoot}>
+        {@render gridSpacer($collectionGrid.topSpacer)}
+        {#each visibleCards as set, index (set.id)}
+          {@const missing = set.parts_total - set.parts_owned}
+          <li class="collection-card" data-masterable-id={set.id} tabindex="-1" onfocus={focusCollectionCard}
+            aria-posinset={$collectionGrid.start + index + 1} aria-setsize={incompleteSets.length}>
+            <div class="collection-art">
+              {@render itemArt(set)}
+              {#if set.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
+              <span class="set-tally">{set.parts_owned}/{set.parts_total}</span>
             </div>
-            <ul>
-              {#each set.parts as part (part.id)}
-                <li>
-                  <button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
-                    onclick={() => showMaterialSources(part)}>{part.name}</button>
-                  · {count.format(BigInt(part.owned))} / {count.format(BigInt(part.required))}
-                </li>
-              {/each}
-            </ul>
-            {#if equipment}
-              <button type="button" class="equipment-action" aria-pressed={detailId === set.id} aria-disabled={busy}
-                onclick={(event) => showEquipment(set.id, event)}>Voir l’équipement</button>
-            {/if}
-          </article>
+            <div class="collection-card-body">
+              <button type="button" class="equipment-link card-trigger" aria-disabled={busy} aria-haspopup="dialog"
+                onclick={(event) => showEquipment(set.id, event)}>{set.name}</button>
+              <span class="collection-type">{missing === 1 ? '1 pièce manquante' : count.format(missing) + ' pièces manquantes'}</span>
+              {#if sort === 'platinum'}{@render collectionPrice(set.id)}{/if}
+            </div>
+          </li>
         {/each}
-      </div>
-      {#if limit < incompleteSets.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+        {@render gridSpacer($collectionGrid.bottomSpacer)}
+      </ul>
     {:else if !busy}<p>Connecte un inventaire pour calculer les ensembles incomplets.</p>{/if}
   {:else}
-  <p>{count.format(collection.length)} équipements pour ces filtres</p>
   {#if collectionLayout === 'cards'}
-    <ul class="collection-cards" role="list" aria-label="Collection de maîtrise">
-      {#each collection.slice(0, limit) as row (row.id)}
+    <ul class="collection-cards" data-mastery-grid data-item-count={collection.length}
+      role="list" aria-label="Collection de maîtrise" use:collectionGrid.attach={viewRoot}>
+      {@render gridSpacer($collectionGrid.topSpacer)}
+      {#each visibleCards as row, index (row.id)}
         {@const state = row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : data?.mastery_history_available ? 'Manquant' : 'Non suivi'}
-        <li class:mastered={row.mastered}>
+        {@const known = row.mastered || row.owned != null || row.credited > 0}
+        {@const ratio = row.maximum > 0 ? Math.max(0, Math.min(100, 100 * row.credited / row.maximum)) : 0}
+        {@const pinned = pins.includes(row.id)}
+        {@const foundry = foundryStateById.get(row.id)}
+        {@const price = validCollectionPrice(platinumQuotes.get(row.id))}
+        <li class="collection-card" class:mastered={row.mastered} class:progressing={known && !row.mastered}
+          class:missing={state === 'Manquant'} data-masterable-id={row.id} tabindex="-1" onfocus={focusCollectionCard}
+          aria-posinset={$collectionGrid.start + index + 1} aria-setsize={collection.length}>
           <div class="collection-art">
-            <RelicImage image={row.image} fallback={row.fallback_image} size={128} />
-            <button type="button" class="pin" aria-label={'Épingler ' + row.name} aria-pressed={pins.includes(row.id)} onclick={() => togglePin(row.id)}>{pins.includes(row.id) ? '★' : '☆'}</button>
+            {@render itemArt(row)}
+            {#if row.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
+            <button type="button" class="card-pin" aria-label={pinned ? 'Désépingler ' + row.name : 'Épingler ' + row.name}
+              title={pinned ? 'Désépingler' : 'Épingler'} aria-pressed={pinned} onclick={() => togglePin(row.id)}>
+              <svg viewBox="0 0 16 16" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <path d="M9.5 1.5l5 5-2 .5-3 3 .5 2.5-5-5-2.5 4 4-2.5-5-5 2.5.5 3-3 .5-2z" />
+              </svg>
+            </button>
+            {#if data?.archon_shards?.copies[row.id]?.length}
+              <div class="card-shards">
+                {#each data.archon_shards.copies[row.id] as copy}
+                  <span class="card-shard-copy" data-archon-pips>
+                    {#each copy.slots.filter(Boolean) as shard}{@render shardPip(shard)}{/each}
+                  </span>
+                {/each}
+              </div>
+            {/if}
+            <span class="collection-state" title={state}><span class="visually-hidden">{state}</span></span>
           </div>
           <div class="collection-card-body">
-            <div class="collection-card-heading">
-              <button type="button" class="equipment-link" aria-pressed={detailId === row.id} aria-disabled={busy} onclick={(event) => showEquipment(row.id, event)}>{row.name}</button>
-              <span class="collection-state">{state}</span>
-            </div>
-            <p>{row.category}{#if row.mastery_required != null} · MR {row.mastery_required}{/if}</p>
-            {#if row.credited != null && row.maximum > 0}
-              <progress aria-label={'Maîtrise · ' + row.name} value={row.credited} max={row.maximum}></progress>
-              <p>Rang crédité {row.credited} / {row.maximum}{#if row.current != null && row.current !== row.credited} · Actuel {row.current}{/if}</p>
-            {:else if row.current != null}
-              <p>Rang actuel {row.current}</p>
+            <button type="button" class="equipment-link card-trigger" aria-disabled={busy} aria-haspopup="dialog"
+              onclick={(event) => showEquipment(row.id, event)}>{row.name}</button>
+            <span class="collection-type">{row.category}{#if row.mastery_required > 0} · MR {row.mastery_required}{/if}</span>
+            {#if foundry || row.subsumed || row.remaining_xp > 0 || price != null}
+              <div class="collection-badges">
+                {#if row.remaining_xp > 0}<span class="mastery-badge">+{count.format(row.remaining_xp)} XP</span>{/if}
+                {#if price != null}<span class="mastery-badge info">{platinumNumber.format(price)}p</span>{/if}
+                {#if foundry === 'building'}<span class="mastery-badge building">En fabrication</span>{/if}
+                {#if foundry === 'claimable'}<span class="mastery-badge ready">Prêt</span>{/if}
+                {#if row.subsumed}<span class="mastery-badge info">Absorbé</span>{/if}
+              </div>
             {/if}
-            {@render collectionTags(row)}
+            {#if row.credited != null && row.maximum > 0}
+              <svg class="collection-rank" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" y="0" width={ratio} height="4" rx="2" />
+              </svg>
+              <span class="collection-rank-text">Rang {row.credited}/{row.maximum} ({ratio.toFixed(0)}%)</span>
+            {:else if row.current != null}
+              <span class="collection-rank-text">Rang actuel {row.current}</span>
+            {:else if !known}
+              <span class="collection-rank-text">{state === 'Manquant' ? 'Non possédé' : 'Progression inconnue'}</span>
+            {/if}
+            {#if sort === 'parts' && row.parts_owned != null}<span class="collection-rank-text">{count.format(row.parts_owned)} types de pièces réunis</span>{/if}
+            {#if row.components?.length}
+              <div class="component-dots">
+                {#each row.components as part (part.id)}
+                  <button type="button" class="component-dot" data-part-state={part.state} data-component-id={part.id}
+                    title={`${part.name} · ${componentStateLabels[part.state]}`} aria-label={`Ouvrir la fiche de ${part.name}`}
+                    aria-haspopup="dialog" onclick={(event) => showComponent(part, row, event)}></button>
+                {/each}
+              </div>
+            {/if}
           </div>
         </li>
       {/each}
+      {@render gridSpacer($collectionGrid.bottomSpacer)}
     </ul>
   {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
@@ -1159,10 +1345,12 @@
     </table>
   </div>
   {/if}
-  {#if data && !collection.length && !(filter === 'missing' && !data.mastery_history_available)}<p class="empty">Aucun équipement pour ces filtres.</p>{/if}
-  {#if limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
+  {#if data && !collection.length && !(filter === 'missing' && !data.mastery_history_available)}<p class="collection-empty">Aucun équipement pour ces filtres.</p>{/if}
+  {#if collectionLayout === 'table' && limit < collection.length}<button class="more" onclick={() => { limit += 40; }}>Afficher 40 de plus</button>{/if}
   {/if}
 {:else if tab === 'Feuille de route'}
+  <details class="roadmap-account">
+    <summary class="mastery-section-title">Progression du compte</summary>
   <section class="inventory-detail" aria-label="Progression du compte">
     <div><h2>{data?.account?.rank != null ? 'Rang de maîtrise ' + data.account.rank : 'Rang de maîtrise inconnu'}</h2>
       {#if data?.account?.xp_into_rank != null && data.account.xp_required != null}
@@ -1190,24 +1378,26 @@
       {#if readyProjection?.projected != null} · Rang {readyProjection.projected} {readyXp.unknown || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'}{/if}
     </p>
   {/if}
-  {#snippet routeXp(title, details, unavailable)}
-    <article>
+  </details>
+  {#snippet routeXp(title, details, unavailable, tone)}
+    <article class="mastery-panel route-stat {tone}">
       <h3>{title}</h3>
       {#if details}
-        <p><strong>{count.format(details.known)} XP connus</strong> · {count.format(details.total)}
-          {details.total === 1 ? 'équipement' : 'équipements'}
+        <strong>{count.format(details.known)} XP</strong>
+        <p>{count.format(details.total)} {details.total === 1 ? 'équipement' : 'équipements'}
           {#if details.unknown} · {count.format(details.unknown)} sans estimation{/if}</p>
       {:else}<p>{unavailable}</p>{/if}
     </article>
   {/snippet}
-  <section class="cards" aria-label="Résumé des parcours de maîtrise">
-    {@render routeXp('Actions accessibles', easyXp, 'Inventaire nécessaire')}
-    {@render routeXp('Avec les reliques possédées', relicXp, 'Tables de reliques à charger')}
-    {@render routeXp('Acquisitions avec une cotation', pricedXp?.total ? pricedXp : null, 'Aucun historique de ventes en cache')}
-    <article>
+  <section class="mastery-stats" aria-label="Résumé des parcours de maîtrise">
+    {@render routeXp('Actions accessibles', easyXp, 'Inventaire nécessaire', 'green')}
+    {@render routeXp('Avec les reliques possédées', relicXp, 'Tables de reliques à charger', 'gold')}
+    {@render routeXp('Acquisitions avec une cotation', pricedXp?.total ? pricedXp : null, 'Aucun historique de ventes en cache', 'blue')}
+    <article class="mastery-panel route-stat gold">
       <h3>Meilleur gain par platine</h3>
       {#if bestPlatinum}
-        <p><strong>{bestPlatinum.name}</strong> · {platinumNumber.format(bestPlatinum.efficiency)} XP par platine
+        <strong>{bestPlatinum.name}</strong>
+        <p>{platinumNumber.format(bestPlatinum.efficiency)} XP par platine
           · {platinumNumber.format(bestPlatinum.estimate.cost)} platines</p>
       {:else}<p>Aucun gain coté pour le moment.</p>{/if}
     </article>
@@ -1215,13 +1405,9 @@
   {#if bulkPricesBusy}<p>Chargement des cotations groupées…</p>{/if}
   {#if bulkPriceWarning}<p class="notice" role="status">{bulkPriceWarning}</p>{/if}
   {#if pricedXp?.total}<p role="status">Estimations fondées sur la moyenne pondérée des ventes closes sur 48 h de warframe.market, hors frais d’échange.</p>{/if}
-  <div class="eras" role="group" aria-label="Sources de progression">
-    <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
-    <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
-    <button type="button" aria-pressed={roadmapMode === 'platinum'} disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
-  </div>
   {#snippet roadmapFilters(categories, category, chooseCategory)}
-    <div class="filters">
+    <div class="collection-filter-row roadmap-filter-row">
+      <label>Rechercher<input type="search" placeholder="Rechercher…" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; }} /></label>
       <label>Catégorie<select value={category} onchange={event => {
         chooseCategory(event.currentTarget.value);
         limit = 40;
@@ -1229,11 +1415,26 @@
         <option value="">Toutes</option>
         {#each categories as name (name)}<option value={name}>{name}</option>{/each}
       </select></label>
-      <label>Tri<select bind:value={roadmapSort} onchange={() => { limit = 40; }}>
+      {#if roadmapMode === 'platinum'}
+        <label>Tri<select bind:value={platinumSort} onchange={() => { limit = 40; }}>
+          <option value="efficiency">XP par platine</option><option value="cost">Coût croissant</option>
+          <option value="xp">XP restants</option><option value="name">Nom</option>
+        </select></label>
+      {:else}<label>Tri<select bind:value={roadmapSort} onchange={() => { limit = 40; }}>
         <option value="recommended">Recommandés</option><option value="xp">XP restants</option>
-      </select></label>
+      </select></label>{/if}
     </div>
   {/snippet}
+  <div class="collection-controls roadmap-controls">
+    <div class="mastery-tabs" role="group" aria-label="Sources de progression">
+      <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
+      <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
+      <button type="button" aria-pressed={roadmapMode === 'platinum'} disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
+    </div>
+    {#if roadmapMode === 'easy'}{@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
+    {:else if roadmapMode === 'relics'}{@render roadmapFilters(relicCategories, relicCategory, value => { relicCategory = value; })}
+    {:else}{@render roadmapFilters(platinumCategories, platinumCategory, value => { platinumCategory = value; })}{/if}
+  </div>
   {#snippet roadmapItemLink(item)}
     {#if collectionById.has(item.id)}
       <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
@@ -1249,6 +1450,34 @@
         {#if parts.craftable != null} · {count.format(parts.craftable)} {parts.craftable === 1 ? 'fabricable' : 'fabricables'} séparément{/if}</p>
     {/if}
   {/snippet}
+  {#snippet roadmapTile(item, details)}
+    {@const equipment = collectionById.get(item.id)}
+    {@const requirement = roadmapRankRequirement(equipment?.mastery_required, earnedRank)}
+    <article class="mastery-panel roadmap-tile">
+      <div class="roadmap-art">{@render itemArt(equipment ?? item)}</div>
+      <div class="roadmap-tile-info">
+        <div class="roadmap-tile-name">
+          {#if equipment}
+            <button type="button" class="equipment-link card-trigger" aria-haspopup="dialog" aria-disabled={busy}
+              onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
+          {:else}<strong>{item.name}</strong>{/if}
+          {#if requirement}
+            <span class="mastery-badge" class:building={requirement.locked} data-roadmap-mr={requirement.rank}
+              data-roadmap-mr-locked={requirement.locked ? 'true' : null}
+              title={requirement.locked ? `Rang actuel ${earnedRank}` : undefined}>MR {requirement.rank}</span>
+          {/if}
+          {#if equipment?.dojo_research !== undefined}
+            <span class="mastery-badge info" data-roadmap-dojo="true" title="Recherche selon le clan">Dojo</span>
+          {/if}
+        </div>
+        {@render details()}
+      </div>
+      <div class="roadmap-tile-score">
+        {#if item.xp != null}<strong>{count.format(item.xp)} XP</strong>{/if}
+        {#if item.estimate}<span>{platinumNumber.format(item.estimate.cost)}p</span>{/if}
+      </div>
+    </article>
+  {/snippet}
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
       <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true, false, false, true)}>{data?.relic_routes ? 'Recalculer' : 'Charger les tables de reliques'}</button>
@@ -1259,20 +1488,15 @@
       <p>Pour chaque équipement, la probabilité utilise tes reliques aux raffinements actuels. Elle suppose une récompense par ouverture en solo.</p>
       {#if data.relic_routes.insufficient_catalog}<p class="notice">Tables incomplètes pour {count.format(data.relic_routes.insufficient_catalog)} variantes possédées. Les chances affichées utilisent les récompenses identifiées.</p>{/if}
       {#if data.relic_routes.excessive_stock}<p class="notice">{count.format(data.relic_routes.excessive_stock)} calculs dépassent la limite de calcul locale.</p>{/if}
-      {@render roadmapFilters(relicCategories, relicCategory, value => { relicCategory = value; })}
-      <div class="cards">
+      <div class="roadmap-tiles">
         {#each relicRecommendations.slice(0, limit) as item (item.id)}
-          <article>
-            <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-            <h3>{@render roadmapItemLink(item)}</h3>
-            {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
-            {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
-            <p>{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles
-              {#if item.xp != null} · {count.format(item.xp)} XP restants{/if}</p>
+          {@render roadmapTile(item, details)}
+          {#snippet details()}
+            <p class="route-relic-chance">{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles</p>
             {@render roadmapProgress(item.id)}
-            <ul>{#each item.parts as part (part.id)}<li>{part.name} · ×{count.format(part.missing)}</li>{/each}</ul>
-            <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
-          </article>
+            <p>{item.parts.map(part => part.name + ' ×' + count.format(part.missing)).join(' · ')}</p>
+            <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+          {/snippet}
         {/each}
       </div>
       {#if !relicRecommendations.length}<p class="empty">Aucun équipement ne peut être complété avec ces reliques et ces filtres.</p>{/if}
@@ -1289,41 +1513,30 @@
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
     {#if data?.platinum_routes}
       <p>Moyenne pondérée par quantité des ventes closes sur les 48 dernières heures, hors frais d’échange. Utilise la cotation individuelle pour les objets absents du snapshot.</p>
-      <div class="filters">
-        <label>Catégorie<select bind:value={platinumCategory} onchange={() => { limit = 40; }}>
-          <option value="">Toutes</option>
-          {#each platinumCategories as category (category)}<option value={category}>{category}</option>{/each}
-        </select></label>
-        <label>Tri<select bind:value={platinumSort} onchange={() => { limit = 40; }}>
-          <option value="efficiency">XP par platine</option><option value="cost">Coût croissant</option>
-          <option value="xp">XP restants</option><option value="name">Nom</option>
-        </select></label>
-      </div>
-      <div class="cards">
+      <div class="roadmap-tiles">
         {#each platinumRecommendations.slice(0, limit) as item (item.id)}
-          <article>
-            <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-            <h3>{@render roadmapItemLink(item)}</h3>
-            {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
-            {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
+          {@render roadmapTile(item, details)}
+          {#snippet details()}
             {#if item.estimate}
-              <p>{platinumNumber.format(item.estimate.cost)} platines · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
+              <p>{item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
                 {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
             {:else if item.direct}<p>Équipement complet · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
             {:else}<p>Estimation indisponible · Une cotation par pièce est nécessaire.</p>{/if}
-            {#if item.xp != null}<p>{count.format(item.xp)} XP restants</p>{/if}
             {@render roadmapProgress(item.id)}
             {#if item.parts.length}
-              <ul>{#each item.parts as part (part.id)}
-                <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
-                  ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
-                  : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
-              {/each}</ul>
-              {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+              <details class="roadmap-action">
+                <summary>Prix des pièces</summary>
+                <ul>{#each item.parts as part (part.id)}
+                  <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
+                    ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
+                    : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
+                {/each}</ul>
+                {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+              </details>
             {/if}
-            <button type="button" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
-            <button type="button" class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
-          </article>
+            <button type="button" class="roadmap-action" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
+            <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+          {/snippet}
         {/each}
       </div>
       {#if !platinumRecommendations.length}<p class="empty">Aucun équipement ne correspond à ces filtres.</p>{/if}
@@ -1335,17 +1548,15 @@
     <p>Rang {easyProjection.projected} {easyXp.unknown || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'} avec les actions accessibles.</p>
   {/if}
   {#if data?.catalog_warning}<p class="notice" role="status">Catalogue · {data.catalog_warning}</p>{/if}
-  {@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
-  <div class="cards">
+  <div class="roadmap-tiles">
     {#each suggestions.slice(0, limit) as item (item.id)}
-      <article><h3>{@render roadmapItemLink(item)}</h3>
-        {@render rankRequirement(collectionById.get(item.id)?.mastery_required)}
-        {@render dojoResearch(collectionById.get(item.id)?.dojo_research)}
-        <p>{item.action} · {item.xp == null ? 'Gain à confirmer' : '+' + count.format(item.xp) + ' XP'}</p>
+      {@render roadmapTile(item, details)}
+      {#snippet details()}
+        <p>{collectionById.get(item.id)?.category} · {item.action}{#if item.xp == null} · Gain à confirmer{/if}</p>
         {@render roadmapProgress(item.id)}
         {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
-        <button class="pin" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler</button>
-      </article>
+        <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+      {/snippet}
     {/each}
   </div>
   {#if data && !suggestions.length}<p class="empty">Aucun équipement pour cette recherche.</p>{/if}
@@ -1376,13 +1587,22 @@
   </details>
   {/if}
 {:else if tab === 'Objectifs'}
-  <div class="roadmap-heading"><h2>Objectifs de maîtrise</h2><button disabled={busy || !pins.length} onclick={() => refresh(false, true)}>Calculer les composants</button></div>
   {#if pins.length}
-    {#if materialPlan}<p>Les pièces et ressources sont attribuées selon l’ordre d’épinglage.</p>{/if}
-    <section class="inventory-detail" aria-label="Gain des objectifs">
+    <section class="mastery-stats" aria-label="Gain des objectifs">
+      <article class="mastery-panel route-stat"><h3>Objectifs épinglés</h3><strong>{count.format(pins.length)}</strong></article>
+      <article class="mastery-panel route-stat green"><h3>Prêts à fabriquer</h3><strong>{materialPlan ? count.format(plannerGroups.ready.length) : '—'}</strong></article>
+      <article class="mastery-panel route-stat gold"><h3>Maîtrise</h3>
+        <strong>{unknownXp === pins.length ? '—' : count.format(knownXp) + ' XP'}</strong>
+        {#if unknownXp}<p>{count.format(unknownXp)} sans estimation</p>{/if}
+      </article>
+      <article class="mastery-panel route-stat blue"><h3>Crédits</h3>
+        <strong>{objectiveCredits?.needed == null ? '—' : count.format(BigInt(objectiveCredits.needed))}</strong>
+        {#if partialCreditCost}<p>Coût partiel</p>{/if}
+      </article>
+    </section>
+    <details class="planner-projection">
+      <summary class="mastery-section-title">Projection du prochain rang</summary>
       <div>
-        <h3>{unknownXp === pins.length ? 'Gain de maîtrise inconnu' : count.format(knownXp) + (unknownXp ? ' XP de maîtrise estimés' : ' XP de maîtrise à gagner')}</h3>
-        <p>{count.format(pins.length)} objectifs{unknownXp ? ' · ' + count.format(unknownXp) + ' sans estimation' : ''}</p>
         {#if objectiveProjection?.projected != null}
           <p>Rang {objectiveProjection.projected} {unknownXp || data?.account?.observed_xp != null ? 'au moins' : 'atteignable'} avec ces objectifs.</p>
         {:else if objectiveProjection?.pending}
@@ -1395,8 +1615,9 @@
           {#if unknownXp !== pins.length}<progress aria-label="Part du prochain seuil couverte par les objectifs" value={Math.min(knownXp, neededXp)} max={neededXp}></progress>{/if}
         {/if}
       </div>
-    </section>
-    <div class="filters">
+    </details>
+    <div class="collection-filter-row planner-toolbar">
+      <button disabled={busy} onclick={() => refresh(false, true)}>Calculer les composants</button>
       <label>Tri des objectifs
         <select value={plannerSort} onchange={choosePlannerSort}>
           <option value="xp">XP restants</option>
@@ -1408,7 +1629,9 @@
     {#snippet objectiveRow(item)}
       {@const goalCredits = item.plan?.credits}
       {@const goalMaterials = selectObjectiveMaterials(item.plan?.requirements ?? [], false)}
-      <li>
+      {@const equipment = collectionById.get(item.id)}
+      <li class="mastery-panel planner-tile">
+        <div class="roadmap-art" aria-hidden="true">{#if equipment}{@render itemArt(equipment)}{/if}</div>
         <div>
           <strong>
             {#if collectionById.has(item.id)}
@@ -1451,25 +1674,14 @@
         <button type="button" aria-label={'Retirer ' + item.name} disabled={busy} onclick={() => togglePin(item.id)}>Retirer</button>
       </li>
     {/snippet}
-    {#if plannerGroups.ready.length}
-      <h3>Prêts à fabriquer</h3>
-      <ul class="objective-list" aria-label="Objectifs prêts à fabriquer">
-        {#each plannerGroups.ready as item (item.id)}{@render objectiveRow(item)}{/each}
-      </ul>
-    {/if}
-    {#if plannerGroups.remaining.length}
-      {#if plannerGroups.ready.length}<h3>Autres objectifs</h3>{/if}
-      <ul class="objective-list" aria-label="Autres objectifs de maîtrise">
-        {#each plannerGroups.remaining as item (item.id)}{@render objectiveRow(item)}{/each}
-      </ul>
-    {/if}
     {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
     {#if materialPlan}
       {#if materialPlan.error}<p class="notice" role="alert">{materialPlan.error}</p>{/if}
       {#if materialPlan.queued.length}<p>Déjà en fonderie · {materialPlan.queued.join(', ')}</p>{/if}
       {#if materialPlan.unavailable.length}<p>Recette indisponible · {materialPlan.unavailable.join(', ')}</p>{/if}
       {#if materialPlan.credits !== null}
-        <h3>Composants, ressources et crédits en commun</h3>
+        <section class="mastery-panel planner-materials" aria-labelledby="planner-materials">
+        <h3 id="planner-materials">Composants, ressources et crédits en commun</h3>
         {#if partialCreditCost}<p class="notice" role="status">Le coût en crédits est inconnu pour une partie des fabrications.</p>{/if}
         {#if materialPlan.requirements.length || BigInt(objectiveCredits?.needed ?? 0) > 0n}
           <label><input type="checkbox" bind:checked={showCoveredMaterials} /> Afficher les besoins déjà couverts</label>
@@ -1495,10 +1707,28 @@
           </table>
         </div>
         {/if}
+        </section>
       {/if}
     {/if}
+    {#if plannerGroups.ready.length}
+      <h3 class="planner-group-heading">Prêts à fabriquer</h3>
+      <ul class="objective-list roadmap-tiles planner-goals" aria-label="Objectifs prêts à fabriquer">
+        {#each plannerGroups.ready as item (item.id)}{@render objectiveRow(item)}{/each}
+      </ul>
+    {/if}
+    {#if plannerGroups.remaining.length}
+      <h3 class="planner-group-heading">Autres objectifs</h3>
+      <ul class="objective-list roadmap-tiles planner-goals" aria-label="Autres objectifs de maîtrise">
+        {#each plannerGroups.remaining as item (item.id)}{@render objectiveRow(item)}{/each}
+      </ul>
+    {/if}
   {:else}
-    <p class="empty">Épingle un équipement dans la Collection ou la Feuille de route pour préparer sa maîtrise.</p>
+    <div class="mastery-panel planner-empty collection-empty">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6Z" /><path d="M12 14v7" />
+      </svg>
+      <p>Épingle un équipement dans la Collection pour préparer sa maîtrise.</p>
+    </div>
   {/if}
 {:else if tab === 'Codex'}
   <section class="codex-section" aria-labelledby="codex-heading">
@@ -1563,15 +1793,16 @@
     {#if codexImportError}<p class="notice" role="alert">{codexImportError}</p>{/if}
     <p class:notice={Boolean(codexWarning)} role="status">{codexWarning ? `Dernier relevé conservé · ${codexWarning}` : ''}</p>
     {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
+    <dialog class="mastery-dialog" aria-labelledby="codex-entry-heading" bind:this={codexDialog}
+      oncancel={(event) => { event.preventDefault(); closeCodexDetail(); }} onclose={restoreCodexFocus}>
     {#if selectedCodex}
       {@const detail = data?.codex_detail?.id === selectedCodex.id ? data.codex_detail : null}
-      <section class="equipment-detail" aria-labelledby="codex-entry-heading">
-        <div class="roadmap-heading">
-          <h3 id="codex-entry-heading" class="codex-portrait" tabindex="-1" bind:this={codexDetailHeading}>
-            <RelicImage image={selectedCodex.image} size={64} />{selectedCodex.name}
-          </h3>
-          <button type="button" onclick={closeCodexDetail}>Fermer la fiche</button>
-        </div>
+      <header class="mastery-dialog-header">
+        <div class="dialog-art">{@render itemArt(selectedCodex)}</div>
+        <h2 id="codex-entry-heading" tabindex="-1" bind:this={codexDetailHeading}>{selectedCodex.name}</h2>
+        <button type="button" aria-label="Fermer la fiche" onclick={closeCodexDetail}>×</button>
+      </header>
+      <div class="mastery-dialog-body">
         <p>{factionLabel(selectedCodex.faction)} · {selectedCodex.scans == null ? 'Scans inconnus' : count.format(selectedCodex.scans) + ' scans'}
           {#if selectedCodex.required != null} / {count.format(selectedCodex.required)} requis{/if}</p>
         {#if busy}<p role="status">Chargement de la fiche du Codex…</p>
@@ -1586,10 +1817,11 @@
         {#if detail?.wiki_page || selectedCodex.wiki_page}
           <button type="button" onclick={() => openWiki(detail?.wiki_page ?? selectedCodex.wiki_page)}>Ouvrir sur le Wiki</button>
         {/if}
-      </section>
+      </div>
     {/if}
+    </dialog>
     {#if data?.codex}
-      <div class="eras" role="group" aria-label="Factions du Codex">
+      <div class="mastery-pills codex-factions" role="group" aria-label="Factions du Codex" data-tour="mastery-codex-factions">
         <button type="button" aria-pressed={!family} onclick={() => chooseFamily('')}>Toutes</button>
         {#each codexGroups as faction (faction)}
           <button type="button" aria-pressed={family === faction} onclick={() => chooseFamily(faction)}>{factionLabel(faction)}</button>
@@ -1598,22 +1830,24 @@
       <p>{count.format(codexComplete)} entrées complètes sur {count.format(codexKnown)} à progression connue
         · {count.format(codexRows.length)} résultats</p>
       {#if codexRows.length}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-        <div class="inventory-table codex-table" role="region" aria-labelledby="codex-heading" tabindex="0">
-          <table><thead><tr><th scope="col">Entrée</th><th scope="col">Faction</th><th scope="col">Scans</th><th scope="col">Scans requis</th><th scope="col">Planètes</th></tr></thead>
-            <tbody>
-              {#each codexRows.slice(0, limit) as row (row.id)}
-                <tr><th scope="row">
-                  <button type="button" class="equipment-link codex-portrait" aria-pressed={codexDetailId === row.id}
-                    title={row.id} disabled={busy} onclick={event => showCodexDetail(row.id, event)}>
-                    <RelicImage image={row.image} size={28} />{row.name}
-                  </button>
-                </th><td>{factionLabel(row.faction)}</td>
-                  <td>{row.scans == null ? 'Inconnus' : count.format(row.scans)}{row.scans != null && row.required != null && row.scans >= row.required ? ' · Complet' : ''}</td>
-                  <td>{row.required == null ? 'Inconnus' : count.format(row.required)}</td><td>{row.planets.join(', ') || '—'}</td></tr>
-              {/each}
-            </tbody>
-          </table>
+        <div class="codex-grid" data-tour="mastery-codex-list">
+          {#each codexRows.slice(0, limit) as row (row.id)}
+            {@const complete = scanProgress(row) === 1}
+            <button type="button" class="codex-card mastery-panel" title={row.id} aria-haspopup="dialog" disabled={busy}
+              data-codex-entry={row.id} onclick={event => showCodexDetail(row.id, event)}>
+              <span class="codex-art">
+                <RelicImage image={row.image} size={112} />
+                <span class="codex-placeholder" aria-hidden="true">{row.name.slice(0, 1)}</span>
+                {#if complete}<span class="codex-complete" aria-label="Complet">✓</span>{/if}
+              </span>
+              <span class="codex-body">
+                <strong title={row.name} data-codex-card-name>{row.name}</strong>
+                <span class:complete title="Scans"><span data-codex-scans>{row.scans == null ? 'Inconnus' : count.format(row.scans)}</span>
+                  {#if row.required != null} / {count.format(row.required)}{/if}
+                </span>
+              </span>
+            </button>
+          {/each}
         </div>
         {#if limit < codexRows.length}<button class="more" type="button" onclick={() => { limit += 40; }}>Afficher 40 entrées de plus</button>{/if}
       {:else}<p class="empty">Aucune entrée pour ces filtres.</p>{/if}
@@ -1621,52 +1855,94 @@
     <p class="codex-credit">Exigences et lieux issus de Warframe Wiki (CC BY-SA) et données complémentaires de l’export public de Digital Extremes.</p>
   </section>
 {:else}
-  <div class="roadmap-heading"><h2>Armes Incarnon</h2><button disabled={busy} onclick={() => refresh(true)}>Actualiser la rotation</button></div>
-  {#if incarnonRotation?.warning}<p class="notice" role="status">Catalogue ou rotation · {incarnonRotation.warning}</p>{/if}
-  {#if incarnonRotation?.circuit.length}<p>Circuit de la Route de l’Acier cette semaine · {incarnonRotation.circuit.join(', ')}</p>{/if}
-  <p>{count.format(incarnation.unlocked)} / {count.format(incarnation.total)} déverrouillés
-    {#if incarnation.unknown} · {count.format(incarnation.unknown)} statuts inconnus{/if}</p>
-  {#if data && !data.source}<p>L’inventaire est indisponible. Les conditions de possession restent à confirmer.</p>{/if}
-  <div class="eras" role="group" aria-label="État des armes Incarnon">
-    {#each Object.entries(incarnonFilters) as [key, label] (key)}
-      <button type="button" aria-pressed={incarnonFilter === key} onclick={() => chooseIncarnonFilter(key)}>{label}</button>
-    {/each}
+  <div class="incarnon-toolbar">
+    <div class="mastery-pills" role="group" aria-label="État des armes Incarnon" data-incarnon-filters>
+      {#each ['all', 'unlocked', 'adapter', 'missing'] as key (key)}
+        <button type="button" aria-pressed={incarnonFilter === key} data-incarnon-filter={key}
+          onclick={() => chooseIncarnonFilter(key)}>{incarnonFilters[key]}</button>
+      {/each}
+    </div>
+    <span data-incarnon-summary>{count.format(incarnation.unlocked)} / {count.format(incarnation.total)} déverrouillés
+      {#if incarnation.unknown} · {count.format(incarnation.unknown)} statuts inconnus{/if}</span>
   </div>
-  {#if data && !incarnons.length}<p class="empty">Aucune arme pour ces filtres.</p>{/if}
+  {#if incarnonRotation?.warning}<p class="notice" role="status">Catalogue ou rotation · {incarnonRotation.warning}</p>{/if}
+  {#if data && !data.source}<p>L’inventaire est indisponible. Les conditions de possession restent à confirmer.</p>{/if}
+  <details class="incarnon-options">
+    <summary class="mastery-section-title">Filtres et rotation</summary>
+    <div class="collection-filter-row">
+      <label>Recherche<input type="search" bind:value={query} oninput={() => { limit = 40; }}></label>
+      <label>Emplacement<select bind:value={family} onchange={() => { limit = 40; }}><option value="">Tous</option>
+        <option>Principale</option><option>Secondaire</option><option>Mêlée</option>
+      </select></label>
+      <div class="mastery-pills" role="group" aria-label="États supplémentaires">
+        {#each ['upcoming', 'unknown'] as key (key)}
+          <button type="button" aria-pressed={incarnonFilter === key} onclick={() => chooseIncarnonFilter(key)}>{incarnonFilters[key]}</button>
+        {/each}
+      </div>
+      <button type="button" disabled={busy} onclick={() => refresh(true)}>Actualiser la rotation</button>
+    </div>
+    {#if incarnonRotation?.circuit.length}<p>Circuit de la Route de l’Acier cette semaine · {incarnonRotation.circuit.join(', ')}</p>{/if}
+  </details>
+  {#if data && !incarnons.length}<p class="collection-empty">Aucune arme pour ces filtres.</p>{/if}
   {#each incarnonPages as group (group.key)}
-      <section>
-        <h3>{group.label}</h3>
-        <div class="cards">
-          {#each group.rows as item (item.id ?? item.name)}
-            {@const status = incarnonStatus(item)}
-            <article class="incarnon-card">
-              <button type="button" class="equipment-link incarnon-link" aria-pressed={incarnonDetail === (item.id ?? item.name)} aria-disabled={busy}
-                onclick={(event) => showIncarnon(item, event)}>
-                <RelicImage image={item.image} fallback={item.fallback_image} size={48} />
-                <strong>{item.name}</strong>
-              </button>
-              <p>{status === 'unlocked' ? 'Déverrouillé' : status === 'adapter' ? 'Adaptateur en stock' :
-                status === 'missing' ? 'Manquant' : 'État inconnu'}{item.slot ? ' · ' + item.slot : ''}</p>
-              {#if BigInt(item.adapters) > 0n}<p>Adaptateurs ×{count.format(BigInt(item.adapters))}</p>{/if}
-              {#if item.blueprint}<p>Schéma possédé</p>{/if}
-              {#if status === 'adapter' && item.owned !== true}<p>{item.owned === false ? 'Arme de base manquante' : 'Possession de l’arme à confirmer'}</p>{/if}
-              {#if item.evolution !== null}
-                <p>Évolution {item.evolution} / 5</p>
-                <progress aria-label={'Évolution de ' + item.name} max="5" value={item.evolution}></progress>
+    <section class="incarnon-group" data-incarnon-group={group.key === 'Genesis' ? 'genesis' : group.key === 'Natif' ? 'native' : 'unknown'}>
+      <h3>{group.label} ({count.format(group.total)})</h3>
+      <div class="incarnon-grid">
+        {#each group.rows as item (item.id ?? item.name)}
+          {@const status = incarnonStatus(item)}
+          {@const hasAdapters = BigInt(item.adapters) > 0n}
+          <article class="collection-card incarnon-card" class:mastered={status === 'unlocked'}
+            class:adapter={status === 'adapter'} class:incarnon-unavailable={status === 'missing' || status === 'unknown'}
+            data-incarnon-card={item.name} data-incarnon-status={status}>
+            <div class="collection-art">
+              {@render itemArt(item)}
+              {#if hasAdapters}
+                <span class="incarnon-adapter" title="Adaptateurs en stock" data-incarnon-adapters={item.adapters}>×{count.format(BigInt(item.adapters))}</span>
               {/if}
-              {#if item.weeks != null}<p class="rotation">{item.weeks === 0 ? 'Disponible cette semaine' : 'Dans ' + item.weeks + (item.weeks === 1 ? ' semaine' : ' semaines')}</p>{/if}
-            </article>
-          {/each}
-        </div>
-      </section>
+              <span class="collection-state" aria-hidden="true"></span>
+            </div>
+            <div class="collection-card-body">
+              <button type="button" class="equipment-link card-trigger" aria-haspopup="dialog" aria-disabled={busy} onclick={(event) => showIncarnon(item, event)}>{item.name}</button>
+              <span class="collection-type" data-incarnon-line>
+                {#if status === 'unlocked'}
+                  {item.kind === 'Natif' && !item.evolution ? 'Possédé' : 'Déverrouillé'}
+                {:else if status === 'adapter'}
+                  {count.format(BigInt(item.adapters))} en stock
+                {:else if status === 'unknown'}
+                  État inconnu
+                {:else if item.kind === 'Natif'}
+                  {item.blueprint ? 'Schéma possédé' : 'Non possédé'}
+                {:else if item.weeks != null}
+                  {item.weeks === 0 ? 'Disponible cette semaine' : 'Rotation dans ' + item.weeks + (item.weeks === 1 ? ' semaine' : ' semaines')}
+                {:else}
+                  Manquant
+                {/if}
+              </span>
+              {#if status === 'adapter' && item.owned !== true}
+                <span class="incarnon-weapon-warning">{item.owned === false ? 'Arme de base manquante' : 'Possession de l’arme à confirmer'}</span>
+              {/if}
+              {#if item.evolution}
+                <progress class="visually-hidden" aria-label={'Évolution de ' + item.name} max="5" value={item.evolution}></progress>
+                <div class="incarnon-pips" aria-hidden="true" title={'Évolution ' + item.evolution + ' / 5'} data-incarnon-evolution={item.evolution}>
+                  {#each [1, 2, 3, 4, 5] as level (level)}<span class:filled={level <= item.evolution}></span>{/each}
+                </div>
+              {/if}
+            </div>
+          </article>
+        {/each}
+      </div>
+    </section>
   {/each}
   {#if incarnonPages.some(group => group.total > limit)}<button class="more" onclick={() => { limit += 40; }}>Afficher plus d’armes</button>{/if}
+  <dialog class="mastery-dialog" aria-labelledby="incarnon-detail-title" bind:this={incarnonDialog}
+    oncancel={(event) => { event.preventDefault(); closeIncarnon(); }} onclose={restoreIncarnonFocus}>
   {#if selectedIncarnon}
-    <section class="equipment-detail" aria-labelledby="incarnon-detail-title">
-      <div class="roadmap-heading">
-        <h3 id="incarnon-detail-title" tabindex="-1" bind:this={incarnonDetailHeading}>{selectedEquipment?.name ?? selectedIncarnon.name}</h3>
-        <button type="button" onclick={closeIncarnon}>Fermer la fiche</button>
-      </div>
+    <header class="mastery-dialog-header">
+      <div class="dialog-art">{@render itemArt(selectedEquipment ?? selectedIncarnon)}</div>
+      <h2 id="incarnon-detail-title" tabindex="-1" bind:this={incarnonDetailHeading}>{selectedEquipment?.name ?? selectedIncarnon.name}</h2>
+      <button type="button" aria-label="Fermer la fiche" onclick={closeIncarnon}>×</button>
+    </header>
+    <div class="mastery-dialog-body">
       <p>{selectedIncarnon.owned === null ? 'Possession inconnue' : selectedIncarnon.owned ? 'Arme possédée' : 'Arme non possédée'}</p>
       {#if selectedIncarnon.kind === 'Genesis'}<p>Adaptateur Genesis pour la famille {selectedIncarnon.name}</p>{/if}
       {#if BigInt(selectedIncarnon.adapters) > 0n}<p>Adaptateurs ×{count.format(BigInt(selectedIncarnon.adapters))}</p>{/if}
@@ -1694,17 +1970,39 @@
         {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
         <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
       {/if}
-    </section>
+    </div>
   {/if}
+  </dialog>
 {/if}
 
-  {#if selectedEquipment && tab !== 'Incarnon'}
-    <section class="equipment-detail" aria-labelledby="mastery-equipment-title">
-      <div class="roadmap-heading"><h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
-        <button type="button" onclick={closeEquipment}>Fermer la fiche</button></div>
-      {@render equipmentContent()}
-    </section>
-  {/if}
+  <dialog class="mastery-dialog" aria-labelledby="mastery-equipment-title" bind:this={detailDialog}
+    oncancel={(event) => { event.preventDefault(); closeEquipment(); }} onclose={restoreEquipmentFocus}>
+    {#if selectedEquipment && tab !== 'Incarnon'}
+      <header class="mastery-dialog-header">
+        <div class="dialog-art">{@render itemArt(selectedEquipment)}</div>
+        <div>
+          <h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
+          <span>{selectedEquipment.category}</span>
+        </div>
+        <button type="button" aria-label="Fermer la fiche" onclick={closeEquipment}>×</button>
+      </header>
+      <div class="mastery-dialog-body">
+        {#if selectedSet}
+          <h3>Composants de l’ensemble</h3>
+          <ul class="objective-list">
+            {#each selectedSet.parts as part (part.id)}
+              <li>
+                <button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
+                  onclick={() => showMaterialSources(part)}>{part.name}</button>
+                {count.format(BigInt(part.owned))}/{count.format(BigInt(part.required))}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {@render equipmentContent()}
+      </div>
+    {/if}
+  </dialog>
 
   {#snippet equipmentContent()}
       <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
@@ -1763,97 +2061,301 @@
         </details>
       {/each}
   {/snippet}
+  {#if partDetail}
+    <MasteryComponentDialog part={partDetail.part} parent={partDetail.parent}
+      stateLabel={componentStateLabels[partDetail.part.state]} onSources={showMaterialSources} onClose={closeComponent} />
+  {/if}
+</div>
+
+{#snippet gridSpacer(height)}
+  {#if height != null}<li class="collection-spacer" data-grid-spacer role="presentation" aria-hidden="true" style:block-size={`${height}px`}></li>{/if}
+{/snippet}
 
 <style>
-  .collection-controls { background: var(--panel); margin-block: 1.25rem .7rem; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: .65rem; }
-  @media (min-height: 680px) and (min-width: 760px) {
-    .collection-controls { position: sticky; top: 0; z-index: 2; padding-block: .45rem; }
+  /* Electron MasteryView, MasteryBreakdownRow and SummaryStrip (WFHelper, MIT). */
+  .mastery-view {
+    --mastery-display: var(--electron-display, "Rajdhani", "Segoe UI", sans-serif);
+    --mastery-secondary: var(--muted);
+    --mastery-blue: var(--electron-blue, light-dark(#255e94, #60a5fa));
+    --mastery-danger: var(--electron-danger, light-dark(#9e3232, #f87171));
+    --mastery-base: light-dark(#f8f8fa, #0a0e17);
+    --mastery-track: light-dark(rgb(0 0 0 / .08), rgb(255 255 255 / .05));
+    --mastery-gutter: clamp(1rem, 2.4vw, 1.75rem);
   }
-  .collection-shortcuts { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
-  .collection-controls :global(.filters) { gap: .45rem .65rem; padding-block-end: .45rem; }
-  .collection-controls :global(.filters .pin-filter) { display: inline-flex; }
-  .collection-controls :global(.filters .pin-filter input) { flex: none; width: auto; }
-  .collection-shortcuts :global(.eras) { display: flex; flex-wrap: wrap; margin-block: .1rem; }
-  .collection-shortcuts > .eras { flex-basis: 100%; }
-  .collection-shortcuts :global(.eras button) { padding: .3rem .6rem; }
-  .collection-layout { margin-inline-start: auto; }
-  .collection-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .8rem; list-style: none; padding: 0; }
-  .collection-cards > li { min-width: 0; border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); }
-  .collection-art { min-height: 8.5rem; display: grid; place-items: center; position: relative; background: var(--reward-card); border-radius: .65rem .65rem 0 0; }
-  .collection-art .pin { position: absolute; inset-block-start: .45rem; inset-inline-end: .45rem; }
-  .collection-card-body { padding: .7rem; }
-  .collection-card-body > p { margin-block: .25rem; }
-  .collection-card-body > progress { width: 100%; height: .4rem; display: block; margin-block-start: .5rem; accent-color: var(--accent); }
-  .collection-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
-  .collection-card-heading > button { text-align: start; overflow-wrap: anywhere; }
-  .collection-state { font-size: .73rem; color: var(--muted); }
-  .mastered .collection-state { color: var(--accent); }
-  .mastery-tabs { display: flex; flex-wrap: wrap; gap: .25rem 1rem; border-block-end: 1px solid var(--border); margin-block: .4rem 1rem; }
-  .mastery-tabs button { border: 0; border-radius: 0; border-block-end: 2px solid transparent; background: transparent; padding: .65rem .5rem; color: var(--muted); }
-  .mastery-tabs button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); font-weight: 650; }
-  .mastery-overview { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem 1.15rem; margin-block: .8rem 1.2rem; }
-  .mastery-overview .mastery-ring { inline-size: 7rem; margin: 0; flex: none; }
-  .mastery-ring > div { display: grid; text-align: center; }
-  .mastery-ring strong { font-size: 1.35rem; }
-  .mastery-ring span, .mastery-metrics dt, .mastery-metrics .metric-rank span { color: var(--muted); font-size: .82rem; }
-  .mastery-metrics { flex: 1 1 32rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .75rem; margin: 0; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--panel); }
-  .mastery-metrics > div { padding-inline-start: .7rem; border-inline-start: 2px solid var(--border); min-inline-size: 0; }
-  .mastery-metrics dd { margin: 0; font-size: clamp(1.35rem, 3vw, 2rem); font-weight: 720; font-variant-numeric: tabular-nums; }
-  .metric-mastered dd { color: var(--success, #43c790); }
-  .metric-progress dd { color: var(--warning, #dfa94c); }
-  .mastery-metrics .metric-rank { grid-column: span 2; }
-  .mastery-breakdown .eras { margin-block: .3rem .7rem; }
-  .category-breakdown.category-bars { grid-template-columns: minmax(0, 1fr); gap: .36rem; padding: .65rem .9rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--panel); }
-  .category-bars .category-progress { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(7rem, auto) minmax(2rem, 1fr); gap: .55rem; align-items: center; border: 0; padding: .12rem 0; }
-  .category-count { font-variant-numeric: tabular-nums; color: var(--muted); text-align: end; }
-  .category-count small { margin-inline-start: .3rem; }
-  .category-bars progress, .completion-track progress { inline-size: 100%; block-size: .4rem; }
-  .category-bars progress { accent-color: var(--success, #43c790); }
-  .completion-table { background: var(--panel); }
-  .completion-track { inline-size: 45%; }
-  .completion-table:nth-child(2) progress { accent-color: var(--warning, #dfa94c); }
-  @media (max-width: 650px) {
-    .category-bars .category-progress { grid-template-columns: 1fr auto; }
-    .category-bars progress { grid-column: 1 / -1; }
-    .completion-track { inline-size: 25%; }
+  .mastery-header { align-items: center; margin-block-end: 1rem; }
+  .mastery-header h1 { font-family: var(--mastery-display); font-weight: 600; letter-spacing: .03em; }
+  .mastery-header button { padding: .3rem .6rem; }
+  .mastery-tabs { display: flex; flex-wrap: wrap; border-block-end: 1px solid var(--border); }
+  .mastery-view > .mastery-tabs { margin-block-end: .75rem; }
+  .mastery-tabs button {
+    border: 0;
+    border-block-end: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    padding: .5rem 1rem;
+    margin-block-end: -1px;
+    color: var(--mastery-secondary);
+    font: 400 1rem/1.5 var(--mastery-display);
+    white-space: nowrap;
+    transition: color .15s, border-color .15s;
+  }
+  .mastery-tabs button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
+  .mastery-tabs button:hover { color: inherit; }
+  .mastery-overview { display: flex; align-items: center; gap: .875rem; margin-block-end: .875rem; }
+  .mastery-ring { flex: 0 0 auto; }
+  .mastery-ring svg { display: block; inline-size: 120px; block-size: 120px; }
+  .ring-value { fill: currentColor; font: 700 22px var(--mastery-display); }
+  .ring-caption { fill: var(--muted); font: 10px Barlow, sans-serif; text-transform: uppercase; }
+  .mastery-panel { border: 1px solid var(--border); border-radius: .62rem; background: var(--panel); min-inline-size: 0; }
+  .summary-panel { inline-size: fit-content; max-inline-size: 100%; padding: 1.25rem 1.75rem; }
+  .mastery-metrics { display: flex; flex-wrap: wrap; gap: 1rem 0; overflow: hidden; margin: 0; }
+  .mastery-metrics > div { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; min-inline-size: 0; max-inline-size: 100%; padding-inline: 1.5rem; }
+  .mastery-metrics > div::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: -1px; border-inline-start: 1px solid var(--border); }
+  .mastery-metrics .metric-label { color: var(--mastery-secondary); font-size: 1.5rem; font-weight: 600; }
+  .mastery-metrics .metric-value { margin: 0; font: 700 3rem/1 var(--mastery-display); white-space: nowrap; }
+  .metric-mastered .metric-value { color: var(--success); }
+  .metric-progress .metric-value { color: var(--warning); }
+  .metric-missing .metric-value { color: var(--mastery-danger); }
+  .metric-rank .metric-subtext { flex-basis: 100%; color: var(--success); font-size: 1.125rem; font-weight: 600; }
+  .breakdown-region { position: relative; margin-block-end: .85rem; }
+  .mastery-section-title { display: flex; align-items: center; gap: .4rem; inline-size: fit-content; min-block-size: 1.75rem; cursor: pointer; list-style: none; font: 700 .84rem/1 var(--mastery-display); letter-spacing: .08em; }
+  .mastery-section-title::before { content: ''; display: inline-block; flex: 0 0 auto; inline-size: .73rem; block-size: .73rem; background: var(--muted); clip-path: polygon(18% 25%, 82% 25%, 50% 75%); transform: rotate(-90deg); transition: transform .15s ease; }
+  details[open] > .mastery-section-title::before { transform: none; }
+  .mastery-section-title::-webkit-details-marker { display: none; }
+  .mastery-breakdown > summary { max-inline-size: calc(100% - 9rem); }
+  .breakdown-options { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: flex; gap: .25rem; }
+  .breakdown-options button, .collection-filter-row > button { padding: .25rem .55rem; font-size: .82rem; }
+  .breakdown-panel { display: grid; align-content: start; gap: 1rem .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); margin-block-start: .55rem; padding: 1rem; }
+  .breakdown-panel.intrinsics:not(.category-bars) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .breakdown-panel.category-bars { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem .75rem; padding: .625rem; }
+  .breakdown-title { grid-column: 1 / -1; color: var(--mastery-secondary); font-family: var(--mastery-display); font-size: .875rem; }
+  .breakdown-pairs { display: grid; gap: 0 .5rem; margin-block-start: .25rem; }
+  .mastery-archon { margin-block-end: .875rem; }
+  .shard-panel { display: grid; gap: .5rem; padding: .625rem; }
+  .shard-overview, .shard-holders { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .55rem; }
+  .shard-overview strong, .shard-stock strong { font: 700 .875rem var(--mastery-display); }
+  .shard-overview span, .shard-stock span { color: var(--muted); font-size: .75rem; }
+  .shard-stock { display: grid; grid-template-columns: auto minmax(5rem, 9.375rem) auto minmax(0, 1fr); align-items: start; gap: .5rem; }
+  .shard-stock + .shard-stock { padding-block-start: .375rem; border-block-start: 1px dashed var(--border); }
+  .shard-holders button { padding: .1rem .35rem; border: 1px solid var(--border); border-radius: .28rem; font-size: .68rem; }
+  .card-shards { position: absolute; inset-block-end: .375rem; inset-inline-start: .375rem; display: grid; gap: .125rem; }
+  .card-shard-copy { display: flex; align-items: center; gap: .125rem; }
+  .shard-pip { display: inline-grid; place-items: center; inline-size: 16px; block-size: 16px; }
+  .shard-pip:not(:has(:global(img)))::before { content: ''; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--shard-hue, var(--muted)); }
+  .shard-pip[data-archon-tau=true]::before { outline: 1px solid var(--shard-hue, var(--muted)); outline-offset: 1px; }
+  .shard-pip[data-kind=crimson] { --shard-hue: #e2465b; }
+  .shard-pip[data-kind=amber] { --shard-hue: #e8a63a; }
+  .shard-pip[data-kind=azure] { --shard-hue: #3f9ee0; }
+  .shard-pip[data-kind=emerald] { --shard-hue: #3fc489; }
+  .shard-pip[data-kind=topaz] { --shard-hue: #ef8a3c; }
+  .shard-pip[data-kind=violet] { --shard-hue: #a271e6; }
+  @media (min-width: 640px) {
+    .breakdown-panel.category-bars { grid-template-columns: minmax(72px, 140px) auto minmax(60px, 1fr); }
+    .breakdown-pairs .category-bars { grid-template-columns: minmax(72px, 130px) auto minmax(60px, 1fr); }
+  }
+  @media (min-width: 900px) { .breakdown-pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 510px) {
+    .mastery-overview { flex-wrap: wrap; }
+    .summary-panel { padding: .9rem; }
+    .mastery-metrics > div { padding-inline: .75rem; }
+    .mastery-metrics .metric-label { font-size: 1.1rem; }
+    .mastery-metrics .metric-value { font-size: 2rem; }
+    .shard-stock { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .shard-holders { grid-column: 2 / -1; }
   }
 
+  .collection-controls {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 15;
+    display: grid;
+    gap: .5rem;
+    margin: 0 calc(-1 * var(--mastery-gutter)) .75rem;
+    padding: .5rem var(--mastery-gutter) 0;
+    background: var(--mastery-base);
+  }
+  .collection-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .625rem; }
+  .collection-filter-row label, .collection-filter-row > div.advanced-filter, .collection-sort { display: inline-flex; min-inline-size: 0; max-inline-size: 100%; align-items: center; gap: .35rem; }
+  .collection-filter-row label, .collection-filter-row > div.advanced-filter { color: var(--mastery-secondary); font-size: .82rem; }
+  .collection-filter-row select { min-inline-size: 0; padding: .24rem .4rem; }
+  .collection-filter-row button, .collection-filter-row select { border-radius: .42rem; }
+  .collection-filter-row button svg { display: block; inline-size: 14px; block-size: 14px; }
+  .collection-sort { gap: .2rem; }
+  .collection-sort button { padding: .35rem; }
+  .collection-controls:not(.filters-expanded) .advanced-filter { display: none; }
+  .collection-search { position: relative; flex: 0 1 11.5rem; min-inline-size: 8rem; }
+  .collection-search input { inline-size: 100%; padding: .33rem 1.5rem .33rem 1.85rem; font-size: .875rem; border-radius: .42rem; }
+  .collection-search input::-webkit-search-cancel-button { display: none; }
+  .collection-search > svg { position: absolute; inset-inline-start: .55rem; inset-block-start: 50%; translate: 0 -50%; inline-size: .9rem; block-size: .9rem; color: var(--muted); pointer-events: none; }
+  .collection-search button { position: absolute; inset-inline-end: .3rem; inset-block-start: 50%; translate: 0 -50%; background: transparent; padding: 0 .2rem; border: 0; }
+  @media (max-height: 570px) { .collection-controls { position: static; } }
+
+  .collection-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: .75rem; list-style: none; padding: 0; margin: 0; }
+  .collection-spacer { grid-column: 1 / -1; overflow-anchor: none; }
+  .component-dots { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-start: .375rem; }
+  .component-dot {
+    --part-tone: var(--muted);
+    position: relative;
+    z-index: 1;
+    inline-size: .375rem;
+    block-size: .375rem;
+    padding: 0;
+    border: 1px solid color-mix(in oklab, var(--part-tone) 60%, transparent);
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--part-tone) 65%, transparent);
+  }
+  .component-dot[data-part-state=owned] { --part-tone: var(--success); }
+  .component-dot[data-part-state=missing] { --part-tone: var(--mastery-danger); }
+  .component-dot:is([data-part-state=building], [data-part-state=blueprint]) { --part-tone: var(--warning); }
+  @media (max-width: 800px) { .collection-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); } }
+  .collection-card { position: relative; min-inline-size: 0; border: 1px solid var(--border); border-radius: .62rem; overflow: hidden; background: var(--panel); transition: border-color .12s, background-color .12s; }
+  .collection-card.mastered { border-color: color-mix(in oklab, var(--success) 25%, transparent); }
+  .collection-card.progressing { border-color: color-mix(in oklab, var(--warning) 25%, transparent); }
+  .mastery-sets .collection-card { border-color: color-mix(in oklab, var(--mastery-blue) 25%, transparent); }
+  .collection-card.missing { opacity: .6; }
+  .collection-card:hover { border-color: color-mix(in oklab, var(--accent) 25%, transparent); background: var(--control); }
+  .collection-card:has(.card-trigger:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .collection-art { position: relative; display: flex; align-items: center; justify-content: center; block-size: 120px; padding: .6rem; border-block-end: 1px solid var(--border); background: light-dark(var(--control), color-mix(in oklab, var(--panel) 65%, black)); }
+  .collection-art > :global(img), .dialog-art > :global(img) { max-inline-size: 96px; max-block-size: 96px; }
+  .art-placeholder { inline-size: 3rem; block-size: 3rem; color: var(--muted); opacity: .3; }
+  :is(.collection-art, .dialog-art):has(> :global(img)) .art-placeholder { display: none; }
+  .collection-card-body { display: flex; flex-direction: column; gap: .2rem; min-inline-size: 0; padding: .62rem .68rem; }
+  .collection-card .card-trigger { background: transparent; padding: 0; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 600 .9rem/1.5 var(--mastery-display); }
+  .card-trigger::after { content: ''; position: absolute; inset: 0; }
+  .card-trigger:focus-visible { outline: none; }
+  .collection-type, .collection-rank-text { font-size: .78rem; color: var(--mastery-secondary); }
+  .collection-state { position: absolute; inset-block-end: .375rem; inset-inline-end: .375rem; inline-size: .375rem; block-size: .375rem; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px rgb(0 0 0 / .38); pointer-events: none; }
+  .mastered .collection-state { background: var(--success); }
+  .progressing .collection-state { background: var(--warning); }
+  .missing .collection-state { background: var(--mastery-danger); }
+  .collection-rank { display: block; inline-size: 100%; block-size: .28rem; margin-block-start: .2rem; border-radius: 999px; background: var(--mastery-track); }
+  .collection-rank rect { fill: var(--warning); }
+  .mastered .collection-rank rect { fill: var(--success); }
+  .card-pin { position: absolute; z-index: 1; inset-block-start: .375rem; inset-inline-end: .375rem; display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; padding: 0; border-radius: .28rem; color: var(--muted); background: color-mix(in oklab, var(--mastery-base) 35%, transparent); opacity: 0; transition: opacity .1s, color .1s, border-color .1s; }
+  .card-pin svg { inline-size: .875rem; block-size: .875rem; }
+  .collection-card:hover .card-pin, .card-pin:focus-visible, .card-pin[aria-pressed=true] { opacity: 1; }
+  .card-pin[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: color-mix(in oklab, var(--mastery-base) 35%, transparent); }
+  .vault-badge, .set-tally { position: absolute; font-family: var(--mastery-display); font-weight: 700; }
+  .vault-badge { inset-block-start: .4rem; inset-inline-start: .4rem; padding: .12rem .42rem; border: 1px solid color-mix(in oklab, var(--mastery-danger) 65%, transparent); border-radius: 999px; color: var(--mastery-danger); background: color-mix(in oklab, var(--mastery-danger) 12%, transparent); font-size: .62rem; letter-spacing: .04em; }
+  .set-tally { inset-block-end: .375rem; inset-inline-end: .5rem; color: var(--mastery-blue); }
+  .collection-badges { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-start: .25rem; }
+  .collection-badges:empty { display: none; }
+  .mastery-badge { --badge-tone: var(--accent); display: inline-flex; align-items: center; padding: .02rem .3rem; border: 1px solid color-mix(in oklab, var(--badge-tone) 40%, transparent); border-radius: .28rem; color: var(--badge-tone); background: color-mix(in oklab, var(--badge-tone) 14%, transparent); font: 700 .6rem/1.3 var(--mastery-display); letter-spacing: .03em; text-transform: uppercase; }
+  .mastery-badge.building { --badge-tone: var(--warning); }
+  .mastery-badge.ready { --badge-tone: var(--success); }
+  .mastery-badge.info { --badge-tone: var(--mastery-blue); }
+  .collection-empty { padding: 2rem 1rem; text-align: center; }
+  @media (hover: none) { .card-pin { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .mastery-tabs button, .mastery-section-title::before, .card-pin, .collection-card { transition: none; }
+  }
+
+  .mastery-dialog { padding: 0; inline-size: min(840px, calc(100vw - 2rem)); max-block-size: min(85dvh, 960px); border: 1px solid var(--border); border-radius: .75rem; background: var(--panel); color: inherit; }
+  .mastery-dialog::backdrop { background: rgb(0 0 0 / .6); }
+  .mastery-dialog-header { display: flex; justify-content: flex-start; align-items: center; gap: 1rem; padding: 1rem; border-block-end: 1px solid var(--border); }
+  .mastery-dialog-header h2 { font: 700 1.75rem var(--mastery-display); }
+  .mastery-dialog-header > button { align-self: flex-start; margin-inline-start: auto; font-size: 1.4rem; line-height: 1; }
+  .mastery-dialog-header span { color: var(--muted); }
+  .dialog-art { flex: 0 0 auto; display: grid; place-items: center; inline-size: 108px; block-size: 108px; background: var(--control); border: 1px solid var(--border); border-radius: .42rem; }
+  .mastery-dialog-body { padding: 1rem; }
+  .mastery-dialog-body h3 { margin-block: .9rem .35rem; font-family: var(--mastery-display); }
+  .mastery-dialog-body details { margin-block: .75rem; }
+  .mastery-dialog-body summary { cursor: pointer; }
+  .mastery-stats { display: grid; gap: .5rem; margin-block: .75rem; }
+  .route-stat { padding: .75rem; }
+  .route-stat h3, .incarnon-group h3, .planner-group-heading { margin: 0; color: var(--muted); font: 700 .75rem var(--mastery-display); letter-spacing: .06em; text-transform: uppercase; }
+  .route-stat strong { display: block; font: 700 1.5rem/1.2 var(--mastery-display); overflow-wrap: anywhere; }
+  .route-stat p { margin: .2rem 0 0; font-size: .75rem; }
+  .route-stat.green strong, .route-relic-chance { color: var(--success); }
+  .route-stat.gold strong, .roadmap-tile-score strong { color: var(--accent); }
+  .route-stat.blue strong, .roadmap-tile-score span { color: var(--mastery-blue); }
+  .roadmap-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .5rem; border-block-end: 1px solid var(--border); }
+  .roadmap-controls .mastery-tabs { border: 0; }
+  .roadmap-filter-row { margin-inline-start: auto; padding-block-end: .5rem; }
+  .roadmap-filter-row input { min-inline-size: 0; inline-size: 10rem; padding: .25rem .4rem; }
+  .roadmap-tiles { display: grid; align-items: start; gap: .5rem; padding: 0; }
+  .roadmap-tile { position: relative; display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .625rem; }
+  .roadmap-tile:hover, .roadmap-tile:focus-within { border-color: var(--accent); }
+  .roadmap-tile:has(.card-trigger):hover { background: var(--control); }
+  .roadmap-art { inline-size: 4rem; block-size: 4rem; display: grid; place-items: center; border-radius: .42rem; background: var(--control); }
+  .roadmap-art :global(img) { max-inline-size: 100%; max-block-size: 100%; }
+  .roadmap-art:has(:global(img)) .art-placeholder { display: none; }
+  .roadmap-tile-name { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .roadmap-tile-name > :is(button, strong) { font: 700 1rem var(--mastery-display); color: inherit; overflow-wrap: anywhere; }
+  .roadmap-tile-info p { margin: .15rem 0; font-size: .75rem; }
+  .roadmap-tile-score { display: grid; justify-items: end; font: 700 1rem var(--mastery-display); white-space: nowrap; }
+  .roadmap-action { position: relative; z-index: 1; padding: .15rem .35rem; font-size: .75rem; }
+  .roadmap-action summary { cursor: pointer; }
+  .mastery-pills { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
+  .mastery-pills button { padding: .35rem .65rem; font-size: .82rem; }
+  .incarnon-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: .6rem; color: var(--mastery-secondary); font-size: .875rem; }
+  .incarnon-options { margin-block-end: .75rem; }
+  .incarnon-options input { min-inline-size: 0; inline-size: 10rem; }
+  .incarnon-group { margin-block-end: 1rem; }
+  .incarnon-group h3 { margin-block-end: .5rem; }
+  .incarnon-grid { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+  .incarnon-card .collection-art { block-size: 6rem; background: var(--control); }
+  .incarnon-card .collection-art :global(img) { max-block-size: 5rem; max-inline-size: 100%; }
+  .incarnon-card.adapter { border-color: color-mix(in oklab, var(--mastery-blue) 30%, transparent); }
+  .incarnon-card.adapter .collection-state { background: var(--mastery-blue); }
+  .incarnon-unavailable { opacity: .7; }
+  .incarnon-unavailable[data-incarnon-status=missing] .collection-state { background: var(--mastery-danger); }
+  .incarnon-adapter { position: absolute; inset-block-start: .375rem; inset-inline-start: .375rem; padding: 0 .25rem; border: 1px solid color-mix(in oklab, var(--mastery-blue) 40%, transparent); border-radius: .28rem; color: var(--mastery-blue); background: var(--mastery-base); font: 700 11px/1rem var(--mastery-display); }
+  .incarnon-weapon-warning { color: var(--warning); font-size: 11px; }
+  .incarnon-pips { display: flex; gap: .125rem; margin-block-start: .25rem; }
+  .incarnon-pips span { flex: 1; block-size: .25rem; border-radius: 999px; background: var(--border); }
+  .incarnon-pips .filled { background: var(--success); }
+  .planner-toolbar { justify-content: flex-end; margin-block: .75rem; }
+  .planner-empty svg { inline-size: 32px; block-size: 32px; color: var(--muted); }
+  .objective-list.planner-goals { margin-block: .5rem .85rem; }
+  .objective-list .planner-tile { display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; align-items: start; gap: .75rem; padding: .625rem; border-block-end: 1px solid var(--border); }
+  .planner-tile > div { min-inline-size: 0; }
+  .planner-tile strong { font-family: var(--mastery-display); }
+  .planner-tile p, .planner-tile details { font-size: .8rem; }
+  .planner-tile summary { cursor: pointer; }
+  .planner-tile button { padding: .25rem .4rem; }
+  .planner-materials { padding: .75rem; margin-block: .75rem; }
+  .planner-materials > h3 { margin: 0; font: 600 .875rem var(--mastery-display); }
+  .codex-factions { margin-block: .65rem; }
+  .codex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-block: .55rem; }
+  .codex-card { padding: 0; overflow: hidden; color: inherit; text-align: start; }
+  .codex-card:hover { border-color: var(--accent); }
+  .codex-art { position: relative; display: grid; place-items: center; block-size: 7rem; background: var(--control); }
+  .codex-art :global(img) { inline-size: 100%; block-size: 100%; padding: .25rem; }
+  .codex-art:has(:global(img)) .codex-placeholder { display: none; }
+  .codex-placeholder { font: 700 1.875rem var(--mastery-display); color: var(--muted); }
+  .codex-complete { position: absolute; inset-block-start: .25rem; inset-inline-end: .25rem; color: var(--success); background: color-mix(in oklab, var(--success) 15%, transparent); border-radius: .28rem; padding: 0 .375rem; }
+  .codex-body { display: grid; gap: .125rem; padding: .375rem .5rem; border-block-start: 1px solid var(--border); font-size: .75rem; }
+  .codex-body strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; letter-spacing: .025em; }
+  .codex-body > span { color: var(--muted); }
+  .codex-body > span.complete { color: var(--success); }
+  @media (min-width: 640px) { .codex-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 768px) { .codex-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .codex-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  @media (min-width: 1536px) { .codex-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+  @media (min-width: 900px) {
+    .mastery-stats, .roadmap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1400px) {
+    .mastery-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (max-width: 450px) {
+    .roadmap-tile { grid-template-columns: 3rem minmax(0, 1fr); }
+    .roadmap-art { inline-size: 3rem; block-size: 3rem; }
+    .roadmap-tile-score { grid-column: 2; justify-items: start; }
+    .objective-list .planner-tile { grid-template-columns: 3rem minmax(0, 1fr); }
+    .planner-tile > button { grid-column: 2; justify-self: start; }
+  }
   .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
-  .set-heading { display: flex; gap: .75rem; align-items: center; }
-  .set-heading h2 { margin: 0; }
-  .set-heading p { margin-block: .2rem 0; }
-  .mastery-sets ul { padding-inline-start: 1.15rem; }
-  .codex-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
-  .codex-portrait { display: inline-flex; align-items: center; gap: .55rem; text-align: start; }
   .codex-credit { color: var(--muted); }
   .equipment-link { background: transparent; padding: 0 .2rem; border: 0; color: var(--accent); text-align: start; }
-  :is(.equipment-link, .equipment-action, .codex-section button)[aria-disabled=true] { opacity: .48; cursor: default; }
-  .equipment-detail { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
-  .equipment-detail details { margin-block-start: .6rem; }
-  .equipment-detail summary { cursor: pointer; }
+  :is(.equipment-link, .codex-section button)[aria-disabled=true] { opacity: .48; cursor: default; }
   .acquisition-details { margin-block: 1rem; }
   .acquisition-details summary { cursor: pointer; margin-block-end: .6rem; }
   .completion-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; }
-  .completion-table { inline-size: 100%; }
-  .completion-table caption { color: var(--accent); font-weight: 600; text-align: start; padding: .5rem; }
-  .completion-table th { text-align: start; }
-  .category-progress { padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; }
-  .category-progress p { margin: .25rem 0 0; color: var(--muted); }
-  .category-ring { display: grid; place-items: center; inline-size: 4.7rem; aspect-ratio: 1; position: relative; margin-block: .35rem; }
-  .category-ring::before {
-    content: ''; position: absolute; inset: 0; border-radius: 50%;
-    background: conic-gradient(var(--accent) var(--filled), var(--border) var(--filled));
-    mask-image: radial-gradient(transparent 58%, black 61%);
-  }
-  @media (forced-colors: active) {
-    .category-ring::before { forced-color-adjust: none; background: conic-gradient(Highlight var(--filled), CanvasText var(--filled)); }
-  }
-  .shard-kind { display: flex; align-items: center; gap: .35rem; }
   .mastery-upgrade { display: block; color: var(--muted); font-size: .85em; }
   .mastery-completed { flex-wrap: wrap; }
   .mastery-completed p:empty { margin: 0; }
-  .incarnon-link { display: flex; align-items: center; gap: .6rem; }
-  .incarnon-card progress { max-inline-size: 8rem; }
   .mastery-table { overflow: auto; }
   .mastery-table table { min-inline-size: 46rem; }
   .pin { padding: .2rem .4rem; min-block-size: 24px; color: var(--accent); }

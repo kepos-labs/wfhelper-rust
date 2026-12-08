@@ -1,3 +1,6 @@
+@import '../../renderer/fonts/fonts.css';
+@import './electronAppearance.css';
+
 :root {
   font: calc(14px * var(--app-text-scale, 1))/1.45 "Segoe UI", system-ui, sans-serif;
   color-scheme: light dark;
@@ -39,16 +42,8 @@ button:disabled { opacity: .48; cursor: default; }
 .relic-quotes button[aria-disabled=true] { opacity: .48; cursor: default; }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.shell { display: grid; grid-template-columns: min(var(--sidebar-width, 196px), 38vw) minmax(0, 1fr); min-height: 100vh; }
-.shell.compact-sidebar { grid-template-columns: 60px minmax(0, 1fr); }
+.shell { display: grid; min-height: 100vh; }
 aside { background: var(--sidebar); border-inline-end: 1px solid var(--border); padding: 1.4rem .8rem; }
-.sidebar-toggle { margin: 0 .65rem .45rem; line-height: 1; padding: .3rem .6rem; }
-.compact-sidebar .app-sidebar { padding-inline: .25rem; }
-.compact-sidebar .brand { text-align: center; padding-inline: 0; }
-.compact-sidebar .sidebar-toggle { display: block; margin-inline: auto; }
-.compact-sidebar nav button { text-align: center; padding-inline: .25rem; }
-.brand { font-size: 1.3rem; font-weight: 720; padding: 0 .65rem 1.1rem; }
-.brand span { color: var(--accent); }
 nav { display: grid; gap: .25rem; }
 nav span, nav button { padding: .45rem .65rem; }
 nav button { text-align: left; background: transparent; border-color: transparent; }
@@ -110,6 +105,5 @@ button[aria-pressed=true] { border-color: var(--accent); background: var(--selec
 .inventory-detail { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .inventory-detail code { overflow-wrap: anywhere; color: var(--muted); }
 @media (max-width: 810px) {
-  .shell { grid-template-columns: min(var(--sidebar-width, 196px), 29vw) minmax(0, 1fr); }
   aside { padding-inline: .5rem; }
 }

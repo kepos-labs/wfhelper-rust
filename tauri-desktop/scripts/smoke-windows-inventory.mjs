@@ -141,6 +141,7 @@ async function click(selector, label) {
 
 const clickView = name => click('nav button', name);
 const clickWizard = name => click('dialog[open] button', name);
+const closeSacrifice = () => click('dialog[data-sacrifice-detail][open] button[aria-label="Fermer"]', '×');
 const settings = '.source-settings';
 const hasText = (selector, label) => evaluate(`
   [...document.querySelectorAll(${text(selector)})].some(node => node.textContent.trim() === ${text(label)})
@@ -225,6 +226,7 @@ async function exerciseMasteryCollectionFilters() {
       .some(state => state.textContent.trim() === 'Manquant')
   `));
   // e2e/mastery-breakdown.spec.ts at WFHelper 06fa6897 preserves counts across both presentations.
+  await click('main .mastery-breakdown summary', 'Progression par catégorie');
   const breakdown = () => evaluate(`
     (() => {
       const progress = document.querySelector('.category-progress progress[aria-label="Warframes"]');
@@ -320,7 +322,7 @@ async function exerciseMasteryNestedObjective() {
       return true;
     })()
   `));
-  await click('main button[aria-label="Épingler Keratinos"]', '☆');
+  await click('main button[aria-label="Épingler Keratinos"][aria-pressed=false]', '');
   await click('main button', 'Objectifs');
   await waitFor('the scoped Keratinos objective and its nested Gallium deficit', () => evaluate(`
     (() => {
@@ -449,10 +451,10 @@ async function exerciseSyndicateRecipe() {
     (() => {
       const card = [...document.querySelectorAll('main article')].find(article =>
         article.querySelector('h3')?.textContent.trim() === 'Entrati');
-      const target = [...(card?.querySelectorAll('button') ?? [])]
-        .find(button => button.textContent.trim() === 'Rang 2');
-      if (!target || card.querySelector(':scope > p')?.textContent.replace(/\\s+/g, ' ').trim()
-          !== 'STRANGER · 5 000 points') return false;
+      const target = card?.querySelector('[data-syndicate-goal="2"]');
+      const standing = card?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext').replace(/\\s+/g, ' ');
+      const rank = card?.querySelector('.syndicate-rank')?.textContent.trim();
+      if (!target || standing !== '5 000 points' || !rank?.includes('STRANGER')) return false;
       if (target.getAttribute('aria-pressed') !== 'true') target.click();
       return true;
     })()
@@ -485,8 +487,11 @@ async function exerciseSyndicateRecipe() {
   const changed = stock(27, 9, 4, 4);
   await writeSnapshot(changed);
   await waitFor('the same focused Gallium component updated without reopening the tree', () => hasGallium(4));
-  await clickWizard('Fermer');
-  await waitFor('the Keratinos sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
+  await closeSacrifice();
+  await waitFor('the Keratinos sacrifice dialog to close and restore focus', () => evaluate(`
+    !document.querySelector('dialog[open]') &&
+      document.activeElement?.getAttribute('aria-label') === 'Schéma · Keratinos - Lames · fiche de sacrifice'
+  `));
   console.log('Installed Windows Syndicates showed the Keratinos claim and refreshed its focused Gallium recipe component.');
   return changed;
 }
@@ -499,9 +504,12 @@ async function exerciseSharedSyndicateSacrifice() {
     PlayerLevel: 20,
     RegularCredits: 5000,
     DailyAffiliation: 2000,
-    Affiliations: ['ArbitersSyndicate', 'CephalonSudaSyndicate'].map(Tag => ({
-      Tag, Standing: 10000, Title: 1, Initiated: true,
-    })),
+    Affiliations: [
+      ...['ArbitersSyndicate', 'CephalonSudaSyndicate'].map(Tag => ({
+        Tag, Standing: 10000, Title: 1, Initiated: true,
+      })),
+      { Tag: 'RedVeilSyndicate', Standing: 372000, Title: 5, Initiated: true },
+    ],
     MiscItems: [{ ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: 1 }],
     Suits: [],
   }));
@@ -510,22 +518,40 @@ async function exerciseSharedSyndicateSacrifice() {
       (() => {
         const card = [...document.querySelectorAll('main article')]
           .find(article => article.querySelector('h3')?.textContent.trim() === ${text(name)});
-        if (!card || ![...card.querySelectorAll(':scope > p')].some(line =>
-          line.textContent.replace(/\\s+/g, ' ').includes('10 000 points'))) return false;
-        const target = [...card.querySelectorAll('button')]
-          .find(button => button.textContent.trim() === 'Rang 2');
+        const standing = card?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext').replace(/\\s+/g, ' ');
+        if (standing !== '10 000 points') return false;
+        const target = card.querySelector('[data-syndicate-goal="2"]');
         if (!target) return false;
         if (target.getAttribute('aria-pressed') !== 'true') target.click();
         return true;
       })()
     `));
   }
+  await waitFor('the final Red Veil rank has a filled track and no rank goal', () => evaluate(`
+    (() => {
+      const card = document.querySelector('[data-syndicate-card="RedVeilSyndicate"]');
+      return card?.textContent.includes('Dernier palier')
+        && card.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow') === '100'
+        && !card.querySelector('[data-syndicate-goal]');
+    })()
+  `));
+  await waitFor('the rank-two credits precede the actionable Forma tile', () => evaluate(`
+    (() => {
+      const step = document.querySelector('[data-syndicate-card="ArbitersSyndicate"] [data-syndicate-step="2"]');
+      const [credits, forma] = step?.querySelectorAll('[data-item-tile]') ?? [];
+      return credits?.matches('div[data-item-tile="credits"]')
+        && forma?.matches('button[data-item-tile="/Lotus/Types/Items/MiscItems/Forma"]');
+    })()
+  `));
   await waitFor('both rank-two sacrifices use one shared Forma', () => evaluate(`
     (() => {
       const costs = document.querySelector('.syndicate-plan');
-      const [forma] = costs?.querySelectorAll('button[aria-label="Forma · fiche de sacrifice"]') ?? [];
-      return forma?.parentElement.textContent.replace(/\\s+/g, ' ').includes('1 / 2 en stock · 1 manquant(s)')
-        && costs.textContent.replace(/\\s+/g, ' ').includes('100 000 crédits · 95 000 manquant(s)');
+      const forma = costs?.querySelector('[data-syndicate-total-item="/Lotus/Types/Items/MiscItems/Forma"]');
+      const credits = costs?.querySelector('.plan-credits');
+      return forma?.querySelector('.shortage')?.textContent.trim() === '1 / 2'
+        && forma.getAttribute('aria-label').replace(/\\s+/g, ' ').includes('1 / 2 en stock · 1 manquant(s)')
+        && credits?.textContent.replace(/\\s+/g, ' ').trim() === '100K 95K manquant(s)'
+        && credits.getAttribute('aria-label').replace(/\\s+/g, ' ') === '100 000 crédits · 95 000 manquant(s)';
     })()
   `));
   await click('main button', 'Effacer les objectifs');
@@ -536,6 +562,8 @@ async function exerciseSharedSyndicateSacrifice() {
 
 async function exerciseSidebarPersistence() {
   await clickView('Réglages');
+  await click('button[data-settings-category=appearance]', 'Apparence');
+  await click('main .sub-tabs button', 'Barre latérale');
   await click('main summary', 'Barre latérale');
   await waitFor('the installed sidebar width control to apply 276 pixels', () => evaluate(`
     (() => {
@@ -566,28 +594,44 @@ async function exerciseSidebarPersistence() {
       return true;
     })()
   `));
-  await click('button.sidebar-toggle', '«');
+  await waitFor('the installed sidebar collapses with Home on its resize control', () => evaluate(`
+    (() => {
+      const grip = document.querySelector('.sidebar-grip');
+      if (!grip || grip.offsetWidth === 0) return false;
+      grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      return true;
+    })()
+  `));
   const compactPreferences = `
     (() => {
       const toggle = document.querySelector('.sidebar-toggle');
       const buttons = [...document.querySelectorAll('nav button')];
       return toggle?.getAttribute('aria-expanded') === 'false'
-        && buttons.some(button => button.getAttribute('aria-label') === 'Rotations CI')
-        && !buttons.some(button => button.getAttribute('aria-label') === 'Wiki');
+        && buttons.some(button => button.textContent.trim() === 'Rotations CI')
+        && !buttons.some(button => button.textContent.trim() === 'Wiki');
     })()
   `;
   await waitFor('compact navigation with the edited labels and visibility', () => evaluate(compactPreferences));
   await closeInstalledApp();
   await openInstalledApp({ reuseProfile: true });
   await waitFor('the same compact navigation after reopening the installed app', () => evaluate(compactPreferences));
-  await click('button.sidebar-toggle', '»');
+  await waitFor('the saved expanded sidebar can be reopened', () => evaluate(`
+    (() => {
+      const toggle = document.querySelector('button.sidebar-toggle');
+      if (toggle?.getAttribute('aria-expanded') !== 'false') return false;
+      toggle.click();
+      return true;
+    })()
+  `));
   await clickView('Réglages');
+  await click('button[data-settings-category=appearance]', 'Apparence');
+  await click('main .sub-tabs button', 'Barre latérale');
   await click('main summary', 'Barre latérale');
   await waitFor('the previous expanded width after reopening', () =>
     evaluate("document.querySelector('#sidebar-width-control')?.value === '276'"));
   await click('main button', 'Rétablir la barre latérale');
   await waitFor('restored sidebar defaults', () => evaluate(`
-    document.querySelector('#sidebar-width-control')?.value === '196'
+    document.querySelector('#sidebar-width-control')?.value === '300'
       && [...document.querySelectorAll('nav button')].some(button => button.textContent.trim() === 'Wiki')
       && [...document.querySelectorAll('nav button')].some(button => button.textContent.trim() === 'Monde')
   `));
@@ -673,9 +717,11 @@ async function exerciseInventoryAndWorkspace() {
   const yareli = await seedSyndicateRecipes();
   await rm(preference);
   await openInstalledApp();
+  await clickWizard('Suivant');
   await clickWizard('Suivre l’instantané');
   await waitFor('the first-run assistant to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
   await waitForAutomaticSource('the missing automatic snapshot', 'Aucun inventaire disponible');
   await clickView('Inventaire');
   await writeSnapshot(stock(12, 8));
@@ -689,6 +735,7 @@ async function exerciseInventoryAndWorkspace() {
     return warning && await hasSyntheticStock(12);
   });
   await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
   await click('main button', 'Recharger la source automatique');
   await waitFor('the retained inventory confirmation after reselecting automatic tracking', () =>
     hasText('main [role=status]', 'Source enregistrée. Dernier inventaire valide conservé.'));
@@ -700,6 +747,7 @@ async function exerciseInventoryAndWorkspace() {
 
   await openInstalledApp();
   await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
   await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
   await exerciseSidebarPersistence();
   await exerciseNativeRivenPreview();
@@ -717,7 +765,7 @@ async function exerciseInventoryAndWorkspace() {
     (() => {
       const card = [...document.querySelectorAll('main article')].find(article =>
         [...article.querySelectorAll('h3')].some(title => title.textContent.trim() === 'Arbiters of Hexis'));
-      const target = [...(card?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === 'Rang 1');
+      const target = card?.querySelector('[data-syndicate-goal="1"]');
       if (!target) return false;
       target.click();
       return true;
@@ -737,7 +785,7 @@ async function exerciseInventoryAndWorkspace() {
   await waitFor('the initial Forma stock in the open sacrifice', () => hasForma(1));
   await writeSnapshot(stock(27, 9, 4));
   await waitFor('the updated Forma stock in the same sacrifice dialog', () => hasForma(4));
-  await clickWizard('Fermer');
+  await closeSacrifice();
   console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
   await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await exerciseSyndicateRecipe();
@@ -746,6 +794,7 @@ async function exerciseInventoryAndWorkspace() {
   await exerciseStockRevision();
   const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
   await waitFor('the configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
@@ -795,6 +844,8 @@ async function exerciseUpgradedTradeLedger() {
 
 async function exerciseDetachedAlertSettings() {
   await clickView('Monde');
+  await click('main button', 'Autres vues');
+  await click('main .world-secondary button', 'Fissures');
   await click('summary', 'Alertes de rotation');
   await click('.world-alerts button', 'Ouvrir les alertes en fenêtre');
   const alerts = await connectToPage('the detached rotation alert settings', url =>
@@ -883,6 +934,8 @@ async function exerciseWorldNotifications() {
   await openInstalledApp();
   await waitFor('startup without inventory configuration', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Monde');
+  await click('main button', 'Autres vues');
+  await click('main .world-secondary button', 'Fissures');
   await click('summary', 'Alertes de rotation');
   await waitFor('the persisted Baro, Cetus and Varzia settings with 15-minute anticipation', () => evaluate(`
     (() => {
@@ -909,7 +962,7 @@ async function exerciseWorldNotifications() {
   assert.ok(marker, 'Expected a unique installed World fixture marker.');
   const baroAt = (location, state) => evaluate(`[...document.querySelectorAll('main section p')].some(row =>
     row.textContent.includes(${text(location)}) && row.textContent.includes(${text(state)}))`);
-  await click('main .eras button', 'Baro');
+  await click('main [aria-label="Vues du monde"] button', 'Baro');
   await click('main header button', 'Actualiser');
   await waitFor('the active departure fixture in the installed Baro view', () => baroAt(marker, 'Départ dans'));
   console.log('Installed Windows loaded the active Baro fixture with a persisted 15-minute anticipation.');
@@ -926,11 +979,12 @@ async function exerciseWorldNotifications() {
   const alertLedger = join(roaming, applicationId, 'world-expirations.json');
   const baseline = JSON.parse(await readFile(alertLedger, 'utf8'));
   assert(!baseline.some(entry => entry.id === 'cycle-start:Cetus'), 'The initial Cetus phase scheduled a transition.');
-  await click('main .eras button', 'Cycles');
+  await click('main button[aria-expanded="false"]', 'Autres vues');
+  await click('main .world-secondary button', 'Cycles');
   const cetusPhase = phase => evaluate(`
-    [...document.querySelectorAll('main article')].some(article =>
-      article.querySelector('h2')?.textContent.trim() === 'Cetus' &&
-      article.querySelector('strong')?.textContent.trim() === ${text(phase)})
+    [...document.querySelectorAll('main .cycle-row')].some(row =>
+      row.querySelector('strong')?.textContent.trim() === 'Cetus' &&
+      row.querySelector('.cycle-phase')?.textContent.trim() === ${text(phase)})
   `);
   await waitFor('the baseline Cetus day phase', () => cetusPhase('Jour'));
   await writeFile(join(directory, 'cetus-night'), 'night', { flag: 'wx' });
@@ -940,7 +994,7 @@ async function exerciseWorldNotifications() {
   checkNotification('-Cycle');
 
   await clickView('Monde');
-  await click('main .eras button', 'Baro');
+  await click('main [aria-label="Vues du monde"] button', 'Baro');
   const vendorBoundary = Date.now() + 20_000;
   const vendorBoundaryPath = join(directory, 'vendors-boundary');
   await writeFile(vendorBoundaryPath + '.tmp', String(vendorBoundary), { flag: 'wx' });
@@ -954,7 +1008,8 @@ async function exerciseWorldNotifications() {
   await writeFile(join(directory, 'vendors-next'), 'active', { flag: 'wx' });
   await click('main header button', 'Actualiser');
   await waitFor('the active Baro visit in the actual World view', () => baroAt(vendorLocation, 'Départ dans'));
-  await click('main .eras button', 'Résurgence Prime');
+  await click('main button[aria-expanded="false"]', 'Autres vues');
+  await click('main .world-secondary button', 'Résurgence Prime');
   const expectedVarzia = process.env.WFHELPER_SMOKE_BARO_MARKER + '-varzia';
   await waitFor('the new Varzia rotation in the actual World view', () =>
     evaluate(`document.querySelector('main')?.textContent.includes(${text(expectedVarzia)})`));
@@ -989,9 +1044,9 @@ async function exerciseOnlineCodex() {
       return true;
     })()
   `));
-  const scansFor = (name, value) => evaluate(`[...document.querySelectorAll('.codex-table tbody tr')].some(row =>
-    row.querySelector('th button')?.textContent.trim() === ${text(name)} &&
-    row.cells[2]?.textContent.trim().split(' · ')[0] === ${text(value)})`);
+  const scansFor = (name, value) => evaluate(`[...document.querySelectorAll('.codex-grid [data-codex-entry]')].some(card =>
+    card.querySelector('[data-codex-card-name]')?.textContent.trim() === ${text(name)} &&
+    card.querySelector('[data-codex-scans]')?.textContent.trim() === ${text(value)})`);
   await waitFor('the base Narmer scan count', () => scansFor('Narmer Prod Crewman', '11'));
   await waitFor('the independent Eximus scan count', () => scansFor('Narmer Prod Crewman Eximus', '2'));
   await waitFor('the cooldown retaining the current Codex scans', () => evaluate(`

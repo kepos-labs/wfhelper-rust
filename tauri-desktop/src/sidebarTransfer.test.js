@@ -28,7 +28,7 @@ test('accepts only navigation from a legacy customization workspace', () => {
   assert.deepEqual(result.preferences.hidden, ['Marché']);
   assert.deepEqual(result.preferences.labels, { Monde: 'Rotations', Inventaire: 'Stock' });
   assert.equal(result.preferences.compact, true);
-  assert.equal(result.preferences.width, 196);
+  assert.equal(result.preferences.width, 300);
 });
 
 test('malformed, unsupported and unrelated exports cannot replace preferences', () => {

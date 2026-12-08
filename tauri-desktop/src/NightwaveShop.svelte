@@ -4,7 +4,7 @@
   import { worldDate } from './worldDisplay.js';
   import { filterOfferingGroups, verifiedOfferingSeason } from './nightwaveShop.js';
 
-  let { season, now, onSources } = $props();
+  let { season, now, onSources, onItem } = $props();
   let data = $state.raw(null);
   let busy = $state(false);
   let error = $state('');
@@ -82,7 +82,13 @@
                   <img src={item.image ?? item.fallbackImage} width="52" height="52" alt="" loading="lazy"
                     onerror={(event) => recoverImage(event, item)}>
                 {/if}
-                <strong>{item.label ?? item.name}{item.quantity > 1 ? ' ×' + number.format(item.quantity) : ''}</strong>
+                {#if onItem}
+                  <button type="button" class="nightwave-item" onclick={() => onItem({ ...item, name: item.label ?? item.name })}>
+                    {item.label ?? item.name}{item.quantity > 1 ? ' ×' + number.format(item.quantity) : ''}
+                  </button>
+                {:else}
+                  <strong>{item.label ?? item.name}{item.quantity > 1 ? ' ×' + number.format(item.quantity) : ''}</strong>
+                {/if}
                 <span>{item.creds == null ? 'Prix inconnu' : number.format(item.creds) + ' crédits'}</span>
                 <small>{item.always == null ? 'Disponibilité inconnue' : item.always ? 'Permanente' : 'Rotation possible'}</small>
                 {#if item.owned != null}<small>{item.owned ? 'Possédé' : 'Non possédé'}</small>{/if}
@@ -100,6 +106,7 @@
 </section>
 
 <style>
+  .nightwave-item { padding: .2rem .35rem; font-weight: 650; }
   .nightwave-shop { margin-block: 1.5rem; }
   .nightwave-shop .filters { margin-block: 1rem; }
   .nightwave-shop details { padding-block: .65rem; border-block-end: 1px solid var(--border); }

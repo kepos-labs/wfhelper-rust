@@ -10,9 +10,10 @@
 </script>
 
 <script>
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
   import { describeRivenChallenge } from './rivenChallenge.js';
+  import cardTemplate from '../../assets/RivenTemplate.webp?no-inline';
 
   const tabs = [['unveiled', 'Dévoilés'], ['veiled', 'Voilés'], ['all', 'Tous']];
   const number = new Intl.NumberFormat('fr-FR');
@@ -22,7 +23,17 @@
   let snapshot = $state.raw(null);
   let busy = $state(false);
   let warning = $state('');
-  let tab = $state('unveiled');
+  const viewKey = 'wfhelper.rivens.view';
+  const sizeKey = 'wfhelper.rivens.card-size';
+  function readPreference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function savePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch {}
+  }
+  const savedTab = readPreference(viewKey);
+  let tab = $state(tabs.some(([id]) => id === savedTab) ? savedTab : 'unveiled');
+  let cardSize = $state(readPreference(sizeKey) === 'compact' ? 'compact' : 'full');
   let query = $state('');
   let category = $state('');
   let sort = $state('name');
@@ -30,6 +41,8 @@
   let grade = $state('');
   let attributeGrade = $state('');
   let selected = $state.raw(null);
+  let detail = $state(null);
+  let detailTrigger;
   let previewRank = $state(null);
   const nativePreview = navigator.userAgent.includes('Windows');
   let overlayRow = $state.raw(null);
@@ -68,6 +81,18 @@
       ? gradeOrder(a.grade) - gradeOrder(b.grade) || collator.compare(a.name, b.name)
       : collator.compare(a.name, b.name)));
   const total = $derived(shown.reduce((sum, row) => sum + BigInt(row.quantity), 0n));
+  const unveiled = $derived(shown.filter((row) => row.filter === 'unveiled'));
+  const veiledGroups = $derived.by(() => {
+    const groups = new Map();
+    for (const row of shown) {
+      if (row.filter !== 'veiled' || row.state === 'Pile voilée') continue;
+      if (!groups.has(row.category)) groups.set(row.category, []);
+      groups.get(row.category).push(row);
+    }
+    return groups;
+  });
+  const unseen = $derived(shown.filter(row => row.filter === 'veiled' && row.state === 'Pile voilée'));
+  const unknown = $derived(shown.filter(row => row.filter === 'unknown'));
   const shownOffers = $derived(filterRivenOffers(offers?.rows ?? [], offerFilters));
   const invalidPrices = $derived(!validBounds(offerFilters.priceMin, offerFilters.priceMax));
   const invalidRerolls = $derived(!validBounds(offerFilters.rerollsMin, offerFilters.rerollsMax));
@@ -87,6 +112,27 @@
     offerError = '';
     offerBusy = false;
     matchStats = false;
+  }
+
+  async function openRiven(row, event) {
+    detailTrigger = event.currentTarget;
+    select(row);
+    await tick();
+    if (selected === row && detail && !detail.open) detail.showModal();
+  }
+
+  function closeRiven() {
+    select(null);
+    dismissStaleOverlay();
+    detailTrigger?.focus();
+    detailTrigger = null;
+  }
+
+  function setTab(value) {
+    tab = value;
+    category = statSign = grade = attributeGrade = '';
+    savePreference(viewKey, value);
+    select(null);
   }
 
   async function compareOffers() {
@@ -164,6 +210,7 @@
       const keepId = selected?.id;
       snapshot = await invoke('riven_snapshot', { loadValues });
       select(keepId ? snapshot.rows.find((row) => row.id === keepId) ?? null : null);
+      if (!selected && detail?.open) detail.close();
       if (!categories.includes(category)) category = '';
       warning = snapshot.warning ?? '';
     } catch (reason) {
@@ -192,10 +239,10 @@
 
 <div class="eras" role="group" aria-label="État des Rivens">
   {#each tabs as [value, label] (value)}
-    <button aria-pressed={tab === value} onclick={() => { tab = value; category = statSign = grade = attributeGrade = ''; select(null); }}>{label}</button>
+    <button type="button" aria-pressed={tab === value} onclick={() => setTab(value)}>{label}</button>
   {/each}
 </div>
-<div class="filters">
+<div class="filters riven-filters">
   <label class="search">Recherche<input type="search" bind:value={query} placeholder="Arme ou attribut" /></label>
   <label>Catégorie<select bind:value={category}>
     <option value="">Toutes</option>
@@ -203,6 +250,9 @@
   </select></label>
   <label>Ordre<select bind:value={sort}><option value="name">Nom</option><option value="grade">Qualité du jet</option><option value="rerolls">Relances</option></select></label>
   {#if tab !== 'veiled'}
+    <label>Cartes<select bind:value={cardSize} onchange={() => savePreference(sizeKey, cardSize)}>
+      <option value="full">Complètes</option><option value="compact">Compactes</option>
+    </select></label>
     <label>Attributs<select bind:value={statSign}><option value="">Tous</option><option value="bonus">Avec bonus</option><option value="malus">Avec malus</option></select></label>
     <div class="filter-field">
       <label for="riven-grade-family">Qualité du jet</label>
@@ -228,32 +278,76 @@
 {:else if snapshot?.source}
   <p class="mode">{number.format(total)} {total === 1n ? 'Riven' : 'Rivens'} · {shown.length} {shown.length === 1 ? 'ligne' : 'lignes'}</p>
   {#if shown.length}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-    <div class="inventory-table" role="region" aria-label="Rivens filtrés" tabindex="0">
-      <table>
-        <thead><tr>
-          <th scope="col">Arme ou type</th><th scope="col">État</th><th scope="col">Jet</th>
-          <th scope="col">Relances</th><th scope="col">Quantité</th>
-        </tr></thead>
-        <tbody>
-          {#each shown as row (row)}
-            <tr class:selected={selected === row}>
-              <th scope="row"><button aria-pressed={selected === row} onclick={() => select(row)}>{row.name}</button></th>
-              <td>{row.state}</td><td>{row.grade ?? '—'}</td>
-              <td>{row.rerolls ?? '—'}</td><td>{number.format(BigInt(row.quantity))}</td>
-            </tr>
+    {#if unveiled.length}
+      <div class="riven-grid" data-riven-card-size={cardSize}>
+        {#each unveiled as row (row)}
+          <article data-riven-card={row.id ?? undefined}>
+            <button type="button" class="riven-card" class:full={cardSize === 'full'} aria-haspopup="dialog"
+              aria-label={'Détail du Riven · ' + row.name} onclick={(event) => openRiven(row, event)}
+              style:--riven-template={'url("' + cardTemplate + '")'}>
+              <span class="riven-card-title">{row.name}</span>
+              <span class="riven-card-grade" data-riven-grade>{row.grade ?? '—'}</span>
+              {#if row.dissolve_endo != null}<span class="riven-card-endo">{number.format(row.dissolve_endo)} Endo</span>{/if}
+              <span class="riven-card-stats">
+                {#each row.attributes as attribute}
+                  <span class:negative={!attribute.positive}>
+                    <strong>{displayValue(attribute)}</strong> {attribute.label}{#if attribute.grade} · {attribute.grade}{/if}
+                  </span>
+                {/each}
+              </span>
+              <span class="riven-card-meta">
+                <span>MR {row.mastery ?? '—'}</span>
+                <span>{row.rerolls == null ? 'Relances inconnues' : number.format(row.rerolls) + ' relance(s)'}</span>
+              </span>
+              {#if row.rank != null}
+                <span class="riven-rank" aria-label={'Rang ' + row.rank + ' sur 8'}>
+                  {#each Array(8) as _, rank}<i class:filled={rank < row.rank} aria-hidden="true"></i>{/each}
+                </span>
+              {/if}
+            </button>
+          </article>
+        {/each}
+      </div>
+    {/if}
+    {#each [...veiledGroups] as [name, group] (name)}
+      <section class="veiled-group" aria-label={'Rivens voilés · ' + name}>
+        <h2>{name} <span>×{group.reduce((sum, row) => sum + BigInt(row.quantity), 0n).toLocaleString('fr-FR')}</span></h2>
+        {#each group as row (row)}
+          {@const task = row.challenge ? describeRivenChallenge(row.challenge) : null}
+          <button type="button" class="veiled-row" aria-haspopup="dialog" onclick={(event) => openRiven(row, event)}>
+            <strong>{row.name}</strong><span>{task?.goal ?? 'Aucun défi assigné'}</span>
+            {#if task?.fraction != null}
+              <progress max="1" value={task.fraction} aria-label="Progression du défi"></progress>
+              <span>{number.format(task.progress)} / {number.format(task.required)}</span>
+            {/if}
+          </button>
+        {/each}
+      </section>
+    {/each}
+    {#if unseen.length || unknown.length}
+      <section class="veiled-group" aria-label="Autres Rivens">
+        <h2>{unseen.length ? 'Rivens voilés à équiper' : 'Rivens non identifiés'}</h2>
+        <div class="unseen-grid">
+          {#each [...unseen, ...unknown] as row (row)}
+            <button type="button" aria-haspopup="dialog" onclick={(event) => openRiven(row, event)}>
+              <strong>{row.name}</strong><span>×{number.format(BigInt(row.quantity))}</span>
+              <small>{row.filter === 'veiled' ? 'Équipe le mod pour afficher son défi' : row.state}</small>
+            </button>
           {/each}
-        </tbody>
-      </table>
-    </div>
+        </div>
+      </section>
+    {/if}
   {:else}
     <p class="empty">Aucun Riven pour ces filtres.</p>
   {/if}
 {/if}
 
-{#if selected && shown.includes(selected)}
-  <section class="riven-detail" aria-label="Mod sélectionné">
-    <h2>{selected.name}</h2>
+<dialog class="riven-detail" aria-labelledby="selected-riven-name" bind:this={detail} onclose={closeRiven}>
+  {#if selected}
+    <header>
+      <h2 id="selected-riven-name">{selected.name}</h2>
+      <form method="dialog"><button type="submit">Fermer</button></form>
+    </header>
     <p>{selected.category} · {selected.state}</p>
     <dl>
       <div><dt>Rang du mod</dt><dd>{selected.rank ?? '—'}</dd></div>
@@ -397,11 +491,50 @@
         </div>
       {/if}
     {/if}
-  </section>
-{/if}
+  {/if}
+</dialog>
 
 <style>
-  .riven-detail { margin-top: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+  .eras { border-block-end: 1px solid var(--border); gap: .3rem; }
+  .eras button { padding: .5rem .75rem; border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); }
+  .eras button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); }
+  .riven-filters label { min-inline-size: 0; }
+  .riven-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 1.25rem; }
+  .riven-grid[data-riven-card-size="compact"] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: .75rem; }
+  .riven-grid article { min-inline-size: 0; }
+  .riven-card { display: grid; width: 100%; gap: .35rem; position: relative; text-align: start; padding: .75rem; overflow-wrap: anywhere; }
+  .riven-card.full {
+    width: min(100%, 18rem); margin-inline: auto; aspect-ratio: 316 / 400; grid-template-rows: 1fr;
+    border: 0; background: var(--riven-template) center / 100% 100% no-repeat;
+    color: #fff; padding: 0; font-family: var(--electron-display, system-ui);
+    text-shadow: 0 1px 5px #000, 0 1px 8px #000;
+  }
+  .riven-card-title { min-inline-size: 0; font-weight: 700; font-size: 1.1rem; }
+  .riven-card-grade { color: var(--accent); font-weight: 800; }
+  .riven-card-endo { font-size: .78rem; }
+  .riven-card-stats { display: grid; gap: .1rem; font-size: .84rem; }
+  .riven-card-stats .negative { color: var(--warning); }
+  .riven-card-meta { display: flex; justify-content: space-between; gap: .25rem; font-size: .82rem; }
+  .riven-rank { display: flex; justify-content: center; gap: .22rem; }
+  .riven-rank i { width: .44rem; height: .44rem; border: 1px solid #53667c; background: #222c3c; }
+  .riven-rank .filled { border-color: #5ec8ff; background: #5ec8ff; box-shadow: 0 0 6px #5ec8ff; }
+  .riven-card.full > span { position: absolute; }
+  .riven-card.full .riven-card-title { inset: 49% 13% auto; text-align: center; }
+  .riven-card.full .riven-card-grade { inset: 9% 15% auto auto; font-size: 1.15rem; color: #f0c95c; }
+  .riven-card.full .riven-card-endo { inset: 18% 14% auto auto; }
+  .riven-card.full .riven-card-stats { inset: 58% 13% auto; text-align: center; line-height: 1.12; }
+  .riven-card.full .riven-card-stats > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .riven-card.full .riven-card-meta { inset: 83% 19% auto; }
+  .riven-card.full .riven-rank { inset: 93% 15% auto; }
+  .veiled-group { margin-block: 1rem; }
+  .veiled-group h2 { font-size: 1.05rem; }
+  .veiled-group h2 span { color: var(--muted); }
+  .veiled-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; width: 100%; margin-block: .4rem; text-align: start; }
+  .veiled-row progress { width: 5rem; accent-color: var(--accent); }
+  .unseen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: .65rem; }
+  .unseen-grid button { display: grid; align-content: center; gap: .3rem; }
+  .riven-detail { width: min(58rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1rem; background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+  .riven-detail::backdrop { background: rgb(0 0 0 / 55%); }
   dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
   dt { color: var(--muted); }
   dd { margin: 0; }

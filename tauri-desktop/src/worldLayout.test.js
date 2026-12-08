@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_WORLD_LAYOUT, WORLD_LAYOUT_PRESETS, normalizeWorldLayout, normalizeWorldPresets,
-  normalizeWorldLayouts, saveWorldPreset, updateWorldLayout,
+  normalizeWorldLayouts, planWorldOverview, saveWorldPreset, updateWorldLayout,
 } from './worldLayout.js';
 
 test('stored overview normalizes obsolete modules and keeps new panels available', () => {
@@ -50,9 +50,9 @@ test('named presets preserve layout snapshots and refuse implicit overwrite', ()
 
 test('legacy layouts keep separated invasions adjacent to and hidden with their old panel', () => {
   const saved = normalizeWorldLayout({ order: ['week', 'activities', 'cycles'], hidden: ['activities'] });
-  assert.deepEqual(saved.order.slice(0, 4), ['week', 'activities', 'invasions', 'cycles']);
-  assert.deepEqual(saved.hidden, ['activities', 'invasions']);
-  assert.deepEqual(updateWorldLayout(saved, 'invasions', 'hide').hidden, ['activities']);
+  assert.deepEqual(saved.order.slice(0, 3), ['week', 'invasions', 'cycles']);
+  assert.deepEqual(saved.hidden, ['invasions']);
+  assert.deepEqual(updateWorldLayout(saved, 'invasions', 'hide').hidden, []);
   assert.doesNotThrow(() => normalizeWorldLayout({ order: ['activities'], hidden: {} }));
 });
 
@@ -80,11 +80,27 @@ test('moves a panel by identity and cannot hide the last visible panel', () => {
 test('a panel retains its chosen column across presets and reload without moving other panels', () => {
   const left = updateWorldLayout(DEFAULT_WORLD_LAYOUT, 'cycles', 'left');
   const right = updateWorldLayout(left, 'baro', 'right');
-  assert.deepEqual(right.columns, { cycles: 1, baro: 2 });
+  assert.deepEqual(right.columns, { ...DEFAULT_WORLD_LAYOUT.columns, baro: 2 });
   assert(!right.wide.includes('baro'));
   assert.deepEqual(right.order, DEFAULT_WORLD_LAYOUT.order);
   const saved = saveWorldPreset([], 'Deux colonnes', right)[0].layout.wide;
   assert.deepEqual(normalizeWorldLayout(JSON.parse(JSON.stringify(saved))), right);
-  assert.deepEqual(updateWorldLayout(right, 'baro', 'auto').columns, { cycles: 1 });
-  assert.deepEqual(normalizeWorldLayout({ columns: { cycles: 99, invalid: 2 } }).columns, {});
+  assert.deepEqual(updateWorldLayout(right, 'baro', 'auto').columns, DEFAULT_WORLD_LAYOUT.columns);
+  assert.deepEqual(normalizeWorldLayout({
+    order: DEFAULT_WORLD_LAYOUT.order, columns: { cycles: 99, invalid: 2 },
+  }).columns, {});
+});
+
+test('overview keeps independent columns and the same panel order on narrow windows', () => {
+  const layout = normalizeWorldLayout(null);
+  const left = ['cycles', 'resets', 'resurgence', 'circuit', 'teshin', 'fissures'];
+  const right = ['fissure-alerts', 'invasions', 'darvo', 'vendors', 'nightwave'];
+  assert.deepEqual(planWorldOverview(layout, layout.order, true), [
+    { id: 'week' }, { id: 'cycles', columns: [left, right] }, { id: 'baro' }, { id: 'bounties' },
+  ]);
+  assert.deepEqual(planWorldOverview(layout, layout.order, false).map(row => row.id), [
+    'week', ...left, ...right, 'baro', 'bounties',
+  ]);
+  const available = layout.order.filter(id => id !== 'darvo');
+  assert.deepEqual(planWorldOverview(layout, available, true)[1].columns[0], left);
 });
