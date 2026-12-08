@@ -250,7 +250,28 @@ jobs:
             # ureq checks ALL_PROXY before HTTPS_PROXY.
             $env:ALL_PROXY = $env:HTTPS_PROXY
             $env:NO_PROXY = 'localhost,127.0.0.1'
-            $fixtureJson = curl.exe --silent --show-error --fail --max-time 10 --proxy $env:HTTPS_PROXY 'https://api.warframestat.us/pc'
+            # The disposable CA publishes no revocation service. Verify its chain
+            # and the endpoint name in an isolated TLS context for this probe.
+            $fixtureJson = @'
+          import http.client
+          import ssl
+          import sys
+
+          port, ca = sys.argv[1:]
+          host = "api.warframestat.us"
+          context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+          context.load_verify_locations(cafile=ca)
+          connection = http.client.HTTPSConnection("127.0.0.1", int(port), context=context, timeout=10)
+          connection.set_tunnel(host, 443)
+          try:
+              connection.request("GET", "/pc")
+              response = connection.getresponse()
+              if response.status != 200:
+                  raise SystemExit(f"World fixture returned HTTP {response.status}")
+              print(response.read().decode("utf-8"))
+          finally:
+              connection.close()
+          '@ | & python.exe - $port $root
             if ($LASTEXITCODE -ne 0 -or ($fixtureJson | ConvertFrom-Json).voidTrader.location -ne $env:WFHELPER_SMOKE_BARO_MARKER) {
               throw 'The verified HTTPS fixture did not return the expected Baro visit.'
             }

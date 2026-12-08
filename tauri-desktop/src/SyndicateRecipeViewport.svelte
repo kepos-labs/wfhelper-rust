@@ -114,12 +114,20 @@
 </div>
 
 <style>
-  .tree-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding-block: .4rem; }
+  .tree-toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding-block: .4rem; }
   output { min-inline-size: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; }
   .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .tree-grip { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
   .tree-grip.dragging { cursor: grabbing; }
-  .tree-viewport { max-block-size: min(22rem, 55dvh); overflow: auto; overscroll-behavior: contain;
+  .tree-viewport { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain;
     border: 1px solid var(--border); border-radius: .45rem; }
-  .tree-content { inline-size: max-content; min-inline-size: 100%; padding-inline-end: .7rem; }
+  .tree-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    padding: .8rem;
+  }
 </style>

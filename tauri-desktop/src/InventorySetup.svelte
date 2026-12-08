@@ -203,7 +203,7 @@
       <label class="setup-source">
         <input type="radio" name="inventory-setup-source" value="automatic" bind:group={selected} />
         <span><strong>warframe-api-helper</strong> <small>Recommandé</small>
-          <span>Suit le fichier <code>inventory.json</code> écrit par le helper de Sainan pendant que tu joues. Le helper lit la mémoire du jeu.</span>
+          <span>Suit le fichier <code>inventory.json</code> de Sainan. Le helper lit la mémoire du jeu et produit un relevé à chaque lancement.</span>
         </span>
       </label>
     {/if}
@@ -222,7 +222,7 @@
     <p role="status">{#if helperStatus?.installed}
       Helper{helperStatus.version ? ' ' + helperStatus.version : ''} téléchargé.
       Ouvre son dossier et lance <code>warframe-api-helper.exe</code> pendant que Warframe est ouvert.
-      Ensuite, choisis Suivre l’instantané.
+      Choisis ensuite Suivre l’instantané. Pour obtenir un nouveau relevé, relance le helper.
     {/if}</p>
   {/if}
   <p>Monde et les offres publiques du Marché restent accessibles sans inventaire. Tu peux connecter ton stock plus tard dans Réglages.</p>

@@ -8,6 +8,7 @@ mod api_helper_install;
 mod arbitration_reminders;
 mod foundry_view;
 mod history_view;
+mod inventory_follow;
 mod inventory_source;
 mod inventory_sets;
 mod pet_genetics;
@@ -22,7 +23,6 @@ mod reward_capture;
 mod relic_picker;
 mod reward_live;
 mod reward_ocr;
-#[cfg(windows)]
 mod reward_signals;
 mod riven_view;
 mod settings_about;
@@ -781,6 +781,8 @@ fn main() {
                 history_view::inventory::Recorder::new(directory.join("local-inventory-stats.json"))
             });
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
+            drop(library);
+            inventory_follow::start(app.handle());
             world_windows::restore_on_launch(app.handle().clone());
             Ok(())
         })

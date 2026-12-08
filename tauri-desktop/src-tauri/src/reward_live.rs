@@ -753,6 +753,7 @@ pub(crate) mod native {
                             hide(&window);
                         }
                     }
+                    RewardSignal::LoggedIn | RewardSignal::MissionEnded => {}
                 }
             }
             if let Some((anchor, expires)) = visible {

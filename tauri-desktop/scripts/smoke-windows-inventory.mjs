@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { basename, dirname, join, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -30,6 +30,7 @@ assert(originalPreference.toString('utf8').replace(/^\uFEFF/, '').trim() === '{"
 const synthetic = await mkdtemp(join(process.env.RUNNER_TEMP, 'wfhelper-inventory-smoke-'));
 const appdata = join(synthetic, 'roaming');
 const snapshot = join(appdata, 'WFHelper', 'api-helper', 'inventory.json');
+const journal = join(synthetic, 'EE.log');
 const syntheticItem = '/Lotus/Types/Items/MiscItems/Rubedo';
 const gallium = '/Lotus/Types/Items/MiscItems/Gallium';
 const blade = '/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBlade';
@@ -99,6 +100,7 @@ async function openInstalledApp({ reuseProfile = false, priceSource } = {}) {
       ...(priceSource ? { WFHELPER_PRICE_PILOT_URL: priceSource } : {}),
       APPDATA: appdata,
       LOCALAPPDATA: join(synthetic, 'local'),
+      WFHELPER_EE_LOG: journal,
       WEBVIEW2_USER_DATA_FOLDER: join(synthetic, `webview-${launch}`),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
@@ -485,6 +487,18 @@ async function exerciseSyndicateRecipe() {
       item.textContent.trim() === 'Keratinos - Lames → Keratinos · 2')
   `));
   await clickWizard('Afficher l’arbre de fabrication');
+  await waitFor('the crafting tree footer visible below its canvas', () => evaluate(`
+    (() => {
+      const dialog = document.querySelector('dialog[data-sacrifice-detail][open]');
+      const viewport = dialog?.querySelector('#sacrifice-recipe-content .tree-viewport');
+      const footer = dialog?.querySelector('#sacrifice-recipe-content .recipe-summary');
+      if (!viewport?.clientHeight || !footer?.clientHeight || !footer.querySelector('dl')?.textContent.includes('Coût total')) return false;
+      const bounds = footer.getBoundingClientRect();
+      return bounds.top >= viewport.getBoundingClientRect().bottom
+        && bounds.bottom <= dialog.getBoundingClientRect().bottom + 1
+        && bounds.bottom <= innerHeight;
+    })()
+  `));
   await click('dialog[open] button[aria-label="Gallium · sources d’acquisition"]', 'Gallium');
   const hasGallium = stock => evaluate(`
     Boolean(document.activeElement?.id === 'sacrifice-component-title' &&
@@ -733,6 +747,10 @@ async function exerciseManagedHelper() {
   const helper = join(helperDir, 'warframe-api-helper.exe');
   const managedSnapshot = join(helperDir, 'inventory.json');
 
+  const started = Math.floor(Date.now() / 1000) * 1000;
+  const date = new Date(started);
+  const utc = date.toUTCString().replace(/^([A-Za-z]+), (\d+) ([A-Za-z]+) (\d+) (\S+) GMT$/, '$1 $3 $2 $5 $4');
+  await writeFile(journal, `0.000 Sys [Diag]: Current time: fixture [UTC: ${utc}]\n`);
   await openInstalledApp();
   await clickView('Réglages');
   await click('button[data-settings-category=inventory]', 'Inventaire');
@@ -761,9 +779,16 @@ async function exerciseManagedHelper() {
 
   await clickWizard('Suivre l’instantané');
   await waitFor('the inventory configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
-  await clickView('Inventaire');
-  // Simulate the output file in the managed folder without starting the downloaded helper.
+  // Time for the watcher to start tailing while the source is selected.
+  await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await waitForAutomaticSource('the unavailable inventory before the first export', 'Aucun inventaire disponible');
+  await delay(4500);
   await writeSnapshot(stock(31, 8), managedSnapshot);
+  const uptime = ((Date.now() - started) / 1000).toFixed(3);
+  await appendFile(journal, `${uptime} Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=true\n`);
+  await waitForAutomaticSource('the inventory appearing in the open settings', 'Inventaire chargé', managedSnapshot);
+  await clickView('Inventaire');
   await waitFor('stock from the managed snapshot on the open Inventory view', () => hasSyntheticStock(31));
   await writeSnapshot(stock(47, 8), managedSnapshot);
   await waitFor('a second managed snapshot without reconnecting the source', () => hasSyntheticStock(47));

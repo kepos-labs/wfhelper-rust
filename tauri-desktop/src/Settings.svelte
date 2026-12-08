@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
   import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
@@ -9,7 +9,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources } = $props();
+  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges } = $props();
   const categories = [['inventory', 'Inventaire'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
@@ -110,17 +110,23 @@
       : 'Taille appliquée pour cette session. L’enregistrement est indisponible.';
   }
 
-  onMount(async () => {
+  onMount(() => {
     invoke('about_versions').then((value) => { if (!destroyed) versions = value; }).catch(() => {});
     if (windows) void loadOverlayLayout(overlayPanel);
-    await refreshInventorySource();
   });
 
-  async function refreshInventorySource() {
+  $effect(() => {
+    void inventoryFileChanges;
+    untrack(() => refreshInventorySource(false));
+  });
+
+  async function refreshInventorySource(clearFeedback = true) {
     if (inventoryBusy || pickerOpen || exportBusy) return;
     inventoryBusy = true;
-    inventoryError = '';
-    inventoryStatus = '';
+    if (clearFeedback) {
+      inventoryError = '';
+      inventoryStatus = '';
+    }
     try { inventory = await invoke('inventory_source'); }
     catch (reason) { inventoryError = String(reason); }
     finally { inventoryBusy = false; }
@@ -332,7 +338,7 @@
   </form>
   <p role="status">{inventoryStatus}</p>
   {#if inventoryError}<p class="notice" id="inventory-source-error" role="alert">{inventoryError}</p>{/if}
-  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={refreshInventorySource}>Vérifier la source</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => refreshInventorySource()}>Vérifier la source</button>
   <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy || inventory?.disabled} onclick={exportInventory}>Exporter l’inventaire…</button>
   <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={openInventorySetup}>Choisir un mode d’inventaire…</button>
   <p role="status">{exportStatus}</p>

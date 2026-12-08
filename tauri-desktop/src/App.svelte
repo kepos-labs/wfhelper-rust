@@ -141,6 +141,7 @@
   };
   let sidebarStatus = $state('');
   let inventoryState = $state(null);
+  let inventoryFileChanges = $state(0);
   let statusRequest = null;
   const inventoryStatus = $derived({
     ready: 'Inventaire chargé',
@@ -572,6 +573,7 @@
       } catch {}
     }
     let unlistenWorldLink;
+    let unlistenInventory;
     let disposed = false;
     listen('world-open-link', ({ payload: [destination, item] }) => {
       if (destination === 'sources') showItemSources(item);
@@ -579,6 +581,16 @@
     }).then(unlisten => {
       if (disposed) unlisten();
       else unlistenWorldLink = unlisten;
+    }).catch(() => {});
+    const refreshVisibleInventory = () => {
+      if (document.hidden) return;
+      inventoryFileChanges += 1;
+      void updateInventoryStatus();
+      if (view === 'Reliques') void refresh(false);
+    };
+    listen('inventory-file-updated', refreshVisibleInventory).then(unlisten => {
+      if (disposed) unlisten();
+      else unlistenInventory = unlisten;
     }).catch(() => {});
     checkBaroWishes();
     const updateWishes = () => {
@@ -595,8 +607,12 @@
       refreshVisibleWorld();
       if (!document.hidden) void updateInventoryStatus();
     }, WORLD_POLL_MS);
-    document.addEventListener('visibilitychange', refreshVisibleWorld);
-    window.addEventListener('focus', refreshVisibleWorld);
+    const refreshVisibleData = () => {
+      refreshVisibleWorld();
+      refreshVisibleInventory();
+    };
+    document.addEventListener('visibilitychange', refreshVisibleData);
+    window.addEventListener('focus', refreshVisibleData);
     refreshVisibleWorld();
     updateInventoryStatus().then((source) => {
       if (source && !source.configured) inventorySetup = 'first';
@@ -610,11 +626,12 @@
     return () => {
       disposed = true;
       unlistenWorldLink?.();
+      unlistenInventory?.();
       clearInterval(timer);
       clearInterval(baroTimer);
       clearInterval(worldTimer);
-      document.removeEventListener('visibilitychange', refreshVisibleWorld);
-      window.removeEventListener('focus', refreshVisibleWorld);
+      document.removeEventListener('visibilitychange', refreshVisibleData);
+      window.removeEventListener('focus', refreshVisibleData);
       window.removeEventListener(BARO_WISHES_EVENT, updateWishes);
       window.removeEventListener('storage', storageChanges);
     };
@@ -753,7 +770,7 @@
         {#key inventorySetup === 'settings'}
           <Settings data={world} refresh={refreshWorld} onSources={showItemSources}
             openInventorySetup={() => { inventorySetup = 'settings'; }}
-            {sidebar} {applySidebar} />
+            {sidebar} {applySidebar} {inventoryFileChanges} />
         {/key}
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>

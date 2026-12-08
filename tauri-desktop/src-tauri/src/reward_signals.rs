@@ -1,4 +1,4 @@
-//! Read-only, forward-only signals for Warframe's relic picker and reward choice.
+//! Read-only signals from Warframe's local journal.
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -24,6 +24,8 @@ pub(crate) enum RewardSignal {
     Closed,
     PickerOpened(Option<&'static str>),
     PickerClosed,
+    LoggedIn,
+    MissionEnded,
 }
 
 struct PickerSession {
@@ -33,6 +35,7 @@ struct PickerSession {
 
 pub(crate) struct RewardTail {
     path: PathBuf,
+    inventory_only: bool,
     cursor: Option<u64>,
     checkpoint: Vec<u8>,
     partial: Vec<u8>,
@@ -47,9 +50,28 @@ pub(crate) struct RewardTail {
 }
 
 impl RewardTail {
+    #[cfg(any(windows, test))]
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
-        let mut tail = Self {
+        let mut tail = Self::new(path, false);
+        let mut file = File::open(&tail.path)?;
+        tail.seek_to_end(&mut file)?;
+        Ok(tail)
+    }
+
+    pub(crate) fn for_inventory(path: PathBuf, skip_existing: bool) -> Self {
+        let mut tail = Self::new(path, true);
+        if skip_existing {
+            if let Ok(mut file) = File::open(&tail.path) {
+                let _ = tail.seek_to_end(&mut file);
+            }
+        }
+        tail
+    }
+
+    fn new(path: PathBuf, inventory_only: bool) -> Self {
+        Self {
             path,
+            inventory_only,
             cursor: None,
             checkpoint: Vec::new(),
             partial: Vec::new(),
@@ -61,13 +83,24 @@ impl RewardTail {
             picker_closed_at: None,
             last_picker_pattern: None,
             mission_era: None,
-        };
-        let file = File::open(&tail.path)?;
-        tail.seek_to_end(file)?;
-        Ok(tail)
+        }
     }
 
-    fn seek_to_end(&mut self, mut file: File) -> io::Result<()> {
+    fn start_new_file(&mut self, mut file: File) -> io::Result<()> {
+        if self.inventory_only {
+            self.seek_to_end(&mut file)?;
+            // Login may arrive in the first flush of a new game log.
+            let start = self.cursor.unwrap_or(0).saturating_sub(MAX_APPEND_BYTES);
+            self.checkpoint = read_checkpoint(&mut file, start)?;
+            self.cursor = Some(start);
+            self.skip_partial = self.checkpoint.last().is_some_and(|byte| *byte != b'\n');
+            Ok(())
+        } else {
+            self.seek_to_end(&mut file)
+        }
+    }
+
+    fn seek_to_end(&mut self, file: &mut File) -> io::Result<()> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(
@@ -77,14 +110,14 @@ impl RewardTail {
         }
         let end = metadata.len();
         let mut header = Vec::new();
-        (&mut file)
+        (&mut *file)
             .take(end.min(HEADER_BYTES))
             .read_to_end(&mut header)?;
         self.utc_offset_ms = header
             .split_inclusive(|&byte| byte == b'\n')
             .filter_map(|line| line.strip_suffix(b"\n").and_then(stamped_line))
             .find_map(|(uptime, event)| utc_offset(event, uptime));
-        self.checkpoint = read_checkpoint(&mut file, end)?;
+        self.checkpoint = read_checkpoint(file, end)?;
         self.cursor = Some(end);
         self.partial.clear();
         self.skip_partial = self.checkpoint.last().is_some_and(|byte| *byte != b'\n');
@@ -103,7 +136,7 @@ impl RewardTail {
             Err(error) => return Err(error),
         };
         let Some(cursor) = self.cursor else {
-            self.seek_to_end(file)?;
+            self.start_new_file(file)?;
             return Ok(signals);
         };
         let len = file.metadata()?.len();
@@ -112,7 +145,7 @@ impl RewardTail {
             || read_checkpoint(&mut file, cursor)? != self.checkpoint
         {
             self.reset_screens(&mut signals);
-            self.seek_to_end(file)?;
+            self.start_new_file(file)?;
             return Ok(signals);
         }
         let now_ms = now
@@ -220,6 +253,27 @@ impl RewardTail {
         };
         let age = now.saturating_sub(time);
         if !(-2_000..=MAX_AGE_MS).contains(&age) {
+            return;
+        }
+        if self.inventory_only {
+            let signal = if event.split_once(" [Info]: ").is_some_and(|(_, message)| {
+                message
+                    .strip_prefix("ThemedMainMenu.lua: ")
+                    .unwrap_or(message)
+                    .strip_prefix("MainMenu::LoginDone result=true")
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            }) {
+                Some(RewardSignal::LoggedIn)
+            } else if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
+                || event.contains("TopMenu.lua: Abort:")
+            {
+                Some(RewardSignal::MissionEnded)
+            } else {
+                None
+            };
+            if let Some(signal) = signal.filter(|signal| !signals.contains(signal)) {
+                signals.push(signal);
+            }
             return;
         }
         if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
@@ -510,6 +564,38 @@ mod tests {
         fn drop(&mut self) {
             let _: io::Result<()> = fs::remove_file(Path::new(&self.0));
         }
+    }
+
+    #[test]
+    fn inventory_tail_ignores_old_lines_and_incomplete_or_failed_logins() {
+        let file = Fixture::new();
+        file.append("48.000 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=true\n");
+        let mut tail = RewardTail::for_inventory(file.0.clone(), true);
+        assert!(tail.poll(at(49)).unwrap().is_empty());
+        file.append("50.000 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=false\n");
+        file.append("50.100 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=tr");
+        assert!(tail.poll(at(51)).unwrap().is_empty());
+        file.append("ue\n51.200 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), vec![RewardSignal::LoggedIn]);
+        assert!(tail.poll(at(53)).unwrap().is_empty());
+        file.append("54.000 Sys [Info]: EOM missionLocationUnlocked=fixture\n");
+        file.append("55.000 Script [Info]: TopMenu.lua: Abort: fixture\n");
+        assert_eq!(tail.poll(at(56)).unwrap(), vec![RewardSignal::MissionEnded]);
+    }
+
+    #[test]
+    fn inventory_tail_reads_the_first_flush_when_the_game_creates_its_log() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("EE.log");
+        let mut tail = RewardTail::for_inventory(path.clone(), true);
+        assert!(tail.poll(at(0)).unwrap().is_empty());
+        fs::write(&path, format!(
+            "{HEADER}16.880 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=true\n"
+        )).unwrap();
+        let now = at(17);
+        assert!(tail.poll(now).unwrap().is_empty());
+        assert_eq!(tail.poll(now).unwrap(), vec![RewardSignal::LoggedIn]);
+        assert!(tail.poll(now).unwrap().is_empty());
     }
 
     #[test]

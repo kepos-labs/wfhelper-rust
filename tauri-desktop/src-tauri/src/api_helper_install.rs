@@ -206,13 +206,20 @@ pub(crate) async fn api_helper_install_status() -> Result<InstallStatus, String>
 }
 
 #[tauri::command]
-pub(crate) async fn install_api_helper() -> Result<InstallStatus, String> {
+pub(crate) async fn install_api_helper(app: tauri::AppHandle) -> Result<InstallStatus, String> {
     #[cfg(windows)]
-    return tauri::async_runtime::spawn_blocking(windows::install)
-        .await
-        .map_err(|error| error.to_string())?;
+    return tauri::async_runtime::spawn_blocking(move || {
+        let status = windows::install()?;
+        crate::inventory_follow::reload(&app, true);
+        Ok(status)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     #[cfg(not(windows))]
-    Err(unsupported())
+    {
+        let _ = app;
+        Err(unsupported())
+    }
 }
 
 #[tauri::command]

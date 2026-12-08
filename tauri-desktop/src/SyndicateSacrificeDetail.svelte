@@ -639,42 +639,46 @@
     && !ancestors.includes(node.id) && !ancestors.includes(node.recipe_product_id)}
   {@const expanded = branch?.open ? filterExpandedRecipeChildren(branch.children, treeFilters) : []}
   {@const expandedPath = branch?.open && branch.product !== node.id ? [...path, branch.product] : path}
-  <li>
-    <div class="detail-title">
-      <RelicImage image={node.image} fallback={node.fallback_image} size={24} />
-      {#if ancestors.length}
-        {#if !node.children.length}
-          <button type="button" aria-label={node.name + ' · sources d’acquisition'}
-            onclick={(event) => inspectComponent(node, path, event.currentTarget)}>{node.name}</button>
-        {:else}
-          <strong>{node.name}</strong>
-        {/if}
+  {@const stockId = 'recipe-stock-' + encodeURIComponent(JSON.stringify(path))}
+  {@const stock = `${treeAmount(node.owned)} / ${treeAmount(node.needed)} en stock`}
+  {#snippet cardFace()}
+    <span class="recipe-card-image"><RelicImage image={node.image} fallback={node.fallback_image} size={48} /></span>
+    <strong>{node.name}</strong>
+  {/snippet}
+  <li class="recipe-node">
+    <article class="recipe-card" class:covered={BigInt(node.missing) === 0n}>
+      {#if ancestors.length && !node.children.length}
+        <button class="recipe-card-face" type="button" aria-label={node.name + ' · sources d’acquisition'}
+          aria-describedby={stockId}
+          onclick={(event) => inspectComponent(node, path, event.currentTarget)}>{@render cardFace()}</button>
+      {:else}
+        <div class="recipe-card-face">{@render cardFace()}</div>
       {/if}
-      {#if node.is_blueprint}<span>Schéma</span>{/if}
-      <span>{treeAmount(node.needed)} requis · {treeAmount(node.owned)} en stock · {treeAmount(node.missing)} manquant(s)</span>
-    </div>
-    {#if node.output != null}
-      <p>Rendement · {treeAmount(node.output)} par fabrication
-        {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
-        {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
-    {/if}
-    {#if canExpand && expansionDepth === inlineDepthLimit}
-      <button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
-        aria-label={'Ouvrir la recette de ' + node.name + ' séparément'}
-        onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey, nodePath: path })}>Ouvrir la recette séparément</button>
-    {:else if canExpand}
-      <button type="button" aria-expanded={branch?.open ?? false}
-        aria-disabled={branch?.busy || branch?.unavailable || (recipeStale && !branch?.children)}
-        aria-label={(branch?.open ? 'Replier la recette de ' : 'Déplier la recette de ') + node.name}
-        onclick={(event) => toggleRecipeBranch(node, path, ancestors, event.currentTarget)}>
-        {branch?.open ? 'Replier la recette' : 'Déplier la recette'}
-      </button>
-      {#if branch?.busy}<small>Recherche de la recette…</small>{/if}
-      {#if branch?.status}<p role="status">{branch.status}</p>{/if}
-      {#if branch?.open && !expanded.length}<p>Aucun composant visible avec ces filtres.</p>{/if}
-    {/if}
+      <small id={stockId}>{stock}</small>
+      {#if node.is_blueprint}<small>Schéma</small>{/if}
+      {#if node.output != null}
+        <p>{treeAmount(node.output)} par fabrication
+          {#if node.credits != null} · {treeAmount(node.credits)} crédits{/if}
+          {#if node.seconds != null} · {foundryDuration(node.seconds)}{/if}</p>
+      {/if}
+      {#if canExpand && expansionDepth === inlineDepthLimit}
+        <button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
+          aria-label={'Ouvrir la recette de ' + node.name + ' séparément'}
+          onclick={() => loadRecipe(node.id, { quantity: node.missing, returnKey, nodePath: path })}>Ouvrir la recette séparément</button>
+      {:else if canExpand}
+        <button type="button" aria-expanded={branch?.open ?? false}
+          aria-disabled={branch?.busy || branch?.unavailable || (recipeStale && !branch?.children)}
+          aria-label={(branch?.open ? 'Replier la recette de ' : 'Déplier la recette de ') + node.name}
+          onclick={(event) => toggleRecipeBranch(node, path, ancestors, event.currentTarget)}>
+          {branch?.open ? 'Replier la recette' : 'Déplier la recette'}
+        </button>
+        {#if branch?.busy}<small>Recherche de la recette…</small>{/if}
+        {#if branch?.status}<p role="status">{branch.status}</p>{/if}
+        {#if branch?.open && !expanded.length}<p>Aucun composant visible avec ces filtres.</p>{/if}
+      {/if}
+    </article>
     {#if node.children.length || expanded.length}
-      <ul class="recipe-tree">
+      <ul class="recipe-branches">
         {#each node.children as child}
           {@render recipeNode(child, path, expansionDepth)}
         {/each}
@@ -842,7 +846,7 @@
     <button type="button" aria-disabled={recipeBusy} onclick={previousRecipe}>Revenir à la recette précédente</button>
   {/if}
   {#if recipeTree}
-    <section id="sacrifice-recipe-content" aria-labelledby="sacrifice-recipe-title"
+    <section id="sacrifice-recipe-content" class="recipe-content" aria-labelledby="sacrifice-recipe-title"
       hidden={!recipeVisible || selectedComponent !== null}>
       <h3 id="sacrifice-recipe-title">Arbre de fabrication</h3>
       <h4 tabindex="-1" bind:this={recipeHeading}>{recipeTree.root.name}</h4>
@@ -854,48 +858,59 @@
         <label><input type="checkbox" bind:checked={hideCompleted} onchange={() => fitRecipe()} /> Masquer les branches complètes</label>
         <label><input type="checkbox" bind:checked={hideBlueprints} onchange={() => fitRecipe()} /> Masquer les schémas</label>
       </div>
-      <SyndicateRecipeViewport bind:this={recipeViewport}>
-        {#if visibleRecipe}
-          <ul class="recipe-tree">{@render recipeNode(visibleRecipe)}</ul>
-        {:else}
-          <p>Aucune branche visible avec ces filtres.</p>
-        {/if}
-      </SyndicateRecipeViewport>
-      <h4>Récapitulatif de fabrication</h4>
-      <dl>
-        <div><dt>Coût total</dt><dd>{recipeSummary.credits == null ? 'Inconnu' : treeAmount(recipeSummary.credits) + ' crédits'}</dd></div>
-        <div><dt>Durée minimale estimée</dt><dd>{recipeSummary.minSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.minSeconds)}</dd></div>
-        <div><dt>Durée estimée avec branches successives</dt><dd>{recipeSummary.maxSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.maxSeconds)}</dd></div>
-      </dl>
-      {#each [['Schémas manquants', recipeSummary.blueprints], ['Ressources manquantes', recipeSummary.materials]] as [label, rows] (label)}
-        <h5>{label}</h5>
-        {#if rows.length}
-          <ul class="recipe-tree">
-            {#each rows as row (row.id)}
-              <li>{row.name} · {treeAmount(row.owned)} / {treeAmount(row.needed)}</li>
+      <div class="recipe-canvas">
+        <SyndicateRecipeViewport bind:this={recipeViewport}>
+          {#if recipeTree.used_for?.length}
+            <section class="recipe-uses" aria-label="Utilisé pour fabriquer">
+              <h5>Utilisé pour fabriquer</h5>
+              <ul class="recipe-consumers">
+                {#each recipeTree.used_for as consumer (consumer.id)}
+                  {@const returnKey = 'consumer:' + consumer.id}
+                  <li><button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
+                    onclick={() => loadRecipe(consumer.id, { returnKey })}>
+                    <RelicImage image={consumer.image} fallback={consumer.fallback_image} size={42} />
+                    {consumer.name}
+                  </button></li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
+          {#if visibleRecipe}
+            <ul class="recipe-root">{@render recipeNode(visibleRecipe)}</ul>
+          {:else}
+            <p>Aucune branche visible avec ces filtres.</p>
+          {/if}
+        </SyndicateRecipeViewport>
+      </div>
+      <footer class="recipe-summary">
+        <h4>Récapitulatif de fabrication</h4>
+        <div class="recipe-summary-layout">
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scroll area must work from the keyboard.) -->
+          <div class="recipe-summary-needs" role="region" aria-label="Schémas et ressources manquants" tabindex="0">
+            {#each [['Schémas manquants', recipeSummary.blueprints], ['Ressources manquantes', recipeSummary.materials]] as [label, rows] (label)}
+              <h5>{label}</h5>
+              {#if rows.length}
+                <ul>
+                  {#each rows as row (row.id)}
+                    <li>{row.name} · {treeAmount(row.owned)} / {treeAmount(row.needed)}</li>
+                  {/each}
+                </ul>
+              {:else}
+                <p>Aucun manque</p>
+              {/if}
             {/each}
-          </ul>
-        {:else}
-          <p>Aucun manque</p>
-        {/if}
-      {/each}
-      {#if recipeTree.used_for?.length}
-        <h4>Utilisé pour fabriquer</h4>
-        <ul class="recipe-consumers">
-          {#each recipeTree.used_for as consumer (consumer.id)}
-            {@const returnKey = 'consumer:' + consumer.id}
-            <li><button type="button" aria-disabled={recipeBusy || recipeStale} use:rememberRecipeButton={returnKey}
-              onclick={() => loadRecipe(consumer.id, { returnKey })}>
-              <RelicImage image={consumer.image} fallback={consumer.fallback_image} size={24} />
-              {consumer.name}
-            </button></li>
-          {/each}
-        </ul>
-      {/if}
+          </div>
+          <dl>
+            <div><dt>Coût total</dt><dd>{recipeSummary.credits == null ? 'Inconnu' : treeAmount(recipeSummary.credits) + ' crédits'}</dd></div>
+            <div><dt>Durée minimale estimée</dt><dd>{recipeSummary.minSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.minSeconds)}</dd></div>
+            <div><dt>Durée estimée avec branches successives</dt><dd>{recipeSummary.maxSeconds == null ? 'Durée inconnue' : foundryDuration(recipeSummary.maxSeconds)}</dd></div>
+          </dl>
+        </div>
+      </footer>
     </section>
   {/if}
   {#if recipeBusy}<p>Recherche de la recette…</p>{/if}
-  <p role="status">{recipeStatus}</p>
+  <p class="recipe-status" role="status">{recipeStatus}</p>
   {#if showItemDetails}
     {@render marketPrice(item, prices[item.id])}
     {#if acquisition[item.id]?.rows?.length}
@@ -1031,13 +1046,126 @@
   .relic-source { inline-size: 100%; }
   .relic-source summary { cursor: pointer; }
   .relic-source summary span { margin-inline-start: .6rem; }
-  .recipe-tree { list-style: none; padding-inline-start: .65rem; }
-  .recipe-tree li { border-inline-start: 1px solid var(--border); padding: .3rem 0 .3rem .6rem; }
-  .recipe-tree p { margin: .25rem 0; color: var(--muted); }
+  dialog.recipe-mode[open]:has(.recipe-content:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    block-size: min(45rem, 85dvh);
+  }
+  dialog.recipe-mode:has(.recipe-content:not([hidden])) .sacrifice-header { flex: none; }
+  .sacrifice-body:has(.recipe-content:not([hidden])),
+  .recipe-content:not([hidden]),
+  .recipe-canvas {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-block-size: 0;
+  }
+  .recipe-content { container-type: inline-size; }
+  .recipe-content > h3, .recipe-content > h4 { flex: none; margin-block: .2rem; }
+  .recipe-filters, .recipe-summary { flex: none; }
+  .recipe-canvas { min-block-size: 8rem; }
+  .recipe-status:empty { margin: 0; }
+  .recipe-summary {
+    margin-block-start: .5rem;
+    padding-block-start: .45rem;
+    border-block-start: 1px solid var(--border);
+    font-size: .75rem;
+  }
+  .recipe-summary h4 { margin: 0 0 .25rem; }
+  .recipe-summary h5, .recipe-summary p, .recipe-summary ul, .recipe-summary dl { margin: 0; }
+  .recipe-summary h5:not(:first-child) { margin-block-start: .3rem; }
+  .recipe-summary ul { padding: 0; list-style: none; }
+  .recipe-summary-layout { display: grid; gap: .4rem 1rem; }
+  .recipe-summary-needs {
+    max-block-size: min(8rem, 22dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-inline-end: .25rem;
+  }
+  .recipe-summary dl { display: grid; gap: .25rem; }
+  .recipe-summary dl > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .35rem;
+  }
+  .recipe-summary dd { flex: none; }
+  @container (min-width: 39rem) {
+    .recipe-summary-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 19rem); align-items: end; }
+  }
+  .recipe-root, .recipe-branches { margin: 0; padding: 0; list-style: none; }
+  .recipe-node { position: relative; display: flex; flex-direction: column; align-items: center; }
+  .recipe-card {
+    display: flex;
+    flex-direction: column;
+    inline-size: 7.5rem;
+    margin-inline: .35rem;
+    border: 1px solid var(--border);
+    border-radius: .55rem;
+    background: var(--control);
+    text-align: center;
+    font-size: .75rem;
+  }
+  .recipe-card.covered { border-color: color-mix(in srgb, var(--success, #4caf74) 55%, var(--border)); }
+  .recipe-card-face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .2rem;
+    inline-size: 100%;
+    padding: .35rem;
+    font-size: inherit;
+    overflow-wrap: anywhere;
+  }
+  button.recipe-card-face { background: transparent; border: 0; color: inherit; }
+  button.recipe-card-face:hover { background: var(--panel); }
+  .recipe-card p { margin: 0; padding: .2rem .35rem; color: var(--muted); }
+  .recipe-card > button { white-space: normal; font-size: inherit; }
+  .recipe-card-image { display: grid; place-items: center; inline-size: 3rem; block-size: 3rem; }
+  .recipe-branches { position: relative; display: flex; align-items: flex-start; padding-block-start: .8rem; }
+  .recipe-branches::before, .recipe-branches > .recipe-node::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: 50%;
+    inset-block-start: 0;
+    inline-size: 1px;
+    block-size: .8rem;
+    background: var(--border);
+  }
+  .recipe-branches > .recipe-node { padding-block-start: .8rem; }
+  .recipe-branches > .recipe-node:not(:only-child)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    border-block-start: 1px solid var(--border);
+  }
+  .recipe-branches > .recipe-node:first-child::before { inset-inline-start: 50%; }
+  .recipe-branches > .recipe-node:last-child::before { inset-inline-end: 50%; }
   .recipe-filters { display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
   .recipe-filters label { display: inline-flex; gap: .4rem; align-items: center; min-block-size: 44px; cursor: pointer; }
   .recipe-filters input { accent-color: var(--accent); }
-  .recipe-consumers { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; list-style: none; }
-  .recipe-consumers button { display: inline-flex; gap: .35rem; align-items: center; }
+  .recipe-uses { text-align: center; }
+  .recipe-uses h5 { margin: 0 0 .45rem; }
+  .recipe-consumers {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    max-inline-size: 42rem;
+    gap: .45rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .recipe-consumers button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .2rem;
+    inline-size: 4.5rem;
+    padding: .35rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: .75rem;
+  }
   [role="status"]:empty { margin: 0; }
 </style>

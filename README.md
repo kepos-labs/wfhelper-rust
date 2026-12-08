@@ -24,6 +24,8 @@ Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement, l�
 
 L’assistant reste accessible depuis **Réglages → Inventaire → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. Les imports JSON et AlecaFrame lisent le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
 
+Sur le candidat de test, la connexion au jeu et la fin d’une mission invitent Rust à relire l’export local du helper. Pour créer un nouveau relevé sans autre producteur actif, relancez le helper. Le suivi conserve le dernier relevé valide quand une écriture est incomplète.
+
 Sous Linux, les imports JSON et AlecaFrame permettent de connecter l’inventaire. La collecte directe depuis le jeu reste à intégrer.
 
 ### Scans du Codex
