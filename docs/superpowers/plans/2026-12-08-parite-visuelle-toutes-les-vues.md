@@ -159,6 +159,28 @@ Le parcours Keratinos a aussi été rejoué avec le backend Rust dans le vrai We
 | Monde → Cycles planétaires | Mêmes cycles à 1 200 et 650 px utiles. Cinq cloches. Activation Cetus au clavier et maintien de l’état après repli et rechargement. Le délai des cycles accepte 0 et 120, refuse 121 et laisse Baro et fissures à 30 dans le scénario. Un profil existant conserve son délai antérieur pour les cycles. Preuves `D:/Temp/world-cycle-bells-*`. | La réception d’une notification de changement de phase à 0 minute reste à confirmer dans le paquet. Le bouton de détachement et la langue diffèrent. |
 | Maîtrise → Objectifs → Besoins communs | Même stock et mêmes deux recettes. Panneau apparié à 1 082,50 et environ 537 px utiles. Trois puis une colonne, lignes de 31,06 px, taux et ordre identiques. Entrée et Espace conservent le focus, les Sources du Gallium ouvrent le Wiki et un coût partiel reste sans pourcentage. Captures synthétiques dans `D:/Temp/wfhelper-planner-pair-gpr85E`. | La paire utilise un backend simulé côté Rust. Les libellés, l’anneau de focus et la position globale de l’encadré diffèrent. Les autres cartes d’objectifs et la feuille de route restent à comparer. |
 
+## Vérification de la préversion 0.1.5
+
+Le tag `rust-v0.1.5` pointe sur `e33ba70f`. Les recettes [Windows NSIS](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47997922702), [Linux DEB/AppImage](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47997922693) et [CI](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47997922712) ont réussi sur ce SHA. Le paquet Windows couvre le déclenchement de lecture de l’inventaire, la couverture de 12 % pour le Gallium de Keratinos, le récapitulatif du sacrifice et le changement de phase de Cetus avec un délai de 0 minute. Linux couvre le démarrage des deux formats, les scénarios installés Monde, Syndicats et Maîtrise, et la conservation du profil à la mise à niveau. Les overlays restent à exercer dans Warframe.
+
+Comparaison Windows de l’exécutable extrait du NSIS publié et de l’exécutable extrait du NSIS local `ee1925f3`. Trois démarrages alternés, même instantané synthétique antidaté, répertoires WebView2 et AppData isolés. Le relevé initial est pris sur la vue de démarrage avant de naviguer vers Maîtrise et Inventaire. Il utilise un instantané configuré, donc il ne mesure pas un démarrage sans source d’inventaire.
+
+| Médiane | Base `ee1925f3` | `0.1.5` | Écart |
+| --- | ---: | ---: | ---: |
+| Installateur NSIS | 7,55 Mio | 6,89 Mio | −0,66 Mio |
+| Mémoire privée de l’arbre au démarrage | 224,4 Mio | 254,2 Mio | +29,8 Mio |
+| Mémoire privée du processus Rust avec Inventaire ouvert | 18,8 Mio | 19,4 Mio | +0,6 Mio |
+| Mémoire privée de l’arbre avec Inventaire ouvert | 255,4 Mio | 301,0 Mio | +45,6 Mio |
+| Affichage de la navigation | 1 588 ms | 2 080 ms | +492 ms |
+| Affichage du titre de Maîtrise au premier clic | 39,3 ms | 46,5 ms | +7,2 ms |
+
+L’arbre de chaque essai compte sept processus. À l’ouverture, les mesures varient de 623 à 1 812 ms pour la base et de 668 à 2 181 ms pour la préversion. Le temps de départ demande donc une série plus longue. Les installateurs proviennent de chaînes différentes, ce qui empêche d’attribuer l’écart de taille au seul code. L’écart de mémoire de l’arbre est à diagnostiquer. Le journal et les mesures brutes restent sous `D:/Temp/wfhelper-perf-015-ab.log` et `D:/Temp/wfhelper-perf-015-ab/perf-summary-015-ab.json`.
+
+## Comparaisons après la préversion
+
+- **Monde → Arbitrages.** Graphify a relié `ArbiSchedule.svelte` à `filterScheduleEntries()` et à son test. Les sources Electron sont identiques entre l’index du fork `3ab39eee` et `06fa6897`. Les deux clients affichent les mêmes trois créneaux à 1 200 et 650 px utiles, isolent Hepit au clavier, retrouvent les trois créneaux après effacement et savent cocher tous les nœuds. Rust conserve les anciens préréglages explicitement vides. Preuves `D:/Temp/wfhelper-arbi-nodes-after-*`. Le tableau et le panneau de rappels restent visuellement différents. Le scénario Rust utilise un backend simulé.
+- **Syndicats → Arbre.** Les composants Electron `CraftingTree.svelte`, `CraftingTreeNode.svelte` et leur calcul `craftingTree.ts`, repérés par Graphify, correspondent à la référence figée. Le canevas Rust gagne 61 px de hauteur à 1 440 et 760 px de fenêtre. La barre compacte, les interrupteurs au clavier, le glisser-déplacer, le zoom et la mise à jour du Gallium passent dans le banc Edge. Preuves `D:/Temp/wfhelper-syndicates-pair-TYYlZ4` et référence `D:/Temp/wfhelper-syndicates-pair-wpgDm1`. Le déplacement est borné au défilement dans Rust et le paquet reste à tester sur ce changement.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

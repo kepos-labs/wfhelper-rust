@@ -1,7 +1,7 @@
 <script>
   import { tick } from 'svelte';
 
-  let { children } = $props();
+  let { filters, children } = $props();
   let viewport;
   let content;
   let zoom = $state(1);
@@ -60,6 +60,8 @@
 
   function startDrag(event) {
     if (event.button !== 0 || drag) return;
+    if (event.currentTarget === viewport && (event.pointerType === 'touch'
+      || event.target.closest('button, a, input, select, textarea, label, summary'))) return;
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag = {
@@ -94,31 +96,57 @@
 </script>
 
 <div class="tree-toolbar">
-  <button type="button" aria-label="Réduire l’arbre" disabled={zoom <= minimum} onclick={() => adjustZoom(0.9)}>−</button>
-  <output aria-label="Zoom de l’arbre">{percentage.format(zoom)}</output>
-  <button type="button" aria-label="Agrandir l’arbre" disabled={zoom >= maximum} onclick={() => adjustZoom(1.1)}>+</button>
-  <button type="button" onclick={fit}>Ajuster l’arbre à la vue</button>
-  <button type="button" class="tree-grip" class:dragging={drag !== null}
-    aria-label="Déplacer l’arbre avec les flèches ou en glissant"
-    title="Utilise les flèches ou fais glisser cette poignée"
-    onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={stopDrag}
-    onpointercancel={stopDrag} onlostpointercapture={stopDrag} onkeydown={keyPan}>Déplacer</button>
+  {@render filters()}
+  <div class="tree-controls">
+    <button type="button" class="tree-grip" class:dragging={drag !== null}
+      aria-label="Déplacer l’arbre avec les flèches ou en glissant"
+      title="Utilise les flèches ou fais glisser cette poignée"
+      onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={stopDrag}
+      onpointercancel={stopDrag} onlostpointercapture={stopDrag} onkeydown={keyPan}>Déplacer</button>
+    <button type="button" aria-label="Réduire l’arbre" disabled={zoom <= minimum} onclick={() => adjustZoom(0.9)}>−</button>
+    <button type="button" aria-label="Agrandir l’arbre" disabled={zoom >= maximum} onclick={() => adjustZoom(1.1)}>+</button>
+    <button type="button" aria-label="Ajuster l’arbre à la vue" title="Ajuster l’arbre à la vue" onclick={fit}>↺</button>
+    <output aria-label="Zoom de l’arbre">{percentage.format(zoom)}</output>
+  </div>
 </div>
 <span class="visually-hidden" aria-live="polite">{movement}</span>
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tree uses native keyboard scrolling.) -->
 <div class="tree-viewport" role="region" aria-label="Vue de l’arbre de fabrication"
-  tabindex="0" bind:this={viewport} use:wheel>
+  tabindex="0" bind:this={viewport} use:wheel class:dragging={drag !== null}
+  onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={stopDrag}
+  onpointercancel={stopDrag} onlostpointercapture={stopDrag}>
   <div class="tree-content" bind:this={content} style:zoom>
     {@render children()}
   </div>
 </div>
 
 <style>
-  .tree-toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding-block: .4rem; }
-  output { min-inline-size: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; }
+  .tree-toolbar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .25rem .75rem;
+    padding-block: .25rem;
+  }
+  .tree-controls { display: flex; align-items: center; margin-inline-start: auto; gap: .15rem; }
+  .tree-controls button {
+    min-block-size: 1.8rem;
+    padding: .2rem .4rem;
+    border-color: transparent;
+    background: transparent;
+    font: inherit;
+    font-size: .75rem;
+  }
+  .tree-controls button:hover:not(:disabled) { background: var(--control); }
+  output { min-inline-size: 3rem; font-size: .75rem; text-align: center; font-variant-numeric: tabular-nums; }
   .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .tree-grip { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
-  .tree-grip.dragging { cursor: grabbing; }
+  .tree-viewport { cursor: grab; }
+  .tree-grip.dragging, .tree-viewport.dragging { cursor: grabbing; }
+  .tree-viewport.dragging { user-select: none; }
+  .tree-viewport:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
   .tree-viewport { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain;
     border: 1px solid var(--border); border-radius: .45rem; }
   .tree-content {

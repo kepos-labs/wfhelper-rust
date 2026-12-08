@@ -5,8 +5,9 @@ La référence est l’interface Electron de la version visée, dans l’état m
 ## 1. Établir la référence avant le premier changement
 
 - Noter la version ou le SHA Electron, la vue et le chemin réel pour y arriver. Ouvrir la vue, descendre en bas de page et exercer les sous-onglets, sections, filtres, sélecteurs et fenêtres concernés. Si le binaire et les sources présentent deux comportements différents, identifier la variante demandée. Utiliser les captures fournies pour lever le doute.
+- Interroger Graphify sur la vue Electron dans le graphe de `kepos-labs/wfhelper-rust`. Relever les composants, modules de calcul, données, appels IPC et tests liés. Noter le SHA indexé. S’il diffère de la référence Electron ou du candidat Tauri, vérifier les fichiers concernés au bon commit ou comparer leurs blobs Git. Poursuivre la lecture directe lorsque le graphe ne couvre pas un chemin.
 - Lire la vue parente **et** les composants qu’elle appelle. Relever les règles de [thème](../src/styles/tokens.css), de [composants](../src/styles/components.css) et de [mise en page adaptative](../src/styles/responsive.css), y compris les polices et icônes réellement utilisées. Retrouver la condition qui masque un élément ou change le nombre de colonnes.
-- Dresser une courte liste de correspondances pour le lot, dans les notes de travail ou la PR. Pour chaque état, consigner le chemin Electron, le contenu et l’action attendus, l’emplacement Tauri à adapter et la vérification prévue. Un composant déjà présent peut être déplacé ou raccordé. Une fonctionnalité absente reste explicitement à porter.
+- Dresser une courte liste de correspondances pour le lot, dans les notes de travail ou la PR. Pour chaque état, consigner le chemin Electron, le contenu et l’action attendus, l’emplacement Tauri à adapter et la vérification prévue. Préciser ce qui est repris directement et quelles dépendances Electron doivent être raccordées aux commandes et préférences Tauri existantes.
 
 ## 2. Comparer à conditions égales
 

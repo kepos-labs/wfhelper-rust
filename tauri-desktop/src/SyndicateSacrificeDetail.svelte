@@ -854,12 +854,18 @@
         <p>Ce schéma permet de fabriquer {recipeTree.root.name}.{recipeHistory.length
           ? '' : ' Le sacrifice demande le schéma lui-même.'}</p>
       {/if}
-      <div class="recipe-filters">
-        <label><input type="checkbox" bind:checked={hideCompleted} onchange={() => fitRecipe()} /> Masquer les branches complètes</label>
-        <label><input type="checkbox" bind:checked={hideBlueprints} onchange={() => fitRecipe()} /> Masquer les schémas</label>
-      </div>
       <div class="recipe-canvas">
         <SyndicateRecipeViewport bind:this={recipeViewport}>
+          {#snippet filters()}
+            <div class="recipe-filters">
+              <label>Masquer les branches complètes
+                <input type="checkbox" role="switch" bind:checked={hideCompleted} onchange={() => fitRecipe()} />
+              </label>
+              <label>Masquer les schémas
+                <input type="checkbox" role="switch" bind:checked={hideBlueprints} onchange={() => fitRecipe()} />
+              </label>
+            </div>
+          {/snippet}
           {#if recipeTree.used_for?.length}
             <section class="recipe-uses" aria-label="Utilisé pour fabriquer">
               <h5>Utilisé pour fabriquer</h5>
@@ -1142,8 +1148,40 @@
   .recipe-branches > .recipe-node:first-child::before { inset-inline-start: 50%; }
   .recipe-branches > .recipe-node:last-child::before { inset-inline-end: 50%; }
   .recipe-filters { display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
-  .recipe-filters label { display: inline-flex; gap: .4rem; align-items: center; min-block-size: 44px; cursor: pointer; }
-  .recipe-filters input { accent-color: var(--accent); }
+  .recipe-filters label {
+    display: inline-flex;
+    gap: .4rem;
+    align-items: center;
+    min-block-size: 1.8rem;
+    font-size: .75rem;
+    cursor: pointer;
+  }
+  .recipe-filters input {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    inline-size: 2.25rem;
+    block-size: 1.125rem;
+    padding: .125rem;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--control);
+    cursor: inherit;
+  }
+  .recipe-filters input::before {
+    content: "";
+    inline-size: .75rem;
+    block-size: .75rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .recipe-filters input:checked { justify-content: flex-end; background: var(--accent); color: var(--bg-deep, #0c1018); }
+  .recipe-filters input:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
+  @media (forced-colors: active) {
+    .recipe-filters input { appearance: auto; inline-size: auto; }
+    .recipe-filters input::before { content: none; }
+  }
   .recipe-uses { text-align: center; }
   .recipe-uses h5 { margin: 0 0 .45rem; }
   .recipe-consumers {

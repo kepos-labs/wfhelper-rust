@@ -135,7 +135,7 @@
   }
 
   function setNodes(selection) {
-    selectedNodes = selection;
+    selectedNodes = selection?.length ? selection : null;
     changeFilters();
   }
 
@@ -260,10 +260,10 @@
       </div>
       <ul class="node-list">
         {#each shownNodes as [id, node] (id)}
-          {@const active = nodeSelection === null || nodeSelection.has(id)}
-          <li class:chosen={active && nodeSelection !== null}>
+          {@const active = nodeSelection?.has(id) ?? false}
+          <li class:chosen={active}>
             <label class="inline"><input type="checkbox" checked={active} aria-label={node.node}
-              onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, nodes.map(([entry]) => entry)))}>
+              onchange={() => setNodes(toggleArbitrationNode(selectedNodes, id, []))}>
               <span>{node.node}{#if node.mission}<small>{node.mission}</small>{/if}</span></label>
             {#if node.faction}<span class="faction-dot" data-faction={node.faction} title={node.faction}></span>{/if}
             <button type="button" class="favorite" aria-label={'Favori · ' + node.node} aria-pressed={starred.has(id)}
@@ -275,8 +275,8 @@
         {/each}
       </ul>
       <div class="node-buttons">
-        <button type="button" onclick={() => setNodes(null)}>Tous les nœuds</button>
-        <button type="button" onclick={() => setNodes([])}>Aucun nœud</button>
+        <button type="button" onclick={() => setNodes(nodes.map(([id]) => id))}>Tous les nœuds</button>
+        <button type="button" onclick={() => setNodes(null)}>Effacer la sélection</button>
       </div>
     <section class="arbitration-panel" aria-label="Préréglages">
       <h3>Préréglages</h3>
@@ -428,6 +428,7 @@
   .nodes-heading h3 { margin: 0; font-size: inherit; letter-spacing: .06em; text-transform: uppercase; }
   .arbitration-node-search { margin-block: .5rem; }
   .arbitration-node-search input { inline-size: 100%; }
+  .node-list input[type='checkbox'] { accent-color: var(--accent); }
   .node-buttons { display: flex; gap: .5rem; margin-block: .5rem; }
   .node-buttons button { flex: 1 1 0; }
   .arbitration-filters {
