@@ -770,7 +770,27 @@ async function exerciseManagedHelper() {
   await clickView('Réglages');
   await click('button[data-settings-category=inventory]', 'Inventaire');
   await waitForAutomaticSource('the managed automatic inventory source', 'Inventaire chargé', managedSnapshot);
-  console.log('Installed Windows downloaded the verified Warframe API Helper 1.1.2 and followed two synthetic snapshots from its managed folder.');
+
+  await clickView('Inventaire');
+  await mkdir(dirname(snapshot), { recursive: true });
+  await writeSnapshot(stock(53, 8), snapshot);
+  await waitFor('a newer snapshot in the Electron helper folder', () => hasSyntheticStock(53));
+  await writeSnapshot('{"MiscItems":[', managedSnapshot);
+  await waitFor('the last accepted stock across a corrupt newer export', async () =>
+    await hasSyntheticStock(53) && await evaluate(`
+      [...document.querySelectorAll('main .notice[role=status]')].some(node =>
+        node.textContent.includes('Inventaire local indisponible'))
+    `));
+  await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await click('main button', 'Recharger la source automatique');
+  await waitFor('the accepted export preserved when reconnecting automatic tracking', () =>
+    hasText('main [role=status]', 'Source enregistrée. Dernier inventaire valide conservé.'));
+  await clickView('Inventaire');
+  await waitFor('the same stock after reconnecting during a failed export', () => hasSyntheticStock(53));
+  await writeSnapshot(stock(61, 8), managedSnapshot);
+  await waitFor('the repaired export without reopening Inventory', () => hasSyntheticStock(61));
+  console.log('Installed Windows downloaded the verified Warframe API Helper 1.1.2 and followed the latest valid snapshot across the Rust and Electron helper folders.');
 }
 
 async function exerciseInventoryAndWorkspace() {

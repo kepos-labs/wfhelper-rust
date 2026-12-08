@@ -145,3 +145,14 @@ Les trois changements ci-dessous sont sur le candidat visuel local. Le navigateu
 | Maîtrise → Codex | Barre de filtres et action d’actualisation, Sources repliées par défaut, grille, fiche de l’ennemi et retour du focus au clavier. Vérification du débordement à 1 440, 760 et 460 px de fenêtre. | Les captures des deux clients n’utilisent pas la même liste d’ennemis. Rejouer le profil en ligne et la copie locale dans le paquet. |
 
 Captures synthétiques sur D: sous les préfixes « wfhelper-tracker-pair-refined- », « wfhelper-syndicates-pair-ZU9KBW », « wfhelper-codex-reference-843a » et « wfhelper-codex-rust- ».
+
+## Collecte d’inventaire
+
+| Parcours | Electron `06fa6897` | Rust/Tauri |
+| --- | --- | --- |
+| Préparation sur Windows | L’assistant installe le helper. | Depuis 0.1.4, l’assistant télécharge l’exécutable 1.1.2 et contrôle son empreinte. La recette Windows de cette préversion l’a confirmé. |
+| Production pendant une session | Electron déclenche la collecte après connexion au jeu, puis l’espace de dix minutes après un succès. | Chaque lancement manuel du helper produit un seul export. La production autonome pendant une session reste un écart. |
+| Consommation des instantanés sur Windows | Le mode automatique découvre les instantanés et surveille le fichier découvert. | Le candidat choisit le plus récent des deux exports du helper, dans son propre dossier ou dans celui d’Electron. Il conserve le dernier stock valide si une réécriture échoue, y compris si l’utilisateur reconnecte le suivi pendant l’erreur. |
+| Sources manuelles et Linux | Linux dispose aussi d’un collecteur dans l’application. Les sources manuelles entraînent leur propre lecture. | Windows et Linux savent importer un JSON ou le cache AlecaFrame, ou démarrer sans inventaire. La production intégrée sous Linux reste un écart. |
+
+La recette Windows enchaîne deux exports du dossier Rust, un export Electron plus récent, une réécriture tronquée, la reconnexion du suivi et un export réparé. Elle emploie des fichiers synthétiques. La collecte réelle et sa cadence se vérifient séparément en jeu.

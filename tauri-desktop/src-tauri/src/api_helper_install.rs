@@ -30,12 +30,23 @@ mod files {
         roaming.join("lab.kepos.wfhelper").join("api-helper")
     }
 
-    pub(super) fn snapshot(roaming: &Path) -> Option<PathBuf> {
-        let snapshot = directory(roaming).join("inventory.json");
-        fs::symlink_metadata(&snapshot)
-            .ok()
-            .filter(|metadata| metadata.is_file())
-            .map(|_| snapshot)
+    pub(crate) fn preferred_snapshot(roaming: &Path) -> PathBuf {
+        let legacy = roaming.join("WFHelper/api-helper/inventory.json");
+        let managed = directory(roaming).join("inventory.json");
+        let modified = |path: &Path| {
+            let metadata = fs::symlink_metadata(path).ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            metadata.modified().ok()
+        };
+        if modified(&managed).is_some_and(|managed_time| {
+            modified(&legacy).is_none_or(|legacy_time| managed_time >= legacy_time)
+        }) {
+            managed
+        } else {
+            legacy
+        }
     }
 
     fn matches_pin(bytes: &[u8], size: usize, digest: &[u8; 32]) -> bool {
@@ -107,7 +118,7 @@ mod files {
 }
 
 #[cfg(windows)]
-pub(crate) use windows::managed_snapshot;
+pub(crate) use files::preferred_snapshot;
 
 #[cfg(windows)]
 mod windows {
@@ -126,10 +137,6 @@ mod windows {
             .filter(|path| path.is_absolute())
             .map(|path| files::directory(&path))
             .ok_or_else(|| "Dossier d’installation du helper indisponible.".into())
-    }
-
-    pub(crate) fn managed_snapshot(roaming: &Path) -> Option<PathBuf> {
-        files::snapshot(roaming)
     }
 
     pub(super) fn status() -> InstallStatus {
@@ -242,7 +249,7 @@ mod tests {
         let directory = directory(root.path());
         super::windows::install_in(&directory).unwrap();
         assert!(is_installed(&directory.join(EXE), SIZE, &SHA256));
-        assert!(snapshot(root.path()).is_none());
+        assert!(!directory.join("inventory.json").exists());
     }
 
     #[test]
@@ -266,10 +273,10 @@ mod tests {
             panic!("already installed")
         })
         .unwrap();
-        assert!(snapshot(root.path()).is_none());
+        assert!(!directory.join("inventory.json").exists());
         fs::write(directory.join("inventory.json"), b"{}").unwrap();
         assert_eq!(
-            snapshot(root.path()).unwrap(),
+            preferred_snapshot(root.path()),
             directory.join("inventory.json")
         );
         fs::write(&helper, b"other version").unwrap();
@@ -281,5 +288,33 @@ mod tests {
         );
         assert_eq!(fs::read(helper).unwrap(), b"other version");
         assert_eq!(fs::read(directory.join("inventory.json")).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn newest_helper_snapshot_wins_and_can_switch_back_without_reconfiguring() {
+        use std::{
+            fs::FileTimes,
+            time::{Duration, SystemTime},
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("WFHelper/api-helper/inventory.json");
+        let managed = directory(root.path()).join("inventory.json");
+        let update = |path: &std::path::Path, seconds| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = fs::File::create(path).unwrap();
+            let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            file.set_times(FileTimes::new().set_modified(modified))
+                .unwrap();
+        };
+        let base = 1_700_000_000;
+
+        assert_eq!(preferred_snapshot(root.path()), legacy);
+        update(&managed, base);
+        assert_eq!(preferred_snapshot(root.path()), managed);
+        update(&legacy, base + 10);
+        assert_eq!(preferred_snapshot(root.path()), legacy);
+        update(&managed, base + 11);
+        assert_eq!(preferred_snapshot(root.path()), managed);
     }
 }

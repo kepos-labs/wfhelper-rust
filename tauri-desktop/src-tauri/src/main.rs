@@ -257,17 +257,17 @@ fn refresh_inventory(library: &mut Library) -> Result<bool, String> {
 
 fn default_inventory_path() -> Option<PathBuf> {
     #[cfg(windows)]
-    let roaming = PathBuf::from(std::env::var_os("APPDATA")?);
-    #[cfg(windows)]
-    if let Some(snapshot) = api_helper_install::managed_snapshot(&roaming) {
-        return Some(snapshot);
-    }
+    return Some(api_helper_install::preferred_snapshot(&PathBuf::from(
+        std::env::var_os("APPDATA")?,
+    )));
     #[cfg(not(windows))]
-    let roaming = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(roaming.join("WFHelper/api-helper/inventory.json"))
+    {
+        let roaming = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+        Some(roaming.join("WFHelper/api-helper/inventory.json"))
+    }
 }
 
 fn public_image(name: &str) -> Option<String> {

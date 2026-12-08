@@ -176,6 +176,8 @@ mod tests {
         assert!(inventory.revision().is_some());
 
         let other_path = directory.path().join("missing.json");
+        let (replacement, warning) = prepare_source(&inventory, &other_path, true, true).unwrap();
+        assert!(replacement.is_none() && warning.is_some());
         let (replacement, warning) = prepare_source(&inventory, &other_path, true, false).unwrap();
         assert!(replacement.unwrap().revision().is_none() && warning.is_some());
         assert!(prepare_source(&inventory, &other_path, false, false).is_err());
@@ -402,7 +404,9 @@ fn prepare_source(
     let previous = same_source.then(|| current.stamp_for(candidate)).flatten();
     match Inventory::load(candidate, previous) {
         Ok(inventory) => Ok((inventory, None)),
-        Err(error) if automatic && previous.is_some() => Ok((None, Some(error))),
+        Err(error) if automatic && same_source && current.modified().is_some() => {
+            Ok((None, Some(error)))
+        }
         Err(error) if automatic => Ok((Some(Inventory::default()), Some(error))),
         Err(error) => Err(error),
     }
