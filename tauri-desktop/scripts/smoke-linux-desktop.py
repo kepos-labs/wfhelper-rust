@@ -52,7 +52,7 @@ def click(node, name):
     if bounds.width <= 0 or bounds.height <= 0:
         raise RuntimeError(f"Button {name!r} has no screen bounds")
     subprocess.run([
-        "xdotool", "mousemove", "--sync",
+        "xdotool", "mousemove",
         str(bounds.x + bounds.width // 2), str(bounds.y + bounds.height // 2),
         "click", "1",
     ], check=True, timeout=5)
@@ -129,6 +129,18 @@ def incarnon_detail(window, weapon):
     find(detail, "the Incarnon Wiki action", lambda role, name:
          role in BUTTON_ROLES and name == "Ouvrir sur le Wiki")
     return detail
+
+
+def close_item_dialog(window, detail):
+    label = detail.name
+    deactivate = find(detail, "the item dialog close button", lambda role, name:
+                      role in BUTTON_ROLES and name == "Fermer la fiche", enabled=True)
+    activate_button(deactivate, "Fermer la fiche")
+    deadline = time.monotonic() + 5
+    while any(role == "dialog" and name == label for _, role, name in descendants(window)):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"The {label!r} dialog did not close")
+        time.sleep(0.1)
 
 
 def verify_foundry_set(window, inventory):
@@ -659,10 +671,10 @@ includes_content(window, "entrées complètes sur")
 detail = open_item_dialog(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
 includes_content(detail, fragment_progress)
-button(detail, "Fermer la fiche")
+close_item_dialog(window, detail)
 detail = open_item_dialog(window, "Archwing")
 includes_content(detail, "Scans inconnus / 4 requis")
-button(detail, "Fermer la fiche")
+close_item_dialog(window, detail)
 
 button(window, "Incarnon")
 visible_content(window, "État des armes Incarnon")
@@ -680,7 +692,7 @@ if mode == "with-inventory":
     includes_content(detail, "Arme possédée")
 else:
     includes_content(detail, "Possession inconnue")
-button(detail, "Fermer la fiche")
+close_item_dialog(window, detail)
 
 button(window, "Monde")
 visible_content(window, "Monde")
