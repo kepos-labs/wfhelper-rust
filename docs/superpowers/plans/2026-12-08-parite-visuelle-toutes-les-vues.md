@@ -146,6 +146,10 @@ Les trois changements ci-dessous sont sur le candidat visuel local. Le navigateu
 
 Captures synthétiques sur D: sous les préfixes « wfhelper-tracker-pair-refined- », « wfhelper-syndicates-pair-ZU9KBW », « wfhelper-codex-reference-843a » et « wfhelper-codex-rust- ».
 
+Les [recettes Windows NSIS](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47992435069) et [Linux DEB/AppImage](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47992435071) ont réussi sur le même commit `385bf6fd`. Windows a notamment vérifié le retour depuis l’arbre de sacrifice, le repli du groupe Netra après une recherche et l’association d’un relevé Codex. Ces scénarios installés complètent les comparaisons visuelles synthétiques.
+
+Sur le lot visuel suivant, les paires « world-overview-pair- » comparent le résumé, les cycles et le Circuit à 1 200 et 650 px utiles, avec une horloge et des données communes. Les cinq badges de cycles reprennent les couleurs de la référence et les récompenses du Circuit restent dans leurs sections. Le résumé et le suivi affichent le coût de Teshin. Un coût de zéro reste visible, un coût absent laisse le nom seul et une offre expirée laisse la tâche inactive. Les contrôles de rappel des cycles et la recette de ce rendu dans les paquets restent ouverts.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
@@ -155,7 +159,9 @@ Captures synthétiques sur D: sous les préfixes « wfhelper-tracker-pair-refine
 | Consommation des instantanés sur Windows | Le mode automatique découvre les instantanés et surveille le fichier découvert. | Le candidat choisit le plus récent des deux exports du helper, dans son propre dossier ou dans celui d’Electron. Il conserve le dernier stock valide si une réécriture échoue, y compris si l’utilisateur reconnecte le suivi pendant l’erreur. |
 | Sources manuelles et Linux | Linux dispose aussi d’un collecteur dans l’application. Les sources manuelles entraînent leur propre lecture. | Windows et Linux savent importer un JSON ou le cache AlecaFrame, ou démarrer sans inventaire. La production intégrée sous Linux reste un écart. |
 
-La recette Windows enchaîne deux exports du dossier Rust, un export Electron plus récent, une réécriture tronquée, la reconnexion du suivi et un export réparé. Elle sélectionne ensuite un JSON manuel, vérifie la priorité de ce choix quand le helper écrit et contrôle sa persistance au redémarrage. Elle emploie des fichiers synthétiques. La collecte réelle et sa cadence se vérifient séparément en jeu.
+La [recette Windows de `385bf6fd`](https://github.com/kepos-labs/wfhelper-rust/actions/runs/47992435069) a validé deux exports du dossier Rust, un export Electron plus récent, une réécriture tronquée, la reconnexion du suivi et un export réparé. La recette suivante sélectionne aussi un JSON manuel, vérifie la priorité de ce choix quand le helper écrit et contrôle sa persistance au redémarrage. Les fichiers sont synthétiques. La collecte réelle et sa cadence se vérifient séparément en jeu.
+
+Les statistiques repartent du solde observé dans le nouveau fichier lorsque le chemin change. Un test du journal montre que deux gains réels de 2 et 3 crédits font 5, même si les soldes de départ des deux sources diffèrent de 90. Le Codex résout l’association depuis le dernier relevé accepté, avec vérification de son empreinte. Un export incomplet dans un autre dossier laisse donc valides les scans du relevé conservé.
 
 ### Déclencheurs de la référence Electron
 

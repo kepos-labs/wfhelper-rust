@@ -192,6 +192,15 @@
     return mode ? currentCircuit?.[mode]?.rewards ?? [] : [];
   }
 
+  function steelOfferDetail(offer) {
+    const name = offer?.name ?? offer?.reward;
+    if (!name) return '';
+    const cost = offer.cost;
+    return Number.isSafeInteger(cost) && cost >= 0
+      ? name + ' · ' + number.format(cost) + ' Essence d’acier'
+      : name;
+  }
+
   function details(id) {
     if (id === 'circuitNormal') return activities?.circuitNormal?.join(' · ');
     if (id === 'circuitSteel') return circuitSteel?.join(' · ');
@@ -292,6 +301,9 @@
     </div>
     <ul class="week-tasks">
       {#each visibleWeek as { row, live, end, automatic, current } (row.id)}
+        {@const recap = row.id === 'steel' ? (end === null ? '' : steelOfferDetail(live))
+          : [end !== null ? live?.boss : null, end !== null ? live?.reward : null, details(row.id)]
+            .filter(Boolean).join(' · ')}
         <li>
           <button type="button" onclick={() => openTracker(row.id)}>
             <div class="week-task-heading">
@@ -301,10 +313,7 @@
               </span>
             </div>
             {#if automatic?.detail}<p>{automatic.detail}</p>{/if}
-            {#if (end !== null && (live?.boss || live?.reward || (row.id === 'steel' && live?.name))) || details(row.id)}
-              <p>{[end !== null ? live?.boss ?? (row.id === 'steel' ? live?.name : null) : null,
-                end !== null ? live?.reward : null, details(row.id)].filter(Boolean).join(' · ')}</p>
-            {/if}
+            {#if recap}<p>{recap}</p>{/if}
             {#if end !== null}<p class="week-task-reset">Réinitialisation dans {remaining(end, now)}</p>{/if}
           </button>
         </li>
@@ -429,8 +438,11 @@
                     <small>{[live.name, live.salePrice == null ? null : number.format(live.salePrice) + ' platinum',
                       live.discount == null ? null : '−' + number.format(live.discount) + ' %',
                       live.remainingStock == null ? null : number.format(live.remainingStock) + ' en stock'].filter(Boolean).join(' · ')}</small>
-                  {:else if live?.boss || live?.reward || live?.season || (row.id === 'steel' && live?.name)}
-                    <small>{[live?.boss ?? (row.id === 'steel' ? live?.name : null), live?.reward, live?.season].filter(Boolean).join(' · ')}</small>
+                  {:else if row.id === 'steel'}
+                    {@const offer = steelOfferDetail(live)}
+                    {#if offer}<small>{offer}</small>{/if}
+                  {:else if live?.boss || live?.reward || live?.season}
+                    <small>{[live?.boss, live?.reward, live?.season].filter(Boolean).join(' · ')}</small>
                   {/if}
                 {/if}
               </span>

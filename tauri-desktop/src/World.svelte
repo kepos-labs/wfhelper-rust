@@ -593,7 +593,7 @@
         {@const icon = cycleIcons[cycle.kind]}
         <li class="cycle-row">
           <div class="cycle-name">
-            {#if icon}<img src={icon} width="32" height="32" alt="">{/if}
+            {#if icon}<img src={icon} width="33" height="33" alt="">{/if}
             <strong>{cycle.name}</strong>
             {#if display}<span class="cycle-phase" data-phase={cycle.phase?.toLowerCase()}>{display.phase ?? 'Phase inconnue'}</span>{/if}
           </div>
@@ -751,7 +751,7 @@
   .fissure-list, .cycle-list { list-style: none; padding: 0; margin-block: 0; }
   .fissure-list li { display: grid; align-items: center; grid-template-columns: minmax(0, min(6.4rem, 27%)) minmax(0, 1fr) max-content; gap: .5rem; padding-block: .48rem; border-block-end: 1px dashed var(--border); }
   .fissure-list li:last-child { border-block-end: 0; }
-  .fissure-tier, .cycle-phase, .fissure-steel { color: var(--selected-text); background: var(--nav-selected); border-radius: .3rem; padding: .12rem .38rem; font-size: .8rem; font-weight: 650; }
+  .fissure-tier, .fissure-steel { color: var(--selected-text); background: var(--nav-selected); border-radius: .3rem; padding: .12rem .38rem; font-size: .8rem; font-weight: 650; }
   .fissure-tier { display: inline-flex; align-items: center; justify-self: start; gap: .28rem; max-inline-size: 100%; overflow-wrap: anywhere; }
   .fissure-tier img { flex: 0 0 .95rem; inline-size: .95rem; block-size: .95rem; object-fit: contain; }
   .fissure-tier:is([data-tier='axi'],[data-tier='requiem']), .fissure-steel { color: var(--warning); background: var(--panel); border: 1px solid var(--border); }
@@ -766,10 +766,28 @@
   .cycle-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .55rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
   .cycle-row p { margin: 0; }
   .cycle-name, .cycle-timing { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-  .cycle-name img { border-radius: 50%; object-fit: cover; background: var(--sidebar); }
+  .cycle-name img { flex: none; border-radius: 50%; object-fit: cover; }
+  .cycle-name strong { font-size: .875rem; font-weight: 600; }
   .cycle-timing { font-size: .86rem; }
-  .cycle-timing.cycle-urgent { color: var(--warning); }
-  .cycle-phase:is([data-phase='day'], [data-phase='warm'], [data-phase='fass']) { background: var(--panel); color: var(--warning); border: 1px solid var(--border); }
+  .cycle-timing > span { color: var(--muted); font-size: .75rem; }
+  .cycle-timing > time { font: 500 .875rem var(--electron-display, sans-serif); letter-spacing: .02em; }
+  .cycle-timing.cycle-urgent > time { color: light-dark(#a52121, #ef4444); }
+  .cycle-phase {
+    --phase-color: var(--muted);
+    color: var(--phase-color);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-radius: .25rem;
+    padding: .125rem .375rem;
+    font-size: .75rem;
+    font-weight: 700;
+  }
+  .cycle-phase:is([data-phase='day'], [data-phase='joy']) { --phase-color: light-dark(#805713, #fbbf24); }
+  .cycle-phase:is([data-phase='night'], [data-phase='sorrow']) { --phase-color: light-dark(#255e94, #60a5fa); }
+  .cycle-phase:is([data-phase='warm'], [data-phase='fass']) { --phase-color: light-dark(#98420e, #f97316); }
+  .cycle-phase[data-phase='cold'] { --phase-color: light-dark(#095f7d, #38bdf8); }
+  .cycle-phase:is([data-phase='vome'], [data-phase='fear']) { --phase-color: light-dark(#6146a0, #a78bfa); }
+  .cycle-phase[data-phase='anger'] { --phase-color: light-dark(#a52121, #ef4444); }
+  .cycle-phase[data-phase='envy'] { --phase-color: light-dark(#206b3a, #22c55e); }
   .layout-options { margin-block: .75rem; }
   .layout-options summary { cursor: pointer; color: var(--accent); }
   .layout-presets { margin-block: .65rem; }
