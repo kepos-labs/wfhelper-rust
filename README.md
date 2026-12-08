@@ -4,10 +4,10 @@ Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.
 
 ## Installation
 
-Téléchargez le paquet 0.1.2 qui correspond à votre système dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez son empreinte avec le fichier `SHA256SUMS.txt` joint à la release.
+Le tableau ci-dessous décrit le candidat à la préversion 0.1.3. Les paquets publiés sont disponibles dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez son empreinte avec le fichier `SHA256SUMS.txt` joint à la release.
 
-- **Windows x64** utilise `WFHelper-Rust-0.1.2-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
-- **Linux x64** utilise `WFHelper-Rust-0.1.2-linux-amd64.deb` ou `WFHelper-Rust-0.1.2-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
+- **Windows x64** utilise `WFHelper-Rust-0.1.3-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
+- **Linux x64** utilise `WFHelper-Rust-0.1.3-linux-amd64.deb` ou `WFHelper-Rust-0.1.3-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
 
 La branche `main` est la référence de WFHelper Rust. Les changements de parité sont intégrés dans `rust/next-parity` avant validation. Les tags `rust-v*` identifient les versions Rust publiées.
 
@@ -15,14 +15,14 @@ Dans **Réglages → À propos**, vous pouvez rechercher manuellement une nouvel
 
 ### Données d’inventaire
 
-Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement d’un build de la branche Rust actuelle, l’assistant propose ces choix.
+Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement, l’assistant permet de régler l’apparence et la taille du texte, puis de choisir la source du stock.
 
 - **warframe-api-helper**, sous Windows. WFHelper Rust suit le fichier local `inventory.json` généré par le helper de Sainan pendant le jeu. Le helper est un programme séparé qui lit la mémoire du jeu. Le bouton ouvre sa page officielle pour une installation manuelle.
 - **Importer un JSON**. Sélectionnez un instantané d’inventaire compatible déjà disponible sur votre appareil.
 - **Importer le cache AlecaFrame**. Sélectionnez le fichier local `lastData.dat`. WFHelper Rust suit les mises à jour du fichier et conserve le dernier inventaire valide si une réécriture est incomplète.
 - **Continuer sans inventaire**. Le Monde et les offres publiques du Marché restent accessibles. Les quantités possédées et les calculs de stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire.
 
-L’assistant reste accessible depuis **Réglages → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. Les imports JSON et AlecaFrame lisent le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
+L’assistant reste accessible depuis **Réglages → Inventaire → Source d’inventaire**. Cette section indique l’état de la source et la date du dernier instantané accepté. Les imports JSON et AlecaFrame lisent le fichier choisi. Les overlays Windows utilisent des données publiques ou une capture d’écran.
 
 Le téléchargement automatique du helper et la collecte en direct sous Linux restent à intégrer.
 
@@ -40,25 +40,25 @@ Le relevé d’un profil associé peut être rouvert hors ligne après redémarr
 
 ## Fonctionnalités et parité
 
-Les pourcentages sont des estimations fonctionnelles face à WFHelper 2.1.1. Les modules prioritaires sont décrits à partir des parcours vérifiés sur les paquets Windows, Debian et AppImage. Les fonctions en cours et les validations restantes figurent à côté des parcours disponibles.
+Le candidat reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écart principal » signale ce qui reste à couvrir. Le relevé par vue distingue les comparaisons visuelles, les scénarios empaquetés et les essais en jeu. [Plan et preuves de parité](docs/superpowers/plans/2026-12-08-parite-visuelle-toutes-les-vues.md)
 
-| Catégorie | Parité estimée | Disponible dans la préversion | Écart principal |
-|---|---:|---|---|
-| Tableau de bord | ~75 % | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
-| Inventaire | ~85 % | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
-| Fonderie | ~90 % | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | Avancée | Collection et filtre Manquants, feuille de route avec cotations, objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, profil Codex enregistré, copie locale et Incarnon. | Le profil enregistré se change dans les réglages du Codex. L’inventaire Sainan seul ne signale pas les changements de compte. |
-| Statistiques | ~75 % | Import et suivi d’un fichier, courbes, soldes et export. | Collecte en conditions réelles et validation des changements de jour. |
-| Monde | Avancée | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Espace détachable, agencements par largeur, rappels et liens contextualisés. | La couverture des données publiques dépend des rotations et des tables disponibles. |
-| Syndicats | Avancée | 17 factions, réputation, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |
-| Marché | ~55 % | Offres publiques, carnet paginé, variantes, fiches, favoris, seuils locaux et graphiques de ventes sur 48 h et 90 j. | Parcours connectés et surveillance continue des alertes. |
-| Analyse des échanges | ~85 % | Import, filtres, agrégats, comparatif annuel et exports CSV/JSON. | Rapprochement et comparaison sur un historique réel. |
-| Reliques | ~90 % | Planificateur, raffinements, chances en escouade, valeurs estimées, sources et aperçu. | Couverture des cotations et validation de l’overlay pendant un vote réel. |
-| Wiki | ~85 % | Recherche par objet, lieu ou ennemi, avec liens contextuels. | Couverture des sources d’acquisition. |
-| Rivens | ~75 % | Mods voilés et dévoilés, notation, simulation de rang et offres publiques. | Historique des relances et scan en overlay. |
-| Analyse de partie | ~80 % | Arbitrages, Profit-Taker, comparaisons, notes et suivi de fichiers. | Suivi en direct et rejeu complet sur des sessions réelles. |
-| Missions | ~65 % | Historique, dernier relevé, rejeu, archivage des fins datées d’un journal choisi et liens Wiki vers les récompenses reconnues. | Collecte automatique des nouvelles récompenses en jeu. |
-| Réglages | ~65 % | Source d’inventaire, thèmes, échelle du texte, paramètres d’overlay et recherche manuelle de mise à jour. | Démarrage avec le jeu et installation automatique des mises à jour. |
+| Catégorie | Disponible dans le candidat | Écart principal |
+|---|---|---|
+| Tableau de bord | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
+| Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
+| Fonderie | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
+| Maîtrise | Collection en cartes, filtre Manquants, progression par barres ou anneaux, feuille de route avec cotations et objectifs avec sous-recettes, Codex en ligne vérifié sur un profil réel sous Windows, profil Codex enregistré, copie locale et Incarnon. | Le profil enregistré se change dans les réglages du Codex. L’inventaire Sainan seul ne signale pas les changements de compte. |
+| Statistiques | Grille de graphiques, choix des périodes et ressources, soldes, variations et export. | Collecte en conditions réelles et validation des changements de jour. |
+| Monde | Cycles, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Sections rétractables, fiches d’objets, fenêtres détachables, rappels et historique local. | La couverture des données publiques dépend des rotations et des tables disponibles. |
+| Syndicats | Cartes de réputation, 17 factions, pools, objectifs, sacrifices et recettes imbriquées. Fiches Wiki, parent exact hors ligne et historique Baro. | L’historique d’une offre dépend de la présence d’une référence confirmée. |
+| Marché | Recherche, carnet d’offres publiques filtrable, prix unitaires et par lot, fiches, favoris, seuils locaux et graphiques. | Parcours connectés et surveillance continue des alertes. |
+| Analyse des échanges | Registre local, graphiques et indicateurs FIFO, imports, corrections et exports CSV/JSON. | Rapprochement et comparaison sur un historique réel. |
+| Reliques | Planificateur, raffinements, chances en escouade, valeurs estimées, sources et aperçu. | Couverture des cotations et validation de l’overlay pendant un vote réel. |
+| Wiki | Recherche par objet, lieu ou ennemi, avec liens contextuels. | Couverture des sources d’acquisition. |
+| Rivens | Cartes complètes ou compactes, défis des Rivens voilés, notation, simulation de rang et offres publiques. | Historique des relances et scan en overlay. |
+| Analyse de partie | Tableau récapitulatif des Arbitrages, Profit-Taker, comparaisons, notes et suivi de fichiers. | Suivi en direct et rejeu complet sur des sessions réelles. |
+| Missions | Dernier relevé avec récompenses, historique filtrable, rejeu, archivage des fins datées d’un journal choisi et liens Wiki. | Collecte automatique des nouvelles récompenses en jeu. |
+| Réglages | Rubriques persistantes, source d’inventaire, thèmes, échelle, barre latérale, overlays et recherche manuelle de mise à jour. | Démarrage avec le jeu et installation automatique des mises à jour. |
 
 L’overlay Windows de fin de fissure est **expérimental**. La lecture d’images et l’aperçu sont vérifiés. Le déclenchement et l’affichage avant la fin d’un vote réel restent à vérifier.
 
