@@ -11,6 +11,7 @@
   let { visit, now, onItem, onSources } = $props();
 
   const number = new Intl.NumberFormat('fr-FR');
+  const date = new Intl.DateTimeFormat('fr-FR');
   const collator = new Intl.Collator('fr-FR');
   const filters = [
     ['all', 'Tout'], ['current', 'Visite actuelle'], ['history', 'Historique'], ['wishlist', 'Favoris'],
@@ -53,6 +54,7 @@
       || collator.compare(a.name, b.name));
   });
   const recordedVisits = $derived(data?.history?.visits ?? []);
+  const catalogById = $derived(new Map(catalog.map(offer => [offer.id, offer])));
   const historicalVisit = $derived(filter === 'history' ? recordedVisits.find(entry => entry.id === selectedVisit) : null);
   const visitOffers = $derived(baroOffersForVisit(catalog, historicalVisit, data?.stock));
   const searchTerms = $derived(query.toLowerCase().trim().split(/\s+/).filter(Boolean));
@@ -62,7 +64,8 @@
       && (filter !== 'current' || offer.current)
       && (filter !== 'history' || historicalVisit || offer.lastSeen != null)
       && searchTerms.every(term => offer.name.toLowerCase().includes(term) || offer.id.toLowerCase().includes(term));
-  }).sort((a, b) => Number(b.current) - Number(a.current) || collator.compare(a.name, b.name)));
+  }).sort((a, b) => Number(catalogById.get(b.id)?.current === true) - Number(catalogById.get(a.id)?.current === true)
+    || collator.compare(a.name, b.name)));
   const budget = $derived(baroBudget(catalog, favorites, data?.stock));
   const wishCount = $derived(Object.values(favorites).reduce((sum, entry) => sum + entry.quantity, 0));
   const wishCandidates = $derived(wishResults.filter(item => !favorites[item.id]));
@@ -250,11 +253,13 @@
     <div class="inventory-table baro-table" tabindex="0" role="region" aria-labelledby="baro-results">
       <table>
         <thead><tr><th scope="col">Objet</th>
-          <th scope="col">{historicalVisit ? 'Visite sélectionnée' : 'Dernière visite connue'}</th>
+          <th scope="col">Disponibilité et historique</th>
           <th scope="col" class="baro-amount">Ducats</th><th scope="col" class="baro-amount">Crédits</th>
           <th scope="col" class="baro-amount">Quantité souhaitée</th></tr></thead>
         <tbody>
           {#each visible.slice(0, wishLimit) as offer, index (offer.id)}
+            {@const latest = catalogById.get(offer.id)}
+            {@const lastSeen = Math.max(latest?.lastSeen ?? 0, offer.lastSeen ?? 0)}
             {#if filter === 'wishlist' && (index === 0 || visible[index - 1].current !== offer.current)}
               <tr class="baro-wish-group"><th scope="colgroup" colspan="5">{offer.current ? 'Favoris disponibles' : 'Favoris pour les prochaines visites'}</th></tr>
             {/if}
@@ -269,12 +274,18 @@
                 </div>
               </th>
               <td>
-                {#if offer.current}<span class="baro-live">Disponible pendant cette visite</span>
-                {:else}{offer.lastSeen == null ? '—' : worldDate.format(offer.lastSeen)}{/if}
-                {#if !offer.current && offer.lastSeen != null}<small class="baro-historical-price">Prix historique</small>{/if}
+                {#if latest?.current}<span class="baro-live">Disponible pendant la visite actuelle</span>
+                {:else if lastSeen}
+                  <span class="baro-last-seen">Dernière apparition · <time datetime={new Date(lastSeen).toISOString()}>{date.format(lastSeen)}</time></span>
+                {:else if busy && !data?.history}<span class="baro-last-seen">Chargement…</span>
+                {:else if !data?.history && data?.historyWarning}<span class="baro-last-seen">Historique indisponible</span>
+                {:else}<span class="baro-last-seen">Aucun relevé Baro enregistré</span>{/if}
+                {#if historicalVisit || (!offer.current && offer.lastSeen != null)}
+                  <small class="baro-historical-price">Prix historique · le tarif peut changer</small>
+                {/if}
               </td>
-              <td class="baro-amount">{offer.ducats == null ? '—' : number.format(offer.ducats)}</td>
-              <td class="baro-amount">{offer.credits == null ? '—' : number.format(offer.credits)}</td>
+              <td class="baro-amount">{offer.ducats == null ? 'Inconnu' : number.format(offer.ducats)}</td>
+              <td class="baro-amount">{offer.credits == null ? 'Inconnu' : number.format(offer.credits)}</td>
               <td class="baro-wish-cell">
                 {#if offer.id.startsWith('/Lotus/')}
                   <label class="sr-only" for={'baro-quantity-' + offer.id}>Quantité souhaitée pour {offer.name}</label>
@@ -393,9 +404,10 @@
   .baro-amount { text-align: end; font-variant-numeric: tabular-nums; }
   .baro-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
   .baro-table { max-block-size: 50vh; background: var(--panel); }
-  .baro-table table { min-inline-size: 45rem; }
+  .baro-table table { min-inline-size: 42rem; }
   .baro-table thead th { color: var(--muted); font-size: .76rem; text-transform: uppercase; }
-  .baro-live { color: var(--success); font-size: .84rem; }
+  .baro-live { color: var(--success); font-size: .8rem; }
+  .baro-last-seen { color: var(--muted); font-size: .8rem; }
   .baro-wish-cell { white-space: nowrap; text-align: end; }
   .baro-wish-cell input { text-align: end; }
   .baro-wish-group th { color: var(--muted); font-size: .76rem; text-transform: uppercase; background: var(--control); }

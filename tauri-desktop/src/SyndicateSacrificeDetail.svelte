@@ -283,26 +283,40 @@
     }
   }
 
-  async function loadAverage(id) {
+  async function loadAverage(id, trigger) {
     prices[id] ??= {};
     const price = prices[id];
     if (price.averageBusy) return;
     price.averageBusy = true;
-    price.averageStatus = '';
     price.lastSale = null;
     try {
       const history = await invoke('market_closed_average', { gameRef: id });
-      if (history.game_ref !== id) price.averageStatus = 'Correspondance exacte indisponible pour l’historique.';
+      price.noMarketMatch = history.game_ref !== id;
+      if (price.noMarketMatch) price.averageStatus = 'Aucune fiche correspondante sur warframe.market.';
       else {
         price.historySlug = history.slug;
         price.averageStatus = history.average == null ? 'Aucune vente conclue exploitable sur les dernières 48 h.'
           : `Moyenne pondérée des ventes conclues sur 48 h · ${platinum(history.average)}`;
         price.lastSale = history.last_sale_ms;
       }
-    } catch {
-      price.averageStatus = 'Historique des ventes indisponible.';
+    } catch (reason) {
+      // The command reports a missing exact catalog entry separately from transport failures.
+      const message = reason instanceof Error ? reason.message : reason;
+      price.noMarketMatch = message === 'Correspondance exacte indisponible sur warframe.market.';
+      price.averageStatus = price.noMarketMatch
+        ? 'Aucune fiche correspondante sur warframe.market.'
+        : 'Historique des ventes indisponible.';
     } finally {
       price.averageBusy = false;
+    }
+    if (price.noMarketMatch) {
+      price.historySlug = null;
+      price.market = null;
+      if (trigger && document.activeElement === trigger) {
+        const status = trigger.closest('.sacrifice-market')?.querySelector('[role="status"]');
+        await tick();
+        status?.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -531,25 +545,32 @@
 
 {#snippet marketPrice(target, price)}
   {@const slug = price?.historySlug ?? price?.market?.slug}
-  <h3>warframe.market{target.id !== item.id ? ' · ' + target.name : ''}</h3>
-  {#if price?.averageBusy}<p>Consultation de l’historique des ventes…</p>{/if}
-  <div role="status">
-    {#if price?.averageStatus}<p>{price.averageStatus}</p>{/if}
-    {#if price?.lastSale != null}<p>Dernière vente prise en compte · {date.format(price.lastSale)}</p>{/if}
-  </div>
-  <div class="detail-title">
-    <button type="button" aria-disabled={price?.averageBusy ?? false}
-      onclick={() => loadAverage(target.id)}>Actualiser l’historique des ventes</button>
-    <button type="button" aria-disabled={price?.marketBusy ?? false}
-      onclick={() => loadMarket(target.id)}>Consulter les offres publiques</button>
-    {#if price?.market}<button type="button" onclick={() => navigate(onMarket, target)}>Voir les offres dans Marché</button>{/if}
-    {#if slug}<button type="button" onclick={() => openMarketPage(price, slug)}>Ouvrir sur warframe.market</button>{/if}
-  </div>
-  {#if price?.marketBusy}<p>Consultation des offres publiques…</p>{/if}
-  <div role="status">
-    {#if price?.marketStatus}<p>{price.marketStatus}</p>{/if}
-    {#if price?.openError}<p>{price.openError}</p>{/if}
-  </div>
+  <section class="sacrifice-market" aria-label="warframe.market">
+    <h3>warframe.market{target.id !== item.id ? ' · ' + target.name : ''}</h3>
+    <div role="status" tabindex="-1">
+      {#if price?.averageBusy || !price?.averageStatus}
+        <p>Consultation de l’historique des ventes…</p>
+      {:else}
+        <p>{price.averageStatus}</p>
+      {/if}
+      {#if price?.lastSale != null}<p>Dernière vente prise en compte · {date.format(price.lastSale)}</p>{/if}
+    </div>
+    {#if price?.averageStatus && !price.noMarketMatch}
+      <div class="detail-title">
+        {#if slug}<button type="button" onclick={() => openMarketPage(price, slug)}>Ouvrir sur warframe.market</button>{/if}
+        <button type="button" aria-disabled={price.averageBusy}
+          onclick={(event) => loadAverage(target.id, event.currentTarget)}>Actualiser l’historique des ventes</button>
+        <button type="button" aria-disabled={price.marketBusy ?? false}
+          onclick={() => loadMarket(target.id)}>Consulter les offres publiques</button>
+        {#if price.market}<button type="button" onclick={() => navigate(onMarket, target)}>Voir les offres dans Marché</button>{/if}
+      </div>
+      <div role="status">
+        {#if price.marketBusy}<p>Consultation des offres publiques…</p>{/if}
+        {#if price.marketStatus}<p>{price.marketStatus}</p>{/if}
+        {#if price.openError}<p>{price.openError}</p>{/if}
+      </div>
+    {/if}
+  </section>
 {/snippet}
 
 {#snippet sourceRow(row)}

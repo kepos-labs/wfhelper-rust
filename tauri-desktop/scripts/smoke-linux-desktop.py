@@ -404,11 +404,12 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Maîtrise")
     button(window, "Feuille de route")
     button(window, "Platine")
+    includes_content(window, "Équipements à compléter en platine")
     expected = ("Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible")
     search_text(window, "Recherche", "Rhino Prime")
     target = find(window, "Rhino Prime Roadmap card action", lambda role, name:
-                  role in BUTTON_ROLES and name == "Rhino Prime")
+                  role in DIALOG_TRIGGER_ROLES and name == "Rhino Prime", enabled=True)
     card = target.parent
     while card is not None and card != window and card.name != "Rhino Prime":
         card = card.parent
@@ -418,9 +419,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     includes_content(card, "6 000 XP")
     if mode == "mastery-offline-prices":
         includes_content(card, "343 XP/p")
-    activate_button(target, "Rhino Prime")
-    modal = find(window, "Rhino Prime equipment dialog",
-                 lambda role, name: role == "dialog" and name == "Rhino Prime")
+    modal = open_item_dialog(window, "Rhino Prime")
     details = find(modal, "the Rhino Prime price details", lambda _, name: name == "Prix des pièces")
     click(details, "Prix des pièces")
     labels = [" ".join(label.split()) for _, _, label in descendants(modal) if label]

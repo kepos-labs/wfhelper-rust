@@ -1458,9 +1458,10 @@ async function exerciseOfflineMasteryPrices() {
       await openInstalledApp({ priceSource: 'upstream' });
       await clickView('Maîtrise');
       await click('main button', 'Feuille de route');
-      await click('main button', 'Platine');
-      await waitFor('the installed Roadmap equipment search', () => evaluate(`
+      await click('main .roadmap-controls button[aria-disabled="false"]', 'Platine');
+      await waitFor('the installed Platinum Roadmap equipment search', () => evaluate(`
         (() => {
+          if (!document.querySelector('.roadmap-heading h2')?.textContent.includes('en platine')) return false;
           const search = document.querySelector('.roadmap-controls input[type="search"]');
           if (!search) return false;
           search.value = 'Rhino Prime';

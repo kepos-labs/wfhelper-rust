@@ -1890,7 +1890,7 @@
           onclick={() => chooseIncarnonFilter(key)}>{incarnonFilters[key]}</button>
       {/each}
     </div>
-    <span data-incarnon-summary>{count.format(incarnation.unlocked)} / {count.format(incarnation.total)} déverrouillés
+    <span data-incarnon-summary>{count.format(incarnation.unlocked)}/{count.format(incarnation.total)} déverrouillés
       {#if incarnation.unknown} · {count.format(incarnation.unknown)} statuts inconnus{/if}</span>
   </div>
   {#if incarnonRotation?.warning}<p class="notice" role="status">Catalogue ou rotation · {incarnonRotation.warning}</p>{/if}
@@ -1925,7 +1925,7 @@
             <div class="collection-art">
               {@render itemArt(item)}
               {#if hasAdapters}
-                <span class="incarnon-adapter" title="Adaptateurs en stock" data-incarnon-adapters={item.adapters}>×{count.format(BigInt(item.adapters))}</span>
+                <span class="incarnon-adapter" title={'Adaptateurs en réserve : ' + count.format(BigInt(item.adapters))} data-incarnon-adapters={item.adapters}>×{count.format(BigInt(item.adapters))}</span>
               {/if}
               <span class="collection-state" aria-hidden="true"></span>
             </div>
@@ -1933,9 +1933,11 @@
               <button type="button" class="equipment-link card-trigger" aria-haspopup="dialog" aria-disabled={busy} onclick={(event) => showIncarnon(item, event)}>{item.name}</button>
               <span class="collection-type" data-incarnon-line>
                 {#if status === 'unlocked'}
-                  {item.kind === 'Natif' && !item.evolution ? 'Possédé' : 'Déverrouillé'}
+                  {#if item.evolution}Évolution {count.format(item.evolution)}/5
+                  {:else if item.kind === 'Natif'}Possédé
+                  {:else}Installé{/if}
                 {:else if status === 'adapter'}
-                  {count.format(BigInt(item.adapters))} en stock
+                  Adaptateurs en réserve : {count.format(BigInt(item.adapters))}
                 {:else if status === 'unknown'}
                   État inconnu
                 {:else if item.kind === 'Natif'}
@@ -2368,18 +2370,24 @@
   .roadmap-quote[aria-disabled=true] { opacity: .48; cursor: default; }
   .mastery-pills { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
   .mastery-pills button { padding: .35rem .65rem; font-size: .82rem; }
-  .incarnon-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: .6rem; color: var(--mastery-secondary); font-size: .875rem; }
+  /* Match the four status controls of Electron's IncarnonTracker (WFHelper, MIT). */
+  .incarnon-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: .75rem; color: var(--mastery-secondary); font-size: .875rem; }
+  .incarnon-toolbar .mastery-pills { gap: .375rem; }
+  .incarnon-toolbar .mastery-pills button { padding: .5rem .75rem; border-color: transparent; border-radius: .42rem; color: var(--mastery-secondary); font: 500 .75rem/1.5 var(--mastery-display); letter-spacing: .03em; }
+  .incarnon-toolbar .mastery-pills button:hover { border-color: var(--border); color: inherit; }
+  .incarnon-toolbar .mastery-pills button[aria-pressed=true] { border-color: var(--accent); background: var(--nav-selected); color: var(--accent); }
   .incarnon-options { margin-block-end: .75rem; }
   .incarnon-options input { min-inline-size: 0; inline-size: 10rem; }
   .incarnon-group { margin-block-end: 1rem; }
   .incarnon-group h3 { margin-block-end: .5rem; }
   .incarnon-grid { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
-  .incarnon-card .collection-art { block-size: 6rem; background: var(--control); }
-  .incarnon-card .collection-art :global(img) { max-block-size: 5rem; max-inline-size: 100%; }
+  .incarnon-card .collection-art { block-size: 6rem; padding: .5rem; background: var(--control); }
+  .incarnon-card .collection-art :global(img) { inline-size: auto; block-size: auto; max-block-size: 5rem; max-inline-size: 100%; }
+  .incarnon-card .collection-state { box-shadow: none; }
   .incarnon-card.adapter { border-color: color-mix(in oklab, var(--mastery-blue) 30%, transparent); }
   .incarnon-card.adapter .collection-state { background: var(--mastery-blue); }
   .incarnon-unavailable { opacity: .7; }
-  .incarnon-unavailable[data-incarnon-status=missing] .collection-state { background: var(--mastery-danger); }
+  .incarnon-unavailable[data-incarnon-status=missing] .collection-state { background: var(--mastery-danger); opacity: .7; }
   .incarnon-adapter { position: absolute; inset-block-start: .375rem; inset-inline-start: .375rem; padding: 0 .25rem; border: 1px solid color-mix(in oklab, var(--mastery-blue) 40%, transparent); border-radius: .28rem; color: var(--mastery-blue); background: var(--mastery-base); font: 700 11px/1rem var(--mastery-display); }
   .incarnon-weapon-warning { color: var(--warning); font-size: 11px; }
   .incarnon-pips { display: flex; gap: .125rem; margin-block-start: .25rem; }
