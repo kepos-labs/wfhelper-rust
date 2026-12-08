@@ -193,7 +193,7 @@ const stock = (count, rank, forma = 1, bladeGallium = null) => JSON.stringify({
   ...(bladeGallium == null ? {} : { XPInfo: [], Recipes: [{ ItemType: bladeBlueprint, ItemCount: 1 }] }),
 });
 
-const hasMasteryRank = rank => hasText('main section[aria-label="Progression du compte"] h2', `Rang de maîtrise ${rank}`);
+const hasMasteryRank = rank => hasText('main .roadmap-account[open] h2', `Rang de maîtrise ${rank}`);
 
 async function exerciseMasteryCollectionFilters() {
   const filters = () => evaluate(`
@@ -208,13 +208,13 @@ async function exerciseMasteryCollectionFilters() {
   const chooseStatus = value => evaluate(`
     (() => {
       const status = document.querySelector('#mastery-status');
-      if (!status || ![...status.options].some(option => option.value === ${text(value)})) return false;
+      if (!status?.getClientRects().length || ![...status.options].some(option => option.value === ${text(value)})) return false;
       status.value = ${text(value)};
       status.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     })()
   `);
-  await waitFor('the installed missing equipment filter', () => chooseStatus('missing'));
+  await click('main [aria-label="États courants"] button', 'Manquants');
   await waitFor('no missing status without a verified mastery history', () =>
     hasText('main [role=status]', 'Un historique de maîtrise valide est nécessaire pour identifier les équipements manquants.'));
   const currentStock = JSON.parse(stock(27, 8));
@@ -263,6 +263,14 @@ async function exerciseMasteryCollectionFilters() {
   await writeSnapshot(JSON.stringify({ ...currentStock,
     InfestedFoundry: { ConsumedSuits: [{ s: '/Lotus/Powersuits/Ninja/Ninja' }] },
   }));
+  await waitFor('the installed advanced Collection filters to open', () => evaluate(`
+    (() => {
+      const toggle = document.querySelector('main button[aria-label="Personnaliser les filtres"]');
+      if (!toggle) return false;
+      if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+      return toggle.getAttribute('aria-expanded') === 'true';
+    })()
+  `));
   await waitFor('the installed subsumed equipment filter', () => chooseStatus('subsumed'));
   await waitFor('Ash as the only absorbed frame', async () => {
     const names = await collectionNames();
@@ -271,7 +279,8 @@ async function exerciseMasteryCollectionFilters() {
   await waitFor('the installed not-subsumed equipment filter', () => chooseStatus('not-subsumed'));
   await waitFor('base frames without the absorbed frame or Prime variants', async () => {
     const names = await collectionNames();
-    return names?.length > 30 && !names.includes('Ash') && names.every(name => !name.includes('Prime'));
+    const total = await evaluate(`Number(document.querySelector('[data-mastery-grid]')?.dataset.itemCount)`);
+    return total > 30 && names?.length > 0 && !names.includes('Ash') && names.every(name => !name.includes('Prime'));
   });
   await writeSnapshot(JSON.stringify(currentStock));
   await waitFor('no assumed Helminth status when the source field disappears', async () =>
@@ -756,6 +765,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickView('Maîtrise');
   await exerciseMasteryCollectionFilters();
   await click('main button', 'Feuille de route');
+  await click('main .roadmap-account summary', 'Progression du compte');
   await waitFor('the initial earned rank on the open Mastery roadmap', () => hasMasteryRank(8));
   await writeSnapshot(stock(27, 9));
   await waitFor('the new earned rank without navigating away from the Mastery roadmap', () => hasMasteryRank(9));

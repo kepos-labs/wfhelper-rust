@@ -6,6 +6,9 @@ const RELEASES_MAX_BYTES: u64 = 1024 * 1024;
 fn public_url(key: &str) -> Option<&'static str> {
     match key {
         "project" => Some("https://github.com/kepos-labs/wfhelper-rust"),
+        "feedback" => Some("https://github.com/kepos-labs/wfhelper-rust/issues"),
+        "discord" => Some("https://discord.gg/7Gm3UvUSww"),
+        "patreon" => Some("https://www.patreon.com/WFHelper"),
         "releases" => Some(RELEASES_PAGE),
         "upstream" => Some("https://github.com/WFHelper/WFHelper/releases/tag/v2.1.1"),
         "items" => Some("https://github.com/WFCD/warframe-items"),
@@ -230,6 +233,21 @@ pub(crate) async fn open_in_browser(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn community_keys_only_resolve_to_the_fixed_public_destinations() {
+        assert_eq!(
+            public_url("feedback"),
+            Some("https://github.com/kepos-labs/wfhelper-rust/issues")
+        );
+        assert_eq!(public_url("discord"), Some("https://discord.gg/7Gm3UvUSww"));
+        assert_eq!(
+            public_url("patreon"),
+            Some("https://www.patreon.com/WFHelper")
+        );
+        assert_eq!(public_url("https://discord.gg/7Gm3UvUSww"), None);
+        assert_eq!(public_url("feedback?url=https://example.com"), None);
+    }
 
     fn classify_releases(
         bytes: &[u8],

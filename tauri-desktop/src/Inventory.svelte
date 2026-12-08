@@ -14,6 +14,7 @@
   const pageSize = 48;
   const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
   const number = new Intl.NumberFormat('fr-FR');
+  const resourceNumber = new Intl.NumberFormat('fr-FR', { useGrouping: 'always' });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const labels = {
     Suits: 'Warframes', LongGuns: 'Armes principales', Pistols: 'Armes secondaires',
@@ -52,7 +53,7 @@
   let query = $state('');
   let group = $state('all');
   let mode = $state('table');
-  let resourceSort = $state('quantity');
+  let resourceSort = $state('name');
   let resourceMinimum = $state('');
   const minimumStock = $derived(/^\d+$/.test(resourceMinimum) ? BigInt(resourceMinimum) : 0n);
   let category = $state('');
@@ -424,13 +425,15 @@
   <p class="empty" role="status">{busy ? 'Chargement de l’inventaire…' : 'Aucun objet pour ces filtres.'}</p>
 {:else}
   {#if group === 'resources'}
-    <section class="inventory-cards" aria-label="Ressources en stock">
+    <section class="inventory-cards resource-grid" aria-label="Ressources en stock">
       {#each shown as row (row.id)}
         <article class="resource-card">
-          <RelicImage image={row.image} fallback={row.fallback_image} size={44} />
+          <span class="resource-art" aria-hidden="true">
+            <RelicImage image={row.image} fallback={row.fallback_image} size={42} />
+          </span>
           <div>
             <h2><button type="button" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>{row.name}</button></h2>
-            <b>{number.format(row.quantity)}</b>
+            <p class="resource-count">{resourceNumber.format(row.quantity)}</p>
           </div>
         </article>
       {/each}
@@ -636,11 +639,40 @@
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }
   .inventory-cards > button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
   .inventory-cards button[aria-pressed=true] { background: var(--selected); }
-  .resource-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: .55rem;
-    padding: .65rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
-  .resource-card > div { grid-column: 2; }
-  .resource-card h2 { font-size: inherit; margin: 0 0 .25rem; }
-  .resource-card button { padding: .2rem .3rem; text-align: start; overflow-wrap: anywhere; }
+  .resource-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+    gap: .75rem;
+  }
+  .resource-card {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    align-items: center;
+    gap: .625rem;
+    padding: .5rem .625rem;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: .65rem;
+  }
+  .resource-card:hover { background: var(--control); }
+  .resource-art {
+    display: grid;
+    place-items: center;
+    inline-size: 52px;
+    block-size: 52px;
+    border-radius: .4rem;
+    background: var(--control);
+  }
+  .resource-card h2 { font-size: .9rem; margin: 0 0 .25rem; line-height: 1.15; }
+  .resource-card button {
+    border: 0;
+    padding: .125rem 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+    font: inherit;
+    background: transparent;
+  }
+  .resource-card button[aria-pressed=true] { color: var(--accent); background: transparent; }
+  .resource-count { margin: 0; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
   .card-name, .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
   .inventory-cards .card-name { color: inherit; font-size: inherit; }
   .row-name :global(img), .card-name :global(img), .detail-title :global(img) { flex-shrink: 0; }

@@ -6,6 +6,7 @@
   import WorldAlerts from './WorldAlerts.svelte';
   import Dashboard from './Dashboard.svelte';
   import UpdateCheck from './UpdateCheck.svelte';
+  import SidebarCommunity from './SidebarCommunity.svelte';
   import NotificationHistory from './NotificationHistory.svelte';
   import appManifest from '../src-tauri/tauri.conf.json';
   import { readSidebar, resizeSidebar, sidebarKey, sidebarWidth, toggleSidebarCompact, visibleSidebarViews } from './sidebarPreferences.js';
@@ -645,6 +646,7 @@
         </button>
       {/each}
       </nav>
+      <SidebarCommunity />
     </div>
     <div class="sidebar-grip" role="slider" tabindex="0" aria-label="Redimensionner la barre latérale"
       aria-orientation="horizontal" aria-valuemin={sidebarWidth.rail} aria-valuemax={sidebarWidth.max}

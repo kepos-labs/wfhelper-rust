@@ -57,8 +57,17 @@
   --sidebar-hover: light-dark(#e2e6ee, #1f2b3f);
   font: 500 1rem/1.5 "Rajdhani", "Segoe UI", sans-serif;
 }
-.sidebar-scroll { max-block-size: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.app-sidebar nav { gap: .125rem; }
+.sidebar-scroll { display: flex; flex-direction: column; block-size: 100%; }
+.sidebar-scroll > nav {
+  flex: 1;
+  min-block-size: 0;
+  align-content: start;
+  gap: .125rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.sidebar-scroll > .sidebar-toggle { flex: none; }
 .app-sidebar :is(.sidebar-toggle, nav button) {
   display: flex;
   align-items: center;
@@ -97,14 +106,16 @@
   :root:not(:has(> head > meta[name="color-scheme"][content="dark"])) .app-sidebar { --app-icon-filter: brightness(.4); }
 }
 .compact-sidebar .app-sidebar { padding-inline: .25rem; }
-.compact-sidebar .sidebar-scroll { scrollbar-gutter: auto; }
+.compact-sidebar .sidebar-scroll { overflow: auto; overscroll-behavior: contain; }
+.compact-sidebar .sidebar-scroll > nav { flex: none; overflow: visible; scrollbar-gutter: auto; }
 .compact-sidebar .app-sidebar :is(.sidebar-toggle, nav button) { justify-content: center; padding-inline: .25rem; }
 .compact-sidebar .sidebar-collapse-label { display: none; }
 .compact-sidebar .nav-label { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
 @media (max-width: 800px) {
   .shell, .shell.compact-sidebar { grid-template-columns: 60px minmax(0, 1fr); }
   .app-sidebar { padding-inline: .25rem; }
-  .sidebar-scroll { scrollbar-gutter: auto; }
+  .sidebar-scroll { overflow: auto; overscroll-behavior: contain; }
+  .sidebar-scroll > nav { flex: none; overflow: visible; scrollbar-gutter: auto; }
   .app-sidebar :is(.sidebar-toggle, .sidebar-grip) { display: none; }
   .app-sidebar nav button { justify-content: center; padding-inline: .25rem; }
   .app-sidebar .nav-label { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }

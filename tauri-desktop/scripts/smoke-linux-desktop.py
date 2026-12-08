@@ -680,10 +680,12 @@ includes_content(window, "Scans inconnus / 4 requis")
 button(window, "Fermer la fiche")
 
 button(window, "Incarnon")
-visible_content(window, "Armes Incarnon")
+visible_content(window, "État des armes Incarnon")
 if mode == "with-inventory":
     button(window, "Déverrouillés")
-visible_content(window, "Armes Incarnon natives")
+find(window, "native Incarnon section with its count", lambda role, name:
+     role not in BUTTON_ROLES and bool(name) and name.casefold().startswith("armes incarnon natives ("))
+button(window, "Filtres et rotation")
 find(window, "Incarnon catalogue refresh to finish",
      lambda role, name: role in BUTTON_ROLES and name == "Actualiser la rotation", enabled=True)
 detail = incarnon_detail(window, "Laetum")

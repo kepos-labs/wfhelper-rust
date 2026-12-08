@@ -982,7 +982,7 @@
   {/if}
 {/snippet}
 
-<div class="mastery-view" bind:this={viewRoot}>
+<div class="mastery-view" class:mastery-collection-scroll={tab === 'Collection' && windowedCards} bind:this={viewRoot}>
 <header class="mastery-header">
   <h1>Maîtrise</h1>
   <button title={data?.source ? `Inventaire du ${date.format(data.source * 1000)}` : 'Inventaire indisponible'} onclick={() => {
@@ -2081,6 +2081,11 @@
     --mastery-base: light-dark(#f8f8fa, #0a0e17);
     --mastery-track: light-dark(rgb(0 0 0 / .08), rgb(255 255 255 / .05));
     --mastery-gutter: clamp(1rem, 2.4vw, 1.75rem);
+  }
+  .mastery-collection-scroll {
+    block-size: calc(100dvh - var(--statusbar-height) - 2 * clamp(1rem, 3vw, 2.4rem));
+    overflow: auto;
+    overscroll-behavior: contain;
   }
   .mastery-header { align-items: center; margin-block-end: 1rem; }
   .mastery-header h1 { font-family: var(--mastery-display); font-weight: 600; letter-spacing: .03em; }
