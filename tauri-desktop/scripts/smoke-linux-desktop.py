@@ -18,11 +18,14 @@ def descendants(root):
     while pending:
         node = pending.popleft()
         try:
+            pending.extend(node.getChildAtIndex(i) for i in range(node.childCount))
             label = node.name
             if not label and "Text" in node.get_interfaces():
-                label = node.queryText().getText(0, -1)
+                try:
+                    label = node.queryText().getText(0, -1)
+                except (AttributeError, RuntimeError, NotImplementedError):
+                    pass  # Some WebKit containers expose Text but cannot read it.
             yield node, node.getRoleName(), label
-            pending.extend(node.getChildAtIndex(i) for i in range(node.childCount))
         except (AttributeError, RuntimeError, NotImplementedError):
             continue
 
@@ -406,7 +409,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Maîtrise")
     button(window, "Feuille de route")
     button(window, "Platine")
-    expected = ("Pièces manquantes" if mode == "mastery-offline-prices"
+    expected = ("Pièces manquantes · 342,86 XP par platine" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
     search_text(window, "Rechercher", "Rhino Prime")
     target = find(window, "Rhino Prime price action", lambda role, name:
@@ -417,8 +420,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     if card is None or card == window:
         raise RuntimeError("The quote action could not be scoped to the labelled Rhino Prime card.")
     includes_content(card, expected)
-    if mode == "mastery-offline-prices":
-        visible_content(card, "17,5p")
+    includes_content(card, "6 000 XP")
     details = find(card, "the Rhino Prime price details", lambda _, name: name == "Prix des pièces")
     click(details, "Prix des pièces")
     labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
@@ -667,9 +669,10 @@ else:
 button(window, "Maîtrise")
 button(window, "Codex")
 visible_content(window, "Catalogue du Codex")
-activate_button(find(window, "the Codex Fragments filter", lambda role, name:
-                     role in BUTTON_ROLES and name == "Fragments"), "Fragments")
-search_text(window, "Recherche", "Archaic Weapons")
+fragments = find(window, "the Codex Fragments filter", lambda role, name:
+                 role in BUTTON_ROLES and name == "Fragments", enabled=True)
+click(fragments, "Fragments")
+includes_content(window, "entrées complètes sur")
 entry = find(window, "Archaic Weapons card", lambda role, name:
              role in BUTTON_ROLES and bool(name) and name.casefold() == "archaic weapons", enabled=True)
 activate_button(entry, "Archaic Weapons")
@@ -677,7 +680,6 @@ visible_content(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
 includes_content(window, fragment_progress)
 button(window, "Fermer la fiche")
-search_text(window, "Recherche", "Archwing")
 entry = find(window, "Archwing card", lambda role, name:
              role in BUTTON_ROLES and bool(name) and name.casefold() == "archwing", enabled=True)
 activate_button(entry, "Archwing")
