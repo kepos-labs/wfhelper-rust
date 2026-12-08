@@ -1236,14 +1236,28 @@ async function exerciseOfflineMasteryPrices() {
       await clickView('Maîtrise');
       await click('main button', 'Feuille de route');
       await click('main button', 'Platine');
+      const rhinoCard = `
+        [...document.querySelectorAll('main .roadmap-tile')].find(card =>
+          card.querySelector('.roadmap-tile-name button, .roadmap-tile-name strong')?.textContent.trim() === 'Rhino Prime')
+      `;
+      await waitFor('the installed Rhino Prime part prices open', () => evaluate(`
+        (() => {
+          const parts = (${rhinoCard})?.querySelector('details');
+          if (!parts) return false;
+          if (!parts.open) parts.querySelector('summary')?.click();
+          return parts.open;
+        })()
+      `));
       await waitFor('offline Rhino Prime exact Neuroptiques price', () => evaluate(`
         (() => {
-          const card = [...document.querySelectorAll('main article')]
-            .find(article => article.querySelector('h3')?.textContent.trim() === 'Rhino Prime');
+          const card = (${rhinoCard});
           if (!card) return false;
-          const text = card.textContent.replace(/\\s+/g, ' ');
-          return text.includes('17,5 platines · Pièces manquantes')
-            && text.includes('17,5 platines par pièce') && !text.includes('Ensemble complet ·');
+          const parts = card.querySelector('details[open]');
+          return card.querySelector('.roadmap-tile-score span')?.innerText.trim() === '17,5p'
+            && card.querySelector('.roadmap-tile-info p')?.innerText.includes('Pièces manquantes')
+            && [...(parts?.querySelectorAll('li') ?? [])].some(part =>
+              part.innerText.includes('Neuroptiques') && part.innerText.includes('17,5 platines par pièce'))
+            && !parts.innerText.includes('Ensemble complet ·');
         })()
       `));
       console.log(`Installed offline Mastery: exact Rhino Prime cost is 17.5 platinum (launch ${launchNumber}).`);

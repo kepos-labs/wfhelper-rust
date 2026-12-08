@@ -400,7 +400,7 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Maîtrise")
     button(window, "Feuille de route")
     button(window, "Platine")
-    expected = ("17,5 platines · Pièces manquantes" if mode == "mastery-offline-prices"
+    expected = ("Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
     for _ in range(20):
         target = find(window, "Rhino Prime card or more roadmap entries",
@@ -421,6 +421,9 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     else:
         raise RuntimeError("The quote action could not be scoped to the Rhino Prime card.")
     includes_content(card, expected)
+    if mode == "mastery-offline-prices":
+        visible_content(card, "17,5p")
+    button(card, "Prix des pièces")
     labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
     part = "17,5 platines par pièce" if mode == "mastery-offline-prices" else "À coter"
     assert any("Neuroptiques" in label and part in label for label in labels), labels
