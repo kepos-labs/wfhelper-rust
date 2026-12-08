@@ -226,10 +226,10 @@
                 <p>Solde quotidien inconnu</p>
               {:else}
                 <p>{pool.remaining === 0 ? 'Aucun point disponible' : count.format(pool.remaining) + ' points disponibles'}</p>
-                {#if pool.used !== null}
-                  <progress aria-labelledby={'pool-title-' + pool.id}
-                    aria-valuetext={count.format(pool.used) + ' points utilisés sur ' + count.format(data.cap)}
-                    max={data.cap} value={pool.used}></progress>
+                {#if data.cap != null}
+                  <meter aria-labelledby={'pool-title-' + pool.id}
+                    aria-valuetext={count.format(pool.remaining) + ' points disponibles sur ' + count.format(data.cap)}
+                    min="0" max={data.cap} value={pool.remaining}></meter>
                 {/if}
               {/if}
               {#if pool.names.length > 1}<p>{pool.names.join(', ')}</p>{/if}
@@ -591,7 +591,10 @@
   .daily-tools { justify-content: space-between; margin-block: .5rem; }
   .daily-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .65rem; }
   .daily-grid section { border-inline-start: 2px solid var(--syndicate-border); padding-inline: .65rem; }
-  .daily-grid progress { accent-color: var(--accent); inline-size: 100%; }
+  .daily-grid meter { inline-size: 100%; }
+  .daily-grid meter::-webkit-meter-bar { background: var(--syndicate-border); border: 0; }
+  .daily-grid meter::-webkit-meter-optimum-value { background: var(--accent); }
+  .daily-grid meter::-moz-meter-bar { background: var(--accent); }
   @media (max-width: 800px) {
     .syndicate-page-heading h1 { font-size: 1.5rem; }
   }
