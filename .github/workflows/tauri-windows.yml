@@ -220,6 +220,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture server certificate.' }
           $thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($root).Thumbprint
           $proxy = $null
+          $oldAllProxy = $env:ALL_PROXY
           $oldHttpsProxy = $env:HTTPS_PROXY
           $oldNoProxy = $env:NO_PROXY
           try {
@@ -233,7 +234,10 @@ jobs:
             }
             $env:WFHELPER_SMOKE_BARO_MARKER = 'WFHelper-Baro-' + [Guid]::NewGuid().ToString('N')
             $env:WFHELPER_SMOKE_WORLD_FIXTURE = $fixture
+            $proxyOutput = Join-Path $fixture 'proxy-output.log'
+            $proxyErrors = Join-Path $fixture 'proxy-errors.log'
             $proxy = Start-Process -FilePath (Get-Command python.exe).Source -WindowStyle Hidden -PassThru `
+              -RedirectStandardOutput $proxyOutput -RedirectStandardError $proxyErrors `
               -ArgumentList @('scripts/smoke-world-notification-fixture.py', ('"{0}"' -f $fixture), $env:WFHELPER_SMOKE_BARO_MARKER)
             $portFile = Join-Path $fixture 'proxy-port'
             $deadline = [DateTime]::UtcNow.AddSeconds(12)
@@ -243,11 +247,25 @@ jobs:
             if ($proxy.HasExited -or !(Test-Path -LiteralPath $portFile)) { throw 'The loopback World fixture did not start.' }
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
+            # ureq checks ALL_PROXY before HTTPS_PROXY.
+            $env:ALL_PROXY = $env:HTTPS_PROXY
             $env:NO_PROXY = 'localhost,127.0.0.1'
+            $fixtureJson = curl.exe --silent --show-error --fail --max-time 10 --proxy $env:HTTPS_PROXY 'https://api.warframestat.us/pc'
+            if ($LASTEXITCODE -ne 0 -or ($fixtureJson | ConvertFrom-Json).voidTrader.location -ne $env:WFHELPER_SMOKE_BARO_MARKER) {
+              throw 'The verified HTTPS fixture did not return the expected Baro visit.'
+            }
             Write-Host 'Checking installed Windows Codex and Baro, Cetus and Varzia notifications with loopback fixtures.'
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows World or Codex validation failed.' }
+          } catch {
+            foreach ($file in @($proxyOutput, $proxyErrors)) {
+              if ($file -and (Test-Path -LiteralPath $file)) {
+                Get-Content -LiteralPath $file -Tail 30
+              }
+            }
+            throw
           } finally {
+            $env:ALL_PROXY = $oldAllProxy
             $env:HTTPS_PROXY = $oldHttpsProxy
             $env:NO_PROXY = $oldNoProxy
             Remove-Item Env:WFHELPER_SMOKE_BARO_MARKER -ErrorAction SilentlyContinue

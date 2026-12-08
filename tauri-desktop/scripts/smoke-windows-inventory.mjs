@@ -791,6 +791,34 @@ async function exerciseManagedHelper() {
   await writeSnapshot(stock(61, 8), managedSnapshot);
   await waitFor('the repaired export without reopening Inventory', () => hasSyntheticStock(61));
   console.log('Installed Windows downloaded the verified Warframe API Helper 1.1.2 and followed the latest valid snapshot across the Rust and Electron helper folders.');
+
+  const manual = join(synthetic, 'manual-inventory.json');
+  await writeSnapshot(stock(77, 8), manual);
+  await clickView('Réglages');
+  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await waitFor('the manual inventory path input', () => evaluate(`
+    (() => {
+      const field = document.getElementById('inventory-json-path');
+      if (!field) return false;
+      field.value = ${text(manual)};
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()
+  `));
+  await click('main button', 'Charger ce fichier');
+  await waitFor('the selected manual inventory source', () =>
+    hasText(`${settings} p`, 'Fichier JSON personnalisé'));
+  await clickView('Inventaire');
+  await waitFor('the initial manual stock', () => hasSyntheticStock(77));
+  await writeSnapshot(stock(85, 8), snapshot);
+  await writeSnapshot(stock(82, 8), manual);
+  await waitFor('the manual source updating with a concurrent helper export', () => hasSyntheticStock(82));
+  await closeInstalledApp();
+  await openInstalledApp({ reuseProfile: true });
+  await clickView('Inventaire');
+  await waitFor('the manual source retaining priority after restart', () => hasSyntheticStock(82));
+  assert.equal(await readFile(manual, 'utf8'), stock(82, 8), 'The installed app modified the imported file.');
+  console.log('Installed Windows kept the explicitly imported JSON across helper updates and a restart.');
 }
 
 async function exerciseInventoryAndWorkspace() {
@@ -1086,7 +1114,15 @@ async function exerciseWorldNotifications() {
     row.textContent.includes(${text(location)}) && row.textContent.includes(${text(state)}))`);
   await click('main [aria-label="Vues du monde"] button', 'Baro');
   await click('main header button', 'Actualiser');
-  await waitFor('the active departure fixture in the installed Baro view', () => baroAt(marker, 'Départ dans'));
+  try {
+    await waitFor('the active departure fixture in the installed Baro view', () => baroAt(marker, 'Départ dans'));
+  } catch (error) {
+    console.error('Installed World status:', await evaluate(`
+      [...document.querySelectorAll('main .notice,[aria-label="Vues du monde"] [aria-pressed=true]')]
+        .map(row => row.textContent.trim()).filter(Boolean)
+    `));
+    throw error;
+  }
   console.log('Installed Windows loaded the active Baro fixture with a persisted 15-minute anticipation.');
   const checkNotification = (...extra) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
     'scripts/check-windows-baro-notification.ps1', '-ApplicationId', applicationId, ...extra], {
