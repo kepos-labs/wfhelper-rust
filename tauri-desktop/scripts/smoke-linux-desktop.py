@@ -11,6 +11,8 @@ from collections import deque
 import pyatspi
 
 BUTTON_ROLES = {"push button", "toggle button"}
+# WebKitGTK exposes <button aria-haspopup="dialog"> as a combo box.
+DIALOG_TRIGGER_ROLES = BUTTON_ROLES | {"combo box"}
 
 
 def descendants(root):
@@ -39,7 +41,7 @@ def find(root, description, predicate, timeout=30, enabled=False):
         time.sleep(0.25)
     visible = [(role, name) for _, role, name in descendants(root) if name]
     relevant = [(role, name) for role, name in visible if role in BUTTON_ROLES
-                or any(word in name.casefold() for word in ("arbiters", "forma", "neutre", "adhésion", "recherche"))]
+                or any(word in name.casefold() for word in ("arbiters", "forma", "neutre", "adhésion", "recherche", "archaic", "archwing", "laetum"))]
     raise RuntimeError(f"Timed out waiting for {description}; relevant controls: {relevant[:80]}; content: {visible[:35]}")
 
 
@@ -112,7 +114,7 @@ def search_text(window, label_prefix, text):
 
 def incarnon_detail(window, weapon):
     card = find(window, f"{weapon} Incarnon control",
-                lambda role, name: role in BUTTON_ROLES and name == weapon, enabled=True)
+                lambda role, name: role in DIALOG_TRIGGER_ROLES and name == weapon, enabled=True)
     # WebKitGTK exposes the HTML button's activation. Mouse coordinates can drift
     # when the asynchronous Circuit update changes content above this card.
     activate_button(card, weapon)
@@ -135,7 +137,7 @@ def incarnon_detail(window, weapon):
                 labelled = [(kind, label) for _, kind, label in nodes if label]
                 text = {label for kind, label in labelled if kind not in controls}
                 wiki = ("Ouvrir sur le Wiki" in {label for kind, label in labelled if kind in BUTTON_ROLES})
-                contains_card = any(kind in BUTTON_ROLES and label == weapon for kind, label in labelled)
+                contains_card = any(kind in DIALOG_TRIGGER_ROLES and label == weapon for kind, label in labelled)
                 ancestors.append((detail.getRoleName(), detail.name, labelled[:14],
                                   sorted(text & (ownership | {weapon})), wiki, contains_card))
                 if contains_card:
@@ -674,14 +676,14 @@ fragments = find(window, "the Codex Fragments filter", lambda role, name:
 click(fragments, "Fragments")
 includes_content(window, "entrées complètes sur")
 entry = find(window, "Archaic Weapons card", lambda role, name:
-             role in BUTTON_ROLES and bool(name) and name.casefold() == "archaic weapons", enabled=True)
+             role in DIALOG_TRIGGER_ROLES and bool(name) and name.casefold() == "archaic weapons", enabled=True)
 activate_button(entry, "Archaic Weapons")
 visible_content(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
 includes_content(window, fragment_progress)
 button(window, "Fermer la fiche")
 entry = find(window, "Archwing card", lambda role, name:
-             role in BUTTON_ROLES and bool(name) and name.casefold() == "archwing", enabled=True)
+             role in DIALOG_TRIGGER_ROLES and bool(name) and name.casefold() == "archwing", enabled=True)
 activate_button(entry, "Archwing")
 visible_content(window, "Archwing")
 includes_content(window, "Scans inconnus / 4 requis")
@@ -692,7 +694,7 @@ visible_content(window, "État des armes Incarnon")
 if mode == "with-inventory":
     button(window, "Déverrouillés")
 find(window, "native Incarnon section with its count", lambda role, name:
-     role not in BUTTON_ROLES and bool(name) and name.casefold().startswith("armes incarnon natives ("))
+     bool(name) and name.casefold().startswith("armes incarnon natives ("))
 rotation = find(window, "Incarnon rotation disclosure", lambda _, name: name == "Filtres et rotation")
 click(rotation, "Filtres et rotation")
 find(window, "Incarnon catalogue refresh to finish",
