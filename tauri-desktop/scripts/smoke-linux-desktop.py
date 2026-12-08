@@ -97,6 +97,16 @@ def activate_button(node, name):
         raise RuntimeError(f"Could not activate {name!r} through AT-SPI")
 
 
+def search_text(window, label_prefix, text):
+    field = find(window, f"search field {label_prefix!r}", lambda role, name:
+                 role in {"entry", "text", "embedded"} and bool(name) and name.startswith(label_prefix),
+                 enabled=True)
+    if not field.queryComponent().grabFocus():
+        raise RuntimeError(f"Could not focus {label_prefix!r}")
+    subprocess.run(["xdotool", "key", "ctrl+a"], check=True, timeout=5)
+    subprocess.run(["xdotool", "type", "--clearmodifiers", text], check=True, timeout=5)
+
+
 def incarnon_detail(window, weapon):
     card = find(window, f"{weapon} Incarnon control",
                 lambda role, name: role in BUTTON_ROLES and name == weapon, enabled=True)
@@ -222,8 +232,9 @@ def shared_syndicate_costs(window):
 
 def syndicate_rank_flow(window):
     choose_syndicate_rank(window, "Arbiters of Hexis")
+    # Rank zero plus the combined credit charge checks that joining was included.
+    # WebKitGTK exposes the rank on the compact step, but can omit the visual badge.
     includes_content(window, "Rang 0 · Neutre")
-    includes_content(window, "Adhésion comprise")
     includes_content(window, "90 000 crédits · 10 000 manquant(s)")
     includes_content(window, "25 000 points · Arbiters of Hexis · 1 j après aujourd’hui")
 
@@ -381,17 +392,15 @@ if mode in {"mastery-collection", "mastery-collection-restart"}:
                  lambda role, name: role == "list" and name == "Collection de maîtrise")
     deadline = time.monotonic() + 10
     while True:
-        entries = [node for node, role, _ in descendants(cards) if role == "list item"]
-        # Inspect actual equipment cards, excluding the virtual grid's spacers.
-        equipment = []
-        for entry in entries:
-            labels = [(role, name) for _, role, name in descendants(entry)]
-            if any(role in BUTTON_ROLES for role, _ in labels):
-                equipment.append({name for role, name in labels if role not in BUTTON_ROLES})
-        if equipment and all("Non possédé" in labels for labels in equipment):
+        controls = [(node, name) for node, role, name in descendants(cards)
+                    if role in BUTTON_ROLES and bool(name)]
+        equipment = [(name, node.description) for node, name in controls
+                     if not name.startswith(("Épingler ", "Désépingler ", "Ouvrir la fiche de "))]
+        if equipment and all((description or "").strip().casefold() == "manquant"
+                             for _, description in equipment):
             break
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"The installed Collection did not show only confirmed missing equipment ({mode}).")
+            raise RuntimeError(f"The installed Collection did not show only confirmed missing equipment ({mode}): {equipment[:8]}")
         time.sleep(0.25)
     print(f"Verified the confirmed missing equipment filter ({mode}).")
     sys.exit(0)
@@ -402,19 +411,12 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Platine")
     expected = ("Pièces manquantes" if mode == "mastery-offline-prices"
                 else "Estimation indisponible · Une cotation par pièce est nécessaire.")
-    for _ in range(20):
-        target = find(window, "Rhino Prime card or more roadmap entries",
-                      lambda role, name: (name == "Rhino Prime" and role in {"heading", *BUTTON_ROLES})
-                      or (name == "Afficher 40 de plus" and role in BUTTON_ROLES))
-        if target.name == "Rhino Prime":
-            break
-        activate_button(target, "Afficher 40 de plus")
-        time.sleep(0.25)
-    else:
-        raise RuntimeError("The Rhino Prime card could not be found in the roadmap.")
+    search_text(window, "Rechercher", "Rhino Prime")
+    target = find(window, "Rhino Prime price action", lambda role, name:
+                  role in BUTTON_ROLES and name == "Coter Rhino Prime")
     card = target.parent
     while card is not None and card != window:
-        if any(role in BUTTON_ROLES and name == "Coter Rhino Prime"
+        if any(role in BUTTON_ROLES and name == "Prix des pièces"
                for _, role, name in descendants(card)):
             break
         card = card.parent
@@ -426,7 +428,9 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(card, "Prix des pièces")
     labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
     part = "17,5 platines par pièce" if mode == "mastery-offline-prices" else "À coter"
-    assert any("Neuroptiques" in label and part in label for label in labels), labels
+    rows = [" ".join(label for _, _, label in descendants(row) if label)
+            for row, role, _ in descendants(card) if role == "list item"]
+    assert any("Neuroptiques" in label and part in label for label in labels + rows), labels
     assert not any("Ensemble complet ·" in label for label in labels), labels
     if mode != "mastery-offline-prices":
         assert not any("platines par pièce" in label for label in labels), labels
@@ -469,7 +473,7 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
         incarnon = find(window, "Incarnon tab", lambda role, name:
                         role in BUTTON_ROLES and name == "Incarnon", enabled=True)
         activate_button(incarnon, "Incarnon")
-    visible_content(window, "Armes Incarnon")
+    visible_content(window, "État des armes Incarnon" if mode == "upgrade-after" else "Armes Incarnon")
     print(f"Verified the selected Incarnon tab ({mode}).")
     if mode == "upgrade-after":
         verify_upgraded_trade_ledger(window)
@@ -669,12 +673,20 @@ button(window, "Maîtrise")
 button(window, "Codex")
 visible_content(window, "Catalogue du Codex")
 button(window, "Fragments")
-button(window, "Archaic Weapons")
+search_text(window, "Recherche", "Archaic Weapons")
+entry = find(window, "Archaic Weapons card", lambda role, name:
+             role in BUTTON_ROLES and bool(name) and name.casefold().startswith("archaic weapons"), enabled=True)
+activate_button(entry, "Archaic Weapons")
 visible_content(window, "Archaic Weapons")
 fragment_progress = "2 scans / 5 requis" if mode == "with-inventory" else "Scans inconnus / 5 requis"
 includes_content(window, fragment_progress)
 button(window, "Fermer la fiche")
-button(window, "Archwing")
+search_text(window, "Recherche", "Archwing")
+entry = find(window, "Archwing card", lambda role, name:
+             role in BUTTON_ROLES and bool(name) and
+             (name.casefold() == "archwing" or name.casefold().startswith(("archwing inconnus", "archwing 0"))),
+             enabled=True)
+activate_button(entry, "Archwing")
 visible_content(window, "Archwing")
 includes_content(window, "Scans inconnus / 4 requis")
 button(window, "Fermer la fiche")

@@ -1259,6 +1259,7 @@
       {@render gridSpacer($collectionGrid.topSpacer)}
       {#each visibleCards as row, index (row.id)}
         {@const state = row.mastered ? 'Maîtrisé' : row.gilding ? 'À dorer' : row.owned ? 'Possédé' : row.owned === false ? 'Historique' : data?.mastery_history_available ? 'Manquant' : 'Non suivi'}
+        {@const stateId = 'mastery-card-state-' + index}
         {@const known = row.mastered || row.owned != null || row.credited > 0}
         {@const ratio = row.maximum > 0 ? Math.max(0, Math.min(100, 100 * row.credited / row.maximum)) : 0}
         {@const pinned = pins.includes(row.id)}
@@ -1285,11 +1286,11 @@
                 {/each}
               </div>
             {/if}
-            <span class="collection-state" title={state}><span class="visually-hidden">{state}</span></span>
+            <span class="collection-state" title={state}><span id={stateId} class="visually-hidden">{state}</span></span>
           </div>
           <div class="collection-card-body">
             <button type="button" class="equipment-link card-trigger" aria-disabled={busy} aria-haspopup="dialog"
-              onclick={(event) => showEquipment(row.id, event)}>{row.name}</button>
+              aria-describedby={stateId} onclick={(event) => showEquipment(row.id, event)}>{row.name}</button>
             <span class="collection-type">{row.category}{#if row.mastery_required > 0} · MR {row.mastery_required}{/if}</span>
             {#if foundry || row.subsumed || row.remaining_xp > 0 || price != null}
               <div class="collection-badges">
