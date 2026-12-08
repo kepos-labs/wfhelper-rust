@@ -13,7 +13,7 @@
   import { rankMasteryPlatinum, selectMasteryQuoteIds } from './masteryPlatinum.js';
   import { masteryProjection, sumMasteryXp } from './masteryProjection.js';
   import { groupMasteryObjectives, masteryObjectiveRows, objectiveMaterialCoverage, selectObjectiveMaterials, sortObjectiveMaterials, validPlannerSort } from './masteryPlanner.js';
-  import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
+  import { roadmapCategories, roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
   import { createWindowedGrid } from '../../src/lib/windowedGrid.ts';
   let { initialItem, initialTab = null, onSources } = $props();
@@ -74,11 +74,8 @@
   let acquisitionSource = $state('all');
   let acquisitionLimit = $state(20);
   let roadmapMode = $state('easy');
-  let easyCategory = $state('');
+  let roadmapCategory = $state('');
   let roadmapSort = $state('recommended');
-  let relicCategory = $state('');
-  let platinumCategory = $state('');
-  let platinumSort = $state('efficiency');
   let platinumQuotes = $state.raw(new Map());
   let roadmapQuoteExpiry = $state.raw(new Map());
   const roadmapQuoteObserved = new Map();
@@ -210,18 +207,15 @@
     const identity = JSON.stringify([family, sort, data?.source_revision, collectionRows.map(row => row.id)]);
     collectionGrid.setItems(collectionRows.length, identity);
   });
-  const easyCategories = $derived([...new Set((data?.roadmap ?? []).map(row => collectionById.get(row.id)?.category)
-    .filter(Boolean))].sort(collator.compare));
+  const routeCategories = $derived(roadmapCategories(collectionById, roadmapCategory,
+    data?.roadmap, cachedRelicRoute?.rows, cachedPlatinumRows));
   const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
-    collectionById, easyCategory, roadmapSort));
-  const relicCategories = $derived([...new Set((data?.relic_routes?.rows ?? []).map(row => row.category))].sort(collator.compare));
-  const relicRecommendations = $derived(selectRoadmap((data?.relic_routes?.rows ?? []).filter(row =>
-    match(row.name) || row.parts.some(part => match(part.name))), collectionById, relicCategory, roadmapSort));
-  const platinumCategories = $derived([...new Set((data?.platinum_routes ?? []).map(row => row.category))].sort(collator.compare));
+    collectionById, roadmapCategory, roadmapSort));
+  const relicRecommendations = $derived(selectRoadmap((cachedRelicRoute?.rows ?? []).filter(row => match(row.name)),
+    collectionById, roadmapCategory, roadmapSort));
   const platinumRecommendations = $derived(rankMasteryPlatinum(
-    (data?.platinum_routes ?? []).filter(row =>
-      (!platinumCategory || row.category === platinumCategory) && (match(row.name) || row.parts.some(part => match(part.name)))),
-    platinumQuotes, platinumSort,
+    (cachedPlatinumRows ?? []).filter(row => (!roadmapCategory || row.category === roadmapCategory) && match(row.name)),
+    platinumQuotes, roadmapSort,
   ));
   const platinumBatch = $derived(selectMasteryQuoteIds(platinumRecommendations, platinumQuotes));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
@@ -248,14 +242,15 @@
   const unknownXp = $derived(objectiveXp.unknown);
   const trustedAccount = $derived(data?.source != null && !data?.warning);
   const earnedRank = $derived(trustedAccount ? data?.account?.rank ?? null : null);
-  const cachedRelicRoutes = $derived(trustedAccount && roadmapRelicSnapshot && roadmapRelicSnapshot.revision === data?.source_revision
-    ? roadmapRelicSnapshot.rows : null);
-  const cachedPlatinumRoutes = $derived(trustedAccount && roadmapPlatinumSnapshot && roadmapPlatinumSnapshot.revision === data?.source_revision
-    ? rankMasteryPlatinum(roadmapPlatinumSnapshot.rows, platinumQuotes, 'efficiency') : null);
+  const cachedRelicRoute = $derived(trustedAccount && roadmapRelicSnapshot?.revision === data?.source_revision
+    ? roadmapRelicSnapshot?.route : null);
+  const cachedPlatinumRows = $derived(trustedAccount && roadmapPlatinumSnapshot?.revision === data?.source_revision
+    ? roadmapPlatinumSnapshot?.rows : null);
+  const cachedPlatinumRoutes = $derived(cachedPlatinumRows ? rankMasteryPlatinum(cachedPlatinumRows, platinumQuotes, 'recommended') : null);
   const easyXp = $derived(trustedAccount ? summarizeRoadmapRoute((data?.roadmap ?? []).map(item => ({
     xp: item.xp ?? collectionById.get(item.id)?.remaining_xp,
   }))) : null);
-  const relicXp = $derived(summarizeRoadmapRoute(cachedRelicRoutes));
+  const relicXp = $derived(summarizeRoadmapRoute(cachedRelicRoute?.rows));
   const pricedXp = $derived(summarizeRoadmapRoute(cachedPlatinumRoutes, item => item.estimate != null));
   const bestPlatinum = $derived(cachedPlatinumRoutes?.find(item => item.efficiency != null));
   const readyItems = $derived((data?.roadmap ?? []).filter(item => item.ready));
@@ -314,6 +309,7 @@
   function clearSearch() {
     query = '';
     limit = 40;
+    acquisitionLimit = 20;
     linkedId = null;
     searchInput?.focus();
   }
@@ -408,6 +404,7 @@
   }
 
   function chooseRoadmapMode(mode) {
+    if (busy) return;
     roadmapMode = validRoadmapMode(mode);
     roadmapSort = 'recommended';
     limit = 40;
@@ -831,7 +828,7 @@
         ? { ...snapshot, completion_error: previousCompletionError } : snapshot;
       if (roadmapRelicSnapshot?.revision !== data.source_revision) roadmapRelicSnapshot = null;
       if (roadmapPlatinumSnapshot?.revision !== data.source_revision) roadmapPlatinumSnapshot = null;
-      if (data.relic_routes) roadmapRelicSnapshot = { revision: data.source_revision, rows: data.relic_routes.rows };
+      if (data.relic_routes) roadmapRelicSnapshot = { revision: data.source_revision, route: data.relic_routes };
       if (data.platinum_routes) roadmapPlatinumSnapshot = { revision: data.source_revision, rows: data.platinum_routes };
       if (cachedRoadmap) {
         bulkPriceWarning = data.roadmap_price_warning ?? '';
@@ -1038,14 +1035,18 @@
   {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
 {/snippet}
 
+{#snippet masterySearch()}
+  <div class="collection-search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.65 16.65 4.35 4.35" /></svg>
+    <input type="search" aria-label="Recherche" placeholder="Rechercher…" bind:this={searchInput} bind:value={query}
+      oninput={() => { limit = 40; acquisitionLimit = 20; linkedId = null; }} />
+    {#if query}<button type="button" aria-label="Effacer la recherche" onclick={clearSearch}>×</button>{/if}
+  </div>
+{/snippet}
+
 {#snippet collectionFilters()}
 <div class="collection-filter-row">
-    <div class="collection-search">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.65 16.65 4.35 4.35" /></svg>
-      <input type="search" aria-label="Recherche" placeholder="Rechercher…" bind:this={searchInput} bind:value={query}
-        oninput={() => { limit = 40; linkedId = null; }} />
-      {#if query}<button type="button" aria-label="Effacer la recherche" onclick={clearSearch}>×</button>{/if}
-    </div>
+    {@render masterySearch()}
     <label class="advanced-filter" for="mastery-status">État<select id="mastery-status" bind:value={filter} onchange={event => {
       filter = event.currentTarget.value;
       limit = 40;
@@ -1400,35 +1401,25 @@
   {#if bulkPricesBusy}<p>Chargement des cotations groupées…</p>{/if}
   {#if bulkPriceWarning}<p class="notice" role="status">{bulkPriceWarning}</p>{/if}
   {#if pricedXp?.total}<p role="status">Estimations fondées sur la moyenne pondérée des ventes closes sur 48 h de warframe.market, hors frais d’échange.</p>{/if}
-  {#snippet roadmapFilters(categories, category, chooseCategory)}
-    <div class="collection-filter-row roadmap-filter-row">
-      <label>Rechercher<input type="search" placeholder="Rechercher…" bind:value={query} oninput={() => { limit = 40; acquisitionLimit = 20; }} /></label>
-      <label>Catégorie<select value={category} onchange={event => {
-        chooseCategory(event.currentTarget.value);
-        limit = 40;
-      }}>
-        <option value="">Toutes</option>
-        {#each categories as name (name)}<option value={name}>{name}</option>{/each}
-      </select></label>
-      {#if roadmapMode === 'platinum'}
-        <label>Tri<select bind:value={platinumSort} onchange={() => { limit = 40; }}>
-          <option value="efficiency">XP par platine</option><option value="cost">Coût croissant</option>
-          <option value="xp">XP restants</option><option value="name">Nom</option>
-        </select></label>
-      {:else}<label>Tri<select bind:value={roadmapSort} onchange={() => { limit = 40; }}>
-        <option value="recommended">Recommandés</option><option value="xp">XP restants</option>
-      </select></label>{/if}
-    </div>
-  {/snippet}
   <div class="collection-controls roadmap-controls">
-    <div class="mastery-tabs" role="group" aria-label="Sources de progression">
-      <button type="button" aria-pressed={roadmapMode === 'easy'} disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
-      <button type="button" aria-pressed={roadmapMode === 'relics'} disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
-      <button type="button" aria-pressed={roadmapMode === 'platinum'} disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
+    <div class="roadmap-control-row">
+      <div class="mastery-tabs" role="group" aria-label="Sources de progression">
+        <button type="button" aria-pressed={roadmapMode === 'easy'} aria-disabled={busy} onclick={() => chooseRoadmapMode('easy')}>Actions accessibles</button>
+        <button type="button" aria-pressed={roadmapMode === 'relics'} aria-disabled={busy} onclick={() => chooseRoadmapMode('relics')}>Reliques possédées</button>
+        <button type="button" aria-pressed={roadmapMode === 'platinum'} aria-disabled={busy} onclick={() => chooseRoadmapMode('platinum')}>Platine</button>
+      </div>
+      <div class="collection-filter-row roadmap-filter-row">
+        {@render masterySearch()}
+        <label>Catégorie<select bind:value={roadmapCategory} onchange={() => { limit = 40; }}>
+          <option value="">Toutes</option>
+          {#each routeCategories as name (name)}<option value={name}>{name}</option>{/each}
+        </select></label>
+        <label>Tri<select bind:value={roadmapSort} onchange={() => { limit = 40; }}>
+          <option value="recommended">Recommandés</option><option value="xp">XP restants</option>
+          {#if roadmapMode === 'platinum'}<option value="cost">Coût croissant</option>{/if}
+        </select></label>
+      </div>
     </div>
-    {#if roadmapMode === 'easy'}{@render roadmapFilters(easyCategories, easyCategory, value => { easyCategory = value; })}
-    {:else if roadmapMode === 'relics'}{@render roadmapFilters(relicCategories, relicCategory, value => { relicCategory = value; })}
-    {:else}{@render roadmapFilters(platinumCategories, platinumCategory, value => { platinumCategory = value; })}{/if}
   </div>
   {#snippet roadmapItemLink(item)}
     {#if collectionById.has(item.id)}
@@ -1475,14 +1466,14 @@
   {/snippet}
   {#if roadmapMode === 'relics'}
     <div class="roadmap-heading"><h2>Équipements à compléter avec tes reliques</h2>
-      <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true, false, false, true)}>{data?.relic_routes ? 'Recalculer' : 'Charger les tables de reliques'}</button>
+      <button type="button" disabled={busy || data?.source == null} onclick={() => refresh(false, true, false, false, true)}>{cachedRelicRoute ? 'Recalculer' : 'Charger les tables de reliques'}</button>
     </div>
     {#if data?.relic_error}<p class="notice" role="status">{data.relic_error}</p>{/if}
     {#if !busy && data?.source == null}<p>Connecte un inventaire pour comparer tes reliques et tes pièces.</p>{/if}
-    {#if data?.relic_routes}
+    {#if cachedRelicRoute}
       <p>Pour chaque équipement, la probabilité utilise tes reliques aux raffinements actuels. Elle suppose une récompense par ouverture en solo.</p>
-      {#if data.relic_routes.insufficient_catalog}<p class="notice">Tables incomplètes pour {count.format(data.relic_routes.insufficient_catalog)} variantes possédées. Les chances affichées utilisent les récompenses identifiées.</p>{/if}
-      {#if data.relic_routes.excessive_stock}<p class="notice">{count.format(data.relic_routes.excessive_stock)} calculs dépassent la limite de calcul locale.</p>{/if}
+      {#if cachedRelicRoute.insufficient_catalog}<p class="notice">Tables incomplètes pour {count.format(cachedRelicRoute.insufficient_catalog)} variantes possédées. Les chances affichées utilisent les récompenses identifiées.</p>{/if}
+      {#if cachedRelicRoute.excessive_stock}<p class="notice">{count.format(cachedRelicRoute.excessive_stock)} calculs dépassent la limite de calcul locale.</p>{/if}
       <div class="roadmap-tiles">
         {#each relicRecommendations.slice(0, limit) as item (item.id)}
           {@render roadmapTile(item, details)}
@@ -1506,7 +1497,7 @@
       <button type="button" onclick={() => refresh(false, true, false)}>Charger les recettes</button>
     {/if}
     {#if platinumWarning}<p class="notice" role="status">{platinumWarning}</p>{/if}
-    {#if data?.platinum_routes}
+    {#if cachedPlatinumRows}
       <p>Moyenne pondérée par quantité des ventes closes sur les 48 dernières heures, hors frais d’échange. Utilise la cotation individuelle pour les objets absents du snapshot.</p>
       <div class="roadmap-tiles">
         {#each platinumRecommendations.slice(0, limit) as item (item.id)}
@@ -2318,10 +2309,20 @@
   .route-stat.green strong, .route-relic-chance { color: var(--success); }
   .route-stat.gold strong, .roadmap-tile-score strong { color: var(--accent); }
   .route-stat.blue strong, .roadmap-tile-score span { color: var(--mastery-blue); }
-  .roadmap-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .5rem; border-block-end: 1px solid var(--border); }
+  /* Match the Electron MasteryRoadmap filter row and its wrapping (WFHelper, MIT). */
+  .roadmap-controls { grid-template-columns: minmax(0, 1fr); }
+  .roadmap-control-row { display: flex; flex-wrap: wrap; align-items: end; border-block-end: 1px solid var(--border); }
   .roadmap-controls .mastery-tabs { border: 0; }
-  .roadmap-filter-row { margin-inline-start: auto; padding-block-end: .5rem; }
-  .roadmap-filter-row input { min-inline-size: 0; inline-size: 10rem; padding: .25rem .4rem; }
+  .roadmap-controls .mastery-tabs button { white-space: nowrap; }
+  .roadmap-filter-row { inline-size: max-content; max-inline-size: 100%; justify-content: flex-end; gap: .5rem; margin-inline-start: auto; padding-block-end: .5rem; }
+  .roadmap-filter-row .collection-search { flex: 0 1 auto; inline-size: 13.6875rem; min-inline-size: min(100%, 12rem); }
+  .roadmap-filter-row input, .roadmap-filter-row select { block-size: 2.1rem; }
+  .roadmap-filter-row input { padding-inline-start: 2.25rem; }
+  .roadmap-filter-row .collection-search > svg { inset-inline-start: .75rem; opacity: .6; }
+  .roadmap-filter-row .collection-search button { min-block-size: 24px; min-inline-size: 24px; }
+  .roadmap-filter-row label { font: 400 .74rem var(--mastery-display); letter-spacing: .03em; gap: .45rem; }
+  .roadmap-filter-row select { min-inline-size: 8rem; padding-inline: .7rem; font: 400 .875rem "Barlow", "Segoe UI", sans-serif; letter-spacing: normal; }
+  .roadmap-filter-row label:last-child select { min-inline-size: 10.5rem; }
   .roadmap-tiles { display: grid; align-items: start; gap: .5rem; padding: 0; }
   .roadmap-tile { position: relative; display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .625rem; }
   .roadmap-tile:hover, .roadmap-tile:focus-within { border-color: var(--accent); }

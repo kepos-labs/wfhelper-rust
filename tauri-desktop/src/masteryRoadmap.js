@@ -17,6 +17,14 @@ export function summarizeRoadmapRoute(rows, include = () => true) {
   return { total: included.length, ...sumMasteryXp(included.map(row => row.xp)) };
 }
 
+export function roadmapCategories(collection, selected, ...routes) {
+  const categories = new Set([selected]);
+  for (const rows of routes) {
+    for (const row of rows ?? []) categories.add(row.category ?? collection.get(row.id)?.category);
+  }
+  return [...categories].filter(Boolean).sort(nameOrder.compare);
+}
+
 export function selectRoadmap(rows, collection, category, sort) {
   const visible = rows.map(row => {
     const equipment = collection.get(row.id);

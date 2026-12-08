@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import test from 'node:test';
-import { roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
+import { roadmapCategories, roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
 
 test('roadmap filters before ranking and preserves the recommended order until XP is selected', () => {
   const equipment = new Map([
@@ -30,6 +30,15 @@ test('a roadmap rank lock uses the earned rank and preserves unknown requirement
   deepEqual(roadmapRankRequirement(12, null), { rank: 12, locked: false });
   equal(roadmapRankRequirement(0, 0), null);
   equal(roadmapRankRequirement(null, 10), null);
+});
+
+test('roadmap shares the category list across loaded routes, including an active category with no current matches', () => {
+  const collection = new Map([['/easy', { category: 'Principales' }]]);
+  const easy = [{ id: '/easy' }];
+  const relics = [{ id: '/relic', category: 'Mêlée' }, { id: '/unknown' }];
+  const platinum = [{ id: '/trade', category: 'Mêlée' }];
+  deepEqual(roadmapCategories(collection, 'Warframes', easy, relics, platinum), ['Mêlée', 'Principales', 'Warframes']);
+  deepEqual(roadmapCategories(collection, '', easy, null, null), ['Principales']);
 });
 
 test('roadmap totals distinguish unloaded routes, unknown XP, and incomplete prices', () => {
