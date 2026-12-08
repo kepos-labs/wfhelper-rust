@@ -439,7 +439,10 @@ if mode == "foundry-set":
 
 if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
     if mode == "upgrade-before":
-        button(window, "Continuer sans inventaire")
+        skip_inventory = find(window, "the baseline no-inventory button",
+                              lambda role, name: role in BUTTON_ROLES and name == "Continuer sans inventaire",
+                              enabled=True)
+        activate_button(skip_inventory, "Continuer sans inventaire")
     button(window, "Réglages")
     if mode == "upgrade-after":
         button(window, "Apparence")

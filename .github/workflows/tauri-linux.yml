@@ -632,6 +632,7 @@ jobs:
 
           check_profile() {
             local profile=$1 mode=$2 executable=$3
+            printf 'Checking Linux package profile (%s) with %s.\n' "$mode" "$(basename "$executable")"
             mkdir -p "$profile/config" "$profile/data" "$profile/cache"
             XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
               APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \

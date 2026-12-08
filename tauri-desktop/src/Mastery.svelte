@@ -27,6 +27,7 @@
   const breakdownExpandedKey = 'wfhelper.mastery.breakdown.expanded';
   const archonExpandedKey = 'wfhelper.mastery.archon.expanded';
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
+  const objectiveMaterialPreviewLimit = 4;
   const roadmapModeKey = 'wfhelper.mastery.roadmap.mode';
   const founderPreferenceKey = 'wfhelper.mastery.hide-founder';
   const componentStateLabels = {
@@ -370,6 +371,25 @@
     }, parent, event);
   }
 
+  function objectiveComponentTiles(item) {
+    const components = new Map((item.components ?? []).map(component => [component.id, component]));
+    return (item.plan?.parts ?? []).flatMap(part => {
+      const component = components.get(part.id);
+      const building = component?.state === 'building';
+      const blueprint = component?.state === 'blueprint';
+      // Like Electron's isRecipePartPath, distinguish recipe items from raw materials.
+      const recipePart = /\/Types\/Recipes\//i.test(part.id);
+      if (!recipePart && !blueprint && !building) return [];
+
+      const short = BigInt(part.missing) > 0n;
+      const heldRecipe = !short && /Blueprint$/i.test(part.id);
+      if (!short && !heldRecipe && !building) return [];
+
+      return [{ part, art: collectionById.get(part.id),
+        state: building ? 'building' : blueprint ? 'blueprint' : heldRecipe ? 'recipe' : 'missing' }];
+    });
+  }
+
   function closeComponent() {
     partDetail = null;
     if (partTrigger?.isConnected) partTrigger.focus({ preventScroll: true });
@@ -414,8 +434,8 @@
     codexDetailTrigger = null;
   }
 
-  function choosePlannerSort(event) {
-    plannerSort = validPlannerSort(event.currentTarget.value);
+  function choosePlannerSort(value) {
+    plannerSort = validPlannerSort(value);
     try { localStorage.setItem(plannerSortKey, plannerSort); } catch {}
   }
 
@@ -1609,46 +1629,114 @@
     </details>
     <div class="collection-filter-row planner-toolbar">
       <button disabled={busy} onclick={() => refresh(false, true)}>Calculer les composants</button>
-      <label>Tri des objectifs
-        <select value={plannerSort} onchange={choosePlannerSort}>
-          <option value="xp">XP restants</option>
-          <option value="completeness">Composants disponibles</option>
-          <option value="name">Nom</option>
-        </select>
-      </label>
+      <div class="planner-sort">
+        <span>Tri</span>
+        <SegmentedControl label="Tri des objectifs" value={plannerSort}
+          options={ [['xp', 'XP restants'], ['completeness', 'Composants disponibles'], ['name', 'Nom']] } onChange={choosePlannerSort} />
+      </div>
     </div>
+    {#snippet objectiveMaterialButton(part, item, detailed)}
+      {@const quantityId = `objective-quantity-${encodeURIComponent(item.id)}:${encodeURIComponent(part.id)}:${detailed ? 'detail' : 'preview'}`}
+      <button type="button" class="planner-chip-button" aria-label={(detailed ? 'Sources · ' : 'Ouvrir la fiche de ') + part.name}
+        aria-describedby={quantityId} aria-haspopup="dialog" onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button>
+      <span class="visually-hidden" id={quantityId}>{count.format(BigInt(part.owned))} en stock, {count.format(BigInt(part.needed))} requis</span>
+    {/snippet}
     {#snippet objectiveRow(item)}
       {@const goalCredits = item.plan?.credits}
-      {@const goalMaterials = selectObjectiveMaterials(item.plan?.requirements ?? [], false)}
+      {@const goalMaterials = selectObjectiveMaterials(item.plan?.requirements ?? [], false).sort((a, b) =>
+        Number(BigInt(b.missing) - BigInt(a.missing)) || Number(BigInt(b.needed) - BigInt(a.needed)) || collator.compare(a.name, b.name))}
+      {@const goalParts = item.plan?.parts ?? []}
+      {@const componentTiles = objectiveComponentTiles(item)}
       {@const equipment = collectionById.get(item.id)}
+      {@const ready = item.plan?.state === 'ready'}
+      {@const completeness = Number.isFinite(item.plan?.completeness) ? item.plan.completeness * 100 : null}
       <li class="mastery-panel planner-tile">
-        <div class="roadmap-art" aria-hidden="true">{#if equipment}{@render itemArt(equipment)}{/if}</div>
-        <div>
-          <strong>
-            {#if collectionById.has(item.id)}
-              <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
-            {:else}{item.name}{/if}
-          </strong>
-          <p>{goalLabels[item.plan?.state] ?? (item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer'))}
-            · {item.remaining_xp == null ? 'Gain inconnu' : count.format(item.remaining_xp) + ' XP restants'}</p>
-          {#if item.plan?.parts?.length}
-            <details>
-              <summary>{percent.format(item.plan.completeness)} des composants directs disponibles</summary>
+        <div class="planner-card-heading" class:has-equipment={equipment != null}>
+          <div class="roadmap-art" aria-hidden="true">{#if equipment}{@render itemArt(equipment)}{/if}</div>
+          <div class="planner-card-title">
+            <strong>
+              <span title={item.name}>{item.name}</span>
+              {#if equipment}
+                <button type="button" class="planner-card-action planner-open-item" aria-label={'Ouvrir la fiche de ' + item.name} title="Ouvrir la fiche"
+                  aria-haspopup="dialog" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>
+                  <span class="visually-hidden">{item.name}</span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 5h.01"/></svg>
+                </button>
+              {/if}
+            </strong>
+            <div class="planner-card-status">
+              {#if item.remaining_xp != null}
+                <span class="mastery-badge">{item.remaining_xp > 0 ? '+' : ''}{count.format(item.remaining_xp)} XP</span>
+              {:else}<span>Gain inconnu</span>{/if}
+              {#if ready}<span class="mastery-badge ready">Prêt à fabriquer</span>
+              {:else if completeness != null}<span>{count.format(Math.round(completeness))} %</span>
+              {:else}<span>{goalLabels[item.plan?.state] ?? (item.mastered ? 'Maîtrisé' : foundryAction.get(item.id) ?? (item.owned ? 'Possédé' : 'Acquisition à confirmer'))}</span>{/if}
+            </div>
+          </div>
+          <button type="button" class="planner-card-action" aria-label={'Retirer ' + item.name} title="Retirer l’objectif" disabled={busy} onclick={() => togglePin(item.id)}>
+            <span class="visually-hidden">Retirer</span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+        {#if completeness != null}
+          <progress class="planner-progress" class:ready max="100" value={completeness} aria-label={'Composants disponibles pour ' + item.name}></progress>
+        {/if}
+        {#if componentTiles.length}
+          <div class="planner-card-section">
+            <h4>Composants</h4>
+            <div class="planner-parts-strip">
+              {#each componentTiles as {part, art, state} (part.id)}
+                <button type="button" class="planner-part" class:short={state === 'missing'} data-part-state={state}
+                  aria-label={'Ouvrir la fiche de ' + part.name} aria-haspopup="dialog" onclick={(event) => showObjectiveComponent(part, item, event)}>
+                  <span class="planner-part-art" aria-hidden="true">{@render itemArt(art ?? {})}</span>
+                  {#if state !== 'missing'}
+                    {@const stateLabel = state === 'recipe' ? 'Schéma en stock' : componentStateLabels[state]}
+                    <span class="planner-part-dot" role="img" title={stateLabel} aria-label={stateLabel}></span>
+                  {/if}
+                  <span>{part.name}</span>
+                  <span>{count.format(BigInt(part.owned))}/{count.format(BigInt(part.needed))}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#if goalMaterials.length}
+          <div class="planner-card-section">
+            <h4>Matériaux pour cette fabrication</h4>
+            <div class="planner-material-controls">
+              <div class="planner-material-preview">
+                {#each goalMaterials.slice(0, objectiveMaterialPreviewLimit) as part (part.id)}
+                  <span class="planner-chip">
+                    {@render objectiveMaterialButton(part, item, false)}
+                    <span class="planner-chip-ratio" aria-hidden="true">{count.format(BigInt(part.owned))}/{count.format(BigInt(part.needed))}</span>
+                  </span>
+                {/each}
+              </div>
+              <details class="planner-material-details">
+                <summary data-preview-label={goalMaterials.length > objectiveMaterialPreviewLimit ? `+${count.format(goalMaterials.length - objectiveMaterialPreviewLimit)}` : 'Voir les quantités'}>
+                  <span class="visually-hidden">Besoins restants, sous-recettes comprises</span>
+                </summary>
+                <dl class="planner-material-chips">
+                  {#each goalMaterials as part (part.id)}
+                    <div class="planner-chip">
+                      <dt>{@render objectiveMaterialButton(part, item, true)}</dt>
+                      <dd class="visually-hidden">{count.format(BigInt(part.missing))} à obtenir</dd>
+                      <dd class="planner-chip-ratio" aria-hidden="true">{count.format(BigInt(part.owned))}/{count.format(BigInt(part.needed))}</dd>
+                    </div>
+                  {/each}
+                </dl>
+              </details>
+            </div>
+          </div>
+        {/if}
+        <div class="planner-card-footer">
+          {#if goalParts.length}
+            <details class="planner-direct-details">
+              <summary>Composants directs</summary>
               <dl class="objective-parts">
-                {#each item.plan.parts as part (part.id)}
+                {#each goalParts as part (part.id)}
                   <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name} aria-haspopup="dialog"
                     onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
-                {/each}
-              </dl>
-            </details>
-          {/if}
-          {#if goalMaterials.length}
-            <details>
-              <summary>Besoins restants, sous-recettes comprises</summary>
-              <dl class="objective-parts">
-                {#each goalMaterials as part}
-                  <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name} aria-haspopup="dialog"
-                    onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button></dt><dd>{count.format(BigInt(part.missing))} à obtenir</dd></div>
                 {/each}
               </dl>
             </details>
@@ -1656,13 +1744,12 @@
           {#if goalCredits}
             {@const unknownCost = BigInt(goalCredits.unknown_builds) > 0n}
             {#if goalCredits.needed == null}
-              <p>Coût en crédits inconnu</p>
+              <span>Coût en crédits inconnu</span>
             {:else if BigInt(goalCredits.needed) > 0n}
-              <p>Fabrication · {unknownCost ? 'Au moins ' : ''}{count.format(BigInt(goalCredits.needed))} crédits</p>
+              <span>Crédits : {unknownCost ? 'au moins ' : ''}{count.format(BigInt(goalCredits.needed))}</span>
             {/if}
           {/if}
         </div>
-        <button type="button" aria-label={'Retirer ' + item.name} disabled={busy} onclick={() => togglePin(item.id)}>Retirer</button>
       </li>
     {/snippet}
     {#if data?.catalog_warning}<p class="notice" role="status">{data.catalog_warning}</p>{/if}
@@ -2405,15 +2492,72 @@
   .incarnon-pips { display: flex; gap: .125rem; margin-block-start: .25rem; }
   .incarnon-pips span { flex: 1; block-size: .25rem; border-radius: 999px; background: var(--border); }
   .incarnon-pips .filled { background: var(--success); }
-  .planner-toolbar { justify-content: flex-end; margin-block: .75rem; }
+  .planner-toolbar { justify-content: space-between; margin-block: .75rem; }
+  .planner-sort { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: .5rem; margin-inline-start: auto; font-size: .75rem; color: var(--muted); }
+  .planner-sort :global(.eras) { gap: 0; margin: 0; border: 1px solid var(--border); border-radius: .42rem; }
+  .planner-sort :global(.eras button) { border: 0; border-radius: 0; padding: .25rem .5rem; }
+  .planner-sort :global(.eras button + button) { border-inline-start: 1px solid var(--border); }
+  .planner-sort :global(.eras button[aria-pressed=true]) { background: var(--accent); color: var(--mastery-base); font-weight: 600; }
   .planner-empty svg { inline-size: 32px; block-size: 32px; color: var(--muted); }
   .objective-list.planner-goals { margin-block: .5rem .85rem; }
-  .objective-list .planner-tile { display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; align-items: start; gap: .75rem; padding: .625rem; border-block-end: 1px solid var(--border); }
-  .planner-tile > div { min-inline-size: 0; }
-  .planner-tile strong { font-family: var(--mastery-display); }
-  .planner-tile p, .planner-tile details { font-size: .8rem; }
-  .planner-tile summary { cursor: pointer; }
-  .planner-tile button { padding: .25rem .4rem; }
+  /* Match the card sections and spacing of Electron's MasteryPlanner (WFHelper, MIT). */
+  .objective-list .planner-tile { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; align-items: start; gap: .5rem; padding: .625rem; border-block-end: 1px solid var(--border); }
+  .planner-card-heading { position: relative; display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; align-items: center; gap: .75rem; min-inline-size: 0; }
+  .planner-card-heading.has-equipment .planner-card-title { padding-inline-end: 1.75rem; }
+  .planner-card-heading .roadmap-art { inline-size: 4rem; block-size: 4rem; overflow: hidden; }
+  .planner-card-heading .roadmap-art :global(img), .planner-part-art :global(img) { inline-size: 100%; block-size: 100%; }
+  .planner-card-title > strong { display: block; font: 700 1rem/1.5 var(--mastery-display); }
+  .planner-card-title > strong > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .planner-card-status { display: flex; align-items: center; flex-wrap: wrap; gap: .375rem; margin-block-start: .25rem; color: var(--muted); font-size: .75rem; }
+  .planner-card-action { display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; padding: 0; border-radius: .28rem; color: var(--muted); }
+  .planner-card-action:hover { border-color: var(--accent); color: var(--accent); }
+  .planner-card-action[aria-disabled=true] { opacity: .48; cursor: default; }
+  .planner-card-action svg { inline-size: .875rem; block-size: .875rem; }
+  .planner-open-item { position: absolute; inset-inline-end: 1.75rem; inset-block-start: 50%; translate: 0 -50%; }
+  .planner-progress { --planner-progress-color: var(--accent); appearance: none; inline-size: 100%; block-size: .25rem; border: 0; border-radius: 999px; overflow: hidden; background: var(--mastery-track); accent-color: var(--planner-progress-color); }
+  .planner-progress.ready { --planner-progress-color: var(--success); }
+  .planner-progress::-webkit-progress-bar { background: var(--mastery-track); }
+  .planner-progress::-webkit-progress-value { background: var(--planner-progress-color); }
+  .planner-progress::-moz-progress-bar { background: var(--planner-progress-color); }
+  .planner-card-section { display: grid; min-inline-size: 0; gap: .25rem; }
+  .planner-card-section h4 { margin: 0; color: var(--muted); font: 600 .68rem/1.5 var(--mastery-display); letter-spacing: .06em; text-transform: uppercase; }
+  .planner-parts-strip, .planner-material-controls, .planner-material-chips { display: flex; flex-wrap: wrap; align-items: start; gap: .375rem; min-inline-size: 0; }
+  .planner-part { position: relative; display: grid; justify-items: center; align-content: start; gap: .25rem; inline-size: 6rem; max-inline-size: 100%; padding: .25rem; border: 1px solid transparent; border-radius: .42rem; background: transparent; color: var(--muted); font-size: .75rem; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+  .planner-part-art { display: grid; place-items: center; inline-size: 3.5rem; block-size: 3.5rem; overflow: hidden; }
+  .planner-part-art:has(> :global(img)) .art-placeholder { display: none; }
+  .planner-part-dot { position: absolute; inset-block-start: .25rem; inset-inline-end: .25rem; inline-size: .625rem; block-size: .625rem; border-radius: 50%; border: 1px solid color-mix(in oklab, var(--warning) 40%, transparent); background: var(--warning); }
+  .planner-chip, .planner-material-details > summary { display: inline-flex; align-items: center; gap: .35rem; max-inline-size: min(100%, 15rem); padding: .1rem .4rem; border: 1px solid var(--border); border-radius: .28rem; font-size: .75rem; line-height: 1.5; }
+  .planner-part.short, .planner-chip { border-color: color-mix(in oklab, var(--mastery-danger) 40%, transparent); background: color-mix(in oklab, var(--mastery-danger) 12%, transparent); }
+  .planner-part:hover, .planner-chip:hover { border-color: var(--accent); }
+  .planner-chip { position: relative; color: color-mix(in oklab, var(--mastery-danger) 88%, white); }
+  .planner-chip dt { min-inline-size: 0; }
+  .planner-chip-button { max-inline-size: 100%; padding: 0; border: 0; background: transparent; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .planner-chip-button::after { position: absolute; inset: 0; content: ''; }
+  .planner-chip:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .planner-chip-button:focus-visible { outline: 0; }
+  .planner-chip-ratio { margin: 0; color: light-dark(#232937, #e8e4dc); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .planner-material-preview { display: contents; }
+  .planner-material-controls:has(> details[open]) .planner-material-preview { display: none; }
+  .planner-tile .planner-card-section details, .planner-tile .planner-card-footer details { margin: 0; }
+  .planner-material-details { font-size: .75rem; }
+  .planner-material-details > summary { vertical-align: top; background: var(--control); color: var(--muted); cursor: pointer; }
+  .planner-material-details > summary::after { content: attr(data-preview-label); }
+  .planner-material-details[open] { flex-basis: 100%; }
+  .planner-material-details[open] > summary::after { content: 'Afficher moins'; }
+  .planner-material-chips { margin: .375rem 0 0; }
+  .planner-material-chips > div { position: relative; min-inline-size: 0; max-inline-size: 100%; }
+  @supports selector(details::details-content) {
+    .planner-material-details[open],
+    .planner-material-details[open]::details-content,
+    .planner-material-details[open] .planner-material-chips { display: contents; }
+    .planner-material-details[open] > summary { order: 1; }
+  }
+  .planner-card-footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem .75rem; color: var(--muted); font-size: .75rem; }
+  .planner-card-footer:empty { display: none; }
+  .planner-direct-details { max-inline-size: 100%; }
+  .planner-direct-details summary { cursor: pointer; }
+  .planner-direct-details .objective-parts dt { min-inline-size: 0; }
+  .planner-direct-details button { overflow-wrap: anywhere; }
   /* Coverage cards follow MasteryPlanner in the Electron reference (WFHelper, MIT). */
   .planner-materials { display: grid; gap: .5rem; padding: .75rem; margin-block: .75rem; }
   .planner-materials-heading, .planner-materials-controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
@@ -2470,8 +2614,6 @@
     .roadmap-tile { grid-template-columns: 3rem minmax(0, 1fr); }
     .roadmap-art { inline-size: 3rem; block-size: 3rem; }
     .roadmap-tile-score { grid-column: 2; justify-items: start; }
-    .objective-list .planner-tile { grid-template-columns: 3rem minmax(0, 1fr); }
-    .planner-tile > button { grid-column: 2; justify-self: start; }
   }
   .rank-locked { color: var(--warning, var(--accent)); font-weight: 600; }
   .codex-credit { color: var(--muted); }
