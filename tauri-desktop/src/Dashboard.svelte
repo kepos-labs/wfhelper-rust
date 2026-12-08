@@ -440,7 +440,8 @@
   .dashboard-heading { align-items: end; }
   .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-block-start: 1rem; }
   .dashboard-block { min-inline-size: 0; min-block-size: 160px; padding: .75rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
-  @container dashboard (inline-size >= 49rem) {
+  /* Match LAYOUT_NARROW_MAX_PX in the Electron layout registry. */
+  @container dashboard (inline-size > 1100px) {
     .dashboard-grid { --dashboard-layout-mode: wide; }
     .dashboard-column-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
     .dashboard-column { display: grid; align-content: start; gap: 1rem; min-inline-size: 0; }

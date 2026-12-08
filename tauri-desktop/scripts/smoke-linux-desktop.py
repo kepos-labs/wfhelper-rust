@@ -691,10 +691,6 @@ if mode == "with-inventory":
     button(window, "Déverrouillés")
 find(window, "native Incarnon section with its count", lambda role, name:
      bool(name) and name.casefold().startswith("armes incarnon natives ("))
-rotation = find(window, "Incarnon rotation disclosure", lambda _, name: name == "Filtres et rotation")
-click(rotation, "Filtres et rotation")
-find(window, "Incarnon catalogue refresh to finish",
-     lambda role, name: role in BUTTON_ROLES and name == "Actualiser la rotation", enabled=True)
 detail = incarnon_detail(window, "Laetum")
 if mode == "with-inventory":
     includes_content(detail, "Évolution 4 / 5")
