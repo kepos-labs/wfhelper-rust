@@ -275,6 +275,10 @@
   const selectedEquipment = $derived(collectionById.get(detailId) ?? selectedSet);
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
   const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
+  const selectedRelicRoute = $derived(tab === 'Feuille de route' && roadmapMode === 'relics' && detailId
+    ? cachedRelicRoute?.rows.find(row => row.id === detailId) : null);
+  const selectedPlatinumRoute = $derived(tab === 'Feuille de route' && roadmapMode === 'platinum' && detailId
+    ? cachedPlatinumRoutes?.find(row => row.id === detailId) : null);
 
   $effect(() => {
     if (selectedEquipment && tab !== 'Incarnon' && detailDialog) {
@@ -1426,15 +1430,18 @@
       <button type="button" class="equipment-link" aria-disabled={busy} onclick={(event) => showEquipment(item.id, event, true)}>{item.name}</button>
     {:else}{item.name}{/if}
   {/snippet}
-  {#snippet roadmapProgress(id)}
-    {@const equipment = collectionById.get(id)}
+  {#snippet roadmapProgress(equipment, category)}
     {@const parts = equipment?.parts_progress}
-    {#if equipment?.owned && equipment.current != null && equipment.maximum != null}
-      <p>Niveau {count.format(equipment.current)} / {count.format(equipment.maximum)}</p>
-    {:else if parts?.total > 0}
-      <p>{count.format(parts.built)} / {count.format(parts.total)} pièces construites
-        {#if parts.craftable != null} · {count.format(parts.craftable)} {parts.craftable === 1 ? 'fabricable' : 'fabricables'} séparément{/if}</p>
-    {/if}
+    <p class="roadmap-tile-progress">
+      {#if category}{category} · {/if}
+      {#if equipment?.owned && equipment.current != null && equipment.maximum != null}
+        Niveau {count.format(equipment.current)}/{count.format(equipment.maximum)}
+      {:else if parts?.total > 0}
+        {count.format(parts.built)}/{count.format(parts.total)} pièces construites{#if parts.craftable > 0} · {count.format(parts.craftable)}/{count.format(parts.total)} fabricables{/if}
+      {:else if equipment?.owned === false}Non possédé
+      {:else if equipment?.owned}Possédé
+      {:else}Possession à confirmer{/if}
+    </p>
   {/snippet}
   {#snippet roadmapTile(item, details)}
     {@const equipment = collectionById.get(item.id)}
@@ -1457,10 +1464,17 @@
           {/if}
         </div>
         {@render details()}
+        {@render roadmapProgress(equipment, roadmapMode === 'relics' ? item.category : null)}
+        {#if !equipment}
+          {#if roadmapMode === 'platinum'}{@render roadmapQuote(item)}{/if}
+          {#if roadmapMode === 'relics'}{@render roadmapRelicParts(item)}{/if}
+          <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+        {/if}
       </div>
       <div class="roadmap-tile-score">
-        {#if item.xp != null}<strong>{count.format(item.xp)} XP</strong>{/if}
+        {#if item.xp != null}<strong>+{count.format(item.xp)} XP</strong>{/if}
         {#if item.estimate}<span>{platinumNumber.format(item.estimate.cost)}p</span>{/if}
+        {#if item.efficiency != null}<small>{count.format(Math.round(item.efficiency))} XP/p</small>{/if}
       </div>
     </article>
   {/snippet}
@@ -1478,10 +1492,7 @@
         {#each relicRecommendations.slice(0, limit) as item (item.id)}
           {@render roadmapTile(item, details)}
           {#snippet details()}
-            <p class="route-relic-chance">{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} · {count.format(item.copies)} reliques utiles</p>
-            {@render roadmapProgress(item.id)}
-            <p>{item.parts.map(part => part.name + ' ×' + count.format(part.missing)).join(' · ')}</p>
-            <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+            <p class="route-relic-chance">{item.chance < .00005 ? '< 0,01 %' : percent.format(item.chance)} de chances avec {count.format(item.copies)} {item.copies === 1 ? 'relique possédée' : 'reliques possédées'}</p>
           {/snippet}
         {/each}
       </div>
@@ -1504,24 +1515,9 @@
           {@render roadmapTile(item, details)}
           {#snippet details()}
             {#if item.estimate}
-              <p>{item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}
-                {#if item.efficiency != null} · {platinumNumber.format(item.efficiency)} XP par platine{/if}</p>
-            {:else if item.direct}<p>Équipement complet · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
-            {:else}<p>Estimation indisponible · Une cotation par pièce est nécessaire.</p>{/if}
-            {@render roadmapProgress(item.id)}
-            {#if item.parts.length}
-              <details class="roadmap-action">
-                <summary>Prix des pièces</summary>
-                <ul>{#each item.parts as part (part.id)}
-                  <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
-                    ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
-                    : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
-                {/each}</ul>
-                {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
-              </details>
-            {/if}
-            <button type="button" class="roadmap-action" disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
-            <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+              <p>{item.category} · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}</p>
+            {:else if item.direct}<p>{item.category} · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
+            {:else}<p>{item.category} · Estimation indisponible</p>{/if}
           {/snippet}
         {/each}
       </div>
@@ -1538,10 +1534,7 @@
     {#each suggestions.slice(0, limit) as item (item.id)}
       {@render roadmapTile(item, details)}
       {#snippet details()}
-        <p>{collectionById.get(item.id)?.category} · {item.action}{#if item.xp == null} · Gain à confirmer{/if}</p>
-        {@render roadmapProgress(item.id)}
-        {#if item.blueprint_credits != null}<p>Schéma · {count.format(item.blueprint_credits)} crédits, hors fabrication</p>{/if}
-        <button type="button" class="pin roadmap-action" aria-pressed={pins.includes(item.id)} onclick={() => togglePin(item.id)}>Épingler <span class="visually-hidden">{item.name}</span></button>
+        <p>{#if item.category}{item.category} · {/if}{#if item.blueprint_credits != null}Schéma au Marché du jeu : {count.format(item.blueprint_credits)} crédits{:else}{item.action}{/if}{#if item.xp == null} · Gain à confirmer{/if}</p>
       {/snippet}
     {/each}
   </div>
@@ -2067,6 +2060,8 @@
       <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
       <button type="button" onclick={() => openMarket(selectedEquipment.id)}>Ouvrir sur warframe.market</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
+      {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
+      {#if selectedPlatinumRoute}{@render roadmapQuote(selectedPlatinumRoute)}{/if}
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}
         <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger recettes et sources</button>
@@ -2101,6 +2096,32 @@
       stateLabel={componentStateLabels[partDetail.part.state]} onSources={showMaterialSources} onClose={closeComponent} />
   {/if}
 </div>
+
+{#snippet roadmapRelicParts(item)}
+  {#if item.parts.length}
+    <h3>Pièces à obtenir avec les reliques</h3>
+    <ul>{#each item.parts as part (part.id)}
+      <li>{part.name} · ×{count.format(part.missing)}</li>
+    {/each}</ul>
+  {/if}
+{/snippet}
+
+{#snippet roadmapQuote(item)}
+  <p role="status">{item.estimate ? 'Estimation · ' + platinumNumber.format(item.estimate.cost) + ' platines' : 'Estimation indisponible'}</p>
+  {#if item.parts.length}
+    <details>
+      <summary>Prix des pièces</summary>
+      <ul>{#each item.parts as part (part.id)}
+        <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
+          ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
+          : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
+      {/each}</ul>
+      {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+    </details>
+  {/if}
+  <button type="button" class="roadmap-quote" aria-disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
+  {#if platinumWarning && detailId}<p class="notice" role="status">{platinumWarning}</p>{/if}
+{/snippet}
 
 {#snippet gridSpacer(height)}
   {#if height != null}<li class="collection-spacer" data-grid-spacer role="presentation" aria-hidden="true" style:block-size={`${height}px`}></li>{/if}
@@ -2306,7 +2327,7 @@
   .route-stat h3, .incarnon-group h3, .planner-group-heading { margin: 0; color: var(--muted); font: 700 .75rem var(--mastery-display); letter-spacing: .06em; text-transform: uppercase; }
   .route-stat strong { display: block; font: 700 1.5rem/1.2 var(--mastery-display); overflow-wrap: anywhere; }
   .route-stat p { margin: .2rem 0 0; font-size: .75rem; }
-  .route-stat.green strong, .route-relic-chance { color: var(--success); }
+  .route-stat.green strong { color: var(--success); }
   .route-stat.gold strong, .roadmap-tile-score strong { color: var(--accent); }
   .route-stat.blue strong, .roadmap-tile-score span { color: var(--mastery-blue); }
   /* Match the Electron MasteryRoadmap filter row and its wrapping (WFHelper, MIT). */
@@ -2324,18 +2345,27 @@
   .roadmap-filter-row select { min-inline-size: 8rem; padding-inline: .7rem; font: 400 .875rem "Barlow", "Segoe UI", sans-serif; letter-spacing: normal; }
   .roadmap-filter-row label:last-child select { min-inline-size: 10.5rem; }
   .roadmap-tiles { display: grid; align-items: start; gap: .5rem; padding: 0; }
+  /* The Electron MasteryRoadmap cards reserve a 4rem square for artwork (WFHelper, MIT). */
   .roadmap-tile { position: relative; display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; gap: .75rem; align-items: center; padding: .625rem; }
   .roadmap-tile:hover, .roadmap-tile:focus-within { border-color: var(--accent); }
   .roadmap-tile:has(.card-trigger):hover { background: var(--control); }
+  .roadmap-tile:has(.card-trigger:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .roadmap-art { inline-size: 4rem; block-size: 4rem; display: grid; place-items: center; border-radius: .42rem; background: var(--control); }
   .roadmap-art :global(img) { max-inline-size: 100%; max-block-size: 100%; }
   .roadmap-art:has(:global(img)) .art-placeholder { display: none; }
+  .roadmap-tile .roadmap-art { overflow: hidden; }
+  .roadmap-tile .roadmap-art :global(img) { inline-size: 100%; block-size: 100%; }
   .roadmap-tile-name { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-  .roadmap-tile-name > :is(button, strong) { font: 700 1rem var(--mastery-display); color: inherit; overflow-wrap: anywhere; }
-  .roadmap-tile-info p { margin: .15rem 0; font-size: .75rem; }
-  .roadmap-tile-score { display: grid; justify-items: end; font: 700 1rem var(--mastery-display); white-space: nowrap; }
-  .roadmap-action { position: relative; z-index: 1; padding: .15rem .35rem; font-size: .75rem; }
-  .roadmap-action summary { cursor: pointer; }
+  .roadmap-tile-name > :is(button, strong) { padding: 0; font: 700 1rem/1.5 var(--mastery-display); color: inherit; overflow-wrap: anywhere; }
+  .roadmap-tile-info p { margin: 0; color: var(--mastery-secondary); font-size: .75rem; line-height: 1.5; }
+  .roadmap-tile-info .roadmap-tile-progress { margin-block-start: .25rem; }
+  .roadmap-tile-info .route-relic-chance { color: var(--success); font-weight: 600; }
+  .roadmap-tile-score { display: grid; justify-items: end; gap: .25rem; white-space: nowrap; }
+  .roadmap-tile-score strong { font: 700 1rem/1.5 var(--mastery-display); }
+  .roadmap-tile-score span { font-size: .875rem; line-height: 1.25rem; font-weight: 600; }
+  .roadmap-tile-score small { color: var(--muted); font-size: .68rem; line-height: 1.5; }
+  .roadmap-action { padding: .15rem .35rem; font-size: .75rem; }
+  .roadmap-quote[aria-disabled=true] { opacity: .48; cursor: default; }
   .mastery-pills { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
   .mastery-pills button { padding: .35rem .65rem; font-size: .82rem; }
   .incarnon-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: .6rem; color: var(--mastery-secondary); font-size: .875rem; }

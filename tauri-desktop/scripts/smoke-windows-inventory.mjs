@@ -1459,13 +1459,31 @@ async function exerciseOfflineMasteryPrices() {
       await clickView('Maîtrise');
       await click('main button', 'Feuille de route');
       await click('main button', 'Platine');
+      await waitFor('the installed Roadmap equipment search', () => evaluate(`
+        (() => {
+          const search = document.querySelector('.roadmap-controls input[type="search"]');
+          if (!search) return false;
+          search.value = 'Rhino Prime';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()
+      `));
       const rhinoCard = `
         [...document.querySelectorAll('main .roadmap-tile')].find(card =>
           card.querySelector('.roadmap-tile-name button, .roadmap-tile-name strong')?.textContent.trim() === 'Rhino Prime')
       `;
+      await waitFor('the roadmap to open the Rhino Prime equipment detail', () => evaluate(`
+        (() => {
+          if (document.querySelector('#mastery-equipment-title')?.textContent.trim() === 'Rhino Prime') return true;
+          const button = (${rhinoCard})?.querySelector('.card-trigger');
+          if (button && button.getAttribute('aria-disabled') !== 'true') button.click();
+          return false;
+        })()
+      `));
       await waitFor('the installed Rhino Prime part prices open', () => evaluate(`
         (() => {
-          const parts = (${rhinoCard})?.querySelector('details');
+          const parts = [...document.querySelectorAll('dialog[open] details')]
+            .find(detail => detail.querySelector('summary')?.textContent.trim() === 'Prix des pièces');
           if (!parts) return false;
           if (!parts.open) parts.querySelector('summary')?.click();
           return parts.open;
@@ -1475,12 +1493,13 @@ async function exerciseOfflineMasteryPrices() {
         (() => {
           const card = (${rhinoCard});
           if (!card) return false;
-          const parts = card.querySelector('details[open]');
+          const parts = [...document.querySelectorAll('dialog[open] details[open]')]
+            .find(detail => detail.querySelector('summary')?.textContent.trim() === 'Prix des pièces');
           return card.querySelector('.roadmap-tile-score span')?.innerText.trim() === '17,5p'
             && card.querySelector('.roadmap-tile-info p')?.innerText.includes('Pièces manquantes')
             && [...(parts?.querySelectorAll('li') ?? [])].some(part =>
               part.innerText.includes('Neuroptiques') && part.innerText.includes('17,5 platines par pièce'))
-            && !parts.innerText.includes('Ensemble complet ·');
+            && !parts?.innerText.includes('Ensemble complet ·');
         })()
       `));
       console.log(`Installed offline Mastery: exact Rhino Prime cost is 17.5 platinum (launch ${launchNumber}).`);

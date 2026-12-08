@@ -404,11 +404,11 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
     button(window, "Maîtrise")
     button(window, "Feuille de route")
     button(window, "Platine")
-    expected = ("Pièces manquantes · 342,86 XP par platine" if mode == "mastery-offline-prices"
-                else "Estimation indisponible · Une cotation par pièce est nécessaire.")
-    search_text(window, "Rechercher", "Rhino Prime")
-    target = find(window, "Rhino Prime price action", lambda role, name:
-                  role in BUTTON_ROLES and name == "Coter Rhino Prime")
+    expected = ("Pièces manquantes" if mode == "mastery-offline-prices"
+                else "Estimation indisponible")
+    search_text(window, "Recherche", "Rhino Prime")
+    target = find(window, "Rhino Prime Roadmap card action", lambda role, name:
+                  role in BUTTON_ROLES and name == "Rhino Prime")
     card = target.parent
     while card is not None and card != window and card.name != "Rhino Prime":
         card = card.parent
@@ -416,12 +416,17 @@ if mode in {"mastery-offline-prices", "mastery-stale-prices", "mastery-no-prices
         raise RuntimeError("The quote action could not be scoped to the labelled Rhino Prime card.")
     includes_content(card, expected)
     includes_content(card, "6 000 XP")
-    details = find(card, "the Rhino Prime price details", lambda _, name: name == "Prix des pièces")
+    if mode == "mastery-offline-prices":
+        includes_content(card, "343 XP/p")
+    activate_button(target, "Rhino Prime")
+    modal = find(window, "Rhino Prime equipment dialog",
+                 lambda role, name: role == "dialog" and name == "Rhino Prime")
+    details = find(modal, "the Rhino Prime price details", lambda _, name: name == "Prix des pièces")
     click(details, "Prix des pièces")
-    labels = [" ".join(label.split()) for _, _, label in descendants(card) if label]
+    labels = [" ".join(label.split()) for _, _, label in descendants(modal) if label]
     part = "17,5 platines par pièce" if mode == "mastery-offline-prices" else "À coter"
     rows = [" ".join(label for _, _, label in descendants(row) if label)
-            for row, role, _ in descendants(card) if role == "list item"]
+            for row, role, _ in descendants(modal) if role == "list item"]
     assert any("Neuroptiques" in label and part in label for label in labels + rows), labels
     assert not any("Ensemble complet ·" in label for label in labels), labels
     if mode != "mastery-offline-prices":
