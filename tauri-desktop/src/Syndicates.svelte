@@ -240,12 +240,13 @@
 {#snippet syndicateCard(row)}
   {@const plan = plansByTag.get(row.tag)}
   {@const daily = poolsById.get(row.dailyBin)?.remaining}
+  {@const standingKnown = row.standing != null}
   {@const availableSteps = row.steps.filter((step) => step.level > 0)}
   <article class="syndicate-card" data-syndicate-card={row.tag}>
     <header class="syndicate-heading">
       <h3>{row.name}</h3>
       <span class="syndicate-rank">
-        {#if row.standing == null}Rang et réputation inconnus
+        {#if !standingKnown}Rang inconnu
         {:else if row.title}Rang {row.level} · {row.title}
         {:else}Aucun rang
         {/if}
@@ -268,8 +269,8 @@
       </div>
     </header>
 
-    {#if row.standing != null}
-      <div class="rank-progress">
+    <div class="rank-progress">
+      {#if standingKnown}
         <div class="standing-track" role="progressbar" aria-label={'Progression de ' + row.name}
           aria-valuenow={row.progress} aria-valuetext={count.format(row.standing) + ' points'}>
           <div class="standing-fill" style:width={row.progress + '%'}></div>
@@ -277,8 +278,11 @@
         <span title={row.next == null ? undefined : count.format(row.remaining) + ' points jusqu’au rang ' + row.next}>
           {row.next == null ? 'Dernier palier' : compact(row.remaining) + ' points jusqu’au rang ' + row.next}
         </span>
-      </div>
-    {/if}
+      {:else}
+        <div class="standing-track standing-unknown" aria-hidden="true"></div>
+        <span>Réputation inconnue</span>
+      {/if}
+    </div>
 
     {#if availableSteps.length}
       <div class="syndicate-targets" role="group" aria-label="Rang visé">
@@ -462,7 +466,8 @@
     align-items: center;
     gap: .5rem;
   }
-  .syndicate-links, .rank-progress, .daily-tools { flex-wrap: wrap; }
+  .syndicate-links, .daily-tools { flex-wrap: wrap; }
+  .rank-progress > span { max-inline-size: 70%; text-align: end; }
   .syndicate-links { margin-inline-start: auto; justify-content: flex-end; }
   .syndicate-rank, .syndicate-links, .rank-progress, .syndicate-targets, .step-heading {
     color: var(--syndicate-muted);
@@ -483,10 +488,14 @@
   .wiki-button:hover { background: var(--bg-hover, light-dark(var(--control), #1f2b3f)); color: var(--text-primary, inherit); }
   .standing-track, .standing-fill { block-size: .375rem; border-radius: 999px; }
   .standing-track {
-    flex: 1 1 1rem;
+    flex: 1 0 1rem;
     background: color-mix(in srgb, var(--syndicate-muted) 25%, transparent);
   }
   .standing-fill { background: var(--accent); }
+  .standing-unknown {
+    border: 1px dashed var(--syndicate-muted);
+    background: transparent;
+  }
   .syndicate-targets { flex-wrap: wrap; gap: .375rem; }
   .rank-button { block-size: 1.5rem; padding: 0 .5rem; }
   .rank-button[aria-pressed=true] {

@@ -548,6 +548,8 @@ async function exerciseSharedSyndicateSacrifice() {
         Tag, Standing: 10000, Title: 1, Initiated: true,
       })),
       { Tag: 'RedVeilSyndicate', Standing: 372000, Title: 5, Initiated: true },
+      { Tag: 'SteelMeridianSyndicate', Title: 1, Initiated: true },
+      { Tag: 'NewLokaSyndicate', Standing: 0, Title: 0 },
     ],
     MiscItems: [{ ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: 1 }],
     Suits: [],
@@ -572,6 +574,16 @@ async function exerciseSharedSyndicateSacrifice() {
       return card?.textContent.includes('Dernier palier')
         && card.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow') === '100'
         && !card.querySelector('[data-syndicate-goal]');
+    })()
+  `));
+  await waitFor('missing standing and observed zero remain distinct in installed Syndicates', () => evaluate(`
+    (() => {
+      const missing = document.querySelector('[data-syndicate-card="SteelMeridianSyndicate"]');
+      const zero = document.querySelector('[data-syndicate-card="NewLokaSyndicate"]');
+      return missing?.querySelector('.rank-progress')?.textContent.includes('Réputation inconnue')
+        && missing.querySelector('.standing-unknown[aria-hidden="true"]')
+        && !missing.querySelector('[role="progressbar"],[data-syndicate-goal]')
+        && zero?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext') === '0 points';
     })()
   `));
   await waitFor('the rank-two credits precede the actionable Forma tile', () => evaluate(`

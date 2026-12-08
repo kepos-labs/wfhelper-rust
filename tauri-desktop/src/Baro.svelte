@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { worldDate, remaining } from './worldDisplay.js';
   import { baroBudget, baroOffersForVisit } from './baroVisits.js';
@@ -28,6 +28,8 @@
   let favorites = $state({});
   let wishAlerts = $state(false);
   let wishQuery = $state('');
+  let wishInput = $state();
+  let wishList = $state();
   let wishResults = $state.raw([]);
   let wishStatus = $state('');
   let wishLimit = $state(100);
@@ -63,11 +65,11 @@
   }).sort((a, b) => Number(b.current) - Number(a.current) || collator.compare(a.name, b.name)));
   const budget = $derived(baroBudget(catalog, favorites, data?.stock));
   const wishCount = $derived(Object.values(favorites).reduce((sum, entry) => sum + entry.quantity, 0));
+  const wishCandidates = $derived(wishResults.filter(item => !favorites[item.id]));
   const currencies = [['ducats', 'Ducats'], ['credits', 'Crédits']];
   $effect(() => {
     const text = wishQuery.trim();
     const exclude = Object.keys(favorites);
-    wishResults = [];
     wishStatus = '';
     if (text.length < 2) return;
     let active = true;
@@ -142,12 +144,14 @@
     wishLimit = 100;
   }
 
-  async function addCatalogFavorite(item) {
+  async function addCatalogFavorite(item, button, index) {
+    const hadFocus = document.activeElement === button;
     if (!await setFavorite(item, 1)) return;
-    wishQuery = '';
-    query = '';
-    unowned = false;
-    chooseFilter('wishlist');
+    await tick();
+    if (hadFocus && (document.activeElement === button || document.activeElement === document.body)) {
+      const buttons = wishList?.querySelectorAll('button');
+      (buttons?.[index] ?? buttons?.[index - 1] ?? wishInput)?.focus();
+    }
   }
 
   function syncWishes() {
@@ -320,19 +324,21 @@
     <h3 id="baro-wish-title">Ajouter un objet du catalogue aux favoris</h3>
     <label><input type="checkbox" checked={wishAlerts}
       onchange={(event) => setWishAlerts(event.currentTarget.checked)}> M’alerter si Baro propose un favori</label>
+    <p class="baro-catalog-hint">Le catalogue inclut les objets sans historique Baro. Un favori peut ne jamais avoir été proposé.</p>
     <div class="baro-catalog-field">
       <label for="baro-wish-query">Recherche dans le catalogue complet</label>
-      <input id="baro-wish-query" type="search" bind:value={wishQuery} maxlength="80">
+      <input id="baro-wish-query" type="search" bind:this={wishInput} bind:value={wishQuery} maxlength="80"
+        oninput={() => { wishResults = []; }}>
     </div>
     {#if wishStatus}<p role="status">{wishStatus}</p>{/if}
-    {#if wishResults.length}
-      <ul class="baro-candidates">
-        {#each wishResults as item (item.id)}
+    {#if wishCandidates.length}
+      <ul class="baro-candidates" bind:this={wishList}>
+        {#each wishCandidates as item, index (item.id)}
           <li>
             <RelicImage image={item.image} fallback={item.fallbackImage} size={36} />
             <span>{item.name}</span>
             <button type="button" aria-label={'Ajouter ' + item.name + ' depuis le catalogue'}
-              onclick={() => addCatalogFavorite(item)}>Ajouter</button>
+              onclick={(event) => addCatalogFavorite(item, event.currentTarget, index)}>Ajouter</button>
           </li>
         {/each}
       </ul>
@@ -399,9 +405,15 @@
   .baro-visits { margin-block-start: 1rem; }
   .baro-catalog-search { margin-block: 1rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .baro-catalog-search h3 { margin-block: 0 .45rem; }
-  .baro-catalog-field { display: grid; gap: .3rem; max-inline-size: 30rem; margin-block-start: .5rem; }
-  .baro-candidates { padding: 0; list-style: none; }
-  .baro-candidates li { display: flex; align-items: center; gap: .5rem; margin-block: .4rem; }
+  .baro-catalog-hint { color: var(--muted); font-size: .8rem; }
+  .baro-catalog-field { display: grid; gap: .3rem; max-inline-size: 24rem; margin-block-start: .5rem; }
+  .baro-candidates { display: grid; gap: .5rem; padding: 0; list-style: none; }
+  @media (width >= 1024px) {
+    .baro-candidates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .baro-candidates li { display: flex; align-items: center; gap: .5rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; }
+  .baro-candidates li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  .baro-candidates li > button { flex: none; padding: .3rem .6rem; font-size: .8rem; }
   .baro-visits details { border-block-end: 1px solid var(--border); padding-block: .55rem; }
   .visit-offers { margin-block-start: .4rem; inline-size: 100%; }
   .visit-offers th { position: static; font-weight: normal; }
