@@ -59,6 +59,23 @@ function suffix(value) {
   return value?.split('/').filter(Boolean).at(-1) ?? null;
 }
 
+// Electron's veiledRivenGroups groups the objective independently of its
+// target count, complication and weapon category. Keep stacks separate.
+export function groupVeiledRivens(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (row.filter !== 'veiled' || row.state === 'Pile voilée') continue;
+    const type = suffix(row.challenge?.kind)?.replace(/^DJ(?=Randomized)/, '') ?? null;
+    if (!groups.has(type)) {
+      const label = goals.get(type)?.replace('{n} ', 'des ').replace(/\.$/, '') ?? type ?? 'Aucun défi assigné';
+      groups.set(type, { type, label, entries: [] });
+    }
+    groups.get(type).entries.push(row);
+  }
+  return [...groups.values()].sort((a, b) =>
+    Number(!a.type) - Number(!b.type) || b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'fr'));
+}
+
 export function describeRivenChallenge(challenge) {
   const type = suffix(challenge.kind);
   const template = type && goals.get(type.replace(/^DJ(?=Randomized)/, ''));

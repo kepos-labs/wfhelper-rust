@@ -1,6 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { describeRivenChallenge } from './rivenChallenge.js';
+import { describeRivenChallenge, groupVeiledRivens } from './rivenChallenge.js';
+
+test('les défis communs restent groupés entre catégories sans inclure les piles', () => {
+  const veil = (category, kind, required) => ({ filter: 'veiled', category, challenge: { kind, required } });
+  const rifle = veil('Fusil', 'DJRandomizedHeadshot', 3);
+  const pistol = veil('Pistolet', 'RandomizedHeadshot', 5);
+  const caches = veil('Fusil', 'RandomizedFindCaches', 3);
+  const unknown = { filter: 'veiled' };
+  const groups = groupVeiledRivens([unknown, caches, rifle, pistol, { ...unknown, state: 'Pile voilée' }]);
+  assert.deepEqual(groups.map(group => group.entries), [[rifle, pistol], [caches], [unknown]]);
+});
 
 test('known goals and constraints use exact identifiers and keep progress zero', () => {
   const result = describeRivenChallenge({

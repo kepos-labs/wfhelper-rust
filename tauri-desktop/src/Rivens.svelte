@@ -11,11 +11,11 @@
 
 <script>
   import { onDestroy, onMount, tick } from 'svelte';
-  import { filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
-  import { describeRivenChallenge } from './rivenChallenge.js';
+  import { scoreRivenOffers, filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
+  import { describeRivenChallenge, groupVeiledRivens } from './rivenChallenge.js';
   import cardTemplate from '../../assets/RivenTemplate.webp?no-inline';
 
-  const tabs = [['unveiled', 'Dévoilés'], ['veiled', 'Voilés'], ['all', 'Tous']];
+  const tabs = [['unveiled', 'Dévoilés'], ['veiled', 'Voilés'], ['finder', 'Recherche de Rivens'], ['all', 'Tous']];
   const number = new Intl.NumberFormat('fr-FR');
   const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
   const collator = new Intl.Collator('fr-FR', { numeric: true, sensitivity: 'base' });
@@ -74,7 +74,7 @@
     (!category || row.category === category) &&
     (!statSign || row.attributes.some((attribute) => attribute.positive === (statSign === 'bonus'))) &&
     matchesRivenGrades(row, grade, attributeGrade) &&
-    fold([row.name, row.category, row.state, ...row.attributes.flatMap((attribute) => [attribute.label, attribute.tag])].join(' ')).includes(fold(query.trim()))
+    fold([rivenTitle(row), row.category, row.state, ...row.attributes.flatMap((attribute) => [attribute.label, attribute.tag])].join(' ')).includes(fold(query.trim()))
   ).sort((a, b) => sort === 'rerolls'
     ? (b.rerolls ?? -1) - (a.rerolls ?? -1) || collator.compare(a.name, b.name)
     : sort === 'grade'
@@ -82,18 +82,35 @@
       : collator.compare(a.name, b.name)));
   const total = $derived(shown.reduce((sum, row) => sum + BigInt(row.quantity), 0n));
   const unveiled = $derived(shown.filter((row) => row.filter === 'unveiled'));
-  const veiledGroups = $derived.by(() => {
-    const groups = new Map();
-    for (const row of shown) {
-      if (row.filter !== 'veiled' || row.state === 'Pile voilée') continue;
-      if (!groups.has(row.category)) groups.set(row.category, []);
-      groups.get(row.category).push(row);
-    }
-    return groups;
-  });
+  const veiledGroups = $derived(groupVeiledRivens(shown));
+  const rivenTitle = row => row.generated_name ? row.name + ' ' + row.generated_name : row.name;
   const unseen = $derived(shown.filter(row => row.filter === 'veiled' && row.state === 'Pile voilée'));
   const unknown = $derived(shown.filter(row => row.filter === 'unknown'));
-  const shownOffers = $derived(filterRivenOffers(offers?.rows ?? [], offerFilters));
+  let catalog = $state.raw(null);
+  let catalogError = $state('');
+  let weaponText = $state('');
+  let weapon = $state(null);
+  let slots = $state([true,true,true,false].map(positive => ({ positive, key: '', required: false })));
+  let requireNegative = $state(false);
+  let threshold = $state(0);
+  const choices = $derived((catalog?.weapons ?? []).filter(entry =>
+    fold(entry.name + ' ' + entry.slug).includes(fold(weaponText.trim()))).slice(0, 50));
+  const filteredOffers = $derived(filterRivenOffers(offers?.rows ?? [], offerFilters));
+  const shownOffers = $derived(tab === 'finder'
+    ? scoreRivenOffers(filteredOffers, slots, requireNegative, threshold) : filteredOffers);
+  async function loadCatalog() {
+    catalogError = '';
+    try {
+      const data = await invoke('riven_finder_catalog');
+      catalog = { weapons: data.weapons.sort((a,b) => collator.compare(a.name,b.name)),
+        stats: Object.entries(data.stats).sort((a,b) => collator.compare(a[1],b[1])) };
+    } catch (reason) { catalogError = String(reason); }
+  }
+  function chooseWeapon(entry) {
+    weapon = entry;
+    if (entry) weaponText = entry.name;
+    select(null);
+  }
   const invalidPrices = $derived(!validBounds(offerFilters.priceMin, offerFilters.priceMax));
   const invalidRerolls = $derived(!validBounds(offerFilters.rerollsMin, offerFilters.rerollsMax));
   const comparable = $derived(selected?.attributes.filter((attribute) => attribute.market_key) ?? []);
@@ -129,6 +146,8 @@
   }
 
   function setTab(value) {
+    if (value === 'finder' && !catalog) loadCatalog();
+    if (value === 'finder') offerFilters.activeOnly = true;
     tab = value;
     category = statSign = grade = attributeGrade = '';
     savePreference(viewKey, value);
@@ -136,7 +155,8 @@
   }
 
   async function compareOffers() {
-    if (!selected?.weapon || offerBusy) return;
+    const gameRef = tab === 'finder' ? weapon?.id : selected?.weapon;
+    if (!gameRef || offerBusy) return;
     const generation = ++offerGeneration;
     offerBusy = true;
     offerError = '';
@@ -145,7 +165,7 @@
         .filter((attribute) => attribute.positive === positive)
         .map((attribute) => attribute.market_key))] : [];
       const result = await invoke('riven_market_offers', {
-        gameRef: selected.weapon, positiveStats: marketKeys(true), negativeStats: marketKeys(false),
+        gameRef, positiveStats: marketKeys(true), negativeStats: marketKeys(false),
       });
       if (generation === offerGeneration) offers = result;
     } catch (reason) {
@@ -209,7 +229,7 @@
     try {
       const keepId = selected?.id;
       snapshot = await invoke('riven_snapshot', { loadValues });
-      select(keepId ? snapshot.rows.find((row) => row.id === keepId) ?? null : null);
+      if (tab !== 'finder') select(keepId ? snapshot.rows.find((row) => row.id === keepId) ?? null : null);
       if (!selected && detail?.open) detail.close();
       if (!categories.includes(category)) category = '';
       warning = snapshot.warning ?? '';
@@ -220,7 +240,10 @@
     }
   }
 
-  onMount(() => { refresh(); });
+  onMount(() => {
+    if (tab === 'finder') { offerFilters.activeOnly = true; loadCatalog(); }
+    refresh();
+  });
   onDestroy(dismissStaleOverlay);
   $effect(() => {
     if (overlayRow && (overlayRow !== selected || overlayCandidate !== candidate || !shown.includes(selected))) {
@@ -234,7 +257,7 @@
     <h1>Rivens</h1>
     <p>{snapshot?.source ? new Date(snapshot.source * 1000).toLocaleString('fr-FR') : 'Inventaire indisponible'}</p>
   </div>
-  <button onclick={() => refresh()} disabled={busy}>Actualiser</button>
+  {#if tab !== 'finder'}<button onclick={() => refresh()} disabled={busy}>Actualiser</button>{/if}
 </header>
 
 <div class="eras" role="group" aria-label="État des Rivens">
@@ -242,6 +265,52 @@
     <button type="button" aria-pressed={tab === value} onclick={() => setTab(value)}>{label}</button>
   {/each}
 </div>
+{#if tab === 'finder'}
+  {#if catalogError}
+    <p role="alert">{catalogError}</p><button onclick={loadCatalog}>Réessayer</button>
+  {:else if !catalog}
+    <p role="status">Chargement du catalogue de warframe.market…</p>
+  {:else}
+    <section class="finder" aria-label="Recherche de Rivens">
+      <div>
+        <h2>Arme</h2>
+        <input type="search" aria-label="Rechercher une arme" bind:value={weaponText}
+          oninput={() => chooseWeapon(null)} placeholder="Rechercher une arme…" />
+        {#if !weapon && weaponText.trim()}
+          <div class="choices">
+            {#each choices as entry}
+              <button onclick={() => chooseWeapon(entry)}>{entry.name}</button>
+            {:else}<p>Aucune arme trouvée.</p>{/each}
+          </div>
+        {/if}
+      </div>
+      <div>
+        <h2>Attributs</h2>
+        {#each slots as slot, index}
+          <div class="slot">
+            <strong>{slot.positive ? '+' : '−'}</strong>
+            <select aria-label={slot.positive ? 'Bonus ' + (index + 1) : 'Malus'} bind:value={slot.key}>
+              <option value="">{slot.positive ? 'Bonus au choix' : 'Malus au choix'}</option>
+              {#each catalog.stats as [key, label]}
+                <option value={key} disabled={slots.some((other,i) => i !== index && other.key === key)}>{label}</option>
+              {/each}
+            </select>
+            <label><input type="checkbox" bind:checked={slot.required} disabled={!slot.key} /> Requis</label>
+          </div>
+        {/each}
+      </div>
+      <div>
+        <h2>Filtres</h2>
+        <label>Similarité minimale (%) <input type="number" min="0" max="100" bind:value={threshold} /></label>
+        <label class="offer-option"><input type="checkbox" bind:checked={requireNegative} /> Malus obligatoire</label>
+        <button disabled={!weapon || offerBusy || threshold < 0 || threshold > 100} onclick={compareOffers}>Rechercher sur warframe.market</button>
+      </div>
+    </section>
+    {#if offerBusy}<p role="status">Recherche en cours…</p>{/if}
+    {#if offerError}<p role="alert">{offerError}</p>{/if}
+    {@render offerResults()}
+  {/if}
+{:else}
 <div class="filters riven-filters">
   <label class="search">Recherche<input type="search" bind:value={query} placeholder="Arme ou attribut" /></label>
   <label>Catégorie<select bind:value={category}>
@@ -283,9 +352,9 @@
         {#each unveiled as row (row)}
           <article data-riven-card={row.id ?? undefined}>
             <button type="button" class="riven-card" class:full={cardSize === 'full'} aria-haspopup="dialog"
-              aria-label={'Détail du Riven · ' + row.name} onclick={(event) => openRiven(row, event)}
+              aria-label={'Détail du Riven · ' + rivenTitle(row)} onclick={(event) => openRiven(row, event)}
               style:--riven-template={'url("' + cardTemplate + '")'}>
-              <span class="riven-card-title">{row.name}</span>
+              <span class="riven-card-title" title={rivenTitle(row)}>{rivenTitle(row)}</span>
               <span class="riven-card-grade" data-riven-grade>{row.grade ?? '—'}</span>
               {#if row.dissolve_endo != null}<span class="riven-card-endo">{number.format(row.dissolve_endo)} Endo</span>{/if}
               <span class="riven-card-stats">
@@ -309,13 +378,13 @@
         {/each}
       </div>
     {/if}
-    {#each [...veiledGroups] as [name, group] (name)}
+    {#each veiledGroups as { type, label: name, entries: group } (type)}
       <section class="veiled-group" aria-label={'Rivens voilés · ' + name}>
         <h2>{name} <span>×{group.reduce((sum, row) => sum + BigInt(row.quantity), 0n).toLocaleString('fr-FR')}</span></h2>
         {#each group as row (row)}
           {@const task = row.challenge ? describeRivenChallenge(row.challenge) : null}
           <button type="button" class="veiled-row" aria-haspopup="dialog" onclick={(event) => openRiven(row, event)}>
-            <strong>{row.name}</strong><span>{task?.goal ?? 'Aucun défi assigné'}</span>
+            <strong>{row.name}</strong><span>{task ? [task.goal, task.condition].filter(Boolean).join(' ') : 'Aucun défi assigné'}</span>
             {#if task?.fraction != null}
               <progress max="1" value={task.fraction} aria-label="Progression du défi"></progress>
               <span>{number.format(task.progress)} / {number.format(task.required)}</span>
@@ -342,10 +411,11 @@
   {/if}
 {/if}
 
+{/if}
 <dialog class="riven-detail" aria-labelledby="selected-riven-name" bind:this={detail} onclose={closeRiven}>
   {#if selected}
     <header>
-      <h2 id="selected-riven-name">{selected.name}</h2>
+      <h2 id="selected-riven-name">{rivenTitle(selected)}</h2>
       <form method="dialog"><button type="submit">Fermer</button></form>
     </header>
     <p>{selected.category} · {selected.state}</p>
@@ -433,6 +503,13 @@
       {#if offerBusy}<p role="status">Recherche d’offres publiques…</p>{/if}
       {#if offerError}<p class="notice" role="alert">{offerError}</p>{/if}
       {#if offers}
+        {@render offerResults()}
+      {/if}
+    {/if}
+  {/if}
+</dialog>
+
+{#snippet offerResults()}
         <fieldset class="offer-filters">
           <legend>Filtres des annonces</legend>
           <div class="filters">
@@ -470,10 +547,12 @@
           {#if invalidPrices}<p id="riven-price-error" class="notice">Saisis des prix entiers positifs ou nuls, du minimum au maximum.</p>{/if}
           {#if invalidRerolls}<p id="riven-rerolls-error" class="notice">Saisis des nombres entiers de relances, du minimum au maximum.</p>{/if}
         </fieldset>
+        {#if offers}
         <p role="status">{number.format(shownOffers.length)} / {number.format(offers.rows.length)} annonces{shownOffers.length > 20 ? ' · 20 affichées' : ''}</p>
         <div class="offer-grid">
           {#each shownOffers.slice(0, 20) as offer (offer.id)}
             <article>
+              {#if offer.similarity != null}<strong>Similarité · {offer.similarity} %</strong>{/if}
               <h4>{number.format(offer.price)} plat. · {offer.direct ? 'Vente directe' : offer.starting_price ? 'Prix de départ' : 'Achat immédiat'}</h4>
               {#if !offer.direct && offer.starting_price && offer.buyout_price}
                 <p>Achat immédiat · {number.format(offer.buyout_price)} plat.</p>
@@ -489,12 +568,19 @@
             <p>Aucune offre pour ce filtre.</p>
           {/each}
         </div>
-      {/if}
-    {/if}
-  {/if}
-</dialog>
+        {/if}
+{/snippet}
 
 <style>
+  .finder { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:1rem; margin-block:1rem; }
+  .finder > div { min-width:0; background:var(--panel); padding:.85rem; border:1px solid var(--border); border-radius:8px; }
+  .finder h2 { font-size:.8rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 .7rem; }
+  .finder input:not([type=checkbox]), .slot select { width:100%; min-width:0; }
+  .slot { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.4rem; margin:.4rem 0; font-size:.8rem; }
+  .slot strong { color:#42da91; }
+  .slot:last-child strong { color:#ff7279; }
+  .choices { max-height:12rem; overflow:auto; display:grid; }
+  .choices button { text-align:left; }
   .eras { border-block-end: 1px solid var(--border); gap: .3rem; }
   .eras button { padding: .5rem .75rem; border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); }
   .eras button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); }
@@ -519,7 +605,7 @@
   .riven-rank i { width: .44rem; height: .44rem; border: 1px solid #53667c; background: #222c3c; }
   .riven-rank .filled { border-color: #5ec8ff; background: #5ec8ff; box-shadow: 0 0 6px #5ec8ff; }
   .riven-card.full > span { position: absolute; }
-  .riven-card.full .riven-card-title { inset: 49% 13% auto; text-align: center; }
+  .riven-card.full .riven-card-title { inset: 49% 13% auto; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .riven-card.full .riven-card-grade { inset: 9% 15% auto auto; font-size: 1.15rem; color: #f0c95c; }
   .riven-card.full .riven-card-endo { inset: 18% 14% auto auto; }
   .riven-card.full .riven-card-stats { inset: 58% 13% auto; text-align: center; line-height: 1.12; }
@@ -527,9 +613,11 @@
   .riven-card.full .riven-card-meta { inset: 83% 19% auto; }
   .riven-card.full .riven-rank { inset: 93% 15% auto; }
   .veiled-group { margin-block: 1rem; }
-  .veiled-group h2 { font-size: 1.05rem; }
+  .veiled-group h2 { font-size: .875rem; color: var(--muted); }
   .veiled-group h2 span { color: var(--muted); }
-  .veiled-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; width: 100%; margin-block: .4rem; text-align: start; }
+  .veiled-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; width: 100%; margin-block: .5rem; padding: .625rem 1rem; text-align: start; background: var(--panel); font-size: .75rem; color: var(--muted); }
+  .veiled-row strong { min-width: 4rem; font-size: .875rem; color: var(--text); }
+  .veiled-row strong + span { flex: 1 1 12rem; }
   .veiled-row progress { width: 5rem; accent-color: var(--accent); }
   .unseen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: .65rem; }
   .unseen-grid button { display: grid; align-content: center; gap: .3rem; }

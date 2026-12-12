@@ -1,6 +1,9 @@
 use serde_json::Value;
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[path = "riven_syllables.rs"]
+mod syllables;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RivenState {
     Unveiled,
@@ -50,6 +53,54 @@ pub struct Attribute {
     pub positive: bool,
     /// Encoded roll from the snapshot. Display values need disposition, rank and stat data.
     pub raw_roll: Option<i64>,
+}
+
+// WFHelper 06fa6897, services/rivenData.ts generateRivenSuffix (MIT).
+// Sort a copy, keeping the original attribute order on the card.
+impl Riven {
+    pub fn generated_name(&self) -> Option<String> {
+        if self.state != RivenState::Unveiled {
+            return None;
+        }
+        let pool = match self.kind {
+            "Fusil" => 0,
+            "Fusil à pompe" => 1,
+            "Pistolet" | "Kitgun" => 2,
+            "Mêlée" | "Zaw" => 3,
+            "Arch-fusil" => 4,
+            _ => return None,
+        };
+        let mut buffs = Vec::new();
+        for stat in self.stats.iter().filter(|stat| stat.positive) {
+            let tag = match (pool, stat.tag.as_str()) {
+                (3, "WeaponDamageAmountMod") => "WeaponMeleeDamageMod",
+                (3, "WeaponFactionDamageCorpus") => "WeaponMeleeFactionDamageCorpus",
+                (3, "WeaponFactionDamageGrineer") => "WeaponMeleeFactionDamageGrineer",
+                (3, "WeaponFactionDamageInfested") => "WeaponMeleeFactionDamageInfested",
+                (_, tag) => tag,
+            };
+            let (prefix, suffix, values) = syllables::lookup(tag)?;
+            if values[pool] == 0.0 {
+                return None;
+            }
+            buffs.push((stat.raw_roll?, values[pool], prefix, suffix));
+        }
+        buffs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)));
+        let (last, prefixes) = buffs.split_last()?;
+        let mut name = if prefixes.is_empty() {
+            last.2.to_owned()
+        } else {
+            prefixes
+                .iter()
+                .map(|b| b.2)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+        };
+        name.get_mut(..1)?.make_ascii_uppercase();
+        name.push_str(last.3);
+        Some(name)
+    }
 }
 
 fn kind(item_type: &str) -> Option<&'static str> {
@@ -128,7 +179,11 @@ fn individual(entry: &Value, item_type: &str, kind: &'static str) -> Riven {
         state,
         quantity: 1,
         weapon,
-        rank: fp["lvl"].as_u64().filter(|&value| value <= 8),
+        rank: match fp.get("lvl") {
+            Some(value) => value.as_u64().filter(|&rank| rank <= 8),
+            None if state == RivenState::Unveiled => Some(0),
+            None => None,
+        },
         rerolls: fp["rerolls"].as_u64(),
         mastery: fp["lvlReq"].as_u64(),
         polarity: text(fp, "pol"),
@@ -237,10 +292,32 @@ mod tests {
         assert_eq!(rivens[0].stats[0].raw_roll, Some(9_007_199_254_740_993));
         assert!(!rivens[0].stats[1].positive);
         assert_eq!(rivens[2].state, RivenState::Veiled);
+        assert_eq!(rivens[2].rank, None);
         assert_eq!(rivens[2].challenge.as_ref().unwrap().progress, Some(3));
         assert_eq!(rivens[3].state, RivenState::Unknown);
+        assert_eq!(rivens[3].rank, None);
         assert_eq!(rivens[4].state, RivenState::VeiledStack);
         assert_eq!(rivens[4].quantity, 5);
+    }
+
+    #[test]
+    fn name_ignores_curses_and_breaks_equal_rolls_by_ascending_base_value() {
+        let pool = "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare";
+        let mut fp = json!({"compat":"/Lotus/Weapons/Tenno/Rifle/Rifle",
+            "buffs":[{"Tag":"WeaponFireDamageMod","Value":100}],
+            "curses":[{"Tag":"WeaponFireRateMod","Value":500}]
+        });
+        let name = |fp: &Value| {
+            individual(&json!({"UpgradeFingerprint":fp}), pool, "Fusil").generated_name()
+        };
+        assert_eq!(name(&fp).as_deref(), Some("Ignipha"));
+        fp["buffs"].as_array_mut().unwrap().extend([
+            json!({"Tag":"WeaponCritChanceMod","Value":50}),
+            json!({"Tag":"WeaponCritDamageMod","Value":50}),
+        ]);
+        assert_eq!(name(&fp).as_deref(), Some("Igni-acricron"));
+        fp["buffs"][0]["Value"] = Value::Null;
+        assert_eq!(name(&fp), None);
     }
 
     #[test]

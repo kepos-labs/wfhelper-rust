@@ -922,6 +922,7 @@ fn main() {
             settings_about::about_versions,
             settings_about::about_check_update,
             riven_view::riven_market_offers,
+            riven_view::riven_finder_catalog,
             wiki_view::wiki_search,
             wiki_view::wiki_open_page,
             overlay_view::overlay_preview,

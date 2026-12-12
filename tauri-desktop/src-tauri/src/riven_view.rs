@@ -23,6 +23,7 @@ struct Row {
     id: Option<String>,
     weapon: Option<String>,
     name: String,
+    generated_name: Option<String>,
     category: &'static str,
     state: &'static str,
     filter: &'static str,
@@ -87,6 +88,7 @@ impl Row {
             .count();
         let curses = riven.stats.len() - buffs;
         Self {
+            generated_name: riven.generated_name(),
             id: riven.item_id,
             weapon: riven.weapon.clone(),
             name: riven
@@ -416,6 +418,33 @@ fn parse_offers(payload: &Value, weapon_slug: &str) -> Result<Offers, String> {
     Ok(Offers { rows: offers })
 }
 
+#[tauri::command]
+pub(crate) async fn riven_finder_catalog() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let weapons = riven_weapons()?.iter()
+            .filter(|(id, _)| id.starts_with("/Lotus/"))
+            .map(|(id, slug)| serde_json::json!({
+                "id": id, "name": crate::item_catalog::name(id), "slug": slug
+            }))
+            .collect::<Vec<_>>();
+        let stats = [
+            "WeaponCritChanceMod", "WeaponCritDamageMod", "WeaponFireIterationsMod",
+            "WeaponFireRateMod", "WeaponDamageAmountMod", "WeaponReloadSpeedMod",
+            "WeaponStunChanceMod", "WeaponProcTimeMod", "WeaponPunctureDepthMod",
+            "WeaponClipMaxMod", "WeaponAmmoMaxMod", "WeaponRecoilReductionMod",
+            "WeaponZoomFovMod", "WeaponProjectileSpeedMod", "WeaponImpactDamageMod",
+            "WeaponArmorPiercingDamageMod", "WeaponSlashDamageMod", "WeaponFreezeDamageMod",
+            "WeaponFireDamageMod", "WeaponElectricityDamageMod", "WeaponToxinDamageMod",
+            "WeaponFactionDamageGrineer", "WeaponFactionDamageCorpus", "WeaponFactionDamageInfested",
+            "WeaponMeleeRangeIncMod", "ComboDurationMod", "SlideAttackCritChanceMod",
+            "WeaponMeleeFinisherDamageMod", "WeaponMeleeComboEfficiencyMod",
+            "WeaponMeleeComboInitialBonusMod", "WeaponMeleeComboPointsOnHitMod",
+            "WeaponMeleeComboBonusOnHitMod",
+        ].into_iter().filter_map(|tag| attribute_metadata(tag, false)).collect::<BTreeMap<_, _>>();
+        Ok(serde_json::json!({ "weapons": weapons, "stats": stats }))
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn riven_weapons() -> Result<&'static BTreeMap<String, String>, String> {
     static WEAPONS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     if let Some(weapons) = WEAPONS.get() {
@@ -546,7 +575,8 @@ mod tests {
             (json!({"lvlReq":99,"lvl":0,"rerolls":u64::MAX}), Some(2_000_815)),
             (json!({"lvlReq":8,"lvl":99,"rerolls":0}), None),
             (json!({"lvlReq":8,"lvl":0}), None),
-            (json!({"lvlReq":8,"rerolls":0}), None),
+            (json!({"lvlReq":8,"rerolls":0}), Some(15)),
+            (json!({"lvlReq":8,"rerolls":0,"lvl":null}), None),
             (json!({"lvl":0,"rerolls":0}), None),
         ];
         let upgrades: Vec<_> = cases.iter().map(|(fingerprint, _)| {
@@ -625,6 +655,41 @@ mod tests {
             &["critical_chance".into()]
         ));
         assert!(!matches_attributes(&rows[0], &keys, &[]));
+    }
+
+    #[test]
+    fn omitted_rank_matches_zero_on_braton_but_invalid_rank_stays_unknown() {
+        let weapon = "/Lotus/Weapons/Tenno/Rifle/Rifle";
+        let pool = "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare";
+        let catalog = magnitude_catalog(
+            &json!({(weapon): {"omegaAttenuation": 1.35}}),
+            &json!({(pool): {"upgradeEntries":[
+                {"tag":"WeaponCritChanceMod", "upgradeValues":[{"value":0.016666}]},
+                {"tag":"WeaponFireDamageMod", "upgradeValues":[{"value":0.01}]}
+            ]}}),
+        ).unwrap();
+        let mut fp = json!({"compat":weapon,"buffs":[
+            {"Tag":"WeaponCritChanceMod","Value":600000000},
+            {"Tag":"WeaponFireDamageMod","Value":700000000}
+        ]});
+        let project = |fp: &Value| {
+            let inventory = json!({"Upgrades":[{"ItemType":pool,"UpgradeFingerprint":fp.to_string()}]});
+            let riven = rivens::project(&inventory).unwrap().pop().unwrap();
+            serde_json::to_value(Row::from_riven(riven, Some(&catalog))).unwrap()
+        };
+        let row = project(&fp);
+        assert_eq!(row["generated_name"], "Ignicron");
+        assert_eq!(row["rank"], 0);
+        assert_eq!(row["attributes"][0]["value"], 22.5);
+        assert_eq!(row["attributes"][1]["value"], 13.8);
+        fp["lvl"] = json!(0);
+        assert_eq!(project(&fp), row);
+        for invalid in [Value::Null, json!("0"), json!(-1), json!(9), json!(1.5)] {
+            fp["lvl"] = invalid;
+            let row = project(&fp);
+            assert!(row["rank"].is_null());
+            assert!(row["attributes"][0]["value"].is_null());
+        }
     }
 
     #[test]
