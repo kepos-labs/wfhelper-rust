@@ -8,7 +8,7 @@
   import { DASHBOARD_PRESETS, DASHBOARD_WIDGETS as labels, dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, planDashboardColumns, updateDashboardLayout } from './dashboardLayout.js';
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining, secondsRemaining } from './worldDisplay.js';
-  import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
+  import { arbitrationOutcome, dashboardTrades, latestHistoryRows } from './dashboardHistory.js';
   import { cycleDisplay } from './worldCycles.js';
   import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, readFissureMode } from './worldFissures.js';
   import { NAV_ICON_URLS } from '../../src/lib/navIconUrls.js';
@@ -105,8 +105,9 @@
   const baroPresent = $derived(visit != null && now >= visit.start && now < visit.end);
   const tradeMonth = $derived(tradePeriod(now, 'month'));
   const monthLabel = $derived(monthFormat.format(new Date(tradeMonth + '-01T12:00:00')));
-  const monthlyTrades = $derived(tradeHistory && summarizeTradeMonth(tradeHistory.rows ?? [], tradeMonth));
-  const latestTrades = $derived(latestHistoryRows(tradeHistory, 3));
+  const trades = $derived(dashboardTrades(tradeHistory));
+  const monthlyTrades = $derived(trades && summarizeTradeMonth(trades.rows, tradeMonth));
+  const latestTrades = $derived(latestHistoryRows(trades, 3));
   const lastMission = $derived(latestHistoryRows(activityHistory.missions)[0]);
   const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, limits.arbitration));
   const duration = (seconds) => Number.isFinite(seconds) && seconds >= 0

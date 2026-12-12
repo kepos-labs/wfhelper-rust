@@ -73,8 +73,11 @@ export function averagePrice(amount, units) {
 export function fifoCostBasis(rows) {
   const result = { sold: 0n, matched: 0n, unknown: 0n, revenue: 0n, cost: 0n, margin: null };
   const lots = new Map();
-  const ordered = [...rows].sort((a, b) => a.date - b.date || Number(b.kind === 'Achat') - Number(a.kind === 'Achat'));
-  for (const row of ordered) {
+  // Tauri serializes ISO dates with offsets. Compare instants before breaking
+  // ties in favour of purchases, retaining input order within each side.
+  const ordered = rows.map(row => ({ row, time: new Date(row.date).getTime() }))
+    .sort((a, b) => a.time - b.time || Number(b.row.kind === 'Achat') - Number(a.row.kind === 'Achat'));
+  for (const { row } of ordered) {
     const direction = row.kind === 'Achat' ? 'Reçu' : 'Donné';
     const entries = row.items.filter(item => item.direction === direction)
       .map(item => ({ key: tradeItemKey(item), units: BigInt(item.quantity) }));

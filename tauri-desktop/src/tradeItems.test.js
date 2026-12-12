@@ -14,6 +14,14 @@ test('FIFO uses the oldest cost and keeps the uncovered sale separate', () => {
   assert.equal(fifoCostBasis([purchase(1, '0', '1'), sale(2, '0', '1')]).margin, 0n);
 });
 
+test('FIFO respects ISO instants from Tauri and buys first only on a timestamp tie', () => {
+  const sale = { date: '2026-12-10T12:00:00Z', ...trade('Vente', '30', [item('/a', 'Donné', '1')]) };
+  const later = { date: '2026-12-10T11:30:00-01:00', ...trade('Achat', '9', [item('/a', 'Reçu', '1')]) };
+  assert.equal(fifoCostBasis([later, sale]).margin, null);
+  const simultaneous = { ...later, date: '2026-12-10T13:00:00+01:00', platinum: '12' };
+  assert.equal(fifoCostBasis([later, sale, simultaneous]).margin, 1800n);
+});
+
 test('FIFO consumes outgoing swaps and does not infer a price for mixed lots', () => {
   const result = fifoCostBasis([
     { date: 1, ...trade('Achat', '40', [item('/a', 'Reçu', '1'), item('/b', 'Reçu', '1')]) },
