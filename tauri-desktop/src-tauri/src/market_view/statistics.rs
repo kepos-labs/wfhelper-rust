@@ -62,6 +62,8 @@ struct HistoryPoint {
     median: f64,
     moving_average: Option<f64>,
     average_price: Option<f64>,
+    candle: Option<[f64; 4]>,
+    channel: Option<[f64; 2]>,
     volume: Option<f64>,
 }
 
@@ -87,12 +89,25 @@ pub(super) fn closed_history(payload: &Value, now: i64) -> Result<ClosedHistory,
                     }
                     Some(value as u16)
                 };
+                let price = |key: &str| number(&row[key]).filter(|v| *v >= 0.0);
+                let candle = (|| {
+                    let open = price("open_price")?;
+                    let close = price("closed_price")?;
+                    let low = price("min_price")?;
+                    let high = price("max_price")?;
+                    (low <= open.min(close) && high >= open.max(close))
+                        .then_some([open, close, low, high])
+                })();
+                let channel = price("donch_bot").zip(price("donch_top"))
+                    .and_then(|(low, high)| (low <= high).then_some([low, high]));
                 Some(HistoryPoint {
                     time,
                     rank,
+                    candle,
+                    channel,
                     median: number(&row["median"]).filter(|price| *price > 0.0)?,
-                    moving_average: number(&row["moving_avg"]).filter(|price| *price >= 0.0),
-                    average_price: number(&row["avg_price"]).filter(|price| *price >= 0.0),
+                    moving_average: price("moving_avg"),
+                    average_price: price("avg_price"),
                     volume: number(&row["volume"]).filter(|volume| *volume >= 0.0),
                 })
             })() else {
@@ -198,8 +213,10 @@ mod tests {
             "statistics_live": {"48hours": [{"datetime":"2026-12-06T09:00:00Z","median":999}]},
             "statistics_closed": {
                 "48hours": [
-                    {"datetime":"2026-12-06T09:00:00Z","median":40,"mod_rank":10,"volume":3,"moving_avg":"39.25","avg_price":44},
-                    {"datetime":"2026-12-06T08:00:00Z","median":"12","mod_rank":0,"volume":2,"moving_avg":-1,"avg_price":"NaN"},
+                    {"datetime":"2026-12-06T09:00:00Z","median":40,"mod_rank":10,"volume":3,"moving_avg":"39.25","avg_price":44,
+                     "open_price":43,"closed_price":"39","min_price":37,"max_price":45,"donch_bot":32,"donch_top":50},
+                    {"datetime":"2026-12-06T08:00:00Z","median":"12","mod_rank":0,"volume":2,"moving_avg":-1,"avg_price":"NaN",
+                     "open_price":10,"closed_price":15,"min_price":11,"max_price":16,"donch_top":50},
                     {"datetime":"2026-12-06T09:00:00Z","median":18,"mod_rank":0,"order_type":"sell"},
                     {"datetime":"2026-12-06T09:00:00Z","median":80,"mod_rank":0,"order_type":"buy"},
                     {"datetime":"2026-12-06T11:00:00Z","median":500},
@@ -227,6 +244,10 @@ mod tests {
         assert_eq!(history.hours_48[0].average_price, None);
         assert_eq!(history.hours_48[2].moving_average, Some(39.25));
         assert_eq!(history.hours_48[2].average_price, Some(44.0));
+        assert_eq!(history.hours_48[2].candle, Some([43.0, 39.0, 37.0, 45.0]));
+        assert_eq!(history.hours_48[2].channel, Some([32.0, 50.0]));
+        assert_eq!(history.hours_48[0].candle, None);
+        assert_eq!(history.hours_48[0].channel, None);
         assert_eq!(history.days_90[0].rank, Some(10));
         assert!(
             closed_history(&json!({"payload":{"statistics_closed":{"48hours":[]}}}), 0).is_err()

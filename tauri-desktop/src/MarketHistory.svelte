@@ -10,6 +10,10 @@
   let period = $state('days_90');
   let chartWidth = $state(0);
   let hovered = $state(null);
+  let showCandles = $state(false);
+  let showChannel = $state(true);
+  const candleLabels = ['Ouverture', 'Clôture', 'Minimum', 'Maximum'];
+  const channelLabels = ['Borne basse', 'Borne haute'];
   let series = $state({ median: true, moving_average: true, average_price: false });
 
   const day = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
@@ -25,8 +29,6 @@
   const volumeHeight = 96;
   const volumeBase = volumeTop + volumeHeight;
   const height = volumeBase + 26;
-  const sourceHeight = 260;
-  const sourcePriceHeight = sourceHeight * .75 - 30;
   const tracks = [
     { key: 'median', label: 'Médiane', color: 'var(--accent)' },
     { key: 'moving_average', label: 'Moyenne mobile', color: 'var(--electron-blue, var(--accent))' },
@@ -68,35 +70,23 @@
     if (!points.length) return { paths: [], bars: [], positions: [], priceTicks: [], volumeTicks: [], labels: [] };
     const plotWidth = width - left - right;
     const barWidth = Math.max(1, Math.min(18, plotWidth / points.length * .75));
-    const traceWidth = plotWidth - barWidth;
-    const plot = marketChart(points, displayedTracks.map(track => track.key), traceWidth + 20, sourceHeight);
-    const x = value => left + barWidth / 2 + value - 10;
-    const y = value => priceTop + (value - 10) * priceHeight / sourcePriceHeight;
-    const volumes = points.map(point => point.volume || 0);
-    const maximumVolume = Math.max(0, ...volumes);
-    const prices = displayedTracks.flatMap(track => points.map(point => point[track.key]).filter(value => value != null));
-    const max = Math.max(...prices);
-    const min = Math.min(...prices);
-    const priceTicks = max === min ? [{ y: priceTop + priceHeight / 2, value: max }]
-      : Array.from({ length: 5 }, (_, i) => ({ y: priceTop + i * priceHeight / 4, value: max - i * (max - min) / 4 }));
+    const plot = marketChart(points, displayedTracks.map(track => track.key), {
+      left: left + barWidth / 2, right: width - right - barWidth / 2, priceTop, priceBase, volumeHeight,
+    });
+    const { high, low, peak: maximumVolume, positions } = plot;
+    const priceTicks = Array.from({ length: 5 }, (_, i) => ({
+      y: priceTop + i * priceHeight / 4, value: high - i * (high - low) / 4,
+    }));
     const volumeTicks = maximumVolume ? [maximumVolume, maximumVolume / 2, 0].map((value, i) => ({ y: volumeTop + i * volumeHeight / 2, value }))
       : [{ y: volumeBase, value: 0 }];
-    const start = points[0].time;
-    const end = points.at(-1).time;
-    const positions = points.map(point => x(10 + (start === end ? traceWidth / 2 : (point.time - start) * traceWidth / (end - start))));
     const labelCount = Math.min(points.length, Math.max(2, Math.floor(plotWidth / 135)));
     const labels = Array.from({ length: labelCount }, (_, step) => {
       const index = labelCount === 1 ? 0 : Math.round(step * (points.length - 1) / (labelCount - 1));
       return { x: positions[index], time: points[index].time, anchor: step === 0 ? 'start' : step === labelCount - 1 ? 'end' : 'middle' };
     });
     return {
-      paths: plot.lines.map(line => ({
-        key: line.key,
-        segments: line.segments.map(segment => segment.map(([rawX, rawY]) => [x(rawX), y(rawY)])),
-      })),
-      bars: plot.volume.map(bar => ({
-        x: x(bar.x), width: barWidth, height: bar.height * volumeHeight / (sourceHeight / 4),
-      })),
+      paths: plot.lines, bars: plot.volume, barWidth,
+      candles: plot.candles, bands: plot.bands, candleWidth: Math.max(3, barWidth * .6),
       positions, priceTicks, volumeTicks, labels,
     };
   }
@@ -140,11 +130,19 @@
   {:else if points.length}
     <fieldset class="history-series">
       <legend class="sr-only">Séries de prix</legend>
+      {#if model.candles.length}
+        <label><input type="checkbox" bind:checked={showCandles} />
+          <span class="candle-key" aria-hidden="true"></span>Chandeliers</label>
+      {/if}
       {#each availableTracks as track (track.key)}
         <label><input type="checkbox" bind:checked={series[track.key]} />
           <span class="history-key" style:--series-color={track.color} aria-hidden="true"></span>{track.label}
         </label>
       {/each}
+      {#if model.bands.length}
+        <label><input type="checkbox" bind:checked={showChannel} />
+          <span class="channel-key" aria-hidden="true"></span>Canal de Donchian</label>
+      {/if}
     </fieldset>
     <div class="history-chart">
       <div bind:clientWidth={chartWidth}>
@@ -164,8 +162,21 @@
           <path class="history-axis" d={'M' + left + ',' + priceTop + 'V' + priceBase + 'H' + (width - right)
             + 'M' + left + ',' + volumeTop + 'V' + volumeBase + 'H' + (width - right)} />
           {#each model.bars as bar}
-            <rect class="history-volume" x={bar.x - bar.width / 2} y={volumeBase - bar.height} width={bar.width} height={bar.height} />
+            <rect class="history-volume" x={bar.x - model.barWidth / 2} y={volumeBase - bar.height} width={model.barWidth} height={bar.height} />
           {/each}
+          {#if showChannel}
+            {#each model.bands as band}
+              <polygon class="history-channel" points={band} fill="var(--market-info)" opacity=".1" />
+            {/each}
+          {/if}
+          {#if showCandles}
+            {#each model.candles as candle}
+              {@const tone = candle.rising ? 'var(--success)' : 'var(--market-danger)'}
+              <line x1={candle.x} x2={candle.x} y1={candle.top} y2={candle.bottom} stroke={tone} />
+              <rect class="history-candle" x={candle.x - model.candleWidth / 2} y={candle.body}
+                width={model.candleWidth} height={candle.height} fill={tone} />
+            {/each}
+          {/if}
           {#each model.paths as line (line.key)}
             {#if series[line.key]}
               {@const color = tracks.find(track => track.key === line.key).color}
@@ -190,6 +201,16 @@
         {#if hoveredPoint}
           <div class="history-tooltip" style:inset-inline-start={tooltipX + 'px'} aria-hidden="true">
             <strong>{date.format(hoveredPoint.time)}</strong>
+            {#if showCandles && hoveredPoint.candle}
+              {#each hoveredPoint.candle as price, i}
+                <span>{candleLabels[i]} · {number.format(price)} pl</span>
+              {/each}
+            {/if}
+            {#if showChannel && model.bands.length && hoveredPoint.channel}
+              {#each hoveredPoint.channel as price, i}
+                <span>{channelLabels[i]} · {number.format(price)} pl</span>
+              {/each}
+            {/if}
             {#each tracks as track (track.key)}
               {#if series[track.key] && hoveredPoint[track.key] != null}
                 <span>{track.label} · {number.format(hoveredPoint[track.key])} pl</span>
@@ -206,7 +227,10 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard access to the named scroll region) -->
       <div class="inventory-table" role="region" aria-label="Observations des ventes" tabindex="0">
         <table>
-          <thead><tr><th scope="col">Date</th><th scope="col">Prix médian</th><th scope="col">Moyenne mobile</th><th scope="col">Prix moyen</th><th scope="col">Volume</th></tr></thead>
+          <thead><tr><th scope="col">Date</th><th scope="col">Prix médian</th><th scope="col">Moyenne mobile</th><th scope="col">Prix moyen</th><th scope="col">Volume</th>
+            {#if showCandles && model.candles.length}{#each candleLabels as label}<th scope="col">{label}</th>{/each}{/if}
+            {#if showChannel && model.bands.length}{#each channelLabels as label}<th scope="col">{label}</th>{/each}{/if}
+          </tr></thead>
           <tbody>
             {#each [...points].reverse() as point (point.time)}
               <tr>
@@ -215,6 +239,12 @@
                 <td>{point.moving_average == null ? '—' : number.format(point.moving_average) + ' pl'}</td>
                 <td>{point.average_price == null ? '—' : number.format(point.average_price) + ' pl'}</td>
                 <td>{point.volume === null ? '—' : number.format(point.volume)}</td>
+                {#if showCandles && model.candles.length}
+                  {#each candleLabels as _, i}<td>{point.candle ? number.format(point.candle[i]) + ' pl' : '—'}</td>{/each}
+                {/if}
+                {#if showChannel && model.bands.length}
+                  {#each channelLabels as _, i}<td>{point.channel ? number.format(point.channel[i]) + ' pl' : '—'}</td>{/each}
+                {/if}
               </tr>
             {/each}
           </tbody>
@@ -249,6 +279,8 @@
   .history-series { display: flex; flex-wrap: wrap; gap: .375rem 1rem; border: 0; margin: 0; padding: 0; font-size: .75rem; color: var(--market-muted); }
   .history-series label { display: inline-flex; align-items: center; gap: .375rem; min-block-size: 24px; cursor: pointer; }
   .history-series input { accent-color: var(--accent); }
+  .candle-key { width: .5rem; height: .625rem; background: var(--success); }
+  .channel-key { width: 1rem; height: .625rem; background: var(--market-info); opacity: .4; }
   .history-key { inline-size: 1rem; block-size: 2px; border-radius: 999px; background: var(--series-color); }
   .history-chart {
     min-inline-size: 0;

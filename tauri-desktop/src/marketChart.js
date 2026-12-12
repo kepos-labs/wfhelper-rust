@@ -1,17 +1,36 @@
-const margin = 10;
 const valid = value => Number.isFinite(value) && value >= 0;
 
-export function marketChart(points, visible, width, height) {
+export function marketChart(points, visible, { left, right, priceTop, priceBase, volumeHeight }) {
   const start = points[0]?.time;
   const end = points.at(-1)?.time;
-  const x = time => end === start ? width / 2 : margin + (width - 2 * margin) * (time - start) / (end - start);
+  const x = time => end === start ? (left + right) / 2 : left + (right - left) * (time - start) / (end - start);
   const values = visible.flatMap(key => points.map(point => point[key]).filter(valid));
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  const volumeBottom = height - margin;
-  const volumeHeight = height / 4;
-  const priceBottom = volumeBottom - volumeHeight - margin;
-  const y = price => high === low ? (margin + priceBottom) / 2 : priceBottom - (priceBottom - margin) * (price - low) / (high - low);
+  // Electron MarketBrowseStats keeps one scale even when layers are hidden.
+  for (const point of points) {
+    if (point.candle) values.push(...point.candle);
+    if (point.channel) values.push(...point.channel);
+  }
+  const min = values.length ? Math.min(...values) : 0;
+  const max = values.length ? Math.max(...values) : 0;
+  const pad = max > min ? (max - min) * .08 : Math.max(1, max * .05);
+  const low = Math.max(0, min - pad);
+  const high = max + pad;
+  const y = price => priceBase - (priceBase - priceTop) * (price - low) / (high - low);
+  const candles = [];
+  const bands = [];
+  let band;
+  for (const { time, candle, channel } of points) {
+    if (candle) {
+      const [open, close, minPrice, maxPrice] = candle;
+      candles.push({ x: x(time), top: y(maxPrice), bottom: y(minPrice),
+        body: y(Math.max(open, close)), height: Math.max(1, Math.abs(y(open) - y(close))),
+        rising: close >= open });
+    }
+    if (!channel) { band = null; continue; }
+    if (!band) bands.push(band = { upper: [], lower: [] });
+    band.upper.push([x(time), y(channel[1])]);
+    band.lower.push([x(time), y(channel[0])]);
+  }
   const lines = visible.flatMap(key => {
     const segments = [];
     let segment;
@@ -29,7 +48,10 @@ export function marketChart(points, visible, width, height) {
   const volume = points.flatMap(point => {
     if (!valid(point.volume) || point.volume === 0) return [];
     const height = volumeHeight * point.volume / peak;
-    return [{ x: x(point.time), y: volumeBottom - height, height }];
+    return [{ x: x(point.time), height }];
   });
-  return { lines, volume };
+  return {
+    lines, volume, low, high, candles, peak, positions: points.map(point => x(point.time)),
+    bands: bands.filter(b => b.upper.length > 1).map(b => [...b.upper, ...b.lower.reverse()].join(' ')),
+  };
 }
