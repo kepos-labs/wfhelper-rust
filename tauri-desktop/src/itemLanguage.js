@@ -41,6 +41,23 @@ export function localizeRows(rows, names, productIds = null) {
   });
 }
 
+export function localizeRelics(relics, names) {
+  if (!names) return relics;
+  const variant = entry => !entry ? entry : {
+    ...entry,
+    rewards: entry.rewards.map(reward => {
+      const label = names[reward.item_id];
+      if (!label || label === reward.name) return reward;
+      // Single and multi-copy drops can have the same item ID.
+      const copies = reward.name.match(/^\d+\s*[x×]\s+/i)?.[0] ?? '';
+      return { ...reward, displayName: copies + label };
+    }),
+  };
+  return relics.map(relic => ({
+    ...relic, variants: relic.variants.map(variant), unrefined: variant(relic.unrefined),
+  }));
+}
+
 export function localizePlan(plan, names, products) {
   if (!plan || !names) return plan;
   return { ...plan, lines: localizeRows(plan.lines, names), subcrafts: localizeRows(plan.subcrafts, names, products) };

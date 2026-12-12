@@ -75,6 +75,21 @@ impl ItemNames {
         NAME_KEYS.iter().map(move |&(id, key)| (id, self.name(key)))
     }
 
+    // Same product join and language-specific word order as Electron localizeItemName.
+    pub(crate) fn display_names(&self) -> std::collections::BTreeMap<&'static str, String> {
+        let mut labels: std::collections::BTreeMap<_, _> =
+            self.iter().map(|(id, label)| (id, label.to_owned())).collect();
+        let pattern = self.name("/Lotus/Language/Items/BlueprintAndItem");
+        let pattern = if pattern.contains("|ITEM|") { pattern } else { "|ITEM| Blueprint" };
+        for line in include_str!("item_catalog/blueprint-products.tsv").lines() {
+            let Some((id, product)) = line.split_once('\t') else { continue };
+            if let Some(key) = name_key(product) {
+                labels.entry(id).or_insert_with(|| pattern.replacen("|ITEM|", self.name(key), 1));
+            }
+        }
+        labels
+    }
+
     /// Accept an exact catalog ID or a DE language key already held by the caller.
     pub(crate) fn name<'a>(&'a self, id: &'a str) -> &'a str {
         let key = if id.starts_with("/Lotus/Language/") {
@@ -320,6 +335,15 @@ mod tests {
         ] {
             assert_eq!(ItemNames::new(locale).name(id), expected, "{locale}");
         }
+    }
+
+    #[test]
+    fn recipe_labels_use_the_exact_product_and_local_blueprint_pattern() {
+        let id = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        assert_eq!(ItemNames::new("fr").display_names()[id], "Forma (Schéma)");
+        assert_eq!(ItemNames::new("en").display_names()[id], "Forma Blueprint");
+        assert_eq!(ItemNames::new("es").display_names()[id], "Plano de Forma");
+        assert!(!ItemNames::new("fr").display_names().contains_key("/Lotus/Other/FormaBlueprint"));
     }
 
     #[test]

@@ -19,7 +19,7 @@ mod item_catalog;
 async fn localized_item_names(language: String) -> Result<std::collections::BTreeMap<&'static str, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let names = item_catalog::ItemNames::new(&language);
-        names.iter().map(|(id, label)| (id, label.to_owned())).collect()
+        names.display_names()
     }).await.map_err(|error| error.to_string())
 }
 mod market_view;

@@ -14,6 +14,7 @@
     try {
       saveLanguage(event.currentTarget.value);
       gameLanguage = event.currentTarget.value;
+      onLanguageChange();
       languageError = '';
     } catch {
       event.currentTarget.value = gameLanguage;
@@ -23,7 +24,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges } = $props();
+  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange } = $props();
   const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
@@ -309,7 +310,7 @@
           {/each}
         </select>
       </label>
-      <p>Inventaire, Fonderie et Maîtrise utilisent les traductions disponibles à leur prochaine ouverture.</p>
+      <p>Les traductions disponibles s’appliquent à l’inventaire, à la fonderie, à la maîtrise et aux récompenses des reliques à leur prochaine ouverture.</p>
       {#if languageError}<p class="notice" role="alert">{languageError}</p>{/if}
     </article>
     <article aria-labelledby="general-inventory">

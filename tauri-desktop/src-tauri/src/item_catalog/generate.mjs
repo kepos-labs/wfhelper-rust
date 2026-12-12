@@ -61,13 +61,13 @@ for (const category of pepCategories) {
   }
 }
 
-const genericBlueprints = [];
+const blueprintProducts = [];
 for (const [id, recipe] of Object.entries(json(pepRoot, 'ExportRecipes.json'))) {
   if (!validId(id)) continue;
   const previous = entries.get(id) ?? { name: '', texture: '', image: '' };
   const product = entries.get(recipe.resultType);
-  if (previous.name === 'Blueprint' && product?.name && product.name !== 'Blueprint') {
-    genericBlueprints.push([id, recipe.resultType].join('\t'));
+  if (product?.nameKey || (previous.name === 'Blueprint' && product?.name && product.name !== 'Blueprint')) {
+    blueprintProducts.push([id, recipe.resultType].join('\t'));
   }
   entries.set(id, {
     name: previous.name || (product?.name ? `Schéma · ${product.name}` : ''),
@@ -94,7 +94,7 @@ writeFileSync(new URL('./name-keys.tsv', import.meta.url), nameKeys.join('\n') +
 console.log(`${nameKeys.length} direct name keys`);
 if (mode === '--name-keys-only') process.exit(0);
 
-writeFileSync(new URL('./blueprint-products.tsv', import.meta.url), genericBlueprints.sort().join('\n') + '\n');
+writeFileSync(new URL('./blueprint-products.tsv', import.meta.url), blueprintProducts.sort().join('\n') + '\n');
 writeFileSync(projection, output);
 console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);
 

@@ -13,6 +13,7 @@
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
+  import { itemNames, localizeRelics } from './itemLanguage.js';
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
   import { compareRelicRows, matchesRelicRefinement, relicCount, sortRelicRewards } from './relicSort.js';
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
@@ -281,7 +282,7 @@
       name: relic.name,
       grade: grades[grade],
       players: squad,
-      rewards: drops.map(reward => ({ name: reward.name, chance: chance(reward.chance) })),
+      rewards: drops.map(reward => ({ name: reward.displayName ?? reward.name, chance: chance(reward.chance) })),
     };
   }
 
@@ -386,7 +387,7 @@
   }
 
   function showItemSources(item) {
-    wikiQuery = { name: item.name, id: item.id ?? null, mode: item.mode, exact: item.exact,
+    wikiQuery = { name: item.originalName ?? item.name, id: item.id ?? null, mode: item.mode, exact: item.exact,
       refinement: item.refinement, bounty: item.bounty, codexEntry: item.codexEntry };
     navigate('Wiki');
   }
@@ -495,16 +496,32 @@
     .filter(relic => quoteIds(relic).some(id => !rewardQuotes[id] || quoteClock >= rewardQuotes[id].expires))
     .slice(0, 3));
 
+  let languageRevision = 0;
+  let reloadRequested = false;
+  function invalidateRelicLabels() {
+    languageRevision++;
+    searchIndex.clear();
+    relics = [];
+    relicRevision = null;
+  }
+
   async function refresh(force) {
-    if (busy) return;
+    if (busy) {
+      if (force) reloadRequested = true;
+      return;
+    }
+    const revision = languageRevision;
     busy = true;
     try {
       const snapshot = await invoke('relic_snapshot', { force, seen: relicRevision });
+      if (revision !== languageRevision) return;
       if (snapshot) {
         // An explicit refresh can load the catalog after an earlier offline start.
         if (force) searchIndex.clear();
-        searchIndex = new Map(snapshot.relics.map(relic => [relic.id, searchIndex.get(relic.id) ?? relicSearchTerms(relic)]));
-        relics = snapshot.relics;
+        const localized = localizeRelics(snapshot.relics, await itemNames(invoke));
+        if (revision !== languageRevision) return;
+        searchIndex = new Map(localized.map(relic => [relic.id, searchIndex.get(relic.id) ?? relicSearchTerms(relic)]));
+        relics = localized;
         source = snapshot.source;
         relicRevision = snapshot.revision;
         goalsWarning = snapshot.goals_warning;
@@ -516,9 +533,13 @@
         message = '';
       }
     } catch (error) {
-      message = String(error);
+      if (revision === languageRevision) message = String(error);
     } finally {
       busy = false;
+      if (reloadRequested) {
+        reloadRequested = false;
+        if (view === 'Reliques') void refresh(true);
+      }
     }
   }
 
@@ -763,7 +784,7 @@
     {:else if view === 'Réglages'}
       {#await import('./Settings.svelte') then { default: Settings }}
         {#key inventorySetup === 'settings'}
-          <Settings data={world} refresh={refreshWorld} onSources={showItemSources}
+          <Settings data={world} refresh={refreshWorld} onSources={showItemSources} onLanguageChange={invalidateRelicLabels}
             openInventorySetup={() => { inventorySetup = 'settings'; }}
             {sidebar} {applySidebar} {inventoryFileChanges} />
         {/key}
@@ -957,10 +978,10 @@
                 {#each drops as reward}
                   {@const unit = quote?.prices[reward.item_id]}
                   <li>
-                    <span>{reward.name}</span>
+                    <span>{reward.displayName ?? reward.name}</span>
                     <strong>{unit === undefined ? 'Non consulté' : unit === null ? 'Indisponible' : unit === 0 ? 'Non échangeable' : percentage.format(unit) + ' p'}</strong>
                     {#if reward.item_id && unit !== 0 && reward.item_id !== '/Lotus/Types/Recipes/Components/FormaBlueprint'}
-                      <button type="button" aria-label={'Voir les offres de ' + reward.name} disabled={previewBusy}
+                      <button type="button" aria-label={'Voir les offres de ' + (reward.displayName ?? reward.name)} disabled={previewBusy}
                         onclick={() => showMarket({ id: reward.item_id, name: reward.name })}>Voir les offres</button>
                     {/if}
                   </li>
@@ -976,9 +997,9 @@
             <ul class="rewards" aria-label="Récompenses">
               {#each drops as reward}
                 <li class:rare={reward.rarity === 'Rare'} class:uncommon={reward.rarity === 'Uncommon'} class:held={reward.owned === true}
-                  title={[reward.name, rarityName(reward.rarity), rewardStockName(reward.owned)].filter(Boolean).join(' · ')}>
+                  title={[reward.displayName ?? reward.name, rarityName(reward.rarity), rewardStockName(reward.owned)].filter(Boolean).join(' · ')}>
                   {#if layout.images}<RelicImage image={reward.image} fallback={reward.fallback_image} size={48} />{/if}
-                  <span class:sr-only={layout.images && Boolean(reward.image || reward.fallback_image)}>{reward.name}</span>
+                  <span class:sr-only={layout.images && Boolean(reward.image || reward.fallback_image)}>{reward.displayName ?? reward.name}</span>
                   {#if layout.odds}<strong>{percentage.format(chance(reward.chance))} %</strong>{/if}
                     {#if rewardStock === 'mastery' && reward.mastery_missing !== null}
                       <span class="reward-goal">Maîtrise ×{reward.mastery_missing}</span>

@@ -776,7 +776,7 @@
   }
 
   function showMaterialSources(item) {
-    onSources({ id: item.id, name: item.name, mode: 'item' });
+    onSources({ id: item.id, name: item.originalName ?? item.name, mode: 'item' });
   }
 
   function togglePin(id) {

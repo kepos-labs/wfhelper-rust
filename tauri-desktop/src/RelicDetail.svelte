@@ -158,7 +158,7 @@
             <span class="rarity" data-rarity={row.rarity} title={rarities[row.rarity] ?? 'Rareté inconnue'}>
               {row.rarity?.charAt(0) ?? '?'}
             </span>
-            <span class="reward-name" title={row.name}>{row.name}</span>
+            <span class="reward-name" title={row.displayName ?? row.name}>{row.displayName ?? row.name}</span>
             <span><span class="sr-only">Chance </span>{number.format(rewardChance(row.chance, players))} %</span>
             <span class:priced={unitPrice > 0} title={unitPrice === undefined ? 'Non consulté' : unitPrice === null ? 'Indisponible' : undefined}>
               <span class="sr-only">Prix </span>{unitPrice == null ? '–' : number.format(unitPrice) + 'p'}
@@ -202,7 +202,7 @@
     <section class="reward-panel" id="relic-reward-panel" aria-labelledby="relic-reward-name">
       <header>
         <RelicImage image={reward.image} fallback={reward.fallback_image} size={48} />
-        <h2 id="relic-reward-name">{reward.name}</h2>
+        <h2 id="relic-reward-name">{reward.displayName ?? reward.name}</h2>
         <button type="button" aria-label="Fermer le détail de la récompense" onclick={closeReward}>×</button>
       </header>
       <p>{rarities[reward.rarity] ?? 'Rareté inconnue'} · {reward.owned === true ? 'En stock' : reward.owned === false ? 'Hors stock' : 'Stock inconnu'}</p>
@@ -210,11 +210,11 @@
       {#if reward.mastery_missing != null}<p>Maîtrise ×{reward.mastery_missing}</p>{/if}
       <p>{price === undefined ? 'Prix non consulté' : price === null ? 'Prix indisponible' : price === 0 ? 'Non échangeable' : number.format(price) + ' platines'}</p>
       {#if reward.item_id && onSources}
-        <button type="button" aria-label={'Sources de butin pour ' + reward.name}
+        <button type="button" aria-label={'Sources de butin pour ' + (reward.displayName ?? reward.name)}
           onclick={() => openReward(onSources, reward)}>Sources</button>
       {/if}
       {#if reward.item_id && onMarket && price !== 0 && reward.item_id !== '/Lotus/Types/Recipes/Components/FormaBlueprint'}
-        <button type="button" aria-label={'Voir les offres de ' + reward.name}
+        <button type="button" aria-label={'Voir les offres de ' + (reward.displayName ?? reward.name)}
           onclick={() => openReward(onMarket, reward)}>Voir les offres</button>
       {/if}
     </section>
