@@ -1593,7 +1593,7 @@ async function exerciseOfflineMasteryPrices() {
       `;
       await waitFor('the roadmap to open the Rhino Prime equipment detail', () => evaluate(`
         (() => {
-          if (document.querySelector('#mastery-equipment-title')?.textContent.trim() === 'Rhino Prime') return true;
+          if (document.querySelector('.mastery-view dialog[open] #world-item-title')?.textContent.trim() === 'Rhino Prime') return true;
           const button = (${rhinoCard})?.querySelector('.card-trigger');
           if (button && button.getAttribute('aria-disabled') !== 'true') button.click();
           return false;

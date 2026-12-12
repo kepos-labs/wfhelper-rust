@@ -4,11 +4,13 @@
   import { relicIcons } from './relicIcons.js';
   import { sortRelicRewards } from './relicSort.js';
   import { invoke } from '@tauri-apps/api/core';
+  import { localizeRows } from './itemLanguage.js';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
 
-  let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic, detailRevision } = $props();
+  let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic, detailRevision,
+    names = null, itemActions, itemDetails } = $props();
   let path = $state.raw([]);
   const item = $derived(path.at(-1)?.parent ?? original);
   const parent = $derived(equipment?.parent && equipment.parent.id !== original.id &&
@@ -160,6 +162,10 @@
       equipment = detail;
       description = detail?.description ?? '';
       recipes = detail?.recipes ?? [];
+      for (const recipe of recipes) {
+        recipe.materials = localizeRows(recipe.materials, names);
+        recipe.blueprint_name = names?.[recipe.blueprint] ?? recipe.blueprint_name;
+      }
       recipeStatus = recipes.length ? '' : detail?.recipes == null && detail
         ? 'Catalogue de recettes indisponible.' : 'Aucune recette disponible pour cet objet.';
     }).catch(() => { if (active) recipeStatus = 'Impossible de charger les composants.'; });
@@ -256,7 +262,7 @@
 
   function close() {
     onClose();
-    trigger?.focus();
+    trigger?.focus({ preventScroll: true });
   }
 
   async function changeProduct(back) {
@@ -355,12 +361,16 @@
   aria-labelledby="world-item-title" class:with-component={selectedMaterial != null}>
   <div class="equipment-panel">
   <header>
-    <RelicImage image={item.image ?? equipment?.image}
-      fallback={item.fallbackImage ?? equipment?.fallback_image} size={112} />
+    <div class="detail-art">
+      <RelicImage image={item.image ?? equipment?.image}
+        fallback={item.fallbackImage ?? item.fallback_image ?? equipment?.fallback_image} size={94} />
+      <span aria-hidden="true">?</span>
+    </div>
     <div class="item-heading">
       <div class="item-title-row">
         <h2 id="world-item-title">{item.name}</h2>
         <div class="item-actions">
+          {#if !path.length && itemActions}{@render itemActions()}{/if}
           {#if path.length}
             <button type="button" class="back" onclick={() => changeProduct(true)}>Retour</button>
           {/if}
@@ -377,7 +387,8 @@
         {#if equipment?.prime}<span class="prime">Prime</span>{/if}
         {#if equipment?.vaulted}<span class="vault">En voûte</span>{/if}
         {#if equipment?.mastered}<span class="owned">Maîtrisé</span>
-        {:else if (equipment?.owned ?? item.owned) === true}<span class="owned">Possédé</span>{/if}
+        {:else if (equipment?.owned ?? item.owned) === true}<span class="owned">Possédé</span>
+        {:else if (equipment?.owned ?? item.owned) === false}<span class="missing">Manquant</span>{/if}
         {#if equipment?.category}<small>{equipment.category}</small>{/if}
         {#if parent}
           <button type="button" class="parent-product" onclick={() => changeProduct(false)}>Composant de {parent.name}</button>
@@ -423,8 +434,9 @@
               aria-controls={selectedMaterial === material ? 'world-component-details' : undefined}
               onclick={(event) => selectMaterial(material, event)}>{material.name}</button></dt>
             <dd class:owned={material.available != null && BigInt(material.available) >= BigInt(material.needed)}
-              class:missing={material.available != null && BigInt(material.available) < BigInt(material.needed)}>
-              {quantity(material.available)} / {quantity(material.needed)}
+              class:partial={material.available != null && BigInt(material.available) > 0n && BigInt(material.available) < BigInt(material.needed)}
+              class:missing={material.available != null && BigInt(material.available) === 0n}>
+              {quantity(material.available)}/{quantity(material.needed)}
             </dd>
           </div>
         {:else}<div><dt>Aucun composant renseigné</dt></div>{/each}
@@ -450,6 +462,7 @@
     {/if}
     {#if market?.slug}<button type="button" onclick={openMarket}>Ouvrir sur warframe.market</button>{/if}
   </section>
+  {#if !path.length && itemDetails}{@render itemDetails()}{/if}
   {/if}
   </div>
     {#if selectedMaterial}
@@ -581,29 +594,39 @@
   .source-actions { padding-block: .5rem; }
   .source-actions button { flex: 1; padding: .15rem .5rem; min-height: 1.6rem; font-size: .8rem; color: var(--muted); }
   .source-actions button:first-child { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-  dialog { inline-size: min(44rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; padding: 1.15rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
+  dialog { inline-size: min(620px, 90vw); max-block-size: 85dvh; overflow: auto; padding: 1rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
   dialog::backdrop { background: rgb(0 0 0 / .55); }
   header { display: flex; gap: .9rem; align-items: flex-start; }
-  header :global(img) { inline-size: min(7.5rem, 26%); block-size: auto; aspect-ratio: 1; background: var(--reward-card); border-radius: .65rem; }
+  .detail-art { flex: 0 0 min(108px, 26%); aspect-ratio: 1; display: grid; place-items: center; background: var(--control); border-radius: .65rem; }
+  .detail-art :global(img) { max-inline-size: 87%; block-size: auto; aspect-ratio: 1; }
+  .detail-art:has(:global(img)) span { display: none; }
+  .detail-art span { color: var(--muted); border: 2px dashed; border-radius: .4rem; padding: 0 .45rem; opacity: .4; font-size: 1.25rem; }
   .item-heading { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
   .item-heading h2 { margin: 0; font-size: 1.45rem; line-height: 1.15; }
   .item-title-row, .item-status, .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .item-title-row { justify-content: space-between; }
   .item-actions { margin-inline-start: auto; }
-  .item-actions button, .parent-product { padding: .1rem .42rem; background: none; font-size: .85rem; }
+  .item-actions :global(button), .parent-product { padding: .1rem .42rem; background: none; font-size: .85rem; color: var(--muted); }
+  .item-actions :global(button[aria-pressed=true]) { color: var(--accent); border-color: currentColor; }
   .parent-product { color: var(--muted); }
   .parent-product:hover { color: var(--accent); border-color: var(--accent); }
   .item-status { margin-block: .45rem .2rem; }
   .item-status span { background: color-mix(in srgb, currentColor 12%, var(--panel)); border-radius: .25rem; padding: .1rem .4rem; font-size: .75rem; font-weight: 700; text-transform: uppercase; }
   .item-status small, .item-meta { color: var(--muted); }
-  .item-meta { margin-block: .25rem; }
+  .item-meta { margin-block: .25rem; font-size: .875rem; line-height: 1.35; }
+  .partial { color: var(--warning); }
   .owned { color: var(--success); }
   .prime { color: var(--accent); }
   .vault, .missing { color: var(--electron-danger); }
   section { margin-block-start: 1rem; }
   section :is(h3, h4, p) { margin-block: .4rem; }
   dl { margin: .4rem 0; }
-  dl > div { display: flex; justify-content: space-between; gap: .8rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
+  dl > div { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: .8rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
+  dl > div:last-child { border-block-end: 0; }
+  dl > div:hover { background: var(--control); }
+  dl > div:has([aria-expanded=true]) { background: var(--selected); }
+  dt .component-toggle { padding: 0; border: 0; font: inherit; color: inherit; }
+  dt .component-toggle::after { content: ''; position: absolute; inset: 0; }
   dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .component-toggle { padding: .2rem .35rem; background: none; text-align: start; }
   .component-toggle[aria-expanded="true"] { color: var(--accent); border-color: currentColor; }

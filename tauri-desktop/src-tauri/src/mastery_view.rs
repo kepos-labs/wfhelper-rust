@@ -428,8 +428,10 @@ fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
 }
 
 fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
-    let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))?;
-    let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
+    let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))
+        .map_err(|_| "Actualisation des recettes indisponible.".to_owned())?;
+    let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))
+        .map_err(|_| "Actualisation des recherches du Dojo indisponible.".to_owned())?;
     let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     let by_product: BTreeMap<_, _> =
         usable_acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?

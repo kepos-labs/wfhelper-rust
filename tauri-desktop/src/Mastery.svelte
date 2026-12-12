@@ -5,6 +5,7 @@
   import RelicImage from './RelicImage.svelte';
   import MasteryBreakdownRow from './MasteryBreakdownRow.svelte';
   import MasteryComponentDialog from './MasteryComponentDialog.svelte';
+  import WorldItemDialog from './WorldItemDialog.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import creditsIcon from '../../assets/Bounties/Credits.png?no-inline';
   import { incarnonFilters, incarnonStatus, incarnonSummary, paginateIncarnonGroups, validIncarnonFilter } from './masteryIncarnon.js';
@@ -302,7 +303,7 @@
     ? cachedPlatinumRoutes?.find(row => row.id === detailId) : null);
 
   $effect(() => {
-    if (selectedEquipment && tab !== 'Incarnon' && detailDialog) {
+    if (selectedEquipment && tab !== 'Incarnon' && tab !== 'Feuille de route' && detailDialog) {
       if (!detailDialog.open) detailDialog.showModal();
     } else if (detailDialog?.open) {
       detailDialog.close();
@@ -417,6 +418,10 @@
   }
 
   function chooseTab(name) {
+    if (tab === 'Feuille de route' && name !== tab) {
+      roadmapCategory = '';
+      roadmapSort = 'recommended';
+    }
     tab = name;
     query = '';
     restoreCollectionFilters();
@@ -895,6 +900,10 @@
       snapshot.incomplete_sets = localizeEquipment(snapshot.incomplete_sets, names);
       snapshot.roadmap = localizeRows(snapshot.roadmap, names);
       snapshot.acquisitions = localizeRows(snapshot.acquisitions, names);
+      for (const recipe of snapshot.equipment_detail?.recipes ?? []) {
+        recipe.materials = localizeRows(recipe.materials, names);
+        recipe.blueprint_name = names?.[recipe.blueprint] ?? recipe.blueprint_name;
+      }
       const plan = snapshot.objective_materials;
       if (plan) {
         plan.requirements = localizeRows(plan.requirements, names);
@@ -1526,10 +1535,15 @@
   {/snippet}
   {#snippet roadmapProgress(equipment, category)}
     {@const parts = equipment?.parts_progress}
+    {@const components = equipment?.components}
     <p class="roadmap-tile-progress">
       {#if category}{category} · {/if}
       {#if equipment?.owned && equipment.current != null && equipment.maximum != null}
         Niveau {count.format(equipment.current)}/{count.format(equipment.maximum)}
+      {:else if trustedAccount && components?.length && components.every(part => part.state !== 'unknown')}
+        {@const owned = components.filter(part => part.state === 'owned').length}
+        {@const held = components.filter(part => part.state === 'blueprint').length}
+        {count.format(owned)}/{count.format(components.length)} composants possédés{#if held} · {count.format(held)} schéma(s) à fabriquer{/if}
       {:else if parts?.total > 0}
         {count.format(parts.built)}/{count.format(parts.total)} pièces construites{#if parts.craftable > 0} · {count.format(parts.craftable)}/{count.format(parts.total)} fabricables{/if}
       {:else if equipment?.owned === false}Non possédé
@@ -2206,9 +2220,24 @@
   </dialog>
 {/if}
 
+  {#if selectedEquipment && tab === 'Feuille de route'}
+    <WorldItemDialog item={selectedEquipment} {names} {onSources} onClose={closeEquipment}>
+      {#snippet itemActions()}
+        <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
+      {/snippet}
+      {#snippet itemDetails()}
+        {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
+        {#if selectedPlatinumRoute}{@render roadmapQuote(selectedPlatinumRoute)}{/if}
+        <details>
+          <summary>Progression et fabrication</summary>
+          {@render equipmentContent(true)}
+        </details>
+      {/snippet}
+    </WorldItemDialog>
+  {/if}
   <dialog class="mastery-dialog" aria-labelledby="mastery-equipment-title" bind:this={detailDialog}
     oncancel={(event) => { event.preventDefault(); closeEquipment(); }} onclose={restoreEquipmentFocus}>
-    {#if selectedEquipment && tab !== 'Incarnon'}
+    {#if selectedEquipment && tab !== 'Incarnon' && tab !== 'Feuille de route'}
       <header class="mastery-dialog-header">
         <div class="dialog-art">{@render itemArt(selectedEquipment)}</div>
         <div>
@@ -2235,7 +2264,7 @@
     {/if}
   </dialog>
 
-  {#snippet equipmentContent()}
+  {#snippet equipmentContent(inRoadmap = false)}
       <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
         selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
       <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
@@ -2260,11 +2289,11 @@
           {/each}
         </div>
       {/if}
+      {#if !inRoadmap}
       <button type="button" onclick={() => openWiki(selectedEquipment.name, selectedEquipment.id)}>Ouvrir sur le Wiki</button>
       <button type="button" onclick={() => openMarket(selectedEquipment.id)}>Ouvrir sur warframe.market</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
-      {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
-      {#if selectedPlatinumRoute}{@render roadmapQuote(selectedPlatinumRoute)}{/if}
+      {/if}
       {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
       {#if !equipmentDetail?.recipes_loaded || !acquisitionsLoaded}
         <button type="button" disabled={busy} onclick={() => refresh(false, true, true)}>Charger recettes et sources</button>
@@ -2284,6 +2313,7 @@
           <p>Fabrication · {recipe.credits == null ? 'Coût inconnu' : count.format(BigInt(recipe.credits)) + ' crédits'}
             {#if recipe.pending && BigInt(recipe.pending) > 0n} · {count.format(BigInt(recipe.pending))} en fonderie{/if}
           </p>
+          {#if !inRoadmap}
           <ul class="objective-list">
             {#each recipe.materials as item}
               <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·
@@ -2291,6 +2321,7 @@
                 <button type="button" onclick={() => showMaterialSources(item)} aria-label={'Sources · ' + item.name}>Sources</button></li>
             {/each}
           </ul>
+          {/if}
         </details>
       {/each}
   {/snippet}
