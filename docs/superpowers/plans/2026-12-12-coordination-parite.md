@@ -35,7 +35,7 @@ Traiter dès maintenant les anomalies transversales découvertes. Les validation
 
 ## Préversion 0.1.6 — Résilience
 
-La publication dépend de la validation des [lots 3 à 9](2026-12-12-resilience.md) sur le même candidat. Les changements déjà intégrés restent inclus. Les mesures historiques ci-dessous conservent le numéro du binaire testé.
+Terminer les contrôles autonomes des [lots 3 à 9](2026-12-12-resilience.md) sur le même candidat. Le dernier test demandé au joueur pour la préversion est l’OCR en fissure. Conserver les écarts de parité dans le suivi. Les mesures historiques ci-dessous conservent le numéro du binaire testé.
 
 ## Préversion 0.1.7 — Fiabilité des données et des choix
 
