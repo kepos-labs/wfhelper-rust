@@ -4,12 +4,12 @@ Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.
 
 ## Installation
 
-Le tableau ci-dessous décrit la préversion 0.1.5. Les paquets sont disponibles dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
+**0.1.6 — Résilience et parité** est en cours de validation sur la branche de test. Consultez le [journal des changements](CHANGELOG.md) et les [notes de préversion](docs/versions/0.1.6.md). Retrouvez les versions publiées dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
 
-- **Windows x64** utilise `WFHelper-Rust-0.1.5-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
-- **Linux x64** utilise `WFHelper-Rust-0.1.5-linux-amd64.deb` ou `WFHelper-Rust-0.1.5-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
+- **Windows x64** utilise `WFHelper-Rust-0.1.6-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
+- **Linux x64** utilise `WFHelper-Rust-0.1.6-linux-amd64.deb` ou `WFHelper-Rust-0.1.6-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
 
-La branche `main` est la référence de WFHelper Rust. Les changements de parité sont intégrés dans `rust/next-parity` avant validation. Les tags `rust-v*` identifient les versions Rust publiées.
+La branche `main` est la référence de WFHelper Rust. Le candidat est testé sur `rust/test-electron-reuse`. Les tags `rust-v*` identifient les versions Rust publiées.
 
 Dans **Réglages → À propos**, vous pouvez rechercher manuellement une nouvelle version pour votre format de paquet. L’application vous indique le résultat et vous laisse lancer le téléchargement.
 
@@ -47,13 +47,13 @@ Le candidat reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écar
 | Catégorie | Disponible dans le candidat | Écart principal |
 |---|---|---|
 | Tableau de bord | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
-| Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
-| Fonderie | Recettes, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
-| Maîtrise | Collection en cartes, progression, feuille de route avec cotations, objectifs avec sous-recettes et couverture des besoins communs, Codex et Incarnon. | La présentation des cartes d’objectif et de la feuille de route diffère encore. L’inventaire Sainan seul ne signale pas les changements de compte. |
+| Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, rangs de mods, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
+| Fonderie | Recettes, réservation des composants déjà fabriqués, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
+| Maîtrise | Collection en cartes, progression, fiches des ensembles échangeables, feuille de route avec coût des prérequis, objectifs avec sous-recettes et couverture des besoins communs, Codex et Incarnon. | La présentation des cartes d’objectif et de la feuille de route diffère encore. L’inventaire Sainan seul ne signale pas les changements de compte. |
 | Statistiques | Grille de graphiques, choix des périodes et ressources, soldes, variations et export. | Collecte en conditions réelles et validation des changements de jour. |
 | Monde | Cycles avec une cloche par ligne et un délai indépendant de 0 à 120 minutes, fissures, Arbitrages, primes, Circuit, Baro et Varzia. Sections rétractables, fenêtres détachables et historique local. | La couverture des données publiques dépend des rotations et des tables disponibles. |
 | Syndicats | Cartes de réputation, 17 factions, pools, objectifs, sacrifices et arbre de fabrication avec récapitulatif des coûts et des manques. Fiches Wiki et historique Baro. | Le classement des schémas et certains contrôles de l’arbre diffèrent encore. L’historique d’une offre dépend d’une référence confirmée. |
-| Marché | Recherche, carnet d’offres publiques filtrable, prix unitaires et par lot, fiches, favoris, seuils locaux et graphiques. | Parcours connectés et surveillance continue des alertes. |
+| Marché | Recherche, carnet d’offres publiques filtrable, prix unitaires et par lot, fiches, favoris, seuils locaux, chandeliers et canal de Donchian. | Parcours connectés et surveillance continue des alertes. |
 | Analyse des échanges | Registre local, graphiques et indicateurs FIFO, imports, corrections et exports CSV/JSON. | Rapprochement et comparaison sur un historique réel. |
 | Reliques | Planificateur, raffinements, chances en escouade, valeurs estimées, sources et aperçu. | Couverture des cotations et validation de l’overlay pendant un vote réel. |
 | Wiki | Recherche par objet, lieu ou ennemi, avec liens contextuels. | Couverture des sources d’acquisition. |
