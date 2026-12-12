@@ -19,6 +19,7 @@
   const pageSize = 48;
   const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
   const number = new Intl.NumberFormat('fr-FR');
+  const setLabel = count => count === 1n ? 'ensemble complet' : 'ensembles complets';
   const resourceNumber = new Intl.NumberFormat('fr-FR', { useGrouping: 'always' });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
   const labels = {
@@ -296,7 +297,10 @@
     try {
       const snapshot = await invoke('inventory_snapshot', { force, seen: revision });
       if (snapshot) {
-        const names = await itemNames(invoke);
+        const [names, french, english] = await Promise.all([
+          itemNames(invoke), itemNames(invoke, 'fr'), itemNames(invoke, 'en'),
+        ]);
+        const aliases = id => [french?.[id], english?.[id]];
         if (disposed) return;
         modRanks = snapshot.mod_ranks ?? null;
         const duplicates = new Map();
@@ -310,7 +314,7 @@
             key: row.build ? 'build:' + row.build.key : prefix + occurrence,
             group,
             quantity: BigInt(row.quantity),
-            search: normal([row.name, row.originalName, row.id, displayCategory({ ...row, group }), categoryName(row.category),
+            search: normal([row.name, row.originalName, row.id, ...aliases(row.id), displayCategory({ ...row, group }), categoryName(row.category),
               ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
           };
         });
@@ -326,8 +330,8 @@
             key: 'set:' + row.id,
             group: 'sets',
             quantity: BigInt(row.quantity),
-            search: normal([name, row.name, row.id, categoryName(row.category),
-              ...parts.flatMap(part => [part.name, part.originalName, part.id])].join(' ')),
+            search: normal([name, row.name, row.id, ...aliases(row.id), categoryName(row.category),
+              ...parts.flatMap(part => [part.name, part.originalName, part.id, ...aliases(part.id)])].join(' ')),
           };
         });
         source = snapshot.source;
@@ -582,7 +586,7 @@
 {/if}
 {#if details && !showOrders}
   <section class="inventory-detail" aria-label="Détails de l’objet">
-    <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
+    <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? setLabel(details.quantity) : 'en stock'}</p></div></div>
     <code>{details.id}</code>
     {#if details.rank !== undefined}
       <p>{details.rank === null ? 'Rang inconnu' : 'Rang ' + details.rank} · {number.format(details.quantity)} à ce rang</p>
@@ -696,7 +700,7 @@
 {/snippet}
 
 {#snippet setNeeds(label, plan)}
-  {#if plan.possible !== null}<p>{label} · {number.format(plan.possible)} ensembles complets après réservation.</p>{/if}
+  {#if plan.possible !== null}<p>{label} · {number.format(plan.possible)} {setLabel(plan.possible)} après réservation.</p>{/if}
   {#each plan.components.filter((part) => part.reserved > 0n) as part (part.id)}
     <p>{part.name} · {number.format(part.reserved)} réservés.</p>
   {/each}
