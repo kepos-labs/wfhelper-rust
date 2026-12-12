@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { normCdf, scenarioTable } from '../../config/shared/arbiMath.ts';
   import { vitusKey } from './arbitrationVitus.js';
 
@@ -20,6 +20,7 @@
     return labels[level] + ' · ' + (tail < .001 ? '< 0,1 %' : pct.format(tail)) + (p > .5 ? ' supérieurs' : ' inférieurs');
   });
   let timer;
+  let input;
   let pending;
   let error = $state('');
   function commit() {
@@ -41,10 +42,16 @@
     pending = event.currentTarget.value;
     timer = setTimeout(commit, 600);
   }
-  function restore() {
+  async function restore() {
     clearTimeout(timer);
     pending = undefined;
-    try { onSave(run, undefined); error = ''; }
+    try {
+      onSave(run, undefined);
+      error = '';
+      // The persisted and source values can be equal even with an invalid draft.
+      await tick();
+      if (input) input.value = run.vitus ?? '';
+    }
     catch (reason) { error = String(reason); }
   }
   onDestroy(commit);
@@ -55,7 +62,7 @@
   <p>La saisie reste sur cet appareil. Laisse la case vide si la quantité est inconnue.</p>
   <div class="actual">
     <label for={id}>Vitus obtenu</label>
-    <input {id} type="number" min="0" step="1" value={run.vitus ?? ''} disabled={!vitusKey(run)}
+    <input {id} bind:this={input} type="number" min="0" step="1" value={run.vitus ?? ''} disabled={!vitusKey(run)}
       oninput={edit} onblur={commit} onkeydown={e => { if (e.key === 'Enter') commit(); }} />
     {#if luck}<strong>{luck}</strong>{/if}
     {#if run.localVitus}<button onclick={restore}>Rétablir la source</button>{/if}
