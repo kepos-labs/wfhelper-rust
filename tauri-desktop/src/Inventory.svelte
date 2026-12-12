@@ -314,14 +314,22 @@
               ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
           };
         });
-        sets = (snapshot.sets ?? []).map((row) => ({
-          ...row,
-          ...inventorySetProgress(row.parts),
-          key: 'set:' + row.id,
-          group: 'sets',
-          quantity: BigInt(row.quantity),
-          search: normal([row.name, row.id, categoryName(row.category), ...row.parts.map((part) => part.name)].join(' ')),
-        }));
+        sets = (snapshot.sets ?? []).map((row) => {
+          const label = names?.[row.id];
+          const name = label ? 'Ensemble ' + label : row.name;
+          const parts = localizeRows(row.parts, names);
+          return {
+            ...row,
+            ...inventorySetProgress(parts),
+            name,
+            originalName: row.name,
+            key: 'set:' + row.id,
+            group: 'sets',
+            quantity: BigInt(row.quantity),
+            search: normal([name, row.name, row.id, categoryName(row.category),
+              ...parts.flatMap(part => [part.name, part.originalName, part.id])].join(' ')),
+          };
+        });
         source = snapshot.source;
         animals = snapshot.pet_genetics ?? [];
         revision = snapshot.revision;
