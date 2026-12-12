@@ -34,7 +34,7 @@
   let presetName = $state('');
   let selected = $state('');
   let presetStatus = $state('');
-  let confirmation;
+  let confirmation = $state();
   let pendingAction = $state('');
   let exportSelection = $state.raw(new Set());
   let exportBusy = $state(false);
