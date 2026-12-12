@@ -91,6 +91,18 @@ Base de comparaison Electron 06fa6897. Graphify f0956692 identifie InventoryOrde
 
 Build Vite et 221 tests JavaScript réussis sur 39c6ac83. Suite Tauri Windows commune du lot C, 309 réussis, 9 ignorés. Les contrôles de rendu utilisent Edge avec commandes simulées. Les résultats des installateurs de la Preview 39688177 ne couvrent pas ce lot.
 
+## Vérifications des lots D et E du 12 décembre
+
+Référence 06fa6897. Graphify f0956692, sources contrôlées dans RivensView, RivenFinder, veiledRivenGroups et missionRewardsHistory. Données de test uniquement.
+
+| Parcours | Preuve locale | Restant |
+| --- | --- | --- |
+| Rivens c1450968 | Exécutable Windows de développement, quatre Braton Ignicron, rang omis affiché à zéro, deux défis communs, contrainte visible. D:/Temp/wfh-c779-rivens/both.log. Rendu Edge à 650 et 1 200 px utiles, sélecteur Braton, similarité et malus obligatoire dans le sous-dossier final. | Catalogue et annonces du Finder simulés. Recommandations, vérification en ligne et OCR en jeu restent ouverts. |
+| Statistiques 1951383e | Même exécutable. Import de deux jours et vente de Forma à 25 platines. Passage archive → registre vide → archive sans écriture de transaction dans le registre. | Contrôle du paquet installé et comparaison des graphiques. |
+| Missions 00f3dd50 | D:/Temp/wfh-195-missions, scénario Edge à 650 et 1 200 px. Identifiants identiques à Electron aux seuils 7 et 30 jours. Le filtre Forma donne 240 Plastids et aucune cellule orokin. | Relevés simulés. Le suivi réel reste à éprouver. |
+
+Suite locale de développement Windows, 313 tests Tauri réussis et 9 ignorés, 106 tests du cœur réussis. Build Vite et 224 tests JavaScript réussis après le lot Missions. Aucun résultat de paquet antérieur ne couvre ces changements.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
