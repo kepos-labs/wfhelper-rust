@@ -4,6 +4,7 @@ use crate::Inventory;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use wfhelper_rust::{inventory_stack_quantity, is_inventory_mod};
 
 pub(super) type ById = BTreeMap<String, ModRanks>;
 
@@ -53,48 +54,16 @@ impl Counts {
     }
 }
 
-// WFCD 1.1276.6 mod families also include augments, stances and precepts.
-// Upgrades contains other objects (arcanes, Focus, etc.) as well.
-fn is_mod(id: &str) -> bool {
-    let path = id.to_ascii_lowercase();
-    if !path.starts_with("/lotus/")
-        || [
-            "/arcane/",
-            "/arcanes/",
-            "/cosmeticenhancer/",
-            "/cosmeticenhancers/",
-            "/fusionbundles/",
-            "/upgrades/focus/",
-        ]
-        .iter()
-        .any(|part| path.contains(part))
-    {
-        return false;
-    }
-    path.contains("/mods/")
-        || (path.starts_with("/lotus/powersuits/")
-            && (path.ends_with("card") || path.ends_with("mod")))
-        || path.contains("/sentinelprecepts/")
-        || (path.contains("/pets/")
-            && (path.contains("precept") || path.contains("/beastweapons/stances/")))
-        || path.contains("/meleetrees/")
-        || path.ends_with("augment")
-        || path.starts_with("/lotus/upgrades/empoweredheavymelee/")
-        || path.starts_with("/lotus/upgrades/grimoire/")
-        || path.starts_with("/lotus/upgrades/tau/")
-}
-
 pub(super) fn project(inventory: &Inventory) -> Option<ById> {
     let snapshot = inventory.snapshot();
     snapshot.as_object()?;
     let mut mods = HashMap::<&str, Counts>::new();
     for (category, id, quantity) in &inventory.rows {
-        if matches!(category.as_str(), "Upgrades" | "RawUpgrades") && is_mod(id) {
+        if matches!(category.as_str(), "Upgrades" | "RawUpgrades") && is_inventory_mod(id) {
             mods.entry(id).or_default().total += u128::from(*quantity);
         }
     }
-    // Match wfhelper_rust::project_inventory: Upgrades are individual copies,
-    // RawUpgrades are stacks, and an ItemId mirror is counted just once.
+    // Keep the core collection order: the first occurrence of an ItemId wins.
     let mut seen = HashSet::new();
     for category in ["Upgrades", "RawUpgrades"] {
         let raw = category == "RawUpgrades";
@@ -112,11 +81,7 @@ pub(super) fn project(inventory: &Inventory) -> Option<ById> {
             if instance.is_some_and(|key| !seen.insert((id, key))) {
                 continue;
             }
-            let count = if raw {
-                entry["ItemCount"].as_u64().unwrap_or(1)
-            } else {
-                1
-            };
+            let count = inventory_stack_quantity(entry)?;
             if count == 0 {
                 continue;
             }
@@ -300,14 +265,37 @@ mod tests {
         assert_eq!(
             result["mod_ranks"],
             json!({
-                (a):{"ranks":[{"rank":0,"quantity":"3"},{"rank":5,"quantity":"2"}],
+                (a):{"ranks":[{"rank":0,"quantity":"3"},{"rank":5,"quantity":"10"}],
                      "unranked":"4","unknown":"1"},
                 (b):{"ranks":[{"rank":1,"quantity":"1"}],"unranked":"0","unknown":"0"}
             })
         );
         assert_eq!(result["rows"].as_array().unwrap().len(), 3);
         assert_eq!(result["rows"][0]["quantity"], "6");
-        assert_eq!(result["rows"][1]["quantity"], "4");
+        assert_eq!(result["rows"][1]["quantity"], "12");
+    }
+
+    #[test]
+    fn ranked_upgrade_piles_keep_their_explicit_counts_including_zero() {
+        let id = "/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod";
+        let result = snapshot(json!({
+            "Upgrades":[
+                {"ItemType":id,"ItemCount":1,"UpgradeData":{"CurrentRank":0,"MaxRank":3}},
+                {"ItemType":id,"ItemCount":2,"UpgradeData":{"CurrentRank":3,"MaxRank":3}},
+                {"ItemType":id,"ItemCount":0,"Rank":1},
+                {"ItemType":id,"ItemCount":5,"ItemId":"stack"}
+            ],
+            "RawUpgrades":[{"ItemType":id,"ItemCount":5,"ItemId":{"$oid":"stack"}}]
+        }));
+        assert_eq!(result["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(result["rows"][0]["quantity"], "8");
+        assert_eq!(
+            result["mod_ranks"][id],
+            json!({
+                "ranks":[{"rank":0,"quantity":"1"},{"rank":3,"quantity":"2"}],
+                "unranked":"0","unknown":"5"
+            })
+        );
     }
 
     #[test]

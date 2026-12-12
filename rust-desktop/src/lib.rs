@@ -300,6 +300,42 @@ fn unwrap_snapshot(mut value: Value) -> Result<Value, String> {
     Err("Trop de niveaux d’enveloppes dans l’inventaire".into())
 }
 
+/// WFCD 1.1276.6 mod families also include augments, stances and precepts.
+/// Upgrades contains other objects (arcanes, Focus, etc.) as well.
+pub fn is_inventory_mod(id: &str) -> bool {
+    let path = id.to_ascii_lowercase();
+    if !path.starts_with("/lotus/")
+        || [
+            "/arcane/",
+            "/arcanes/",
+            "/cosmeticenhancer/",
+            "/cosmeticenhancers/",
+            "/fusionbundles/",
+            "/upgrades/focus/",
+        ]
+        .iter()
+        .any(|part| path.contains(part))
+    {
+        return false;
+    }
+    path.contains("/mods/")
+        || (path.starts_with("/lotus/powersuits/")
+            && (path.ends_with("card") || path.ends_with("mod")))
+        || path.contains("/sentinelprecepts/")
+        || (path.contains("/pets/")
+            && (path.contains("precept") || path.contains("/beastweapons/stances/")))
+        || path.contains("/meleetrees/")
+        || path.ends_with("augment")
+        || path.starts_with("/lotus/upgrades/empoweredheavymelee/")
+        || path.starts_with("/lotus/upgrades/grimoire/")
+        || path.starts_with("/lotus/upgrades/tau/")
+}
+
+/// A missing count means one copy. Preserve explicit zero and reject malformed counts.
+pub fn inventory_stack_quantity(entry: &Value) -> Option<u64> {
+    entry.get("ItemCount").map_or(Some(1), Value::as_u64)
+}
+
 fn project_inventory(value: &Value) -> Result<(StockRows, Vec<ModularBuild>), String> {
     let mut builds = Vec::new();
     let mut counts = BTreeMap::<(&str, &str), u64>::new();
@@ -322,13 +358,16 @@ fn project_inventory(value: &Value) -> Result<(StockRows, Vec<ModularBuild>), St
                     }
                     continue;
                 };
-                let quantity = match (stacked, entry.get("ItemCount")) {
-                    (true, Some(quantity)) => match quantity.as_u64() {
+                // Electron 06fa6897 also reports ranked mod piles in Upgrades.
+                // A stack can have an ItemId, which still identifies its mirrors.
+                let quantity = if stacked || (category == "Upgrades" && is_inventory_mod(id)) {
+                    match inventory_stack_quantity(entry) {
                         Some(value) => value,
                         None if strict => return Err(format!("Quantité invalide dans {category}")),
                         None => continue,
-                    },
-                    _ => 1,
+                    }
+                } else {
+                    1
                 };
                 let instance = entry["ItemId"]["$oid"]
                     .as_str()
@@ -378,6 +417,47 @@ mod tests {
             [("MiscItems".into(), "Ferrite".into(), 9_007_199_254_740_993)]
         );
         assert!(parse_rows(br#"{"data":{"other":[]}}"#).is_err());
+    }
+
+    #[test]
+    fn upgrade_mod_stacks_preserve_zero_and_count_mirrored_instances_once() {
+        let id = "/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod";
+        let augment = "/Lotus/Powersuits/Devourer/DevourerPassiveAugmentCard";
+        let arcane = "/Lotus/Upgrades/CosmeticEnhancers/Arcanes/Test";
+        let snapshot = serde_json::json!({
+            "Upgrades":[
+                {"ItemType":id,"ItemCount":2,"Rank":3},
+                {"ItemType":id,"ItemId":{"$oid":"a"},"ItemCount":4},
+                {"ItemType":id,"ItemId":"a","ItemCount":4},
+                {"ItemType":id,"ItemId":"b"},
+                {"ItemType":augment,"ItemCount":0},
+                {"ItemType":arcane,"ItemCount":8}
+            ],
+            "RawUpgrades":[
+                {"ItemType":id,"ItemId":"a","ItemCount":4},
+                {"ItemType":id,"ItemCount":5}
+            ],
+            "Suits":[{"ItemType":"/Lotus/Powersuits/Test","ItemCount":4}]
+        });
+        let (rows, _) = project_inventory(&snapshot).unwrap();
+        assert_eq!(rows, [
+            ("RawUpgrades".into(), id.into(), 5),
+            ("Suits".into(), "/Lotus/Powersuits/Test".into(), 1),
+            ("Upgrades".into(), augment.into(), 0),
+            ("Upgrades".into(), arcane.into(), 1),
+            ("Upgrades".into(), id.into(), 7),
+        ]);
+    }
+
+    #[test]
+    fn upgrade_mod_stacks_reject_invalid_or_overflowing_totals() {
+        let id = "/Lotus/Upgrades/Mods/Test";
+        for count in [serde_json::json!(-1), serde_json::json!(1.5), serde_json::json!(u64::MAX)] {
+            let snapshot = serde_json::json!({"Upgrades":[
+                {"ItemType":id,"ItemCount":count},{"ItemType":id}
+            ]});
+            assert!(project_inventory(&snapshot).is_err());
+        }
     }
 
     #[test]
