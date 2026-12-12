@@ -1135,19 +1135,19 @@ fn objective_materials(
         }
         *pending.entry(order.blueprint).or_default() += 1;
     }
+    let available = |id: &str| {
+        let count = stock.get(id).copied().unwrap_or_default();
+        if book.get(id).is_some_and(|recipe| recipe.reusable) {
+            count
+        } else {
+            count.saturating_sub(pending.get(id).copied().unwrap_or_default())
+        }
+    };
     let mut by_product = BTreeMap::<&str, &str>::new();
     for (blueprint, recipe) in book {
         let current = by_product
             .entry(recipe.product.as_str())
             .or_insert(blueprint);
-        let available = |id| {
-            let count = stock.get(id).copied().unwrap_or(0);
-            if book[id].reusable {
-                count
-            } else {
-                count.saturating_sub(pending.get(id).copied().unwrap_or(0))
-            }
-        };
         if available(blueprint.as_str()) > available(*current) {
             *current = blueprint;
         }
@@ -1163,11 +1163,8 @@ fn objective_materials(
     let mut goals = recipes::Counts::new();
     let mut ordered_goals = Vec::new();
     let mut budget = stock.clone();
-    for (blueprint, quantity) in &pending {
-        if book.get(blueprint).is_none_or(|recipe| !recipe.reusable) {
-            let held = budget.entry(blueprint.clone()).or_default();
-            *held = held.saturating_sub(*quantity);
-        }
+    for blueprint in pending.keys() {
+        budget.insert(blueprint.clone(), available(blueprint));
     }
     let mut seen = BTreeSet::new();
     for id in ids {
@@ -1207,6 +1204,11 @@ fn objective_materials(
     };
     result.credits = Some(objective_credits(&plan, inventory.snapshot()["RegularCredits"].as_u64()));
     result.requirements = objective_requirements(plan);
+    // Like Electron's buildMasteryPlan, totals show available stock while
+    // each pin only reports the units assigned to it.
+    for row in &mut result.requirements {
+        row.owned = available(&row.id).to_string();
+    }
     for ((index, _), plan) in ordered_goals.into_iter().zip(per_goal) {
         let goal = &mut result.goals[index];
         if goal.state == "ready" && (plan.needs_subcrafts || !plan.requirements.has_required_items()) {
@@ -2192,6 +2194,10 @@ mod tests {
         assert_eq!(surplus.goals[1].state, "materials", "a future batch cannot make A immediately buildable");
         assert!(missing(&surplus.goals[1].requirements).is_empty(), "A uses the surplus from B");
         assert_eq!(missing(&surplus.requirements), ["0"]);
+        let total = surplus.requirements.iter().find(|row| row.id == "/Ore").unwrap();
+        let assigned = surplus.goals[0].requirements.iter().find(|row| row.id == "/Ore").unwrap();
+        assert_eq!((total.owned.as_str(), total.needed.as_str()), ("4", "3"));
+        assert_eq!(assigned.owned, "3");
     }
 }
 
