@@ -326,7 +326,8 @@ impl RewardTail {
         }
         // The script's initialization is direct screen evidence. The picker
         // cooldown only protects generic reward chatter and preview messages.
-        if event.eq_ignore_ascii_case("Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized") {
+        let reward_event = reward_script_event(event);
+        if reward_event.is_some_and(|text| text.eq_ignore_ascii_case("Relic rewards initialized")) {
             if self.active_since_ms.is_none() {
                 self.close_picker(signals);
                 self.active_since_ms = Some(time);
@@ -334,7 +335,7 @@ impl RewardTail {
             }
             return;
         }
-        let rewards_loaded = event.eq_ignore_ascii_case("Script [Info]: ProjectionRewardChoice.lua: Got rewards");
+        let rewards_loaded = reward_event.is_some_and(|text| text.eq_ignore_ascii_case("Got rewards"));
         if rewards_loaded && self.active_since_ms.is_some() {
             if !self.ready {
                 self.ready = true;
@@ -482,7 +483,24 @@ fn utc_offset(event: &str, uptime: i64) -> Option<i64> {
     wfhelper_rust::foundry::iso_timestamp_ms(&date)?.checked_sub(uptime)
 }
 
+// Allow formatting differences between builds, without matching chat or
+// unrelated scripts which happen to mention a reward.
+fn reward_script_event(event: &str) -> Option<&str> {
+    let (channel, rest) = event.split_once(':')?;
+    if !channel.eq_ignore_ascii_case("Script [Info]") { return None; }
+    let (script, message) = rest.split_once(':')?;
+    let script = script.trim().rsplit('/').next()?;
+    if !script.eq_ignore_ascii_case("ProjectionRewardChoice.lua")
+        && !script.eq_ignore_ascii_case("ProjectionRewardChoice") {
+        return None;
+    }
+    Some(message.trim().trim_end_matches(['.', '!']))
+}
+
 fn parse_marker(event: &str) -> Option<RewardSignal> {
+    if reward_script_event(event).is_some_and(|text| text.eq_ignore_ascii_case("Relic reward screen shut down")) {
+        return Some(RewardSignal::Closed);
+    }
     let (target, message) = event.split_once(" [Info]: ")?;
     if !matches!(target, "Sys" | "Script" | "Game") {
         return None;
@@ -596,6 +614,23 @@ mod tests {
         assert!(tail.poll(now).unwrap().is_empty());
         assert_eq!(tail.poll(now).unwrap(), vec![RewardSignal::LoggedIn]);
         assert!(tail.poll(now).unwrap().is_empty());
+    }
+
+    #[test]
+    fn alternate_script_format_keeps_lifecycle_and_ignores_unrelated_text() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Chat [Info]: ProjectionRewardChoice: Relic rewards initialized\n",
+            "50.100 Script [Info]: OtherProjectionRewardChoice: Relic rewards initialized\n",
+        ));
+        assert!(tail.poll(at(51)).unwrap().is_empty());
+        file.append("51.100 Script [Info]: /Lotus/Interface/ProjectionRewardChoice:  Relic rewards initialized.\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::Candidate]);
+        file.append("52.100 Script [Info]: ProjectionRewardChoice: Got rewards!\n");
+        assert_eq!(tail.poll(at(53)).unwrap(), [RewardSignal::Ready]);
+        file.append("53.100 Script [Info]: ProjectionRewardChoice: Relic reward screen shut down.\n");
+        assert_eq!(tail.poll(at(54)).unwrap(), [RewardSignal::Closed]);
     }
 
     #[test]
