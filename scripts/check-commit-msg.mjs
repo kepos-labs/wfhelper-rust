@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Commit-message gate: one "[tag] - lowercase phrase" line, no body.
+// One upstream "[tag] - phrase" or Rust "type(scope): phrase" line, no body.
 // Modes: <path> (commit-msg hook), --range <a>..<b>, --ci (GitHub push/PR).
 
 import { execFileSync } from "node:child_process";
@@ -31,6 +31,7 @@ const TAGS = [
 
 const SUBJECT_RE = new RegExp(`^\\[(?:${TAGS.join("|")})\\] - ([a-z0-9].*)$`);
 const MAX_SUBJECT = 72;
+const RUST_SUBJECT_RE = /^(?:feat|fix|refactor|docs|test|chore|perf|ci)\([a-z0-9][a-z0-9-]*\): [\p{Ll}0-9].*$/u;
 // git writes these itself; they are not ours to reformat.
 const PASSTHROUGH_RE = /^(Merge |Revert |fixup!|squash!|amend!)/;
 
@@ -49,8 +50,8 @@ function auditMessage(message, label, problems) {
   const errors = [];
   // SUBJECT_RE already forces a lowercase first character; proper nouns keep their case.
   const match = SUBJECT_RE.exec(subject);
-  if (!match) {
-    errors.push(`must read "[tag] - lowercase phrase" - tags: ${TAGS.join(", ")}`);
+  if (!match && !RUST_SUBJECT_RE.test(subject)) {
+    errors.push(`expected "type(scope): lowercase phrase" or "[tag] - lowercase phrase" - tags: ${TAGS.join(", ")}`);
   }
   if (subject.length > MAX_SUBJECT) {
     errors.push(`subject is ${subject.length} chars, max ${MAX_SUBJECT}`);
