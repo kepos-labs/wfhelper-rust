@@ -640,24 +640,70 @@ pub(crate) async fn market_closed_average(
 pub(crate) struct WorldMarketPrice {
     slug: String,
     average: Option<f64>,
+    game_ref: String,
+    blueprint: bool,
+}
+
+fn component_listing<'a>(
+    catalog: &'a MarketCatalog,
+    id: &str,
+    recipes: Option<&wfhelper_rust::recipes::RecipeBook>,
+) -> Option<&'a MarketItem> {
+    let listing = |key: &str| catalog.by_game_ref(key).filter(|item| !item.slug.ends_with("_set"));
+    if catalog.contains_game_ref(id) {
+        return listing(id);
+    }
+    let mut matched = None;
+    let mut consider = |key: &str| {
+        if catalog.contains_game_ref(key) {
+            if matched.is_some() { return None; }
+            matched = Some(listing(key)?);
+        }
+        Some(())
+    };
+    let mut has_recipe = false;
+    for (key, recipe) in recipes.into_iter().flatten() {
+        if recipe.product == id {
+            has_recipe = true;
+            consider(key)?;
+        }
+    }
+    if !has_recipe {
+        for line in include_str!("item_catalog/blueprint-products.tsv").lines() {
+            let Some((key, product)) = line.split_once('\t') else { continue };
+            if product == id { consider(key)?; }
+        }
+    }
+    matched
 }
 
 #[tauri::command]
 pub(crate) async fn world_market_price(
     app: tauri::AppHandle,
     game_ref: String,
+    component: Option<bool>,
 ) -> Result<Option<WorldMarketPrice>, String> {
     if !game_ref.starts_with("/Lotus/") || game_ref.len() > 240 || game_ref.chars().any(char::is_control) {
         return Err("Identifiant d’objet Warframe invalide.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = catalog(&app)?;
-        let Some(item) = catalog.by_game_ref(&game_ref) else { return Ok(None) };
+        let listing = if component == Some(true) {
+            let library = app.state::<Mutex<crate::Library>>();
+            let library = library.lock().map_err(|error| error.to_string())?;
+            component_listing(&catalog, &game_ref, library.recipes.as_ref())
+        } else {
+            catalog.by_game_ref(&game_ref)
+        };
+        let Some(item) = listing else { return Ok(None) };
+        let Some(reference) = item.game_ref.as_ref() else { return Ok(None) };
         snapshot::refresh(&app, false);
         let (quotes, _) = snapshot::current(&app);
         let quote = WorldMarketPrice {
             slug: item.slug.clone(),
-            average: quotes.get(&game_ref).and_then(|price| price.price),
+            average: quotes.get(reference).and_then(|price| price.price),
+            game_ref: reference.clone(),
+            blueprint: reference != &game_ref,
         };
         Ok(Some(quote))
     }).await.map_err(|error| error.to_string())?
@@ -790,6 +836,33 @@ pub(crate) async fn relic_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_prices_require_one_exact_listing_and_never_substitute_a_set() {
+        let part = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetComponent";
+        let catalog = MarketCatalog::parse(br#"{"data":[
+            {"slug":"rhino_prime_neuroptics_blueprint","gameRef":"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint"},
+            {"slug":"new_blueprint","gameRef":"/Lotus/NewBp"},
+            {"slug":"second_blueprint","gameRef":"/Lotus/AltBp"},
+            {"slug":"direct_part","gameRef":"/Lotus/Direct"},
+            {"slug":"lex_prime_set","gameRef":"/Lotus/Lex"},
+            {"slug":"first","gameRef":"/Lotus/Conflict"},
+            {"slug":"second","gameRef":"/Lotus/Conflict"}
+        ]}"#).unwrap();
+        assert_eq!(component_listing(&catalog, part, None).unwrap().slug, "rhino_prime_neuroptics_blueprint");
+        let mut book = wfhelper_rust::recipes::parse_recipe_export(&serde_json::json!({
+            "/Lotus/NewBp": {"resultType":part,"ingredients":[]},
+            "/Lotus/AltBp": {"resultType":"/Lotus/Other","ingredients":[]}
+        })).unwrap();
+        assert_eq!(component_listing(&catalog, part, Some(&book)).unwrap().slug, "new_blueprint");
+        book.get_mut("/Lotus/AltBp").unwrap().product = part.into();
+        assert!(component_listing(&catalog, part, Some(&book)).is_none());
+        for id in ["/Lotus/Direct", "/Lotus/Lex", "/Lotus/Conflict"] {
+            book.get_mut("/Lotus/NewBp").unwrap().product = id.into();
+            let result = component_listing(&catalog, id, Some(&book));
+            assert_eq!(result.map(|row| row.slug.as_str()), (id == "/Lotus/Direct").then_some("direct_part"));
+        }
+    }
 
     #[test]
     fn relic_pilot_keeps_missing_prices_unknown_and_uses_exact_ids() {

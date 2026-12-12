@@ -193,7 +193,7 @@
     }).catch(() => {
       if (active && selectedMaterial === material) sourceError = true;
     });
-    void invoke('world_market_price', { gameRef: material.id }).then(quote => {
+    void invoke('world_market_price', { gameRef: material.id, component: true }).then(quote => {
       if (!active || selectedMaterial !== material) return;
       componentQuote = quote;
       componentStatus = quote?.average == null ? 'Aucune cotation disponible.' : '';
@@ -544,6 +544,7 @@
         {/if}
         <h4>warframe.market</h4>
         {#if componentStatus}<p role="status">{componentStatus}</p>{/if}
+        {#if componentQuote?.blueprint}<p>Prix du schéma</p>{/if}
         {#if componentQuote?.average != null}
           <p>≈ {format.format(componentQuote.average)} platines · moyenne des ventes sur 48 h</p>
         {/if}

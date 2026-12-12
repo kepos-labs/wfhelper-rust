@@ -19,12 +19,10 @@
     void invoke('wiki_search', { query: part.name, itemId: part.id, mode: 'item', exact: true, page: 0, reload: false })
       .then(result => { if (active) sources = result; })
       .catch(() => { if (active) sourceError = true; });
-    if (part.tradable) {
-      void invoke('world_market_price', { gameRef: part.id })
-        .then(result => { if (active) price = result; })
-        .catch(() => { if (active) priceError = true; })
-        .finally(() => { if (active) priceLoading = false; });
-    }
+    void invoke('world_market_price', { gameRef: part.id, component: true })
+      .then(result => { if (active) price = result; })
+      .catch(() => { if (active) priceError = true; })
+      .finally(() => { if (active) priceLoading = false; });
     return () => { active = false; };
   });
 
@@ -39,7 +37,8 @@
     <div>
       <h2 id="mastery-component-heading" tabindex="-1" bind:this={heading}>{part.name}</h2>
       <p>{parent.name}{#if parent.mastered} · <span class="mastered">Maîtrisé</span>{/if}</p>
-      {#if part.tradable}<p>Échangeable</p>{/if}
+      {#if price?.blueprint}<p>Schéma échangeable</p>
+      {:else if part.tradable || price}<p>Échangeable</p>{/if}
       <p data-part-quantity>{part.available == null ? 'Stock inconnu' : count.format(BigInt(part.available)) + ' en stock'} · {count.format(part.needed)} requis</p>
       <p>{stateLabel}</p>
     </div>
@@ -64,9 +63,9 @@
       {/if}
     {:else}<p>Aucune source trouvée dans la table de butin.</p>{/if}
   </section>
-  {#if part.tradable}
+  {#if priceLoading || priceError || price || part.tradable}
     <section aria-label="warframe.market">
-      <h3>warframe.market</h3>
+      <h3>warframe.market{price?.blueprint ? ' · Prix du schéma' : ''}</h3>
       {#if priceLoading}<p role="status">Recherche d’une cotation…</p>
       {:else if priceError}<p role="status">Cotation indisponible.</p>
       {:else if price?.average != null}<p>{count.format(price.average)} platines · moyenne sur 48 h</p>

@@ -153,6 +153,11 @@ impl MarketCatalog {
             .get(self.by_game_ref.get(exact_id).copied().flatten()?)
     }
 
+    /// An ambiguous listing must not fall through to a different product.
+    pub fn contains_game_ref(&self, id: &str) -> bool {
+        self.by_game_ref.contains_key(id)
+    }
+
     pub fn search(&self, query: &str, limit: usize) -> Vec<&MarketItem> {
         let query = fold(query);
         let terms: Vec<_> = query.split_whitespace().collect();
