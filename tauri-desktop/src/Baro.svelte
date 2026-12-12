@@ -116,9 +116,9 @@
   }
 
   async function changeQuantity(offer, input) {
-    const amount = input.valueAsNumber;
-    if (Number.isInteger(amount) && amount >= 0 && amount <= 99 && await setFavorite(offer, amount)) return;
-    input.value = favorites[offer.id]?.quantity ?? 0;
+    const amount = Math.max(0, Math.min(99, Math.floor(Number(input.value))));
+    input.value = String(amount);
+    if (!(await setFavorite(offer, amount))) input.value = String(favorites[offer.id]?.quantity ?? 0);
   }
 
   function setWishAlerts(checked) {

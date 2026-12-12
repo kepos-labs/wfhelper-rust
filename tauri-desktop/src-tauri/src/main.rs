@@ -782,8 +782,15 @@ fn relic_description(id: String) -> Option<&'static str> {
     item_catalog::description(&id)
 }
 
+#[derive(Serialize)]
+struct WorldRelicDetail {
+    #[serde(flatten)]
+    relic: Relic,
+    stock_known: bool,
+}
+
 #[tauri::command]
-async fn world_relic_detail(app: tauri::AppHandle, mut id: String) -> Result<Option<Relic>, String> {
+async fn world_relic_detail(app: tauri::AppHandle, mut id: String) -> Result<Option<WorldRelicDetail>, String> {
     if id.len() > 500 || id.chars().any(char::is_control) {
         return Err("Identifiant de relique Warframe invalide.".into());
     }
@@ -796,8 +803,11 @@ async fn world_relic_detail(app: tauri::AppHandle, mut id: String) -> Result<Opt
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let snapshot = refresh(&mut library, true, None, Some(&id))?;
-        Ok(snapshot.and_then(|snapshot| snapshot.relics.into_iter()
-            .find(|relic| relic.unrefined.is_some() || relic.variants.iter().any(Option::is_some))))
+        Ok(snapshot.and_then(|snapshot| {
+            let relic = snapshot.relics.into_iter()
+                .find(|relic| relic.unrefined.is_some() || relic.variants.iter().any(Option::is_some))?;
+            Some(WorldRelicDetail { relic, stock_known: snapshot.source.is_some() })
+        }))
     }).await.map_err(|error| error.to_string())?
 }
 

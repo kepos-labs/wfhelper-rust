@@ -83,7 +83,6 @@
       reminders = incoming;
       if (incoming.favoriteEnabled) favorites = incoming.favoriteNodes;
       if (changes.key != null) remindersMessage = changes.enabled ? 'Rappel enregistré.' : 'Rappel retiré.';
-      else if (changes.leadMinutes != null) remindersMessage = 'Délai enregistré.';
       else if (changes.favoriteEnabled != null) remindersMessage = changes.favoriteEnabled ? 'Rappels des favoris activés.' : 'Rappels des favoris désactivés.';
       else if (changes.favoriteNode != null) remindersMessage = 'Favoris mis à jour.';
       else if (changes.systemEnabled != null) remindersMessage = changes.systemEnabled
@@ -99,9 +98,11 @@
   }
 
   function changeLeadTime(input) {
-    if (input.reportValidity() && Number.isInteger(input.valueAsNumber) && input.valueAsNumber !== reminders?.leadMinutes) {
-      loadReminders({ leadMinutes: input.valueAsNumber });
-    }
+    const value = Number(input.value);
+    if (!Number.isFinite(value)) return;
+    remindersMessage = '';
+    noticeMinutes = Math.min(120, Math.max(1, Math.floor(value)));
+    loadReminders({ leadMinutes: noticeMinutes });
   }
 
   async function refresh() {

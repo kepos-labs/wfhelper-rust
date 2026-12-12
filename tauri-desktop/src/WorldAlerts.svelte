@@ -171,8 +171,9 @@
         <input type="number" min="0" max={MAX_CYCLE_MINUTES} step="1" value={state.settings.cycleMinutes}
           onchange={(event) => {
             const input = event.currentTarget;
-            if (input.value && input.validity.valid) setPreferences({ cycleMinutes: input.valueAsNumber });
-            else input.value = String(state.settings.cycleMinutes);
+            const cycleMinutes = Math.max(0, Math.min(MAX_CYCLE_MINUTES, Math.round(Number(input.value))));
+            input.value = String(cycleMinutes);
+            setPreferences({ cycleMinutes });
           }}>
         <span>min</span>
       </label>
@@ -280,7 +281,9 @@
   .world-alerts { margin-block: 1rem; }
   .world-alerts.inline { margin-block: .6rem; font-size: .82rem; }
   .cycle-lead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .55rem; color: var(--muted); font-size: .75rem; }
-  .cycle-lead input { inline-size: 2.5rem; padding: .125rem .25rem; text-align: center; }
+  .cycle-lead input { inline-size: 2.5rem; padding: .125rem .25rem; text-align: center; appearance: textfield; }
+  .cycle-lead input::-webkit-inner-spin-button,
+  .cycle-lead input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   .world-alerts summary { cursor: pointer; color: var(--accent); }
   .world-alerts fieldset { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-block: .55rem; border: 1px solid var(--border); }
   .world-alerts.inline fieldset { align-items: flex-end; gap: .35rem; padding: 0; border: 0; min-inline-size: 0; }

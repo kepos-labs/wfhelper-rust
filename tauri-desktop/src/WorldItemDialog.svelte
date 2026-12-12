@@ -336,7 +336,7 @@
 {/snippet}
 
 {#if relic}
-  <RelicDetail {relic} initialGrade={relicGrade} initialSquad={1} {grades}
+  <RelicDetail {relic} stockKnown={relic.stock_known === true} initialGrade={relicGrade} initialSquad={1} {grades}
     quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
@@ -427,7 +427,7 @@
     {@const drop = item.bounty}
     <section aria-label="Source de récompense">
       <h3>Source de récompense</h3>
-      <p>{[drop.syndicate, drop.job, drop.levels, drop.stage, drop.rotation].filter(Boolean).join(' · ')}</p>
+      <p>{[drop.syndicate, drop.job, drop.levels?.join('–'), drop.stage, drop.rotation].filter(Boolean).join(' · ')}</p>
       {#if Number.isFinite(drop.chance) || drop.rarity}
         <p>{[rarityNames[drop.rarity] ?? drop.rarity, Number.isFinite(drop.chance) ? format.format(drop.chance) + ' %' : ''].filter(Boolean).join(' · ')}</p>
       {/if}
@@ -545,7 +545,7 @@
     {/if}
 </dialog>
 {#if detailButton && preview}
-  <RelicDetail relic={preview} initialGrade={preview.variants.findIndex(Boolean)} initialSquad={1} {grades}
+  <RelicDetail relic={preview} stockKnown={preview.counts.every(Number.isFinite)} initialGrade={preview.variants.findIndex(Boolean)} initialSquad={1} {grades}
     quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket} {onSources} onClose={closeDetail} />
 {/if}
