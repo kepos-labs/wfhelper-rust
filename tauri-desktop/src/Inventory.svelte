@@ -7,6 +7,7 @@
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
   import { rankedRows } from './inventoryRanks.js';
+  import InventoryOrders from './InventoryOrders.svelte';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import PetGenetics from './PetGenetics.svelte';
@@ -73,15 +74,18 @@
   let incomingMissing = $state('');
   let itemHeading = $state(null);
   let detailTrigger;
+  let orderPanel = $state(false);
 
   async function openCard(row, trigger) {
     detailTrigger = trigger;
+    orderPanel = row.group === 'mods' && row.rank != null;
     selected = row.key;
     await tick();
-    itemHeading?.focus();
+    itemHeading?.focus({ preventScroll: orderPanel });
   }
 
   function closeDetail() {
+    orderPanel = false;
     selected = null;
     detailTrigger?.focus();
     detailTrigger = null;
@@ -125,6 +129,7 @@
   const pageCount = $derived(Math.max(1, Math.ceil(matches.length / pageSize)));
   const currentPage = $derived(Math.min(page, pageCount - 1));
   const details = $derived(grouped.find((row) => row.key === selected));
+  const showOrders = $derived(orderPanel && mode === 'cards' && details?.group === 'mods' && details.rank != null);
   const shown = $derived(matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
   const foundryReport = $derived(revision && reservations?.foundry?.revision === revision ? reservations.foundry : null);
   const masteryReport = $derived(revision && reservations?.mastery?.revision === revision ? reservations.mastery : null);
@@ -361,7 +366,7 @@
 </script>
 
 <svelte:window onkeydown={(event) => {
-  if (event.key === 'Escape' && !event.defaultPrevented && event.target.closest?.('.inventory-detail')) closeDetail();
+  if (event.key === 'Escape' && !event.defaultPrevented && (showOrders || event.target.closest?.('.inventory-detail'))) closeDetail();
 }} />
 
 <header>
@@ -464,6 +469,7 @@
       {/each}
     </section>
   {:else if mode === 'cards'}
+    <div class:with-orders={showOrders}>
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
         {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
@@ -519,6 +525,14 @@
         </button>
       {/each}
     </div>
+    {#if showOrders}
+      {#key details.key}
+        <InventoryOrders item={details} bind:heading={itemHeading} close={closeDetail}
+          openMarket={rank => onMarket({ ...details, rank })}
+          openDetails={async () => { orderPanel = false; await tick(); itemHeading?.focus(); }} />
+      {/key}
+    {/if}
+    </div>
   {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the overflow region must be keyboard scrollable) -->
   <div class="inventory-table" role="region" aria-label="Objets et quantités en stock" tabindex="0">
@@ -548,7 +562,7 @@
     </div>
   {/if}
 {/if}
-{#if details}
+{#if details && !showOrders}
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
     <code>{details.id}</code>
@@ -671,6 +685,8 @@
 {/snippet}
 
 <style>
+  .with-orders { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; gap: .75rem; }
+  @media (max-width: 1100px) { .with-orders { display: block; } }
   .inventory-toolbar {
     display: flex;
     flex-wrap: wrap;

@@ -1,4 +1,5 @@
 <script>
+  import { marketWhisper } from './marketOrders.js';
   import { onDestroy, onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { ayatanListingValue, ayatanSculpture } from './ayatanMarket.js';
@@ -174,16 +175,6 @@
     clearListing();
     await tick();
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-  }
-
-  function whisper(side, listing) {
-    if (!listing.player) return '';
-    const rank = listing.rank == null ? '' : ` · rang ${listing.rank}`;
-    const variant = listing.subtype ? ` · ${subtypeName(listing.subtype)}` : '';
-    const stars = listing.amber_stars == null && listing.cyan_stars == null ? '' :
-      ` · étoiles ambre ${listing.amber_stars ?? '?'} et cyan ${listing.cyan_stars ?? '?'}`;
-    return `/w ${listing.player} Bonjour ! Je souhaite ${side === 'sell' ? 'acheter' : 'vendre'} ` +
-      `${listing.per_trade} × ${result.item.name}${rank}${variant}${stars} pour ${listing.platinum} platines (warframe.market).`;
   }
 
   async function copyWhisper(text, listing = null) {
@@ -377,7 +368,7 @@
       await openCatalogItem(initialItem);
     } else if (initialItem) {
       query = initialItem.name;
-      if (await offers({ by: 'gameRef', value: initialItem.id })) {
+      if (await offers({ by: 'gameRef', value: initialItem.id }, initialItem.rank ?? null)) {
         await tick();
         offersHeading?.focus();
       }
@@ -556,7 +547,12 @@
                   <div class="market-tabs" role="group" aria-label="Rang">
                     <button type="button" aria-pressed={rank === null} onclick={() => selectRank(null)}>Tous</button>
                     <button type="button" aria-pressed={rank === availableRank} onclick={() => selectRank(availableRank)}>Maximum</button>
-                    {#if rank !== null && rank !== availableRank}<button type="button" aria-pressed="true" onclick={() => selectRank(null)}>Rang {rank}</button>{/if}
+                    <select aria-label="Rang précis" value={rank ?? ''} onchange={event => selectRank(event.currentTarget.value === '' ? null : Number(event.currentTarget.value))}>
+                      <option value="">Tous</option>
+                      {#each Array(availableRank + 1) as _, level}
+                        <option value={level}>Rang {level}</option>
+                      {/each}
+                    </select>
                   </div>
                 </div>
               {/if}
@@ -653,7 +649,7 @@
   {/if}
     {#if selected}
       {@const listing = selected.listing}
-      {@const message = whisper(selected.side, listing)}
+      {@const message = marketWhisper(result.item.name, selected.side, listing)}
       {@const ayatan = sculpture ? ayatanListingValue(sculpture, listing) : null}
       <dialog class="market-detail" aria-labelledby="market-detail-title" bind:this={detail} onclose={closeListing}>
         <div class="market-detail-heading">
@@ -730,7 +726,7 @@
       <tbody>
         {#each rows.slice(0, rowLimit) as listing}
           {@const ayatan = sculpture ? ayatanListingValue(sculpture, listing) : null}
-          {@const message = whisper(side, listing)}
+          {@const message = marketWhisper(result.item.name, side, listing)}
           <tr>
             <td>×{amount.format(listing.quantity)}</td>
             <th scope="row">
