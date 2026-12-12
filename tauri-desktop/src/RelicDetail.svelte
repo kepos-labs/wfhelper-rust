@@ -56,7 +56,9 @@
   const selectedLabel = $derived(relic.unrefined ? 'Sans raffinement' : grades[grade]);
   let selectedReward = $state.raw(null);
   let rewardTrigger;
-  const reward = $derived(selectedReward && drops.find(row => row === selectedReward));
+  // Snapshots recreate every row. The same item can drop in several quantities.
+  const reward = $derived(selectedReward && drops.find(row =>
+    row.item_id === selectedReward.item_id && row.name === selectedReward.name));
   const price = $derived(reward && quote?.prices[reward.item_id]);
 
   function selectReward(row, event) {

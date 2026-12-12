@@ -169,9 +169,9 @@
     });
   }
 
-  async function openWiki(page, acquisition, relic) {
+  async function openWiki(page, acquisition, relic, itemId) {
     openError = '';
-    try { await invoke('wiki_open_page', { page, acquisition, relic }); }
+    try { await invoke('wiki_open_page', { page, acquisition, relic, itemId }); }
     catch (reason) { openError = String(reason); }
   }
 </script>
@@ -270,7 +270,8 @@
         <h2 id="wiki-detail">{data.enemy?.name ?? submitted.query}</h2>
         <div>
           {#if history.length}<button type="button" disabled={busy} onclick={backToResults}>Retour</button>{/if}
-          <button type="button" onclick={() => openWiki(data.enemy?.link ?? submitted.query, null, Boolean(data.relic))}>Ouvrir sur le Wiki</button>
+          <button type="button" onclick={() => openWiki(data.enemy?.link ?? submitted.query, null, Boolean(data.relic),
+            submitted.mode === 'item' ? submitted.itemId : undefined)}>Ouvrir sur le Wiki</button>
           {#if onItem && data.item_links?.inventory}
             <button type="button" onclick={() => onItem('Inventaire', data.item_links.inventory)}
               aria-label={'Voir dans l’inventaire · ' + data.item_links.inventory.name}>Voir dans l’inventaire</button>

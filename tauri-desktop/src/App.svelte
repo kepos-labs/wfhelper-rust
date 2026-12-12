@@ -75,6 +75,7 @@
   }
   let relics = $state.raw([]);
   let searchIndex = new Map();
+  let indexedDictionary = null;
   let source = $state(null);
   let relicRevision = $state(null);
   let message = $state('');
@@ -523,9 +524,11 @@
       if (revision !== languageRevision) return;
       if (snapshot) {
         // An explicit refresh can load the catalog after an earlier offline start.
-        if (force) searchIndex.clear();
-        const localized = localizeRelics(snapshot.relics, await itemNames(invoke));
+        const dictionary = await itemNames(invoke);
         if (revision !== languageRevision) return;
+        if (force || dictionary !== indexedDictionary) searchIndex.clear();
+        indexedDictionary = dictionary;
+        const localized = localizeRelics(snapshot.relics, dictionary);
         searchIndex = new Map(localized.map(relic => [relic.id, searchIndex.get(relic.id) ?? relicSearchTerms(relic)]));
         relics = localized;
         source = snapshot.source;

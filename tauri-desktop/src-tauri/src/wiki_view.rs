@@ -15,7 +15,7 @@ const PAGE_SIZE: usize = 60;
 const VEILBREAKER_SOURCE: &str = "https://www.warframe.com/en/patch-notes/pc/35-0-0";
 const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
-    include_str!("wiki_items.tsv")
+    let mut aliases: Vec<_> = include_str!("wiki_items.tsv")
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
@@ -25,7 +25,26 @@ static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
                 parent: fields.next().filter(|value| !value.is_empty()),
             })
         })
-        .collect()
+        .collect();
+    // Include missing blueprint aliases from the same product join as the UI.
+    // Keep established aliases and leave collisions to exact_alias.
+    let known: HashSet<_> = aliases.iter().map(|alias| alias.id).collect();
+    for (id, name) in BLUEPRINT_NAMES.iter() {
+        if !known.contains(id) {
+            aliases.push(ItemAlias { name, id, parent: None });
+        }
+    }
+    aliases.sort_unstable_by_key(|alias| alias.name);
+    aliases
+});
+
+static BLUEPRINT_NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
+    let labels = crate::item_catalog::ItemNames::new("en").display_names();
+    include_str!("item_catalog/blueprint-products.tsv").lines().filter_map(|line| {
+        let (id, _) = line.split_once('\t')?;
+        let name = labels.get(id)?.trim().to_lowercase();
+        name.ends_with(" blueprint").then_some((id, name))
+    }).collect()
 });
 
 static NAMES_BY_ID: LazyLock<BTreeMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
@@ -610,6 +629,19 @@ mod tests {
         let blade = table.detail("Agkuza Blade", SearchMode::Item);
         let payload = serde_json::to_value(row_detail(blade.rows[0], &RelicTables::new())).unwrap();
         assert_eq!(payload.get("standing"), Some(&serde_json::Value::Null));
+    }
+
+    #[test]
+    fn component_blueprints_find_dojo_research_even_with_a_generic_label() {
+        let mut table = DropTable::default();
+        drops::add_bundled_sources(&mut table).unwrap();
+        for (part, english) in [("Chassis", "chassis"), ("Helmet", "neuroptics"), ("Systems", "systems")] {
+            let id = format!("/Lotus/Types/Recipes/WarframeRecipes/Yareli{part}Blueprint");
+            let query = source_query(&table, "Schéma", &id);
+            assert_eq!(query, format!("yareli {english} blueprint"));
+            assert_eq!(table.detail(query, SearchMode::Item).rows[0].place, "Ventkids' Bash Lab");
+            assert_eq!(wiki_destination("Blueprint", None, false, Some(&id)), Ok(wiki_url(query)));
+        }
     }
 
     #[test]

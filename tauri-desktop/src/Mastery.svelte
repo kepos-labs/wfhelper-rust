@@ -777,9 +777,9 @@
     } finally { codexImportBusy = false; }
   }
 
-  async function openWiki(page) {
+  async function openWiki(page, id) {
     linkError = '';
-    try { await invoke('wiki_open_page', { page }); }
+    try { await invoke('wiki_open_page', { page, itemId: id?.startsWith('/Lotus/') ? id : undefined }); }
     catch (reason) { linkError = String(reason); }
   }
 
@@ -2179,7 +2179,7 @@
         {@render equipmentContent()}
       {:else}
         {#if linkError}<p class="notice" role="alert">{linkError}</p>{/if}
-        <button type="button" onclick={() => openWiki(selectedIncarnon.name)}>Ouvrir sur le Wiki</button>
+        <button type="button" onclick={() => openWiki(selectedIncarnon.name, selectedIncarnon.id)}>Ouvrir sur le Wiki</button>
       {/if}
     </div>
   {/if}
@@ -2240,7 +2240,7 @@
           {/each}
         </div>
       {/if}
-      <button type="button" onclick={() => openWiki(selectedEquipment.name)}>Ouvrir sur le Wiki</button>
+      <button type="button" onclick={() => openWiki(selectedEquipment.name, selectedEquipment.id)}>Ouvrir sur le Wiki</button>
       <button type="button" onclick={() => openMarket(selectedEquipment.id)}>Ouvrir sur warframe.market</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
       {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
