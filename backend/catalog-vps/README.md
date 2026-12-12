@@ -21,8 +21,11 @@ systemctl --user start wfhelper-catalog-refresh.service
 systemctl --user enable --now wfhelper-catalog.service wfhelper-catalog-refresh.timer
 systemctl --user list-timers wfhelper-catalog-refresh.timer
 journalctl --user -u wfhelper-catalog-refresh.service -n 10
+journalctl --user -t wfhelper-catalog-refresh -p err --since yesterday
 curl -fsS --compressed http://127.0.0.1:8790/v1/catalog | sha256sum
 ```
+
+Le journal privé du compte de service reçoit une entrée de priorité erreur à chaque échec du générateur, y compris si systemd interrompt le processus. Aucun message ne quitte le VPS. Filtrer par identifiant de journal avec `-t` pour retrouver aussi les messages des processus courts. Vérifier la dernière exécution et le prochain passage du timer avant de relancer. Une source de mises à prix temporairement indisponible avec tables précédentes utilisables reste un avertissement.
 
 Le proxy HTTPS transmet uniquement GET /v1/catalog sans paramètres à 127.0.0.1:8790. Conserver Accept-Encoding, ETag et If-None-Match. Vérifier la réponse 304 avec l’ETag entre guillemets. Pour suspendre les mises à jour, arrêter le timer. Pour retirer ce service, retirer ce seul bloc du proxy puis désactiver son timer et son serveur. Laisser le service de prix et /v1/snapshot en place.
 

@@ -6,6 +6,8 @@ Type=oneshot
 WorkingDirectory=%h/catalog-v1
 Environment=CATALOG_KEY=keys/catalog-01.pem CATALOG_KEY_ID=catalog-01
 ExecStart=/usr/bin/python3 -B catalog.py refresh
+SyslogIdentifier=wfhelper-catalog-refresh
+ExecStopPost=/bin/sh -c 'if [ "$${SERVICE_RESULT}" != success ]; then echo "<3>WFHelper catalog refresh failed ($${SERVICE_RESULT}). Check the current ETag and refresh log."; fi'
 TimeoutStartSec=10min
 NoNewPrivileges=yes
 UMask=0077
