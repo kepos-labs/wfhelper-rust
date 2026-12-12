@@ -1,0 +1,25 @@
+# Catalogue public WFHelper Rust
+
+Le service distribue uniquement les données publiques de warframe-public-export-plus et @wfcd/items. Aucune requête ne contient l’inventaire. La version 1 regroupe recettes, composants, reliques et noms dans les quinze langues du jeu. Les noms de schémas sont construits avec le résultat de la recette et le motif traduit BlueprintAndItem.
+
+Le générateur vérifie les versions, les empreintes SHA-512 du registre npm et les tables JSON, sans exécuter les paquets. Une publication atomique remplace le pointeur current après validation. Les trois derniers fichiers compressés sont conservés. Incrémenter GENERATOR quand la transformation change sans nouvelle version amont. Pour une correction, régénérer une nouvelle révision avec les mêmes versions ou des versions supérieures, car le client refuse les retours en arrière.
+
+## Exploitation
+
+Avec Python 3.12, copier catalog.py dans ~/catalog-v1 et les trois unités dans ~/.config/systemd/user du compte de service. Le gestionnaire utilisateur doit rester actif après déconnexion.
+
+```sh
+cd ~/catalog-v1
+systemctl --user daemon-reload
+systemctl --user start wfhelper-catalog-refresh.service
+systemctl --user enable --now wfhelper-catalog.service wfhelper-catalog-refresh.timer
+systemctl --user list-timers wfhelper-catalog-refresh.timer
+journalctl --user -u wfhelper-catalog-refresh.service -n 10
+curl -fsS --compressed http://127.0.0.1:8790/v1/catalog | sha256sum
+```
+
+Le proxy HTTPS transmet uniquement GET /v1/catalog sans paramètres à 127.0.0.1:8790. Conserver Accept-Encoding, ETag et If-None-Match. Vérifier la réponse 304 avec l’ETag entre guillemets. Pour suspendre les mises à jour, arrêter le timer. Pour retirer ce service, retirer ce seul bloc du proxy puis désactiver son timer et son serveur. Laisser le service de prix et /v1/snapshot en place.
+
+Le client vérifie le cache local au démarrage puis contacte le service toutes les six heures. Un import manuel de recettes reste prioritaire. Un ancien fichier sans provenance qui diffère du catalogue est préservé jusqu’au chargement public explicite dans la Fonderie. Les noms intégrés restent disponibles au premier démarrage hors connexion.
+
+Depuis ce répertoire, exécuter `python -B -m unittest -v` pour tester le contrat HTTP et la conservation du dernier relevé valide.

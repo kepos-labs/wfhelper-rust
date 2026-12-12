@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
@@ -7,7 +7,7 @@
   import { itemNames, localizeRows, localizePlan } from './itemLanguage.js';
   let names;
   let products;
-  let { onSources, initialTab = null } = $props();
+  let { onSources, initialTab = null, catalogRevision } = $props();
 
   const tabs = ['En cours', 'Recettes', 'Objectifs', 'À récolter'];
   const tabOptions = tabs.map((name) => [name, name]);
@@ -69,8 +69,7 @@
       if (recipeStatus === 'owned' && !(row.blueprints && BigInt(row.blueprints) > 0n)) return false;
       if (recipeStatus === 'missing' && (row.ready !== false || buildable(row))) return false;
       if (recipeStatus === 'unknown' && row.ready !== null) return false;
-      const search = normalize([row.name, row.originalName, row.id, ...row.materials].join(' '));
-      return terms.every((term) => search.includes(term));
+      return terms.every((term) => row.search.includes(term));
     }).sort((a, b) => {
       if (recipeSort === 'blueprints') {
         const left = BigInt(a.blueprints ?? 0);
@@ -104,12 +103,22 @@
       const includeBuildableSets = needsSets;
       const previousRevision = data?.source_revision;
       const snapshot = await invoke('foundry_snapshot', { includeBuildableSets, includeIngredients: includeBuildableSets });
-      names = await itemNames(invoke);
+      const [labels, english] = await Promise.all([
+        itemNames(invoke), includeBuildableSets ? itemNames(invoke, 'en') : null,
+      ]);
+      names = labels;
       products = new Map(snapshot.recipes.map(row => [row.id, row.product_id]));
       data = {
         ...snapshot, orders: localizeRows(snapshot.orders, names),
-        recipes: localizeRows(snapshot.recipes, names).map(row => row.ingredients
-          ? { ...row, ingredients: localizeRows(row.ingredients, names) } : row),
+        recipes: localizeRows(snapshot.recipes, names).map(row => {
+          const ingredients = localizeRows(row.ingredients, names);
+          const ids = row.material_ids ?? ingredients?.map(part => part.id) ?? [];
+          const search = normalize([
+            row.name, row.originalName, row.id, english?.[row.product_id], ...row.materials,
+            ...ids.flatMap(id => [names?.[id], english?.[id]]),
+          ].join(' '));
+          return { ...row, ingredients, search };
+        }),
         goals: localizeRows(snapshot.goals, names, products),
         shopping: localizePlan(snapshot.shopping, names, products),
       };
@@ -169,6 +178,13 @@
     await update('load_foundry_catalog');
     if (error) catalogStatus = '';
   }
+
+  let loadedCatalog = untrack(() => catalogRevision);
+  $effect(() => {
+    if (loadedCatalog === catalogRevision || working) return;
+    loadedCatalog = catalogRevision;
+    untrack(() => update());
+  });
 
   onMount(() => {
     if (tabs.includes(initialTab)) tab = initialTab;

@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { GROUPS, inventoryGroup } from './inventoryGroups.js';
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
@@ -14,7 +14,7 @@
   import PetGenetics from './PetGenetics.svelte';
   import platinumIcon from '../../assets/Platinum.png?no-inline';
   import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
-  let { onMarket, onSources, initialItem } = $props();
+  let { onMarket, onSources, initialItem, catalogRevision } = $props();
 
   const pageSize = 48;
   const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
@@ -337,6 +337,13 @@
       busy = false;
     }
   }
+
+  let loadedCatalog = untrack(() => catalogRevision);
+  $effect(() => {
+    if (loadedCatalog === catalogRevision || busy) return;
+    loadedCatalog = catalogRevision;
+    untrack(() => refresh(true));
+  });
 
   onMount(() => {
     try { defaultReserve = readDefaultReserve(Number(localStorage.getItem(defaultReserveKey) ?? '0')); }

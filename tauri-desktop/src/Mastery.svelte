@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { itemNames, localizeRows } from './itemLanguage.js';
   import RelicImage from './RelicImage.svelte';
@@ -17,7 +17,7 @@
   import { roadmapCategories, roadmapRankRequirement, selectRoadmap, summarizeRoadmapRoute, validRoadmapMode } from './masteryRoadmap.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
   import { createWindowedGrid } from '../../src/lib/windowedGrid.ts';
-  let { initialItem, initialTab = null, onSources } = $props();
+  let { initialItem, initialTab = null, onSources, catalogRevision } = $props();
 
   const views = ['Collection', 'Feuille de route', 'Objectifs', 'Codex', 'Incarnon'];
   const viewKey = 'wfhelper.mastery.view';
@@ -170,7 +170,17 @@
   const codexRefreshBlocked = $derived(busy || onlineCodexBusy || codexPolling || codexImportBusy
     || onlineCodexLinkBusy || Boolean(onlineCodex && onlineCodexWait));
 
-  const match = (text) => fold(text ?? '').includes(fold(query.trim()));
+  let names = $state.raw(null);
+  let english = $state.raw(null);
+  const searchTerm = $derived(fold(query.trim()));
+  const match = (text) => fold(text ?? '').includes(searchTerm);
+  const matchesItem = row => !searchTerm || match(row.name) || match(row.originalName)
+    || match(english?.[row.id]) || match(row.id);
+  const matchesRoute = row => matchesItem(row) || row.parts?.some(matchesItem);
+  function localizeEquipment(rows, labels, field = 'parts') {
+    return localizeRows(rows, labels)?.map(row => row[field]
+      ? { ...row, [field]: localizeRows(row[field], labels) } : row) ?? rows;
+  }
   const categories = $derived.by(() => {
     const present = new Set((data?.collection ?? []).map(row => row.category));
     return [...categoryOrder.filter(category => present.delete(category)), ...[...present].sort(collator.compare)];
@@ -190,14 +200,14 @@
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     matchesEquipmentAvailability(row, primeFilter, vaultFilter) &&
     matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
-    (match(row.name) || match(row.originalName ?? '') || match(row.id)) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
+    matchesItem(row) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
       (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes, sortReversed));
 
   const collectionById = $derived(new Map((data?.collection ?? []).map(row => [row.id, row])));
   const incompleteSets = $derived(sortMasteryCollection((data?.incomplete_sets ?? []).filter(set => {
     const equipment = collectionById.get(set.id);
-    return (match(set.name) || set.parts.some(part => match(part.name))) &&
+    return matchesRoute(set) &&
       (!pinnedOnly || pins.includes(set.id)) &&
       matchesEquipmentAvailability(set, primeFilter, vaultFilter) &&
       matchesFoundryState(foundryStateById.get(set.id), effectiveFoundryFilter, data?.foundry_states_available) &&
@@ -216,17 +226,17 @@
   });
   const routeCategories = $derived(roadmapCategories(collectionById, roadmapCategory,
     data?.roadmap, cachedRelicRoute?.rows, cachedPlatinumRows));
-  const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(row => match(row.name)),
+  const suggestions = $derived(selectRoadmap((data?.roadmap ?? []).filter(matchesItem),
     collectionById, roadmapCategory, roadmapSort));
-  const relicRecommendations = $derived(selectRoadmap((cachedRelicRoute?.rows ?? []).filter(row => match(row.name)),
+  const relicRecommendations = $derived(selectRoadmap((cachedRelicRoute?.rows ?? []).filter(matchesRoute),
     collectionById, roadmapCategory, roadmapSort));
   const platinumRecommendations = $derived(rankMasteryPlatinum(
-    (cachedPlatinumRows ?? []).filter(row => (!roadmapCategory || row.category === roadmapCategory) && match(row.name)),
+    (cachedPlatinumRows ?? []).filter(row => (!roadmapCategory || row.category === roadmapCategory) && matchesRoute(row)),
     platinumQuotes, roadmapSort,
   ));
   const platinumBatch = $derived(selectMasteryQuoteIds(platinumRecommendations, platinumQuotes));
   const acquisitions = $derived((data?.acquisitions ?? []).filter((row) =>
-    match(row.name) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
+    matchesItem(row) && (acquisitionSource === 'all' || row.sources[acquisitionSource]))
     .sort((a, b) => collator.compare(a.name, b.name)));
   const incarnonRows = $derived((data?.incarnons ?? []).map(row => ({
     ...row,
@@ -249,10 +259,14 @@
   const unknownXp = $derived(objectiveXp.unknown);
   const trustedAccount = $derived(data?.source != null && !data?.warning);
   const earnedRank = $derived(trustedAccount ? data?.account?.rank ?? null : null);
-  const cachedRelicRoute = $derived(trustedAccount && roadmapRelicSnapshot?.revision === data?.source_revision
-    ? roadmapRelicSnapshot?.route : null);
+  // Keep the raw route cache independent of the language, including price-only refreshes.
+  const cachedRelicRoute = $derived.by(() => {
+    if (!trustedAccount || roadmapRelicSnapshot?.revision !== data?.source_revision) return null;
+    const route = roadmapRelicSnapshot?.route;
+    return route ? { ...route, rows: localizeEquipment(route.rows, names) } : null;
+  });
   const cachedPlatinumRows = $derived(trustedAccount && roadmapPlatinumSnapshot?.revision === data?.source_revision
-    ? roadmapPlatinumSnapshot?.rows : null);
+    ? localizeEquipment(roadmapPlatinumSnapshot?.rows, names) : null);
   const cachedPlatinumRoutes = $derived(cachedPlatinumRows ? rankMasteryPlatinum(cachedPlatinumRows, platinumQuotes, 'recommended') : null);
   const easyXp = $derived(trustedAccount ? summarizeRoadmapRoute((data?.roadmap ?? []).map(item => ({
     xp: item.xp ?? collectionById.get(item.id)?.remaining_xp,
@@ -868,9 +882,11 @@
       const readAcquisitions = loadAcquisitions && (!cachedRoadmap || loadRecipes);
       const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadGoalRequirements: tab === 'Objectifs', loadAcquisitions: readAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes, cachedRoadmap });
-      const names = await itemNames(invoke);
-      snapshot.collection = localizeRows(snapshot.collection, names);
+      [names, english] = await Promise.all([itemNames(invoke), itemNames(invoke, 'en')]);
+      snapshot.collection = localizeEquipment(snapshot.collection, names, 'components');
+      snapshot.incomplete_sets = localizeEquipment(snapshot.incomplete_sets, names);
       snapshot.roadmap = localizeRows(snapshot.roadmap, names);
+      snapshot.acquisitions = localizeRows(snapshot.acquisitions, names);
       if (disposed) return false;
       data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
         ? { ...snapshot, completion_error: previousCompletionError } : snapshot;
@@ -913,6 +929,14 @@
     }
     try { localStorage.setItem(founderPreferenceKey, String(hideFounder)); } catch {}
   }
+
+  let loadedCatalog = untrack(() => catalogRevision);
+  $effect(() => {
+    if (loadedCatalog === catalogRevision || busy) return;
+    loadedCatalog = catalogRevision;
+    untrack(() => refresh(tab === 'Incarnon', !!detailId || tab === 'Objectifs' || tab === 'Feuille de route',
+      acquisitionsLoaded, completionOpen && tab === 'Collection', !!roadmapRelicSnapshot));
+  });
 
   onMount(() => {
     try {

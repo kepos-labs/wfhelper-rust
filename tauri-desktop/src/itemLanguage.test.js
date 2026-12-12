@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localizePlan, localizeRows, itemNames, saveLanguage, rewardLanguage } from './itemLanguage.js';
+import { localizePlan, localizeRows, itemNames, saveLanguage, rewardLanguage, watchCatalog } from './itemLanguage.js';
+
+test('un nouveau catalogue remplace les deux dictionnaires et prime sur le statut initial tardif', async () => {
+  let publish, resolveStatus;
+  const pending = new Promise(resolve => { resolveStatus = resolve; });
+  const updates = [];
+  const stop = watchCatalog(() => pending, async (_, listener) => { publish = listener; },
+    (status, changed) => updates.push([status.etag, changed]));
+  let version = 1;
+  const names = (_, { language }) => language + version;
+  const read = () => Promise.all(['de', 'en'].map(code => itemNames(names, code)));
+  assert.deepEqual(await read(), ['de1', 'en1']);
+  version++;
+  publish({ payload: { etag: 'fresh' } });
+  resolveStatus({ etag: 'old' });
+  assert.deepEqual(await read(), ['de2', 'en2']);
+  version++;
+  publish({ payload: { etag: 'fresh', error: 'offline' } });
+  assert.deepEqual(await read(), ['de2', 'en2']);
+  stop();
+  publish({ payload: { etag: 'late' } });
+  assert.deepEqual(updates, [['fresh', true], ['fresh', false]]);
+});
 
 test('la priorité OCR suit les noms des objets et reste automatique hors français et anglais', () => {
   assert.equal(rewardLanguage('auto'), 'fr-FR');

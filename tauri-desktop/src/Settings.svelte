@@ -24,7 +24,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange } = $props();
+  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus } = $props();
   const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
@@ -312,6 +312,18 @@
       </label>
       <p>Les traductions disponibles s’appliquent à l’inventaire, à la fonderie, à la maîtrise et aux récompenses des reliques à leur prochaine ouverture.</p>
       {#if languageError}<p class="notice" role="alert">{languageError}</p>{/if}
+      {#if catalogStatus}
+        <p role="status" data-setting="catalog-status">
+          {#if catalogStatus.etag}
+            Catalogue en cache · WFCD {catalogStatus.wfcd} · Public Export Plus {catalogStatus.pep}
+          {:else}
+            Catalogue intégré
+          {/if}
+          {#if catalogStatus.manual_recipes} · Recettes importées{/if}
+          {#if catalogStatus.refreshing} · Vérification en cours…
+          {:else if catalogStatus.error} · Mise à jour indisponible{/if}
+        </p>
+      {/if}
     </article>
     <article aria-labelledby="general-inventory">
       <div class="general-title">

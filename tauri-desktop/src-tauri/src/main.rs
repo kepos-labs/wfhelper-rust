@@ -6,6 +6,8 @@ mod arbitration_replay;
 mod personal_loadouts;
 mod api_helper_install;
 mod arbitration_reminders;
+mod catalog_apply;
+mod catalog_cache;
 mod foundry_view;
 mod history_view;
 mod inventory_follow;
@@ -16,11 +18,10 @@ mod pet_genetics;
 mod item_catalog;
 
 #[tauri::command]
-async fn localized_item_names(language: String) -> Result<std::collections::BTreeMap<&'static str, String>, String> {
+async fn localized_item_names(app: tauri::AppHandle, language: String) -> Result<std::collections::BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let names = item_catalog::ItemNames::new(&language);
-        names.display_names()
-    }).await.map_err(|error| error.to_string())
+        catalog_apply::localized_names(&app, &language)
+    }).await.map_err(|error| error.to_string())?
 }
 mod market_view;
 mod top_traded;
@@ -64,6 +65,7 @@ struct Library {
     inventory_disabled: bool,
     inventory_configured: bool,
     catalog: Option<relics::Catalog>,
+    public_catalog: catalog_apply::State,
     components: std::collections::BTreeMap<String, (Option<String>, Option<u64>)>,
     recipes: Option<wfhelper_rust::recipes::RecipeBook>,
     relic_icons: Option<RelicIcons>,
@@ -851,6 +853,7 @@ fn main() {
             });
             inventory_source::initialize(app.handle(), &mut library, std::env::args_os().nth(1).map(PathBuf::from));
             drop(library);
+            catalog_apply::start(app.handle().clone());
             inventory_follow::start(app.handle());
             world_windows::restore_on_launch(app.handle().clone());
             Ok(())
@@ -859,6 +862,7 @@ fn main() {
             relic_snapshot,
             inventory_snapshot,
             localized_item_names,
+            catalog_apply::catalog_status,
             market_view::inventory_market_values,
             top_traded::top_traded,
             inventory_source::inventory_source,

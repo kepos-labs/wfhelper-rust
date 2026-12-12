@@ -5,7 +5,7 @@ export const gameLanguages = {
   tc: '繁體中文', th: 'ไทย', tr: 'Türkçe', uk: 'Українська', zh: '简体中文',
 };
 const key = 'game-language';
-let cache;
+const cache = new Map();
 
 export function readLanguage() {
   try {
@@ -23,18 +23,44 @@ export function rewardLanguage(choice = readLanguage()) {
 export function saveLanguage(value) {
   if (value !== 'auto' && !Object.hasOwn(gameLanguages, value)) throw new Error('Langue inconnue.');
   localStorage.setItem(key, value);
-  cache = null;
+  cache.clear();
 }
 
-export async function itemNames(invoke) {
-  const choice = readLanguage();
-  const language = choice === 'auto' ? 'fr' : choice;
-  if (cache?.language !== language) {
-    const request = Promise.resolve().then(() => invoke('localized_item_names', { language }));
-    cache = { language, request };
-    request.catch(() => { if (cache?.request === request) cache = null; });
+export function watchCatalog(invoke, listen, update) {
+  let disposed = false;
+  let stop;
+  let observed = false;
+  let etag = null;
+  function apply(status) {
+    if (disposed || !status) return;
+    observed = true;
+    const changed = etag !== status.etag;
+    if (changed) {
+      etag = status.etag;
+      cache.clear();
+    }
+    update(status, changed);
   }
-  return await cache.request.catch(() => null);
+  // Subscribe first so a delayed startup snapshot cannot undo a newer event.
+  listen('catalog-updated', ({ payload }) => apply(payload))
+    .catch(() => null)
+    .then(async unlisten => {
+      if (disposed) return unlisten?.();
+      stop = unlisten;
+      const status = await invoke('catalog_status');
+      if (!observed) apply(status);
+    }).catch(() => {});
+  return () => { disposed = true; stop?.(); };
+}
+
+export async function itemNames(invoke, choice = readLanguage()) {
+  const language = choice === 'auto' ? 'fr' : choice;
+  if (!cache.has(language)) {
+    const request = Promise.resolve().then(() => invoke('localized_item_names', { language }));
+    cache.set(language, request);
+    request.catch(() => { if (cache.get(language) === request) cache.delete(language); });
+  }
+  return await cache.get(language).catch(() => null);
 }
 
 export function localizeRows(rows, names, productIds = null) {

@@ -30,6 +30,7 @@ pub struct Recipe {
     ready: Option<bool>,
     buildable_set: Option<bool>,
     materials: Vec<String>,
+    material_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ingredients: Option<Vec<Ingredient>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,13 +166,19 @@ pub(crate) fn catalog(library: &mut Library) -> Result<(), String> {
         return Ok(());
     }
 
-    let cached =
-        goal_file::recipe_cache_path().map_or(Ok(None), |path| goal_file::read_recipe_cache(&path));
+    let cached = goal_file::recipe_cache_path()
+        .map_or(Ok(None), |path| crate::catalog_apply::read_recipes(&path));
     match cached {
-        Ok(Some(book)) => library.recipes = Some(book),
+        Ok(Some((book, origin))) => {
+            library.recipes = Some(book);
+            library.public_catalog.origin = origin;
+        }
         other => {
             if let Some(path) = goal_file::catalog_path() {
                 library.recipes = goal_file::read_recipe_cache(&path)?;
+                if library.recipes.is_some() {
+                    library.public_catalog.origin = crate::catalog_apply::Origin::Manual;
+                }
             }
             if library.recipes.is_none() {
                 other?;
@@ -182,9 +189,7 @@ pub(crate) fn catalog(library: &mut Library) -> Result<(), String> {
 }
 
 fn remember_recipes(library: &mut Library, bytes: &[u8]) -> Result<(), String> {
-    let path = goal_file::recipe_cache_path().ok_or("Dossier du catalogue indisponible")?;
-    library.recipes = Some(goal_file::persist_recipe_cache(&path, bytes)?);
-    Ok(())
+    crate::catalog_apply::save_recipes(library, bytes, crate::catalog_apply::Origin::Public)
 }
 
 fn goal_path() -> Result<std::path::PathBuf, String> {
@@ -292,34 +297,37 @@ fn ingredient_recipe<'a>(
 
 // Search keywords only, following Electron 06fa6897 collectRecipeMaterialNames.
 // Neither the current stock nor the selected card layout limits the search.
-fn material_names<'a>(recipe: &'a recipes::Recipe, by_product: &RecipesByProduct<'a>) -> Vec<String> {
+fn material_search<'a>(recipe: &'a recipes::Recipe, by_product: &RecipesByProduct<'a>) -> (Vec<String>, Vec<String>) {
     fn visit<'a>(
         recipe: &'a recipes::Recipe,
         by_product: &RecipesByProduct<'a>,
         depth: usize,
         visited: &mut HashSet<&'a str>,
-        names: &mut Vec<&'a str>,
+        ids: &mut HashSet<&'a str>,
     ) {
         if depth > 4 || !visited.insert(&recipe.product) {
             return;
         }
         for id in recipe.ingredients.keys() {
-            names.push(item_catalog::name(id));
-            // The local catalogue displays "Tellure". Keep the canonical
-            // resource key searchable too, e.g. "Tellurium".
-            if let Some(key) = id.strip_prefix(MISC_ITEMS).filter(|key| !key.contains('/')) {
-                names.push(key);
-            }
+            ids.insert(id);
             if let Some((_, child)) = ingredient_recipe(by_product, id) {
-                visit(child, by_product, depth + 1, visited, names);
+                visit(child, by_product, depth + 1, visited, ids);
             }
         }
     }
 
-    let mut names = Vec::new();
-    visit(recipe, by_product, 0, &mut HashSet::new(), &mut names);
-    let mut seen = HashSet::new();
-    names.into_iter().filter(|name| seen.insert(*name)).map(str::to_owned).collect()
+    let mut ids = HashSet::new();
+    visit(recipe, by_product, 0, &mut HashSet::new(), &mut ids);
+    let mut ids: Vec<_> = ids.into_iter().collect();
+    ids.sort_unstable();
+    let mut names = std::collections::BTreeSet::new();
+    for &id in &ids {
+        names.insert(item_catalog::name(id));
+        if let Some(key) = id.strip_prefix(MISC_ITEMS).filter(|key| !key.contains('/')) {
+            names.insert(key);
+        }
+    }
+    (names.into_iter().map(str::to_owned).collect(), ids.into_iter().map(str::to_owned).collect())
 }
 
 struct CardIndex<'a> {
@@ -481,7 +489,7 @@ pub(crate) fn load_mastery_recipes(library: &mut Library) -> Result<(), String> 
     Ok(())
 }
 
-fn public_recipe_bytes() -> Result<Vec<u8>, String> {
+pub(crate) fn public_recipe_bytes() -> Result<Vec<u8>, String> {
     crate::fetch_bytes(
         &format!("{}/ExportRecipes.json", crate::BROWSE_EXPORT),
         goal_file::RECIPE_LIMIT,
@@ -490,10 +498,8 @@ fn public_recipe_bytes() -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub(crate) async fn load_foundry_catalog(app: tauri::AppHandle) -> Result<(), String> {
-    let bytes = tauri::async_runtime::spawn_blocking(public_recipe_bytes)
-        .await
-        .map_err(|error| error.to_string())??;
-    with_library(app, move |library| remember_recipes(library, &bytes)).await
+    tauri::async_runtime::spawn_blocking(move || crate::catalog_apply::select_public(&app))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -556,7 +562,7 @@ mod tests {
         let sets = buildable_sets(&book, &stock, &empty);
         for query in ["Tellurium", "Tellure"] {
             let matches: Vec<_> = book.iter().filter(|(_, recipe)| {
-                material_names(recipe, &index).iter().any(|name| name == query)
+                material_search(recipe, &index).0.iter().any(|name| name == query)
             }).map(|(id, _)| id.as_str()).collect();
             assert_eq!(matches, [parent, chassis], "{query}");
             assert_eq!(matches.into_iter().filter(|id| sets.contains(id)).collect::<Vec<_>>(), [parent]);
@@ -583,7 +589,8 @@ mod tests {
             "Choice1":{"resultType":"Ambiguous","ingredients":[{"ItemType":"FirstChoice"}]},
             "Choice2":{"resultType":"Ambiguous","ingredients":[{"ItemType":"SecondChoice"}]}
         })).unwrap();
-        let names = material_names(&book["RootBp"], &recipes_by_product(&book));
+        let (names, ids) = material_search(&book["RootBp"], &recipes_by_product(&book));
+        assert!(ids.iter().any(|id| id == "LastVisible"));
         assert_eq!(names.iter().filter(|name| *name == "Shared").count(), 1);
         assert!(names.iter().any(|name| name == "LastVisible"));
         assert!(!names.iter().any(|name| matches!(name.as_str(),
@@ -985,7 +992,7 @@ pub async fn foundry_snapshot(
             .flat_map(|book| book.iter().map(move |(id, recipe)| (book, id, recipe)))
             .map(|(book, id, recipe)| {
                 let held = available_copies(book, &stock, &pending, id);
-                let materials = material_names(recipe, &by_product);
+                let (materials, material_ids) = material_search(recipe, &by_product);
                 let metadata = item_catalog::presentation(&recipe.product);
                 Recipe {
                     product_id: recipe.product.clone(),
@@ -1000,6 +1007,7 @@ pub async fn foundry_snapshot(
                         .then(|| ready_for_direct_build(book, &stock, &pending, id, recipe)),
                     buildable_set: sets.as_ref().map(|ids| ids.contains(id.as_str())),
                     materials,
+                    material_ids,
                     ingredients: cards.as_ref().map(|index| index.ingredients(book, id, &stock, &pending, known_stock)),
                     owned: (cards.is_some() && known_stock).then(|| available_copies(book, &stock, &pending, &recipe.product).to_string()),
                     is_ingredient: cards.as_ref().map(|index| index.used.contains(recipe.product.as_str()) && !is_component(&recipe.product)),
@@ -1024,10 +1032,11 @@ pub async fn foundry_snapshot(
 
 #[tauri::command]
 pub async fn import_recipes(app: tauri::AppHandle, json: String) -> Result<(), String> {
-    with_library(app, move |library| {
-        remember_recipes(library, json.as_bytes())
-    })
-    .await
+    with_library(app.clone(), move |library| {
+        crate::catalog_apply::save_recipes(library, json.as_bytes(), crate::catalog_apply::Origin::Manual)
+    }).await?;
+    crate::catalog_apply::notify(&app);
+    Ok(())
 }
 
 #[tauri::command]

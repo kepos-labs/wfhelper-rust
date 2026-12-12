@@ -13,7 +13,7 @@
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
-  import { itemNames, localizeRelics, rewardLanguage } from './itemLanguage.js';
+  import { itemNames, localizeRelics, rewardLanguage, watchCatalog } from './itemLanguage.js';
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
   import { compareRelicRows, matchesRelicRefinement, relicCount, sortRelicRewards } from './relicSort.js';
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
@@ -140,6 +140,8 @@
   let sidebarStatus = $state('');
   let inventoryState = $state(null);
   let inventoryFileChanges = $state(0);
+  let catalogStatus = $state.raw(null);
+  const catalogRevision = $derived(catalogStatus?.etag ?? null);
   let statusRequest = null;
   const inventoryStatus = $derived({
     ready: 'Inventaire chargé',
@@ -590,6 +592,15 @@
     let unlistenWorldLink;
     let unlistenInventory;
     let disposed = false;
+    const stopCatalog = watchCatalog(invoke, listen, (status, changed) => {
+      catalogStatus = status;
+      if (!changed) return;
+      languageRevision++;
+      searchIndex.clear();
+      relicRevision = null;
+      if (view === 'Reliques') void refresh(true);
+      else relics = [];
+    });
     listen('world-open-link', ({ payload: [destination, item] }) => {
       if (destination === 'sources') showItemSources(item);
       if (destination === 'equipment') showWikiItem('Maîtrise', item);
@@ -644,6 +655,7 @@
       disposed = true;
       unlistenWorldLink?.();
       unlistenInventory?.();
+      stopCatalog();
       clearInterval(timer);
       clearInterval(baroTimer);
       clearInterval(worldTimer);
@@ -707,20 +719,20 @@
         {marketObservations} openMarket={showMarket} {openMasteryGoals} />
     {:else if view === 'Inventaire'}
       {#await import('./Inventory.svelte') then { default: Inventory }}
-        <Inventory initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
+        <Inventory {catalogRevision} initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}
     {:else if view === 'Fonderie'}
       {#await import('./Foundry.svelte') then { default: Foundry }}
-        <Foundry onSources={showItemSources} initialTab={foundryTab} />
+        <Foundry {catalogRevision} onSources={showItemSources} initialTab={foundryTab} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}
     {:else if view === 'Maîtrise'}
       {#await import('./Mastery.svelte') then { default: Mastery }}
         {#key wikiItem?.destination === 'Maîtrise' ? wikiItem : null}
-          <Mastery initialTab={masteryTab} initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
+          <Mastery {catalogRevision} initialTab={masteryTab} initialItem={wikiItem?.destination === 'Maîtrise' ? wikiItem.item : null} onSources={showItemSources} />
         {/key}
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
@@ -791,7 +803,7 @@
         {#key inventorySetup === 'settings'}
           <Settings data={world} refresh={refreshWorld} onSources={showItemSources} onLanguageChange={invalidateRelicLabels}
             openInventorySetup={() => { inventorySetup = 'settings'; }}
-            {sidebar} {applySidebar} {inventoryFileChanges} />
+            {sidebar} {applySidebar} {inventoryFileChanges} {catalogStatus} />
         {/key}
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
