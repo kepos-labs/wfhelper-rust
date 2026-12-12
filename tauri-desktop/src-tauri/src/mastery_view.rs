@@ -630,7 +630,60 @@ pub(crate) struct WorldItemDetail {
     owned: Option<bool>,
     recipes: Option<Vec<EquipmentRecipe>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<RecipeParent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     relic_stock: Option<BTreeMap<String, [u64; 4]>>,
+}
+
+#[derive(Serialize)]
+struct RecipeParent {
+    id: String,
+    name: String,
+}
+
+// A component blueprint belongs to the final equipment, but ordinary crafting
+// resources (including Forma) must not link to an arbitrary consumer.
+fn recipe_parent(id: &str, book: Option<&recipes::RecipeBook>) -> Option<RecipeParent> {
+    let result = book.and_then(|recipes| recipes.get(id)).map(|recipe| recipe.product.as_str())
+        .or_else(|| bundled_acquisition_catalog().by_blueprint.get(id).map(String::as_str));
+    let part = result.unwrap_or(id);
+    let component = ["/Types/Recipes/", "/WeaponParts/", "/WeaponPart/",
+        "/WarframeParts/", "/WarframePart/", "/LandingCraftRecipes/"]
+        .iter().any(|segment| part.contains(segment));
+    let parent = if component {
+        let mut consumers = book?.values()
+            .filter(|recipe| recipe.ingredients.contains_key(part))
+            .map(|recipe| recipe.product.as_str());
+        let first = consumers.next()?;
+        if consumers.any(|other| other != first) { return None }
+        first
+    } else {
+        result?
+    };
+    if parent == id || !crate::item_catalog::contains(parent) { return None }
+    Some(RecipeParent { id: parent.into(), name: crate::item_catalog::name(parent).into() })
+}
+
+#[test]
+fn component_parent_resolves_recipe_chains_but_not_ambiguous_or_shared_materials() {
+    let blueprint = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+    let forma = "/Lotus/Types/Items/MiscItems/Forma";
+    let chassis = "/Lotus/Types/Recipes/WarframeRecipes/RhinoChassisComponent";
+    let chassis_bp = "/Lotus/Types/Recipes/WarframeRecipes/RhinoChassisBlueprint";
+    let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+    let mut book = recipes::parse_recipe_export(&json!({
+        (blueprint): {"resultType": forma, "ingredients": []},
+        (chassis_bp): {"resultType": chassis, "ingredients": []},
+        "/Lotus/Types/Recipes/WarframeRecipes/RhinoBlueprint": {
+            "resultType": rhino, "ingredients": [{"ItemType": chassis}, {"ItemType": forma}]
+        }
+    })).unwrap();
+    assert_eq!(recipe_parent(blueprint, Some(&book)).unwrap().id, forma);
+    assert!(recipe_parent(forma, Some(&book)).is_none());
+    assert_eq!(recipe_parent(chassis, Some(&book)).unwrap().id, rhino);
+    assert_eq!(recipe_parent(chassis_bp, Some(&book)).unwrap().id, rhino);
+    book.get_mut(blueprint).unwrap().ingredients.insert(chassis.into(), 1);
+    assert!(recipe_parent(chassis, Some(&book)).is_none());
 }
 
 fn component_relic_stock(
@@ -686,12 +739,13 @@ pub(crate) async fn world_item_detail(
         let status = mastery_equipment_status(&id);
         let presentation = crate::item_catalog::presentation(&id);
         let stock = trusted.then(|| crate::foundry_view::craft_inventory(inventory));
-        let recipes = library.recipes.as_ref().filter(|_| recipes_available)
-            .map(|book| equipment_recipes(&id, book, stock.as_ref()));
+        let book = library.recipes.as_ref().filter(|_| recipes_available);
+        let recipes = book.map(|book| equipment_recipes(&id, book, stock.as_ref()));
         let relic_stock = component_relic_stock(
             include_relic_stock.unwrap_or(false), trusted, recipes.as_deref(), &inventory.rows,
         );
         Ok(Some(WorldItemDetail {
+            parent: recipe_parent(&id, book),
             relic_stock,
             description: crate::item_catalog::description(&id),
             image: presentation.image,

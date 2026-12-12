@@ -7,7 +7,11 @@
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
 
-  let { item, onEquipment, onSources, onClose, lookupLoadedRelic } = $props();
+  let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic } = $props();
+  let path = $state.raw([]);
+  const item = $derived(path.at(-1)?.parent ?? original);
+  const parent = $derived(equipment?.parent && equipment.parent.id !== original.id &&
+    !path.some(step => step.parent.id === equipment.parent.id) ? equipment.parent : null);
   let expanded = $state.raw(null);
   let preview = $state.raw(null);
   let previewError = $state('');
@@ -119,6 +123,9 @@
     trigger = document.activeElement;
     dialog.showModal();
     dialog.querySelector('.close')?.focus();
+  });
+
+  $effect(() => {
     let active = true;
     if (relicId) {
       relicLoading = true;
@@ -240,19 +247,49 @@
     trigger?.focus();
   }
 
+  async function changeProduct(back) {
+    const previous = back ? path.at(-1) : null;
+    if (!back && !parent) return;
+    const next = back ? path.slice(0, -1) : [...path, { parent, treeOpen, tree, treeStatus }];
+    equipment = market = selectedMaterial = expanded = null;
+    recipes = [];
+    description = '';
+    baroStatus = 'Recherche dans l’historique…';
+    recipeStatus = 'Chargement des composants…';
+    marketStatus = 'Recherche d’une cotation…';
+    tree = previous?.tree ?? null;
+    treeOpen = previous?.treeOpen ?? false;
+    treeStatus = previous?.treeStatus ?? '';
+    path = next;
+    await tick();
+    if (treeOpen && !tree && treeStatus === 'Chargement de l’arbre…') void loadTree();
+    if (dialog?.open) {
+      dialog.scrollTop = 0;
+      dialog.querySelector(back ? '.close' : '.back')?.focus({ preventScroll: true });
+    }
+  }
+
   async function toggleTree() {
     treeOpen = !treeOpen;
     if (!treeOpen || tree || treeStatus === 'Chargement de l’arbre…') return;
+    await loadTree();
+  }
+
+  async function loadTree() {
+    const owner = path;
     treeStatus = 'Chargement de l’arbre…';
     try {
-      tree = await invoke('item_recipe_tree', { itemId: item.id, quantity: '1' });
+      const result = await invoke('item_recipe_tree', { itemId: item.id, quantity: '1' });
+      if (path !== owner) return;
+      tree = result;
       treeStatus = tree?.root?.children?.length ? '' : 'Aucune sous-recette disponible.';
-    } catch { treeStatus = 'Impossible de charger l’arbre.'; }
+    } catch { if (path === owner) treeStatus = 'Impossible de charger l’arbre.'; }
   }
 
   async function openMarket() {
+    const owner = path;
     try { await invoke('market_open_item', { slug: market.slug }); }
-    catch { marketStatus = 'Impossible d’ouvrir warframe.market pour cet objet.'; }
+    catch { if (path === owner) marketStatus = 'Impossible d’ouvrir warframe.market pour cet objet.'; }
   }
 
   async function loadRelicQuotes(drops) {
@@ -315,6 +352,9 @@
       <div class="item-title-row">
         <h2 id="world-item-title">{item.name}</h2>
         <div class="item-actions">
+          {#if path.length}
+            <button type="button" class="back" onclick={() => changeProduct(true)}>Retour</button>
+          {/if}
           {#if canonical && !relicId}
             <button type="button" aria-expanded={treeOpen} onclick={toggleTree}>Arbre de fabrication</button>
           {/if}
@@ -330,6 +370,9 @@
         {#if equipment?.mastered}<span class="owned">Maîtrisé</span>
         {:else if (equipment?.owned ?? item.owned) === true}<span class="owned">Possédé</span>{/if}
         {#if equipment?.category}<small>{equipment.category}</small>{/if}
+        {#if parent}
+          <button type="button" class="parent-product" onclick={() => changeProduct(false)}>Composant de {parent.name}</button>
+        {/if}
       </p>
       {#if !relicId}<p class="item-meta">Baro · {baroStatus}</p>{/if}
       {#if description}<p class="item-meta">{description}</p>{/if}
@@ -358,6 +401,7 @@
       {/if}
     </section>
   {/if}
+  {#if recipes.length || equipment?.recipes == null}
   <section aria-label="Composants">
     <h3>Composants</h3>
     {#if recipeStatus}<p role="status">{recipeStatus}</p>{/if}
@@ -378,6 +422,7 @@
       </dl>
     {/each}
   </section>
+  {/if}
   {#if item.bounty}
     {@const drop = item.bounty}
     <section aria-label="Source de récompense">
@@ -535,7 +580,9 @@
   .item-title-row, .item-status, .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .item-title-row { justify-content: space-between; }
   .item-actions { margin-inline-start: auto; }
-  .item-actions button { padding: .1rem .42rem; background: none; font-size: .85rem; }
+  .item-actions button, .parent-product { padding: .1rem .42rem; background: none; font-size: .85rem; }
+  .parent-product { color: var(--muted); }
+  .parent-product:hover { color: var(--accent); border-color: var(--accent); }
   .item-status { margin-block: .45rem .2rem; }
   .item-status span { background: color-mix(in srgb, currentColor 12%, var(--panel)); border-radius: .25rem; padding: .1rem .4rem; font-size: .75rem; font-weight: 700; text-transform: uppercase; }
   .item-status small, .item-meta { color: var(--muted); }
