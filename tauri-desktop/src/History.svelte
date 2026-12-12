@@ -178,6 +178,8 @@
   const visibleItems = $derived(matchingItems.slice(activeItemPage * pageSize, (activeItemPage + 1) * pageSize));
   const activityRows = $derived(trading ? [] : (activeData?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
   const chartRows = $derived(chartWindow(activityRows, start, end));
+  const priorReading = $derived(!trading && start ? activeData?.rows.reduce((last, row) =>
+    row.date < start && (!last || row.date > last.date) ? row : last, null) : null);
   const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
   const chartResources = $derived([...new Map([...defaultChartResources, ...resources])]);
   const selectedChartIds = $derived(chartSelection ?? defaultChartResources.map(([id]) => id));
@@ -764,7 +766,7 @@
     <div class="history-charts-frame">
       <div class="history-charts" aria-label="Graphiques des statistiques">
         {#each chartCards as card (card.key)}
-          <HistoryChart rows={chartRows} resource={card.resource} counter={card.counter} icon={chartIcons[card.key]} {showBalance} {showChange}
+          <HistoryChart rows={chartRows} {priorReading} resource={card.resource} counter={card.counter} icon={chartIcons[card.key]} {showBalance} {showChange}
             onExpand={() => expandChart(card.key)} />
         {/each}
       </div>
@@ -955,18 +957,13 @@
     <dialog class="history-dialog expanded-chart" bind:this={expanded} aria-label="Graphique agrandi"
       onclose={() => { expandedKey = ''; }}>
       <div class="expanded-chart-body">
-        <header class="history-toolbar" aria-label="Commandes du graphique">
-          <div class="history-toolbar">
-            <button type="button" onclick={() => moveExpanded(-1)} aria-label="Graphique précédent">‹</button>
-            <button type="button" onclick={() => moveExpanded(1)} aria-label="Graphique suivant">›</button>
-          </div>
-          <div class="history-toolbar">
-            {@render chartDisplay()}
-            <form method="dialog"><button type="submit">Fermer</button></form>
-          </div>
-        </header>
-        <HistoryChart rows={chartRows} resource={expandedChart.resource} counter={expandedChart.counter} icon={chartIcons[expandedChart.key]}
-          {showBalance} {showChange} expanded />
+        <button class="chart-arrow previous" type="button" onclick={() => moveExpanded(-1)} aria-label="Graphique précédent">‹</button>
+        <button class="chart-arrow next" type="button" onclick={() => moveExpanded(1)} aria-label="Graphique suivant">›</button>
+        <HistoryChart rows={chartRows} {priorReading} resource={expandedChart.resource} counter={expandedChart.counter} icon={chartIcons[expandedChart.key]}
+          {showBalance} {showChange} expanded>
+          {@render chartDisplay()}
+          <form method="dialog"><button class="chart-close" type="submit" aria-label="Fermer">×</button></form>
+        </HistoryChart>
       </div>
     </dialog>
   {/if}
@@ -1285,5 +1282,10 @@
   .resource-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .4rem; margin-block-start: .7rem; }
   .resource-options label { padding: .35rem .45rem; background: var(--control); border: 1px solid var(--border); border-radius: .35rem; }
   .expanded-chart { inline-size: 86vw; block-size: 72dvh; }
+  .expanded-chart .chart-arrow { position: absolute; z-index: 1; top: 50%; transform: translateY(-50%); width: 2rem; height: 2.6rem; padding: 0; font-size: 1.4rem; color: var(--muted); }
+  .chart-arrow.previous { left: .5rem; }
+  .chart-arrow.next { right: .5rem; }
+  .expanded-chart .chart-close { border: 0; background: transparent; padding: 0 .25rem; font-size: 1.35rem; line-height: 1; color: var(--muted); }
+  .expanded-chart .chart-display button { padding: .2rem .55rem; font-size: .78rem; font-weight: 600; }
   .expanded-chart-body { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; }
 </style>

@@ -1,5 +1,39 @@
 const DAY = 86_400_000;
 
+// Electron's 1/2/5 tick spacing, keeping the bounds exact for imported u64 values.
+export function chartScale(model, expanded) {
+  const low = model.low < 0n ? model.low : 0n;
+  const high = model.high > 0n ? model.high : 0n;
+  const target = expanded ? 8n : 5n;
+  const span = high - low;
+  let base = 1n;
+  while (base * 10n * target < span) base *= 10n;
+  const step = [base, 2n * base, 5n * base, 10n * base].find(value => value * target >= span);
+  const start = (low - step + 1n) / step * step;
+  const end = span === 0n ? step : (high + step - 1n) / step * step;
+  const ticks = [];
+  for (let tick = end; tick >= start; tick -= step) ticks.push(tick);
+  const y = value => 3.2 + 153.6 * Number((end - value) * 1_000_000n / (end - start)) / 1_000_000;
+  return { ticks, y };
+}
+
+// A horizontal segment carries the last known balance across a gap. It never
+// adds a tooltip, a measured point or a transaction for the missing days.
+export function balanceTrace(model) {
+  const trace = [];
+  let previous = model.carry;
+  if (previous) trace.push(previous);
+  for (const point of model.line) {
+    if (previous && point.day > previous.day + 1) {
+      trace.push({ x: point.x - 100 / model.span, value: previous.value });
+    }
+    trace.push(point);
+    previous = point;
+  }
+  if (previous && previous.x < 100 && model.span) trace.push({ x: 100, value: previous.value });
+  return trace;
+}
+
 // Missing days bound the viewport but are never observations or zero balances.
 export function chartWindow(rows, start, end) {
   if (!rows.length) return rows;
@@ -16,18 +50,33 @@ export function projectHistoryCounter(rows, field) {
   return projectHistorySeries(rows, row => row[field], true);
 }
 
-export function projectHistoryResources(rows, resource, showBalance, showChange) {
+export function projectHistoryResources(rows, resource, showBalance, showChange, before = null) {
   const balances = showBalance ? projectHistoryChart(rows, resource, 'balance') : null;
-  const changes = showChange ? projectHistoryChart(rows, resource, 'delta') : null;
+  const amounts = new Map();
+  if (showChange) {
+    for (const row of rows) {
+      const entry = row.resources.find(entry => entry.id === resource);
+      if (entry?.balance != null) amounts.set(Date.parse(row.date) / DAY, BigInt(entry.balance));
+    }
+  }
+  const changes = showChange ? projectHistorySeries(rows, row => {
+    const delta = row.resources.find(entry => entry.id === resource)?.delta;
+    if (delta == null || BigInt(delta) !== 0n) return delta;
+    const day = Date.parse(row.date) / DAY;
+    return amounts.has(day) && amounts.has(day - 1) ? amounts.get(day) - amounts.get(day - 1) : delta;
+  }, true) : null;
   const source = changes ?? balances;
   if (!source) return null;
 
-  const low = balances && balances.low < source.low ? balances.low : source.low;
-  const high = balances && balances.high > source.high ? balances.high : source.high;
+  const value = before?.resources.find(entry => entry.id === resource)?.balance;
+  const carry = balances && balances.points[0].x > 0 && source.span && value != null
+    ? { day: Date.parse(source.start) / DAY, x: 0, value: BigInt(value) } : null;
+  const low = [source, balances].reduce((min, row) => row && row.low < min ? row.low : min, carry?.value ?? source.low);
+  const high = [source, balances].reduce((max, row) => row && row.high > max ? row.high : max, carry?.value ?? source.high);
   const scale = value => chartY(value, low, high);
   const rescale = point => ({ ...point, y: scale(point.value) });
   return {
-    ...source, low, high, zero: scale(0n),
+    ...source, low, high, carry, zero: scale(0n),
     bars: changes?.points.map(rescale) ?? [],
     line: balances?.points.map(rescale) ?? [],
     paths: balances?.paths.map(path => path.map(rescale)) ?? [],

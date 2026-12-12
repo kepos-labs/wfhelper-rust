@@ -248,6 +248,12 @@ Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentP
 - Vente de 40, achat de 10 et troc à zéro le même jour. Le solde mensuel vaut 30 et les deux flux journaliers occupent 80 et 20 unités de hauteur. Les panneaux Electron et Rust mesurent respectivement 188 et 186,6 px de haut à 1 200 px utiles. Empilés à 650 px, ils occupent 387,25 et 384,47 px. Rust conserve un compteur de trocs et la consultation clavier. Captures D:/Temp/wfhelper-analytics-time-electron-{1200,650}.png et D:/Temp/wfh-flow-rust-{1200,650}.png. Les filtres laissent le bilan quotidien intact et l’archive de test conserve son solde de −5.
 - Statistiques dans Edge avec réponses simulées, un relevé unique placé au dernier jour de la période de 30 jours dans les deux formats, sans zéro inventé au début. Captures D:/Temp/wfh-stat-{normal,expanded}.png. La comparaison appariée des ressources avec Electron reste ouverte.
 
+### Statistiques · platine sur 30 jours
+
+- Graphify f0956692, barsForKey vérifié contre 06fa6897. Même série synthétique dans les deux clients, quatre soldes de 30, 45, 35, 40 et variations de +30, +15, −10, +5. Le tracé reprend le dernier solde connu sans créer de point mesuré. Les graduations suivent la règle 1/2/5 avec bornes entières exactes.
+- Cartes Electron et Rust de 594,125 × 240 px à 1 200 utiles, puis 319,125 et 319,438 × 240 à 650 utiles. Fenêtres de 1 893 × 890 et 1 343 × 890 pour les modales, dimensions identiques de 1 628 × 641 et 1 155 × 641. Captures D:/Temp/wfhelper-stats-plat-{card,modal}-electron-{1200,650}.png, D:/Temp/wfh-plat-{expanded-}rust-{1200,650}.png. Les libellés de dates sont français, la dernière date reste lisible et l’épaisseur des axes diffère.
+- Scénarios D:/Temp/wfh-stats-plat-electron.cjs et D:/Temp/wfh-stats-plat.mjs. Bascules indépendantes et Échap vérifiés des deux côtés. Navigation entre graphiques, lecture clavier et retour du focus vérifiés dans Edge. Les autres ressources, les compteurs et les paquets natifs restent à comparer.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

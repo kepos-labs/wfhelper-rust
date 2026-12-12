@@ -1,8 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chartWindow, fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
+import { balanceTrace, chartScale, chartWindow, fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
 
 const row = (date, balance) => ({ date, resources: [{ id: 'plat', balance }] });
+
+test('a prior balance seeds the trace but only consecutive readings can explain a zero delta', () => {
+  const rows = chartWindow([row('2026-03-04', '30'), row('2026-03-03', '45')], '2026-03-01', '2026-03-04');
+  for (const entry of rows.flatMap(r => r.resources)) entry.delta = '0';
+  const model = projectHistoryResources(rows, 'plat', true, true, row('2026-02-26', '60'));
+  assert.deepEqual(balanceTrace(model).map(p => p.value), [60n, 60n, 45n, 30n]);
+  assert.equal(model.high, 60n);
+  assert.equal(model.line.length, 2);
+  assert.deepEqual(model.bars.map(p => p.value), [0n, -15n]);
+});
+
+test('balance carry ends before the next observation and never creates measured values', () => {
+  const model = projectHistoryResources(chartWindow([
+    row('2026-03-01', '40'), row('2026-03-04', '0'),
+  ], '2026-03-01', '2026-03-05'), 'plat', true, true);
+  assert.deepEqual(balanceTrace(model).map(p => [p.x, p.value]), [[0, 40n], [50, 40n], [75, 0n], [100, 0n]]);
+  assert.equal(model.line.length, 2);
+  assert.deepEqual(model.bars, []);
+});
+
+test('resource axes keep the zero line and bound negative changes at both densities', () => {
+  const bounds = { low: -10n, high: 45n };
+  assert.deepEqual(chartScale(bounds, false).ticks, [60n, 40n, 20n, 0n, -20n]);
+  assert.deepEqual(chartScale(bounds, true).ticks, [50n, 40n, 30n, 20n, 10n, 0n, -10n]);
+  assert.deepEqual(chartScale({ low: 0n, high: 0n }, false).ticks, [1n, 0n]);
+});
 
 test('a sparse resource chart spans the requested dates without inventing endpoint stock', () => {
   const rows = chartWindow([row('2026-03-30', '40')], '2026-03-01', '2026-03-31');
