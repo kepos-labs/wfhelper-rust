@@ -425,6 +425,8 @@ pub(crate) struct InventoryEstimate {
     prime_part: bool,
     platinum: Option<f64>,
     ducats: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_rank: Option<u16>,
     ttl_ms: u64,
 }
 
@@ -447,6 +449,7 @@ fn inventory_estimates(
             prime_part,
             platinum: quote.and_then(|quote| quote.price),
             ducats: listing.and_then(|item| item.ducats),
+            max_rank: listing.and_then(|item| item.max_rank),
             ttl_ms: quote.map_or(0, |quote| quote.ttl_ms),
         }))
     }).collect()
@@ -851,6 +854,8 @@ mod tests {
         assert!(values[prime].prime_part);
         assert_eq!((values[prime].platinum, values[prime].ducats), (Some(17.5), Some(45)));
         assert_eq!(values["/Lotus/NativeMod"].platinum, None);
+        assert_eq!(values["/Lotus/NativeMod"].max_rank, Some(10));
+        assert_eq!(values[prime].max_rank, None);
         let cold = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, None);
         assert_eq!(cold.len(), 1);
         assert_eq!(cold[prime].platinum, Some(17.5));

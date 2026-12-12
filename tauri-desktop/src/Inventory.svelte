@@ -9,6 +9,8 @@
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import PetGenetics from './PetGenetics.svelte';
+  import platinumIcon from '../../assets/Platinum.png?no-inline';
+  import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
   let { onMarket, onSources, initialItem } = $props();
 
   const pageSize = 48;
@@ -67,6 +69,20 @@
   let incomingId = $state(null);
   let incomingMissing = $state('');
   let itemHeading = $state(null);
+  let detailTrigger;
+
+  async function openCard(row, trigger) {
+    detailTrigger = trigger;
+    selected = row.key;
+    await tick();
+    itemHeading?.focus();
+  }
+
+  function closeDetail() {
+    selected = null;
+    detailTrigger?.focus();
+    detailTrigger = null;
+  }
   const protectionStorageKey = 'wfhelper.inventory.protection';
   const defaultReserveKey = 'wfhelper.inventory.defaultReserve';
   let protections = $state.raw(new Map());
@@ -339,6 +355,10 @@
   });
 </script>
 
+<svelte:window onkeydown={(event) => {
+  if (event.key === 'Escape' && !event.defaultPrevented && event.target.closest?.('.inventory-detail')) closeDetail();
+}} />
+
 <header>
   <div>
     <h1>Inventaire</h1>
@@ -441,12 +461,49 @@
   {:else if mode === 'cards'}
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
-        <button aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>
-          <span class="card-name"><RelicImage image={row.image} fallback={row.fallback_image} size={44} /><strong>{row.name}</strong></span>
-          <span>{displayCategory(row)}</span><b>×{number.format(row.quantity)}</b>
-          {#if showSetProgress && row.missingTypes}
-            <span>{number.format(row.missingTypes)} {row.missingTypes === 1 ? 'pièce' : 'pièces'} à compléter</span>
-          {/if}
+        {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
+        {@const platinum = estimate && valuationClock < valuation.received + estimate.ttl_ms && estimate.platinum > 0 ? estimate.platinum : null}
+        {@const ducats = estimate?.ducats > 0 ? estimate.ducats : null}
+        {@const rankCap = row.group === 'mods' && estimate?.max_rank > 1 ? estimate.max_rank : null}
+        <button class="item-card" aria-pressed={selected === row.key} onclick={(event) => openCard(row, event.currentTarget)}>
+          <span class="item-img-wrap">
+            <RelicImage image={row.image} fallback={row.fallback_image} size={96} />
+            <span class="card-detail">Détails</span>
+            {#if showSetProgress && row.missingTypes}
+              <b class="incomplete">{row.parts.length - row.missingTypes}/{row.parts.length}</b>
+            {:else}
+              <b>x{number.format(row.quantity)}</b>
+            {/if}
+          </span>
+          <span class="item-body">
+            <span class="item-name" title={row.name}>{row.name}</span>
+            <span class="item-type">{row.group === 'mods' ? 'Mod' : displayCategory(row)}
+              {#if showSetProgress && row.missingTypes}
+                · {number.format(row.missingTypes)} {row.missingTypes === 1 ? 'pièce' : 'pièces'} à compléter
+              {/if}
+            </span>
+            <span class="metrics">
+              <span class:known={platinum != null}><img src={platinumIcon} alt="Platines" />{platinum ?? '-'}</span>
+              {#if group === 'all' || group === 'parts' || group === 'sets'}
+                <span class:known={ducats != null}><img src={ducatIcon} alt="Ducats" />{ducats ?? '-'}</span>
+                <span class:known={ducats && platinum}><img src={ducatIcon} alt="Ducats" />/<img src={platinumIcon} alt="Platine" />{ducats && platinum ? Number((ducats / platinum).toFixed(2)) : '-'}</span>
+              {/if}
+            </span>
+            {#if rankCap !== null}
+              <!-- The shared estimate has no buy/sell orders by rank or individual copy ranks. -->
+              <span class="rank-orders" title="Offres par rang indisponibles">
+                {#each [rankCap, 0] as rank}
+                  {#each ['WTS', 'WTB'] as side}
+                    <span class="inventory-rank-order-box">
+                      <span>{side} R{rank}</span>
+                      <strong>-</strong>
+                    </span>
+                  {/each}
+                {/each}
+              </span>
+              <span class="item-rank-text" title="Rang individuel indisponible">Rang max. {rankCap}</span>
+            {/if}
+          </span>
         </button>
       {/each}
     </div>
@@ -483,7 +540,7 @@
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
     <code>{details.id}</code>
-    <button onclick={() => { selected = null; }}>Fermer le détail</button>
+    <button onclick={closeDetail}>Fermer le détail</button>
     {#if details.build}
       {#if details.build.parts.length}
         <ul class="set-parts" aria-label="Pièces montées">
@@ -636,9 +693,57 @@
   .inventory-toolbar .inventory-filters label { min-inline-size: 0; }
   .inventory-value { margin-block: .7rem; }
   .inventory-value p { margin-block: .35rem; }
-  .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: 1rem; }
-  .inventory-cards > button { display: grid; gap: .2rem; text-align: start; padding: .8rem; background: var(--panel); overflow-wrap: anywhere; }
-  .inventory-cards button[aria-pressed=true] { background: var(--selected); }
+  .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: .75rem; margin-block: 1rem; }
+  @media (max-width: 800px) {
+    .inventory-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); }
+  }
+  .item-card {
+    display: flex; flex-direction: column; padding: 0; overflow: hidden;
+    text-align: start; border-radius: .62rem; background: var(--panel);
+    transition: border-color .12s, background-color .12s;
+  }
+  .item-card:hover { border-color: color-mix(in srgb, var(--accent) 25%, transparent); background: var(--control); }
+  .item-card[aria-pressed=true] { border-color: var(--accent); }
+  .item-img-wrap {
+    position: relative; display: grid; place-items: center; height: 120px;
+    padding: .6rem; border-bottom: 1px solid var(--border);
+    background: color-mix(in oklab, var(--panel) 65%, black);
+  }
+  .item-img-wrap b {
+    position: absolute; right: .5rem; bottom: .375rem;
+    font: 700 1rem/1.5 var(--electron-display); color: var(--success);
+    text-shadow: 0 1px 2px rgb(0 0 0 / .8);
+  }
+  .item-img-wrap .incomplete { color: var(--electron-blue); }
+  .card-detail {
+    position: absolute; top: .375rem; right: .375rem; padding: .125rem .375rem;
+    border: 1px solid var(--border); border-radius: .25rem;
+    background: var(--sidebar); color: var(--muted);
+    font: 600 .75rem/1.33 var(--electron-display); opacity: 0;
+  }
+  .item-card:is(:hover, :focus-visible) .card-detail { opacity: 1; }
+  .item-body { display: flex; flex-direction: column; gap: .2rem; padding: .62rem .68rem; }
+  .item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 .9rem/1.5 var(--electron-display); }
+  .item-type { font-size: .78rem; color: var(--muted); }
+  .metrics {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem;
+    min-height: 1.75rem; margin-top: .25rem; font: 700 1rem/1.5 var(--electron-display);
+    letter-spacing: .02em; color: var(--muted); overflow-wrap: anywhere;
+  }
+  .metrics span { display: inline-flex; align-items: center; gap: .25rem; }
+  .metrics img { width: 1rem; height: 1rem; object-fit: contain; }
+  .metrics .known { color: var(--accent); }
+  .rank-orders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .inventory-rank-order-box {
+    display: grid; gap: .125rem; min-height: 2rem; align-content: center;
+    border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent);
+    background: color-mix(in oklab, var(--accent) 20%, transparent);
+    border-radius: .375rem; padding: .25rem .375rem;
+    font: 400 .75rem/1.33 var(--electron-display); letter-spacing: .04em;
+    color: color-mix(in oklab, var(--accent) 80%, white);
+  }
+  .inventory-rank-order-box strong { font: 700 .86rem/1.05 var(--electron-display); letter-spacing: .01em; color: var(--accent); }
+  .item-rank-text { font-size: .72rem; color: var(--muted); }
   .resource-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
     gap: .75rem;
@@ -673,11 +778,8 @@
   }
   .resource-card button[aria-pressed=true] { color: var(--accent); background: transparent; }
   .resource-count { margin: 0; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
-  .card-name, .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
-  .inventory-cards .card-name { color: inherit; font-size: inherit; }
-  .row-name :global(img), .card-name :global(img), .detail-title :global(img) { flex-shrink: 0; }
-  .inventory-cards span { color: var(--muted); font-size: .85rem; }
-  .inventory-cards b { color: var(--accent); font-variant-numeric: tabular-nums; justify-self: end; }
+  .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
+  .row-name :global(img), .detail-title :global(img) { flex-shrink: 0; }
   .set-filter { display: inline-flex; gap: .45rem; align-items: center; margin-block: .65rem 0; }
   .set-parts { flex-basis: 100%; list-style: none; padding: 0; margin: 0; }
   .set-parts li { display: flex; justify-content: space-between; gap: .6rem; padding: .3rem 0; }
