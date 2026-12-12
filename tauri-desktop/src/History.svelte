@@ -69,7 +69,10 @@
 
   const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' jours']);
   const presets = $derived([['all', 'Tout'], ...statsPresets]);
-  const startingPreset = untrack(() => trading ? 'ytd' : 30);
+  const startingPreset = untrack(() => {
+    if (trading) return tradeSource === 'ledger' ? 'ytd' : 'all';
+    return data ? 'all' : 30;
+  });
   const startingRange = untrack(() => historyRange(
     typeof startingPreset === 'number' ? startingPreset + 1 : startingPreset, new Date(), data?.basis === 'Jours UTC'));
   const pageSize = 40;
