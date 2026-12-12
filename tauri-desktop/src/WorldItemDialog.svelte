@@ -6,6 +6,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
+  import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
 
   let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic } = $props();
   let path = $state.raw([]);
@@ -85,7 +86,13 @@
   let market = $state.raw(null);
   let relic = $state.raw(null);
   let relicLoading = $state(false);
-  let relicQuote = $state.raw(null);
+  let relicQuote = $state.raw({});
+  let quoteClock = $state(Date.now());
+  $effect(() => scheduleExpiry(relicQuote, now => { quoteClock = now; }));
+  function quoteFor(_, drops) {
+    const ids = [...new Set(drops.map(reward => reward.item_id).filter(Boolean))];
+    return readQuotes(relicQuote, ids, quoteClock);
+  }
   let relicQuoteBusy = $state(false);
   let relicQuoteIssue = $state('');
   let selectedMaterial = $state.raw(null);
@@ -299,13 +306,10 @@
     relicQuoteBusy = true;
     relicQuoteIssue = '';
     try {
+      const started = Date.now();
       const quote = await invoke('relic_quotes', { ids });
       if (owner !== quoteRequest) return;
-      relicQuote = {
-        ...quote, complete: ids.every(id => quote.prices?.[id] != null || quote.ducats?.[id] != null),
-        sourceLabel: quote.from_snapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité',
-        observed: new Date().toLocaleTimeString('fr-FR'),
-      };
+      relicQuote = mergeQuotes(relicQuote, quote, started);
       relicQuoteIssue = quote.warning ?? '';
     } catch { if (owner === quoteRequest) relicQuoteIssue = 'Cotation indisponible.'; }
     finally { if (owner === quoteRequest) relicQuoteBusy = false; }
@@ -337,7 +341,7 @@
 
 {#if relic}
   <RelicDetail {relic} stockKnown={relic.stock_known === true} initialGrade={relicGrade} initialSquad={1} {grades}
-    quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
+    {quoteFor} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
 {:else}
@@ -496,7 +500,7 @@
                               onclick={() => { expanded = null; sourceButton?.focus({ preventScroll: true }); }}>×</button>
                           </div>
                           <div class="source-actions">
-                            <button type="button" onclick={event => { relicQuote = null; relicQuoteIssue = ''; detailButton = event.currentTarget; }}>Détail</button>
+                            <button type="button" onclick={event => { relicQuote = {}; relicQuoteIssue = ''; detailButton = event.currentTarget; }}>Détail</button>
                             <button type="button" onclick={() => invoke('wiki_open_page', { page: preview.name, relic: true })
                               .catch(() => { if (expanded === source) previewError = 'Wiki indisponible.'; })}>Wiki</button>
                           </div>
@@ -546,7 +550,7 @@
 </dialog>
 {#if detailButton && preview}
   <RelicDetail relic={preview} stockKnown={preview.counts.every(Number.isFinite)} initialGrade={preview.variants.findIndex(Boolean)} initialSquad={1} {grades}
-    quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
+    {quoteFor} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket} {onSources} onClose={closeDetail} />
 {/if}
 {/if}

@@ -323,6 +323,7 @@ pub(crate) async fn market_offers(
 #[derive(Serialize)]
 pub(crate) struct Quotes {
     from_snapshot: bool,
+    ttl_ms: BTreeMap<String, u64>,
     pub(crate) prices: BTreeMap<String, Option<f64>>,
     pub(crate) ducats: BTreeMap<String, u16>,
     pub(crate) warning: Option<String>,
@@ -336,6 +337,7 @@ fn relic_snapshot_quotes(
 ) -> Quotes {
     let mut prices = BTreeMap::new();
     let mut ducats = BTreeMap::new();
+    let mut ttl_ms = BTreeMap::new();
     for id in ids {
         let price = if id == crate::FORMA_BLUEPRINT {
             Some(0.0)
@@ -346,11 +348,14 @@ fn relic_snapshot_quotes(
             {
                 ducats.insert(id.clone(), value);
             }
-            snapshot.get(&id).and_then(|quote| quote.price)
+            snapshot.get(&id).and_then(|quote| {
+                ttl_ms.insert(id.clone(), quote.ttl_ms);
+                quote.price
+            })
         };
         prices.insert(id, price);
     }
-    Quotes { prices, ducats, warning, from_snapshot: true }
+    Quotes { prices, ducats, ttl_ms, warning, from_snapshot: true }
 }
 
 fn min_unit_price(orders: &[Order]) -> Option<f64> {
@@ -776,7 +781,7 @@ pub(crate) async fn relic_quotes(
             prices.insert(id, price);
         }
         app.state::<RewardQuotes>().remember(&prices, Instant::now());
-        Ok(Quotes { prices, ducats, warning, from_snapshot: false })
+        Ok(Quotes { prices, ducats, ttl_ms: BTreeMap::new(), warning, from_snapshot: false })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -802,6 +807,8 @@ mod tests {
             Some(&catalog), &snapshot, Some("Cache local".into()),
         );
         assert!(result.from_snapshot);
+        assert_eq!(result.ttl_ms.get(part), Some(&10));
+        assert!(!result.ttl_ms.contains_key(unknown));
         assert_eq!(result.prices[part], Some(17.5));
         assert_eq!(result.prices[unknown], None);
         assert_eq!(result.prices[crate::FORMA_BLUEPRINT], Some(0.0));

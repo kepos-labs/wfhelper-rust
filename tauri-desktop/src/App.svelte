@@ -13,6 +13,7 @@
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
+  import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
   import { compareRelicRows, matchesRelicRefinement, relicCount, sortRelicRewards } from './relicSort.js';
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
   import { readRelicEra, writeRelicEra } from './relicEra.js';
@@ -401,20 +402,10 @@
   let quoteFromSnapshot = $state(false);
   const quoteIds = (relic, drops = rewards(relic)) => [...new Set(drops.map((reward) => reward.item_id).filter(Boolean))].sort();
   const quoteKey = (relic) => quoteIds(relic).join('\n');
-  const quoteExpiry = 5 * 60 * 1000;
+  $effect(() => scheduleExpiry(rewardQuotes, now => { quoteClock = now; }));
 
   function quoteFor(relic, drops = rewards(relic)) {
-    const ids = quoteIds(relic, drops);
-    const observedIds = ids.filter(id => Object.hasOwn(rewardQuotes, id));
-    if (!observedIds.length) return null;
-    const prices = Object.fromEntries(observedIds.map(id => [id, rewardQuotes[id].price]));
-    const ducats = Object.fromEntries(observedIds.map(id => [id, rewardQuotes[id].ducats]));
-    const oldest = Math.min(...observedIds.map(id => rewardQuotes[id].at));
-    const sources = new Set(observedIds.map(id => rewardQuotes[id].fromSnapshot));
-    const sourceLabel = sources.size > 1 ? 'Ventes clôturées sur 48 h et offres de vente à l’unité'
-      : sources.has(true) ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité';
-    return { prices, ducats, sourceLabel, complete: observedIds.length === ids.length,
-      observed: new Date(oldest).toLocaleTimeString('fr-FR') };
+    return readQuotes(rewardQuotes, quoteIds(relic, drops), quoteClock);
   }
 
   async function loadQuotes(cards, force = false, dropsFor = rewards) {
@@ -427,14 +418,14 @@
     quoteIssue = null;
     quoteStatus = '';
     try {
-      const missing = ids.filter(id => force || !rewardQuotes[id] || Date.now() - rewardQuotes[id].at >= quoteExpiry);
+      const missing = ids.filter(id => force || rewardQuotes[id]?.price == null || rewardQuotes[id].expires <= Date.now());
       for (let index = 0; index < missing.length; index += 6) {
         const batch = missing.slice(index, index + 6);
-        const { prices, ducats, warning, from_snapshot } = await invoke('relic_quotes', { ids: batch });
+        const started = Date.now();
+        const response = await invoke('relic_quotes', { ids: batch });
+        const { warning, from_snapshot } = response;
         quoteFromSnapshot = from_snapshot === true;
-        const at = Date.now();
-        rewardQuotes = { ...rewardQuotes, ...Object.fromEntries(Object.entries(prices).map(([id, price]) =>
-          [id, { price, ducats: ducats[id], at, fromSnapshot: from_snapshot === true }])) };
+        rewardQuotes = mergeQuotes(rewardQuotes, response, started);
         if (warning) quoteIssue = warning;
         if (warning && !from_snapshot) return;
       }
@@ -500,7 +491,7 @@
     return Number.isSafeInteger(owned) && owned > 0 ? [{ name: relic.name, grade, owned }] : [];
   }) : []);
   const quoteBatch = $derived(results.slice(0, limit).map(row => row.relic)
-    .filter(relic => quoteIds(relic).some(id => !rewardQuotes[id] || quoteClock - rewardQuotes[id].at >= quoteExpiry))
+    .filter(relic => quoteIds(relic).some(id => !rewardQuotes[id] || quoteClock >= rewardQuotes[id].expires))
     .slice(0, 3));
 
   async function refresh(force) {

@@ -1,0 +1,45 @@
+// The service may invalidate a quote before the next five-minute refresh.
+const refreshInterval = 300_000;
+
+export function mergeQuotes(previous, response, started) {
+  const entries = { ...previous };
+  for (const [id, price] of Object.entries(response.prices)) {
+    const ttl = response.ttl_ms?.[id];
+    const duration = Number.isFinite(ttl) ? Math.min(refreshInterval, Math.max(0, ttl)) : refreshInterval;
+    entries[id] = { price, ducats: response.ducats?.[id], at: started,
+      expires: started + duration, fromSnapshot: response.from_snapshot === true };
+  }
+  return entries;
+}
+
+export function readQuotes(entries, ids, now) {
+  const observed = ids.filter(id => Object.hasOwn(entries, id));
+  if (!observed.length) return null;
+  const valid = observed.filter(id => entries[id].expires > now);
+  const sources = new Set(observed.map(id => entries[id].fromSnapshot));
+  return {
+    prices: Object.fromEntries(valid.map(id => [id, entries[id].price])),
+    ducats: Object.fromEntries(observed.map(id => [id, entries[id].ducats])),
+    complete: valid.length === ids.length && valid.every(id => entries[id].price != null),
+    observed: new Date(Math.min(...observed.map(id => entries[id].at))).toLocaleTimeString('fr-FR'),
+    sourceLabel: valid.length < observed.length ? 'Prix expirés à actualiser'
+      : sources.size > 1 ? 'Ventes clôturées sur 48 h et offres de vente à l’unité'
+      : sources.has(true) ? 'Ventes clôturées sur 48 h' : 'Offres de vente à l’unité',
+  };
+}
+
+// One timer per mounted view, even when it contains hundreds of cards.
+export function scheduleExpiry(entries, update) {
+  let handle;
+  function tick() {
+    const now = Date.now();
+    update(now);
+    let next = Infinity;
+    for (const { expires } of Object.values(entries)) {
+      if (expires > now) next = Math.min(next, expires);
+    }
+    if (Number.isFinite(next)) handle = setTimeout(tick, next - now);
+  }
+  tick();
+  return () => clearTimeout(handle);
+}
