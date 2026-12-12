@@ -8,7 +8,8 @@
   } from '../../src/lib/stats/tradeAnalytics.ts';
   import { STAT_RESOURCES } from '../../config/shared/statsTypes.ts';
 
-  let { rows, onSources } = $props();
+  import TradeTopItems from './TradeTopItems.svelte';
+  let { events, priced, soldRanking, boughtRanking, onSources } = $props();
   let detail = $state.raw(null);
   let references = $state.raw({});
   let art = $state.raw({});
@@ -30,32 +31,20 @@
   let search = $state('');
   let storageIssue = $state(false);
 
-  // Adapt local ledger rows without passing partner names or altering the ledger.
-  const events = $derived(rows.map(row => ({
-    type: row.kind === 'Vente' ? 'sale' : row.kind === 'Achat' ? 'purchase' : 'trade',
-    platChange: Number(row.platinum),
-    incomplete: row.itemsIncomplete,
-    items: row.items.map(item => ({
-      displayName: item.name, internalName: item.internalName ?? '', wfmSlug: item.marketSlug,
-      count: Number(item.quantity), direction: item.direction === 'Donné' ? 'given' : item.direction === 'Reçu' ? 'received' : null,
-    })),
-  })));
-  const priced = $derived(events.filter(event => !event.incomplete && Number.isSafeInteger(event.platChange)
-    && event.items.every(item => item.direction && Number.isSafeInteger(item.count) && item.count > 0)));
   const resolve = $derived(withCategoryOverrides(item => tradeItemKind(item,
     value => resourceIds.has(value.internalName) ? 'resource' : ''), overrides));
   const items = $derived(distinctItemCategories(events, resolve, overrides));
-  const sold = $derived(priced.flatMap(event => event.type === 'sale'
-    ? event.items.filter(item => item.direction === 'given') : []));
-  const soldIds = $derived([...new Set(sold.flatMap(item => [
+  const traded = $derived(priced.flatMap(event => event.type === 'trade' ? [] :
+    event.items.filter(item => item.direction === (event.type === 'sale' ? 'given' : 'received'))));
+  const tradedIds = $derived([...new Set(traded.flatMap(item => [
     ...(item.internalName.startsWith('/Lotus/') ? [item.internalName] : []),
     ...(item.wfmSlug && /^[a-z0-9_]+$/.test(item.wfmSlug) ? [item.wfmSlug] : []),
   ]))]);
-  const links = $derived(tradeLinks(sold, references, itemKey));
+  const links = $derived(tradeLinks(traded, references, itemKey));
   let quotes = $state.raw({});
   let warning = $state('');
   $effect(() => {
-    const ids = soldIds;
+    const ids = tradedIds;
     let active = true;
     let timer;
     quotes = {};
@@ -138,7 +127,13 @@
     const builtin = TRADE_ITEM_KINDS.find(kind => label(kind).toLowerCase() === name.toLowerCase());
     save(name ? { ...overrides, [key]: builtin ?? name } : clearCategoryOverride(overrides, key));
   }
+  function openItem(id, name) {
+    detail = { id, name, image: art[id]?.image, fallbackImage: art[id]?.fallback_image };
+  }
 </script>
+
+<TradeTopItems side="sold" rows={soldRanking} {links} {openItem} />
+<TradeTopItems side="bought" rows={boughtRanking} {links} {openItem} />
 
 <section aria-label="Ventilation des transactions" data-analysis-types>
   <header>
@@ -208,7 +203,7 @@
       {/snippet}
       {#if id}
         <button type="button" aria-haspopup="dialog" aria-label={'Détail de ' + row.name}
-          onclick={() => { detail = { id, name: row.name, image: art[id]?.image, fallbackImage: art[id]?.fallback_image }; }}>
+          onclick={() => openItem(id, row.name)}>
           {@render content()}
         </button>
       {:else}<div>{@render content()}</div>{/if}

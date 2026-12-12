@@ -8,6 +8,9 @@
   import TradeFlowChart from './TradeFlowChart.svelte';
   import TradePartners from './TradePartners.svelte';
   import TradeYearCompare from './TradeYearCompare.svelte';
+  import { fifoCostBasis as estimateLots, topItems } from '../../src/lib/stats/tradeAnalytics.ts';
+  import TradeSummaryStrip from './TradeSummaryStrip.svelte';
+  import TradeGlobalPanel from './TradeGlobalPanel.svelte';
   import TradeCategories from './TradeCategories.svelte';
   import StatsResourcePicker from './StatsResourcePicker.svelte';
   import HistoryChart from './HistoryChart.svelte';
@@ -200,16 +203,40 @@
     ...activityCounters.map(counter => ({ key: counter[0], counter })),
   ]);
   const expandedChart = $derived(chartCards.find(card => card.key === expandedKey));
-  const bestSold = $derived(rankItems('sold'));
-  const bestBought = $derived(rankItems('bought'));
-  const topMoved = $derived(rankItems('moved'));
-  function rankItems(kind) {
-    const quantity = item => kind === 'moved' ? item.sold + item.bought + item.swappedIn + item.swappedOut : item[kind];
-    return (tradeItems?.items ?? []).map(item => ({ ...item, quantity: quantity(item) }))
+  // Adapt local ledger rows without passing partner names or altering the ledger.
+  const events = $derived((trading ? rows : []).map(row => ({
+    date: new Date(row.date).toISOString(),
+    type: row.kind === 'Vente' ? 'sale' : row.kind === 'Achat' ? 'purchase' : 'trade',
+    platChange: Number(row.platinum),
+    incomplete: row.itemsIncomplete,
+    items: row.items.map(item => ({
+      displayName: item.name, internalName: item.internalName ?? '', wfmSlug: item.marketSlug,
+      count: Number(item.quantity), direction: item.direction === 'Donné' ? 'given' : item.direction === 'Reçu' ? 'received' : null,
+    })),
+  })));
+  const priced = $derived(events.filter(event => !event.incomplete && Number.isSafeInteger(event.platChange)
+    && event.items.every(item => item.direction && Number.isSafeInteger(item.count) && item.count > 0)));
+  const soldRanking = $derived(topItems(priced, 'sold'));
+  const boughtRanking = $derived(topItems(priced, 'bought'));
+  const estimatedLots = $derived.by(() => {
+    if (!trading || !priced.length || priced.length !== events.length ||
+        tradeTotals.volume > BigInt(Number.MAX_SAFE_INTEGER) / 100n) return null;
+    const result = estimateLots(priced);
+    if (![result.heldUnits, result.swappedUnits, result.soldUnits].every(Number.isSafeInteger)) return null;
+    const cents = value => BigInt(Math.round(value * 100));
+    return {
+      revenue: cents(result.matchedRevenue),
+      margin: result.matchedUnits ? cents(result.estimatedMargin) : null,
+      unknown: result.unpricedUnits, unpriced: cents(result.unpricedRevenue),
+      held: result.heldUnits, heldCost: cents(result.heldCost), swapped: result.swappedUnits,
+    };
+  });
+  const topMoved = $derived.by(() => {
+    return (tradeItems?.items ?? []).map(item => ({ ...item, quantity: item.sold + item.bought + item.swappedIn + item.swappedOut }))
       .filter(item => item.quantity > 0n)
       .sort((a, b) => a.quantity === b.quantity ? a.name.localeCompare(b.name, 'fr') : a.quantity > b.quantity ? -1 : 1)
       .slice(0, 8);
-  }
+  });
 
   function readChartSelection() {
     try {
@@ -753,16 +780,8 @@
   {/if}
   {#if !reversed && trading}<p class="history-note" id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(activeData.rows.length)} transactions</p>{/if}
   {#if tradeTotals && !reversed && activeData.rows.length}
-    <dl class="trade-totals primary-totals" aria-label="Bilan des transactions filtrées">
-      <div><dt>Platine reçu</dt><dd class="positive">{display(tradeTotals.received)} p</dd><small>{display(tradeTotals.sales)} ventes</small></div>
-      <div><dt>Platine dépensé</dt><dd class="negative">{display(tradeTotals.spent)} p</dd><small>{display(tradeTotals.purchases)} achats</small></div>
-      <div><dt>Solde</dt><dd class:positive={tradeTotals.balance >= 0n} class:negative={tradeTotals.balance < 0n}>{display(tradeTotals.balance, signed)} p</dd><small>{count.format(activeDays)} jours actifs</small></div>
-      <div><dt>Volume</dt><dd>{display(tradeTotals.volume)} p</dd><small>{count.format(rows.length)} transactions</small></div>
-      <div><dt>Marge FIFO estimée</dt><dd>{displayTradeCents(costBasis?.margin ?? null)}</dd>
-        <small>{costBasis?.unknown ? display(costBasis.unknown) + ' unité(s) sans coût calculable' : 'Journal complet'}</small></div>
-      <div><dt>Meilleure vente par quantité</dt><dd class="trade-name">{bestSold[0]?.name ?? '—'}</dd>
-        {#if bestSold[0]}<small>{display(bestSold[0].quantity)} unité(s)</small>{/if}</div>
-    </dl>
+    <TradeSummaryStrip totals={tradeTotals} {activeDays} transactions={rows.length} basis={estimatedLots} best={soldRanking[0]}
+      {display} {displayTradeCents} {displayVariation} />
     {@render tradeHighlights()}
   {/if}
   {#if !trading && !reversed && activityRows.length}
@@ -966,7 +985,7 @@
 {/snippet}
 
 {#snippet tradeHighlights()}
-  {@render rankedItems('Objets les plus échangés dans le journal', topMoved)}
+  <TradeGlobalPanel {onSources} />
   <div class="history-pair flow-charts">
     <TradeFlowChart rows={monthlyFlows} />
     <TradeFlowChart rows={recentDays} daily />
@@ -993,17 +1012,17 @@
         </details>
       {/if}
   </div>
-  <div class="history-pair">
-    {@render rankedItems('Objets les plus vendus', bestSold)}
-    {@render rankedItems('Objets les plus achetés', bestBought)}
-  </div>
-  <div class="history-pair">
-    <TradeCategories {rows} {onSources} />
+  <div class="history-pair ranking-panels">
+    <TradeCategories {events} {priced} {soldRanking} {boughtRanking} {onSources} />
   </div>
   <div class="history-pair comparison-panels">
     <TradePartners {rows} />
     {#if yearComparison}<TradeYearCompare comparison={yearComparison} {display} {displayVariation} />{/if}
   </div>
+  <details class="trade-flow">
+    <summary>Objets les plus échangés dans le journal</summary>
+    {@render rankedItems('Quantités du journal', topMoved)}
+  </details>
 {/snippet}
 
 {#snippet rankedItems(title, items)}
@@ -1168,6 +1187,7 @@
   .history-charts, .history-pair { display: grid; gap: .75rem; margin-block: .75rem; }
   .history-charts { grid-template-columns: minmax(0, 1fr); }
   .history-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); }
+  .ranking-panels { align-items: stretch; }
   .comparison-panels { align-items: start; }
   @container history-charts (inline-size >= 42rem) {
     .history-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1183,7 +1203,6 @@
   .trade-totals > div { min-inline-size: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; }
   .trade-totals dt { color: var(--muted); font-size: .79rem; }
   .trade-totals dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .primary-totals dd { font-family: var(--electron-display, inherit); font-size: 1.4rem; line-height: 1.2; }
   .session-strip { display: flex; flex-wrap: wrap; row-gap: .5rem; padding: .75rem 1rem; margin: .75rem 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); }
   .session-strip > div { position: relative; display: grid; flex: 1 1 auto; grid-template-columns: auto 1fr; align-items: baseline; gap: .25rem .5rem; min-width: 0; max-width: 100%; padding-inline: .875rem; }
   .session-strip > div + div { border-inline-start: 1px solid var(--border); }
@@ -1192,13 +1211,6 @@
   .session-strip dt { font-weight: 600; font-size: .875rem; text-transform: uppercase; letter-spacing: .05em; }
   .session-strip dd { margin: 0; font-weight: 700; font-size: 1.25rem; line-height: 1; overflow-wrap: anywhere; }
   .session-strip .variation { grid-column: 1 / -1; color: var(--muted); font-size: .75rem; font-weight: 600; }
-  .trade-totals.primary-totals { gap: .25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; padding: .55rem; text-align: center; }
-  .primary-totals > div { border: 0; border-inline-end: 1px solid var(--border); border-radius: 0; }
-  .primary-totals > div:last-child { border-inline-end: 0; }
-  .primary-totals .trade-name { font-size: 1rem; }
-  .trade-totals small { color: var(--muted); font-size: .76rem; }
-  .positive { color: var(--success); }
-  .negative { color: var(--electron-danger, #c55664); }
   .trade-flow { margin-block: 1rem; }
   .trade-flow summary { cursor: pointer; }
   .trade-flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .6rem; }

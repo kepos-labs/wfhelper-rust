@@ -14,6 +14,7 @@ mod inventory_sets;
 mod pet_genetics;
 mod item_catalog;
 mod market_view;
+mod top_traded;
 mod mastery_view;
 mod mission_replay;
 mod notification_history;
@@ -830,6 +831,7 @@ fn main() {
             relic_snapshot,
             inventory_snapshot,
             market_view::inventory_market_values,
+            top_traded::top_traded,
             inventory_source::inventory_source,
             api_helper_install::api_helper_install_status,
             api_helper_install::install_api_helper,
