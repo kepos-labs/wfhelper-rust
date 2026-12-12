@@ -128,6 +128,14 @@ Sur 6d48c45a, le générateur associe 7 011 identifiants à une clé directe. Le
 
 Preuves locales sous D:/Temp/wfh-f2d-language. Profil Windows Tauri distinct, douze unités de Tellure retrouvées par le nom français en automatique, anglais, français et allemand, avec repli anglais. Rendu des rubriques de réglages à 650 et 1 200 px utiles. 230 tests JavaScript et 320 tests Tauri réussis, 9 ignorés. Les tests du résolveur couvrent les 15 langues. La vérification des noms dans chaque vue reste partielle, notamment pour Fonderie et Maîtrise. Noms composés, interface et OCR restent des parcours distincts.
 
+## Récompenses et schémas localisés
+
+Sur b7531a42, le patron BlueprintAndItem suit services/itemDatabase.ts de la référence. La projection de 1 632 schémas inclut les 550 produits supplémentaires ayant une clé de dictionnaire. Le libellé de récompense traduit reste distinct du nom canonique utilisé pour le marché et le Wiki. Le multiplicateur 2X est conservé.
+
+Preuves locales sous D:/Temp/wfh-7293-labels. strict.mjs ouvre Axi A22 dans le binaire de développement Windows avec inventaire synthétique et catalogue WFCD. Les six libellés de la première fiche et la recherche du lot de deux Forma sont vérifiés en français, espagnol et anglais. Les scénarios Edge à 650 et 1 200 px avec et sans stock emploient des prix simulés pour vérifier l’expiration et le maintien des ducats. L’overlay en mission et la reconnaissance de texte restent à vérifier séparément.
+
+Le correctif 5c3c1312 rétablit le zéro de la source dans le champ Vitus après une saisie rejetée de −4. Rejeu Edge à 650, 1 200 et 2 560 px. Build Vite, 231 tests JavaScript et 321 tests Tauri réussis, 9 ignorés.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
