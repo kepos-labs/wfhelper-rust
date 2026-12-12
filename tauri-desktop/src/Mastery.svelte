@@ -995,6 +995,12 @@
   </svg>
 {/snippet}
 
+{#snippet shardCounts(row)}
+  {@const available = BigInt(row.unsocketed)}
+  {count.format(row.installed)} {row.installed === 1 ? 'installé' : 'installés'}
+  · {count.format(available)} {available === 1n ? 'disponible' : 'disponibles'}
+{/snippet}
+
 {#snippet shardPip(shard)}
   {@const stock = shardStock.get(shardKey(shard.kind, shard.tauforged))}
   <span class="shard-pip" data-kind={shard.kind ?? 'unknown'} data-archon-pip={shard.kind ?? 'unknown'}
@@ -1207,11 +1213,10 @@
       }}>
       <summary class="mastery-section-title">Éclats d’Archonte</summary>
       <section class="mastery-panel shard-panel" aria-label="Stock d’éclats d’Archonte" data-archon-summary>
-        <div class="shard-overview">
+        <div class="shard-overview" title={shards.suits_with_shards === 1 ? '1 exemplaire équipé' : count.format(shards.suits_with_shards) + ' exemplaires équipés'}>
           <strong>Éclats d’Archonte</strong>
-          <span>{count.format(shards.installed)} installés sur {count.format(shards.suits_with_shards)} exemplaires
-            · {count.format(BigInt(shards.unsocketed))} disponibles
-            {#if shards.unknown_installed} · {count.format(shards.unknown_installed)} installés de couleur inconnue{/if}</span>
+          <span>{@render shardCounts(shards)}</span>
+          {#if shards.unknown_installed}<span>{count.format(shards.unknown_installed)} de couleur inconnue</span>{/if}
         </div>
         {#each shards.stock as row (shardKey(row.kind, row.tauforged))}
           <div class="shard-stock" data-archon-stock={shardKey(row.kind, row.tauforged)}>
@@ -1219,10 +1224,10 @@
             <span>{shardLabel(row.kind, row.tauforged)}</span>
             <strong>{count.format(BigInt(row.total))}</strong>
             <div class="shard-holders">
-              <span>{count.format(row.installed)} installés · {count.format(BigInt(row.unsocketed))} disponibles</span>
+              <span>{@render shardCounts(row)}</span>
               {#each row.holders as holder (shardKey(holder.item_type, holder.copy))}
                 {#if collectionById.has(holder.item_type)}
-                  <button type="button" class="equipment-link" title={'Exemplaire ' + holder.copy} aria-disabled={busy} data-archon-holder={holder.item_type}
+                  <button type="button" aria-haspopup="dialog" title={'Exemplaire ' + holder.copy} aria-disabled={busy} data-archon-holder={holder.item_type}
                     onclick={(event) => showEquipment(holder.item_type, event)}>
                     {holder.name}{holder.count > 1 ? ' ×' + holder.count : ''}
                   </button>
@@ -1319,8 +1324,9 @@
             {#if data?.archon_shards?.copies[row.id]?.length}
               <div class="card-shards">
                 {#each data.archon_shards.copies[row.id] as copy}
-                  <span class="card-shard-copy" data-archon-pips>
-                    {#each copy.slots.filter(Boolean) as shard}{@render shardPip(shard)}{/each}
+                  {@const filled = copy.slots.filter(Boolean)}
+                  <span class="card-shard-copy" data-archon-pips title={filled.length === 1 ? '1 éclat d’Archonte' : filled.length + ' éclats d’Archonte'}>
+                    {#each filled as shard}{@render shardPip(shard)}{/each}
                   </span>
                 {/each}
               </div>
@@ -2337,19 +2343,45 @@
   .breakdown-panel.category-bars { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem .75rem; padding: .625rem; }
   .breakdown-title { grid-column: 1 / -1; color: var(--mastery-secondary); font-family: var(--mastery-display); font-size: .875rem; }
   .breakdown-pairs { display: grid; gap: 0 .5rem; margin-block-start: .25rem; }
-  .mastery-archon { margin-block-end: .875rem; }
-  .shard-panel { display: grid; gap: .5rem; padding: .625rem; }
-  .shard-overview, .shard-holders { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .55rem; }
-  .shard-overview strong, .shard-stock strong { font: 700 .875rem var(--mastery-display); }
-  .shard-overview span, .shard-stock span { color: var(--muted); font-size: .75rem; }
-  .shard-stock { display: grid; grid-template-columns: auto minmax(5rem, 9.375rem) auto minmax(0, 1fr); align-items: start; gap: .5rem; }
-  .shard-stock + .shard-stock { padding-block-start: .375rem; border-block-start: 1px dashed var(--border); }
-  .shard-holders button { padding: .1rem .35rem; border: 1px solid var(--border); border-radius: .28rem; font-size: .68rem; }
+  .mastery-archon { margin-block-end: 1.4rem; }
+  .mastery-archon summary { margin-block-end: .55rem; }
+  .mastery-archon summary::before { inline-size: .95lh; block-size: .95lh; }
+  .shard-panel {
+    --shard-border: light-dark(var(--border), rgb(255 255 255 / .12));
+    display: grid; gap: .5rem; padding: .625rem;
+    color: light-dark(var(--muted), #8d9ab3); font-size: .75rem; line-height: 1rem;
+  }
+  .shard-overview, .shard-holders { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; }
+  .shard-overview { column-gap: .75rem; }
+  .shard-overview strong { font: 600 .875rem/1.25rem var(--mastery-display); color: var(--muted); }
+  .shard-stock { display: grid; grid-template-columns: auto minmax(96px, 150px) auto minmax(0, 1fr); align-items: start; gap: .5rem; }
+  .shard-stock > span { color: var(--muted); }
+  .shard-stock strong { font: 700 .875rem/1.25rem var(--mastery-display); font-variant-numeric: tabular-nums; color: light-dark(#232937, #e8e4dc); }
+  .shard-stock:not(:last-child) { padding-block-end: .375rem; border-block-end: 1px dashed var(--shard-border); }
+  .shard-holders > span:first-child { white-space: nowrap; }
+  .shard-holders button {
+    padding: 0 .375rem; border: 1px solid var(--shard-border); border-radius: .28rem;
+    color: var(--muted); background: transparent; font-size: .68rem; line-height: 1.35;
+    transition: color .15s, border-color .15s;
+  }
+  .shard-holders button:hover { color: var(--accent); border-color: var(--accent); }
   .card-shards { position: absolute; inset-block-end: .375rem; inset-inline-start: .375rem; display: grid; gap: .125rem; }
-  .card-shard-copy { display: flex; align-items: center; gap: .125rem; }
-  .shard-pip { display: inline-grid; place-items: center; inline-size: 16px; block-size: 16px; }
-  .shard-pip:not(:has(:global(img)))::before { content: ''; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--shard-hue, var(--muted)); }
-  .shard-pip[data-archon-tau=true]::before { outline: 1px solid var(--shard-hue, var(--muted)); outline-offset: 1px; }
+  .card-shard-copy { display: flex; align-items: center; gap: 5px; }
+  .shard-pip { display: inline-flex; flex: none; }
+  .shard-pip :global(img) { filter: drop-shadow(0 0 1px rgb(10 14 23 / .85)); }
+  .shard-pip:not(:has(:global(img))) {
+    inline-size: 16px; block-size: 16px; border-radius: 50%;
+    background: color-mix(in oklab, var(--shard-hue, var(--muted)) 72%, transparent);
+    border: 1px solid color-mix(in oklab, var(--shard-hue, var(--muted)) 55%, transparent);
+    box-shadow: 0 0 0 1px rgb(10 14 23 / .4);
+  }
+  .shard-pip[data-archon-tau=true]:not(:has(:global(img))) {
+    inline-size: 15px; block-size: 15px; border-radius: 1px; transform: rotate(45deg);
+    background: var(--shard-hue, var(--muted)); border-color: color-mix(in oklab, var(--shard-hue, white) 45%, white);
+  }
+  .shard-pip[data-kind=unknown]:not(:has(:global(img))) {
+    background: var(--muted); border-color: color-mix(in oklab, var(--muted) 60%, white);
+  }
   .shard-pip[data-kind=crimson] { --shard-hue: #e2465b; }
   .shard-pip[data-kind=amber] { --shard-hue: #e8a63a; }
   .shard-pip[data-kind=azure] { --shard-hue: #3f9ee0; }

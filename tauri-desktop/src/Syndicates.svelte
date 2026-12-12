@@ -269,7 +269,7 @@
             <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
               <path d="M9 2h5v5l-1.8-1.8L9 8.4 7.6 7l3.2-3.2L9 2zM4 4h3v1.5H4v7h7V9.5h1.5V13a.5.5 0 0 1-.5.5H3.5A.5.5 0 0 1 3 13V4.5A.5.5 0 0 1 3.5 4H4z" />
             </svg>
-            Wiki
+            <span>Wiki</span>
           </button>
         {/if}
       </div>
@@ -473,7 +473,7 @@
     gap: .5rem;
   }
   .syndicate-links, .daily-tools { flex-wrap: wrap; }
-  .rank-progress > span { max-inline-size: 70%; text-align: end; }
+  .rank-progress > span { white-space: nowrap; }
   .syndicate-links { margin-inline-start: auto; justify-content: flex-end; }
   .syndicate-rank, .syndicate-links, .rank-progress, .syndicate-targets, .step-heading {
     color: var(--syndicate-muted);
@@ -489,12 +489,13 @@
     background: transparent;
     font-family: var(--electron-display, inherit);
     font-size: .75rem;
+    line-height: 1.5;
     white-space: nowrap;
   }
   .wiki-button:hover { background: var(--bg-hover, light-dark(var(--control), #1f2b3f)); color: var(--text-primary, inherit); }
   .standing-track, .standing-fill { block-size: .375rem; border-radius: 999px; }
   .standing-track {
-    flex: 1 0 1rem;
+    flex: 1;
     background: color-mix(in srgb, var(--syndicate-muted) 25%, transparent);
   }
   .standing-fill { background: var(--accent); }

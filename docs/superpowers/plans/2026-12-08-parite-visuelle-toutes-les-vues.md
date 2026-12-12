@@ -282,6 +282,13 @@ Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentP
 - Référence Electron 06fa6897, AnalysisLedgerTable repéré avec Graphify f0956692. La période pilote les graphiques et le journal. Le type et la recherche limitent le tableau et son export. Les partenaires sont recherchés uniquement dans le journal local. Comparaison sur 4 et 52 échanges synthétiques, à 1 200 et 650 px utiles. Sur quatre lignes, les deux panneaux font 300 px de haut. Dans Edge, le passage à la page 2 affiche 51–52, puis Rubedo ramène à deux lignes, Vente à une seule exportée et Achat à zéro sans modifier les totaux.
 - La correction mesure 480 × 362,75 px dans Electron et 480 × 363,25 dans Edge, puis 349 px de large à 385 px côté Rust. Vérifications des saisies invalides, de la reprise après erreur, de la sauvegarde et du retour de focus. Preuves locales D:/Temp/wfh-ledger-full-*.png et D:/Temp/wfh-trade-editor-*.png. Les libellés français diffèrent en largeur des captures anglaises. Les archives conservent les crédits et taxes. Un objet sans identifiant de jeu reste en texte simple. Validation des paquets ouverte.
 
+### Fissures, réputation et éclats
+
+- Monde. WorldView et useWorldView repérés avec Graphify f0956692, référence Electron 06fa6897. Même horloge, sept fissures synthétiques à 1 200 et 650 px utiles. Les deux clients affichent 5 normales, 6 standard, 1 Acier et 1 Railjack. Première ligne de 30,11 px dans Electron et 30,25 px dans Edge. Repère SP pour les missions difficiles des listes mixtes. Les raccourcis de détachement des sections sont réservés au mode édition, avec accès alternatif par Autres vues. Preuves D:/Temp/wfh-fissures-wide.cjs et wfh-fissures-final.mjs. Les captures directes ont été conservées malgré un avertissement de fermeture du harnais Electron hors du lanceur de tests.
+- Tableau de bord. Badge partagé avec Monde, libellé tronqué sur une ligne et texte complet au survol. Dix modules dans les deux clients, sélection conservée au rechargement à 1 175, 1 050 et 575 px utiles. Preuves D:/Temp/wfhelper-dashboard-pair-8dwrBe.
+- Syndicats. Quatre états de réputation à 1 440 et 760 px, jauge de 6 px à 22,73 % dans les deux composants. Panneau de plafonds supplémentaire côté Rust. Preuves D:/Temp/wfhelper-syndicates-pair-7Sj03R.
+- Maîtrise. À 650 px, panneau des éclats de 98,2 px dans Electron et 98,625 px dans Edge. Quatre éclats dont un inconnu, détail de Rhino, retour du focus, icônes de secours et cas sans couleur identifiée. Relecture avec images synthétiques à 1 280 et 650 px dans D:/Temp/shard-integrated.mjs. Restent les images réelles du candidat, les langues identiques et la recette installée.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
