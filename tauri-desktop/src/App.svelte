@@ -871,7 +871,6 @@
     <search class="filters relic-controls" aria-label="Filtres des reliques" onchange={(event) => {
       if (event.target.closest('.relic-sort')) return;
       limit = 24;
-      selections = {};
     }}>
       <div class="search filter-field">
         <label for="relic-query">Recherche</label>

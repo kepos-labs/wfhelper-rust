@@ -8,7 +8,8 @@
   let busy = $state(false);
   let error = $state('');
   let period = $state('days_90');
-  let rank = $state(null);
+  // null is a real bucket for trades without a reported rank.
+  let rank = $state(undefined);
   let chartWidth = $state(0);
   let hovered = $state(null);
   let series = $state({ median: true, moving_average: true, average_price: false });
@@ -35,9 +36,12 @@
   ];
   const width = $derived(Math.max(480, chartWidth || 900));
   const observations = $derived(history?.[period] ?? []);
-  const ranks = $derived([...new Set(observations.map(point => point.rank))].sort((a, b) => (a ?? -1) - (b ?? -1)));
-  const selectedRank = $derived(ranks.includes(rank) ? rank : ranks[0]);
-  const points = $derived(observations.filter(point => point.rank === selectedRank));
+  const ranks = $derived([...new Set([...(history?.days_90 ?? []), ...(history?.hours_48 ?? [])]
+    .map(point => point.rank ?? null))].sort((a, b) => (a ?? -1) - (b ?? -1)));
+  const selectedRank = $derived(rank === undefined
+    ? ranks.find(value => observations.some(point => (point.rank ?? null) === value))
+    : rank);
+  const points = $derived(observations.filter(point => (point.rank ?? null) === selectedRank));
   const availableTracks = $derived(tracks.filter(track => points.some(point => point[track.key] != null)));
   const model = $derived(buildPlot(points, width, availableTracks));
   const hoveredPoint = $derived(hovered == null ? null : points[hovered]);
@@ -217,7 +221,7 @@
       </div>
     </details>
   {:else}
-    <p class="history-feedback" role="status">Aucune vente conclue sur cette période.</p>
+    <p class="history-feedback" role="status">{selectedRank != null ? 'Aucune vente conclue au rang ' + selectedRank + ' sur cette période.' : 'Aucune vente conclue sur cette période.'}</p>
   {/if}
 </section>
 
