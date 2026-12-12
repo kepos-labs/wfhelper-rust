@@ -6,6 +6,7 @@
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
+  import { rankedRows } from './inventoryRanks.js';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import PetGenetics from './PetGenetics.svelte';
@@ -33,6 +34,8 @@
   const normal = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
+  let modRanks = $state.raw(null);
+  const displayRows = $derived(category ? rows : rankedRows(rows, modRanks, valuation.items));
   let sets = $state.raw([]);
   let animals = $state.raw([]);
   let source = $state(null);
@@ -93,9 +96,9 @@
   let protectionStatus = $state(null);
 
   const grouped = $derived(group === 'sets' ? sets :
-    group === 'all' ? rows : rows.filter((row) => row.group === group));
+    group === 'all' ? displayRows : displayRows.filter((row) => row.group === group));
   const showSetProgress = $derived(group === 'sets' && !completeOnly);
-  const categories = $derived([...new Set(grouped.map((row) => row.category))]
+  const categories = $derived([...new Set((group === 'sets' ? sets : rows.filter(row => group === 'all' || group === row.group)).map((row) => row.category))]
     .sort((a, b) => collator.compare(categoryName(a), categoryName(b)) || collator.compare(a, b)));
   const matches = $derived.by(() => {
     const terms = normal(query.trim()).split(/\s+/).filter(Boolean);
@@ -125,7 +128,8 @@
   const shown = $derived(matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
   const foundryReport = $derived(revision && reservations?.foundry?.revision === revision ? reservations.foundry : null);
   const masteryReport = $derived(revision && reservations?.mastery?.revision === revision ? reservations.mastery : null);
-  const exactStack = $derived(details && rows.filter((row) => row.id === details.id).length === 1);
+  const exactStack = $derived(details && rows.filter((row) => row.id === details.id).length === 1
+    && rows.some(row => row.id === details.id && row.quantity === details.quantity));
   const foundryObject = $derived(details && foundryReport?.items.get(details.id));
   const masteryObject = $derived(details && masteryReport?.items.get(details.id));
   const foundrySet = $derived(details?.parts && foundryReport ? setReservation(details.parts, foundryReport.items) : null);
@@ -286,6 +290,7 @@
     try {
       const snapshot = await invoke('inventory_snapshot', { force, seen: revision });
       if (snapshot) {
+        modRanks = snapshot.mod_ranks ?? null;
         const duplicates = new Map();
         rows = snapshot.rows.map((row) => {
           const prefix = JSON.stringify([row.category, row.id]);
@@ -334,7 +339,7 @@
       incomingId = initialItem.id;
       refresh(true).then(async () => {
         if (incomingId !== initialItem.id) return;
-        const row = rows.find((row) => row.id === initialItem.id && row.quantity > 0n);
+        const row = displayRows.find((row) => row.id === initialItem.id && row.quantity > 0n);
         if (row) {
           if (row.group === 'resources') group = 'resources';
           selected = row.key;
@@ -490,7 +495,7 @@
               {/if}
             </span>
             {#if rankCap !== null}
-              <!-- The shared estimate has no buy/sell orders by rank or individual copy ranks. -->
+              <!-- The shared estimate has no buy/sell orders by rank. -->
               <span class="rank-orders" title="Offres par rang indisponibles">
                 {#each [rankCap, 0] as rank}
                   {#each ['WTS', 'WTB'] as side}
@@ -501,6 +506,13 @@
                   {/each}
                 {/each}
               </span>
+            {/if}
+            {#if row.rank != null && rankCap !== null}
+              <span class="item-rank-bar" aria-hidden="true"><span class:max={row.rank === rankCap} style:width={100 * row.rank / rankCap + '%'}></span></span>
+              <span class="item-rank-text" aria-label={'Rang ' + row.rank + ' sur ' + rankCap}>{row.rank}/{rankCap}</span>
+            {:else if row.rank !== undefined}
+              <span class="item-rank-text">{row.rank === null ? 'Rang inconnu' : 'Rang ' + row.rank}</span>
+            {:else if rankCap !== null}
               <span class="item-rank-text" title="Rang individuel indisponible">Rang max. {rankCap}</span>
             {/if}
           </span>
@@ -519,7 +531,7 @@
         {#each shown as row (row.key)}
           <tr class:selected={selected === row.key}>
             <th scope="row"><button class="row-name" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}><RelicImage image={row.image} fallback={row.fallback_image} size={24} />{row.name}</button></th>
-            <td>{displayCategory(row)}</td>
+            <td>{displayCategory(row)}{#if row.rank !== undefined} · {row.rank === null ? 'Rang inconnu' : 'Rang ' + row.rank}{/if}</td>
             {#if showSetProgress}<td>{number.format(row.missingTypes)}</td>{/if}
             <td>{number.format(row.quantity)}</td>
           </tr>
@@ -540,6 +552,9 @@
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? 'ensembles complets' : 'en stock'}</p></div></div>
     <code>{details.id}</code>
+    {#if details.rank !== undefined}
+      <p>{details.rank === null ? 'Rang inconnu' : 'Rang ' + details.rank} · {number.format(details.quantity)} à ce rang</p>
+    {/if}
     <button onclick={closeDetail}>Fermer le détail</button>
     {#if details.build}
       {#if details.build.parts.length}
@@ -615,6 +630,7 @@
       {#key protectionKey(details)}
         <details class="stock-reservations">
           <summary>Protection manuelle pour la revente</summary>
+          {#if details.rank !== undefined}<p>Cette protection s’applique à tous les rangs de ce mod.</p>{/if}
           <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
             <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
             <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
@@ -744,6 +760,9 @@
   }
   .inventory-rank-order-box strong { font: 700 .86rem/1.05 var(--electron-display); letter-spacing: .01em; color: var(--accent); }
   .item-rank-text { font-size: .72rem; color: var(--muted); }
+  .item-rank-bar { margin-top: .2rem; height: .28rem; width: 100%; overflow: hidden; border-radius: 999px; background: var(--border); }
+  .item-rank-bar span { display: block; height: 100%; background: var(--warning); border-radius: inherit; }
+  .item-rank-bar .max { background: var(--success); }
   .resource-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
     gap: .75rem;

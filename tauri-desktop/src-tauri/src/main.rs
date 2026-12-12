@@ -9,6 +9,7 @@ mod arbitration_reminders;
 mod foundry_view;
 mod history_view;
 mod inventory_follow;
+mod inventory_mod_ranks;
 mod inventory_source;
 mod inventory_sets;
 mod pet_genetics;
@@ -223,6 +224,7 @@ struct InventoryRow {
 #[derive(Serialize)]
 struct InventorySnapshot {
     rows: Vec<InventoryRow>,
+    mod_ranks: Option<inventory_mod_ranks::ById>,
     sets: Vec<inventory_sets::PrimeSet>,
     pet_genetics: Vec<pet_genetics::Animal>,
     source: Option<u64>,
@@ -721,6 +723,22 @@ fn inventory_stacks_keep_only_unassembled_modular_copies() {
     assert_eq!(visible[0].quantity, "2");
 }
 
+fn project_inventory_snapshot(
+    inventory: &Inventory,
+    revision: Option<String>,
+    warning: Option<String>,
+) -> InventorySnapshot {
+    InventorySnapshot {
+        rows: inventory_display_rows(inventory),
+        mod_ranks: inventory_mod_ranks::project(inventory),
+        sets: inventory_sets::prime_sets(inventory),
+        pet_genetics: pet_genetics::project(inventory.snapshot()),
+        source: source_time(inventory),
+        revision,
+        warning,
+    }
+}
+
 #[tauri::command]
 async fn inventory_snapshot(
     app: tauri::AppHandle,
@@ -741,15 +759,7 @@ async fn inventory_snapshot(
         if !force && seen == revision {
             return Ok(None);
         }
-        let rows = inventory_display_rows(inventory);
-        Ok(Some(InventorySnapshot {
-            rows,
-            sets: inventory_sets::prime_sets(inventory),
-            pet_genetics: pet_genetics::project(inventory.snapshot()),
-            source: source_time(inventory),
-            revision,
-            warning,
-        }))
+        Ok(Some(project_inventory_snapshot(inventory, revision, warning)))
     })
     .await
     .map_err(|error| error.to_string())?
