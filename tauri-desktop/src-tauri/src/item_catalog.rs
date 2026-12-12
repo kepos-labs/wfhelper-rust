@@ -154,7 +154,9 @@ pub(crate) fn component_blueprints<'a>(
         .collect();
     if !active.is_empty() { return active; }
     BLUEPRINT_PRODUCTS.iter()
-        .filter_map(|&(key, product)| (product == id).then_some(key))
+        .filter_map(|&(key, product)| {
+            (product == id && !recipes.is_some_and(|book| book.contains_key(key))).then_some(key)
+        })
         .collect()
 }
 

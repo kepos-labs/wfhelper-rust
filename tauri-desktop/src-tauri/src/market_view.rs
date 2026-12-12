@@ -833,6 +833,12 @@ mod tests {
             {"slug":"second","gameRef":"/Lotus/Conflict"}
         ]}"#).unwrap();
         assert_eq!(component_listing(&catalog, part, None).unwrap().slug, "rhino_prime_neuroptics_blueprint");
+        let reassigned = wfhelper_rust::recipes::parse_recipe_export(&serde_json::json!({
+            "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint": {
+                "resultType": "/Lotus/Other", "ingredients": []
+            }
+        })).unwrap();
+        assert!(component_listing(&catalog, part, Some(&reassigned)).is_none());
         let mut book = wfhelper_rust::recipes::parse_recipe_export(&serde_json::json!({
             "/Lotus/NewBp": {"resultType":part,"ingredients":[]},
             "/Lotus/AltBp": {"resultType":"/Lotus/Other","ingredients":[]}
