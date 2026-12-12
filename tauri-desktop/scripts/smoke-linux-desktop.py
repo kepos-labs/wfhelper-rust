@@ -385,11 +385,14 @@ if mode in {"syndicate-offline-parent", "syndicate-baro-expiry"}:
         click(summary, "Historique chez Baro")
         includes_content(modal, "En vente chez Baro · offre observée pendant la visite active")
         seen = includes_content(modal, "Dernière apparition enregistrée")
-        previous = seen.name or seen.queryText().getText(0, -1)
+        # WebKit may return the whole dialog. Keep just the dated history line.
+        previous = next(line.strip() for line in (seen.name or seen.queryText().getText(0, -1)).splitlines()
+                        if line.strip().startswith("Dernière apparition enregistrée · "))
+        assert previous.removeprefix("Dernière apparition enregistrée · ").strip()
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             if not any("En vente chez Baro ·" in label for _, _, label in descendants(modal) if label):
-                visible_content(modal, previous)
+                includes_content(modal, " ".join(previous.split()))
                 print("Verified that the Forma sale expired while the last Baro appearance remained visible.")
                 sys.exit(0)
             time.sleep(0.25)

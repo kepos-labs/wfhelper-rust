@@ -491,18 +491,22 @@ jobs:
                     export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
                     export NO_PROXY=127.0.0.1,localhost
                   fi
-                  if [[ $mode == mastery-*-prices || $mode == syndicate-* ]]; then
+                  if [[ $mode == syndicate-* ]]; then
                     set -- "$@" "$fixture"
                     export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
                     export NO_PROXY=127.0.0.1,localhost
                   fi
-                  if [[ $mode == mastery-collection ]]; then
+                  if [[ $mode == mastery-collection || $mode == mastery-*-prices ]]; then
                     cp "$fixture" "$XDG_DATA_HOME/mastery-inventory.json"
-                    /usr/bin/python3 - "$XDG_DATA_HOME/mastery-inventory.json" <<\PY
+                    /usr/bin/python3 - "$XDG_DATA_HOME/mastery-inventory.json" "$mode" <<\PY
           import json, pathlib, sys
           path = pathlib.Path(sys.argv[1])
           inventory = json.loads(path.read_text())
-          inventory["XPInfo"] = [{"ItemType": "/Lotus/Powersuits/Rhino/Rhino", "XP": 900000}]
+          if sys.argv[2] == "mastery-collection":
+              inventory["XPInfo"] = [{"ItemType": "/Lotus/Powersuits/Rhino/Rhino", "XP": 900000}]
+          else:
+              # Supply the non-tradable ingredient to isolate the missing Neuroptics quote.
+              inventory["MiscItems"].append({"ItemType": "/Lotus/Types/Items/MiscItems/OrokinCell", "ItemCount": 3})
           path.write_text(json.dumps(inventory))
           PY
                     set -- "$@" "$XDG_DATA_HOME/mastery-inventory.json"

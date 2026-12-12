@@ -641,7 +641,7 @@ async function exerciseSharedSyndicateSacrifice() {
         const forma = document.querySelector('.syndicate-plan [data-syndicate-total-item="/Lotus/Types/Items/MiscItems/Forma"]');
         return selected('ArbitersSyndicate') && selected('CephalonSudaSyndicate')
           && document.querySelector('[data-syndicate-card="ArbitersSyndicate"] .standing-unknown')
-          && document.querySelector('.syndicate-plan .plan-pool')?.textContent.includes('Réputation inconnue')
+          && document.querySelector('.syndicate-plan .plan-pool .plan-muted')?.textContent.replace(/\\s+/g, ' ').trim() === 'Au moins 17 000 points'
           && forma?.querySelector('.shortage')?.textContent.trim() === '1 / 2'
           && localStorage.getItem('wfhelper-rust:syndicate-goals') === ${text(savedGoals)};
       })()
