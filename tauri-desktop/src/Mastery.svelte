@@ -89,7 +89,7 @@
   let bulkPricesBusy = $state(false);
   let bulkPriceWarning = $state('');
   let detailId = $state(null);
-  let partDetail = $state.raw(null);
+  let partSelection = $state.raw(null);
   let partTrigger;
   let linkError = $state('');
   let linkedId = $state(null);
@@ -357,22 +357,31 @@
     event.currentTarget.querySelector('.card-trigger')?.focus({ preventScroll: true });
   }
 
-  function showComponent(part, parent, event) {
+  function showComponent(part, parent, event, source = 'collection') {
     partTrigger = event.currentTarget;
-    partDetail = { part, parent };
+    partSelection = { part, parent, source };
   }
 
-  function showObjectiveComponent(part, parent, event) {
-    const component = parent.components?.find(row => row.id === part.id);
+  const partDetail = $derived.by(() => {
+    if (!partSelection) return null;
+    const { part: initial, parent: original, source } = partSelection;
+    const parent = collectionById.get(original.id) ?? original;
+    const component = parent.components?.find(row => row.id === initial.id);
+    const unknown = { ...initial, available: null, state: 'unknown' };
+    if (!trustedAccount) return { parent, part: unknown };
+    if (source === 'collection') return { parent, part: component ?? unknown };
+    const goal = materialPlan?.goals.find(row => row.id === parent.id);
+    const part = goal?.[source]?.find(row => row.id === initial.id);
+    if (!part || part.missing == null) return { parent, part: unknown };
     let state = 'owned';
     if (BigInt(part.missing) > 0n) {
       state = component?.state === 'blueprint' || component?.state === 'building' ? component.state : 'missing';
     }
-    showComponent({
+    return { parent, part: {
       id: part.id, name: part.name, available: part.owned, needed: BigInt(part.needed),
       state, tradable: component?.tradable,
-    }, parent, event);
-  }
+    } };
+  });
 
   function objectiveComponentTiles(item) {
     const components = new Map((item.components ?? []).map(component => [component.id, component]));
@@ -394,7 +403,7 @@
   }
 
   function closeComponent() {
-    partDetail = null;
+    partSelection = null;
     if (partTrigger?.isConnected) partTrigger.focus({ preventScroll: true });
     partTrigger = null;
   }
@@ -1692,7 +1701,7 @@
     {#snippet objectiveMaterialButton(part, item, detailed)}
       {@const quantityId = `objective-quantity-${encodeURIComponent(item.id)}:${encodeURIComponent(part.id)}:${detailed ? 'detail' : 'preview'}`}
       <button type="button" class="planner-chip-button" aria-label={(detailed ? 'Sources · ' : 'Ouvrir la fiche de ') + part.name}
-        aria-describedby={quantityId} aria-haspopup="dialog" onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button>
+        aria-describedby={quantityId} aria-haspopup="dialog" onclick={(event) => showComponent(part, item, event, 'requirements')}>{part.name}</button>
       <span class="visually-hidden" id={quantityId}>{count.format(BigInt(part.owned))} en stock, {count.format(BigInt(part.needed))} requis</span>
     {/snippet}
     {#snippet objectiveRow(item)}
@@ -1741,7 +1750,7 @@
             <div class="planner-parts-strip">
               {#each componentTiles as {part, art, state} (part.id)}
                 <button type="button" class="planner-part" class:short={state === 'missing'} data-part-state={state}
-                  aria-label={'Ouvrir la fiche de ' + part.name} aria-haspopup="dialog" onclick={(event) => showObjectiveComponent(part, item, event)}>
+                  aria-label={'Ouvrir la fiche de ' + part.name} aria-haspopup="dialog" onclick={(event) => showComponent(part, item, event, 'parts')}>
                   <span class="planner-part-art" aria-hidden="true">{@render itemArt(art ?? {})}</span>
                   {#if state !== 'missing'}
                     {@const stateLabel = state === 'recipe' ? 'Schéma en stock' : componentStateLabels[state]}
@@ -1790,7 +1799,7 @@
               <dl class="objective-parts">
                 {#each goalParts as part (part.id)}
                   <div><dt title={part.id}><button type="button" class="equipment-link" aria-label={'Sources · ' + part.name} aria-haspopup="dialog"
-                    onclick={(event) => showObjectiveComponent(part, item, event)}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
+                onclick={(event) => showComponent(part, item, event, 'parts')}>{part.name}</button></dt><dd>{count.format(BigInt(part.owned))} / {count.format(BigInt(part.needed))}</dd></div>
                 {/each}
               </dl>
             </details>
