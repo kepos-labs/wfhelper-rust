@@ -133,6 +133,22 @@ pub(crate) fn description(id: &str) -> Option<&'static str> {
     Some(DESCRIPTIONS[index].1)
 }
 
+/// Prefer the active generation, even if its recipes aren't sold on the market.
+pub(crate) fn component_blueprints<'a>(
+    id: &str,
+    recipes: Option<&'a wfhelper_rust::recipes::RecipeBook>,
+) -> Vec<&'a str> {
+    let active: Vec<_> = recipes.into_iter().flatten()
+        .filter(|(_, recipe)| recipe.product == id)
+        .map(|(key, _)| key.as_str())
+        .collect();
+    if !active.is_empty() { return active; }
+    include_str!("item_catalog/blueprint-products.tsv").lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter_map(|(key, product)| (product == id).then_some(key))
+        .collect()
+}
+
 pub(crate) fn mastery_category(id: &str) -> Option<&'static str> {
     static CATEGORIES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
         include_str!("item_catalog/mastery-categories.tsv")

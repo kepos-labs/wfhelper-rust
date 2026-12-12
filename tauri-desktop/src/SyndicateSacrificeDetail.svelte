@@ -105,7 +105,7 @@
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = (target, page, ownedRelicSources) => invoke('wiki_search', {
-    query: target.name, itemId: target.id, mode: 'item', exact: true, page, reload: false, ownedRelicSources,
+    query: target.name, itemId: target.id, mode: 'item', exact: true, component: target.id !== item.id, page, reload: false, ownedRelicSources,
   });
   const searchRecipe = (id, quantity, revision) => invoke('item_recipe_tree', {
     itemId: id, quantity, excludePending: excludeFoundryClaims(), expectedInventoryRevision: revision,
@@ -134,6 +134,7 @@
         if (modalClosed || acquisition[item.id] !== sources) return;
         if (response.page != null && response.page !== page) throw new Error('Page inattendue');
         sources.rows = [...(sources.rows ?? []), ...response.rows];
+        sources.blueprint = response.blueprint_source;
         sources.total = response.total ?? sources.rows.length;
         sources.next = page + 1 < (response.pages ?? 1) ? page + 1 : null;
       } while (all && sources.expanded && sources.next != null);
@@ -978,7 +979,7 @@
           </div>
         </header>
         <div class="sacrifice-body">
-          <h3>Sources d’acquisition</h3>
+          <h3>{acquisition[part.id]?.blueprint ? 'Sources du schéma' : 'Sources d’acquisition'}</h3>
           {@render acquisitionList(part, acquisition[part.id])}
           {@render marketPrice(part, prices[part.id])}
         </div>

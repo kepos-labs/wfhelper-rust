@@ -187,7 +187,7 @@
     if (!hasGameRef(material?.id)) return;
     let active = true;
     void invoke('wiki_search', {
-      query: material.name, itemId: material.id, mode: 'item', exact: true, page: 0, reload: false, ownedRelicSources,
+      query: material.name, itemId: material.id, mode: 'item', exact: true, component: true, page: 0, reload: false, ownedRelicSources,
     }).then(result => {
       if (active && selectedMaterial === material) componentSources = result;
     }).catch(() => {
@@ -469,7 +469,7 @@
           {:else if !componentSources}
             <p>Recherche des sources de butin…</p>
           {:else if componentSources.rows.length}
-            <h4>Sources de butin</h4>
+            <h4>{componentSources.blueprint_source ? 'Sources du schéma' : 'Sources de butin'}</h4>
             <ul class="component-drops">
               {#each showAllSources ? componentSources.rows : componentSources.rows.slice(0, 5) as source}
                 <li>

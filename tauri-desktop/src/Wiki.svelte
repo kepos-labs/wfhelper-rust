@@ -129,7 +129,8 @@
     error = '';
     try {
       const result = await invoke('wiki_search', {
-        query: criteria.query, mode: criteria.mode, itemId: criteria.itemId, exact: criteria.exact ?? false, page, reload,
+        query: criteria.query, mode: criteria.mode, itemId: criteria.itemId, exact: criteria.exact ?? false,
+        component: criteria.mode === 'item' && !!criteria.itemId, page, reload,
       });
       if (active !== request) return false;
       data = result;
@@ -315,7 +316,7 @@
       </table>
     </div>
   {:else}
-    <p id="wiki-results" class:sr-only={!submitted.exact && data.pages <= 1} role="status" tabindex="-1" bind:this={resultHeading}>{format.format(data.total)} résultat{data.total === 1 ? '' : 's'} · {submitted.query}</p>
+    <p id="wiki-results" class:sr-only={!submitted.exact && data.pages <= 1} role="status" tabindex="-1" bind:this={resultHeading}>{format.format(data.total)} résultat{data.total === 1 ? '' : 's'} · {data.blueprint_source ? 'Sources du schéma · ' : ''}{submitted.query}</p>
     {#if !data.rows.length && !spawn && !data.enemy}<p class="wiki-placeholder">Aucun résultat pour « {submitted.query} ».</p>{/if}
   {/if}
   {#if !data.relic && data.rows.length}

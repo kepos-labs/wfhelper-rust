@@ -16,7 +16,7 @@
     dialog.showModal();
     heading.focus({ preventScroll: true });
     let active = true;
-    void invoke('wiki_search', { query: part.name, itemId: part.id, mode: 'item', exact: true, page: 0, reload: false })
+    void invoke('wiki_search', { query: part.name, itemId: part.id, mode: 'item', exact: true, component: true, page: 0, reload: false })
       .then(result => { if (active) sources = result; })
       .catch(() => { if (active) sourceError = true; });
     void invoke('world_market_price', { gameRef: part.id, component: true })
@@ -48,7 +48,7 @@
     </div>
   </header>
   <section aria-label="Sources de butin">
-    <h3>Sources de butin</h3>
+    <h3>{sources?.blueprint_source ? 'Sources du schéma' : 'Sources de butin'}</h3>
     {#if sourceError}<p role="status">Sources indisponibles.</p>
     {:else if sources == null}<p role="status">Chargement des sources…</p>
     {:else if sources.rows.length}

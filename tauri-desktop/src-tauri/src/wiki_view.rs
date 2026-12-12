@@ -214,6 +214,7 @@ struct Row<'a> {
 
 #[derive(Serialize)]
 struct Page<'a> {
+    blueprint_source: bool,
     stale: bool,
     checked_at: Option<u64>,
     rows: Vec<Row<'a>>,
@@ -308,6 +309,7 @@ pub(crate) async fn wiki_search(
     item_id: Option<String>,
     owned_relic_sources: Option<Vec<String>>,
     codex_order: Option<bool>,
+    component: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     // This relation is bundled metadata. Return it before taking the drop
     // catalogue lock or fetching the public tables.
@@ -331,13 +333,25 @@ pub(crate) async fn wiki_search(
         let directory = app.path().app_cache_dir().ok();
         let cached = state.get(directory.as_deref(), reload)?;
         let (table, relics) = (&cached.table, &cached.relics);
-        let query = if mode == SearchMode::Item && exact == Some(true) {
+        let mut query = if mode == SearchMode::Item && exact == Some(true) {
             item_id
                 .as_deref()
                 .map_or(query.as_str(), |id| source_query(table, &query, id))
         } else {
             query.as_str()
         };
+        let mut blueprint_source = false;
+        if component == Some(true) && mode == SearchMode::Item && exact == Some(true) && query.is_empty() {
+            if let Some(id) = item_id.as_deref() {
+                let library = app.state::<Mutex<crate::Library>>();
+                let library = library.lock().map_err(|error| error.to_string())?;
+                let keys = crate::item_catalog::component_blueprints(id, library.recipes.as_ref());
+                if let [key] = keys.as_slice() {
+                    query = source_query(table, "", key);
+                    blueprint_source = !query.is_empty();
+                }
+            }
+        }
         let mut result = if exact.unwrap_or(false) {
             table.detail(query, mode)
         } else {
@@ -369,6 +383,7 @@ pub(crate) async fn wiki_search(
             .map(|row| row_detail(row, relics))
             .collect();
         serde_json::to_value(Page {
+            blueprint_source,
             stale: cached.stale,
             checked_at: cached.checked_at,
             rows,

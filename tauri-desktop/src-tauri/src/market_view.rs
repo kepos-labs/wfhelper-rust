@@ -653,28 +653,11 @@ fn component_listing<'a>(
     if catalog.contains_game_ref(id) {
         return listing(id);
     }
-    let mut matched = None;
-    let mut consider = |key: &str| {
-        if catalog.contains_game_ref(key) {
-            if matched.is_some() { return None; }
-            matched = Some(listing(key)?);
-        }
-        Some(())
-    };
-    let mut has_recipe = false;
-    for (key, recipe) in recipes.into_iter().flatten() {
-        if recipe.product == id {
-            has_recipe = true;
-            consider(key)?;
-        }
-    }
-    if !has_recipe {
-        for line in include_str!("item_catalog/blueprint-products.tsv").lines() {
-            let Some((key, product)) = line.split_once('\t') else { continue };
-            if product == id { consider(key)?; }
-        }
-    }
-    matched
+    let mut candidates = crate::item_catalog::component_blueprints(id, recipes)
+        .into_iter().filter(|key| catalog.contains_game_ref(key));
+    let first = candidates.next()?;
+    if candidates.next().is_some() { return None; }
+    listing(first)
 }
 
 #[tauri::command]
