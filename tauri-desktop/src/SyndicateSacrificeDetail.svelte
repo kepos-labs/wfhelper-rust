@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick, untrack } from 'svelte';
+  import { dialogBackdrop } from './dialogBackdrop.js';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import { sourceRelic } from './relicSource.js';
@@ -186,15 +187,11 @@
   }
 
   onMount(() => {
-    let removeBackdropFallback;
-    if ('closedBy' in dialog) dialog.closedBy = 'any';
-    else removeBackdropFallback = listenForBackdropDismiss(dialog);
     dialog.showModal();
     void showBaro();
     void loadSources(item);
     return () => {
       modalClosed = true;
-      removeBackdropFallback?.();
     };
   });
 
@@ -485,29 +482,6 @@
     if (dismissNestedDetails()) event.preventDefault();
   }
 
-  function listenForBackdropDismiss(element) {
-    let pressOutside = false;
-    function isBackdrop(event) {
-      if (event.target !== element) return false;
-      const { left, right, top, bottom } = element.getBoundingClientRect();
-      return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
-    }
-    function pointerDown(event) {
-      pressOutside = event.isPrimary && event.button === 0 && isBackdrop(event);
-    }
-    function click(event) {
-      const shouldDismiss = pressOutside && isBackdrop(event);
-      pressOutside = false;
-      if (shouldDismiss && !dismissNestedDetails()) element.close();
-    }
-    element.addEventListener('pointerdown', pointerDown);
-    element.addEventListener('click', click);
-    return () => {
-      element.removeEventListener('pointerdown', pointerDown);
-      element.removeEventListener('click', click);
-    };
-  }
-
   function rememberRecipeButton(button, key) {
     recipeButtons.set(key, button);
     return { destroy: () => { if (recipeButtons.get(key) === button) recipeButtons.delete(key); } };
@@ -743,7 +717,7 @@
   {/if}
 {/snippet}
 
-<dialog bind:this={dialog} data-sacrifice-detail class:recipe-mode={recipeVisible && !parentDetail} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
+<dialog use:dialogBackdrop bind:this={dialog} data-sacrifice-detail class:recipe-mode={recipeVisible && !parentDetail} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
   <div class="main-panel">
   <header class="sacrifice-header">
     <div class="sacrifice-image">

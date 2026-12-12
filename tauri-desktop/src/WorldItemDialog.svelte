@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
+  import { dialogBackdrop } from './dialogBackdrop.js';
   import { sourceRelic } from './relicSource.js';
   import { relicIcons } from './relicIcons.js';
   import { sortRelicRewards } from './relicSort.js';
@@ -368,7 +369,7 @@
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
 {:else}
-<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog}
+<dialog use:dialogBackdrop bind:this={dialog} onclose={close} oncancel={cancelDialog}
   onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) cancelDialog(event); }}
   aria-labelledby="world-item-title" class:with-component={selectedMaterial != null}>
   <div class="equipment-panel">

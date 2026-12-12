@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { dialogBackdrop } from './dialogBackdrop.js';
   import { invoke } from '@tauri-apps/api/core';
 
   let { part, parent, stateLabel, onSources, onClose } = $props();
@@ -32,7 +33,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="mastery-component-heading">
+<dialog use:dialogBackdrop bind:this={dialog} onclose={onClose} aria-labelledby="mastery-component-heading">
   <header>
     <div>
       <h2 id="mastery-component-heading" tabindex="-1" bind:this={heading}>{part.name}</h2>
