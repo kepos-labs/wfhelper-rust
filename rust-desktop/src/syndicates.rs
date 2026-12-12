@@ -208,11 +208,12 @@ impl Meta {
         entry: &Value,
         affiliations_present: bool,
     ) -> SyndicateStatus {
-        let level = entry.get("Title").map_or(Some(0), integer);
-        let standing = entry.get("Standing").map_or_else(
-            || (level == Some(0)).then_some(0),
-            integer,
-        );
+        // An unlisted faction starts neutral. A partial affiliation is not a new faction.
+        let (level, standing) = if entry.is_null() && affiliations_present {
+            (Some(0), Some(0))
+        } else {
+            (integer(&entry["Title"]), integer(&entry["Standing"]))
+        };
         let level_known = affiliations_present && level.is_some();
         let standing_known = level_known && standing.is_some();
         let level = level.unwrap_or(0);
@@ -591,6 +592,8 @@ mod tests {
                 {"Tag":"ArbitersSyndicate","Standing":{},"Title":1},
                 {"Tag":"CephalonSudaSyndicate","Title":1},
                 {"Tag":"RedVeilSyndicate","Standing":0,"Title":0},
+                {"Tag":"SteelMeridianSyndicate","Standing":10000},
+                {"Tag":"PerrinSyndicate","Title":0},
             ]
         }))
         .unwrap();
@@ -608,6 +611,11 @@ mod tests {
         assert!(row("RedVeilSyndicate").standing_known);
         assert_eq!(row("RedVeilSyndicate").standing, 0);
         assert!(row("NewLokaSyndicate").standing_known);
+        assert!(!row("SteelMeridianSyndicate").level_known);
+        assert!(row("SteelMeridianSyndicate").steps.is_empty());
+        assert!(row("PerrinSyndicate").level_known);
+        assert!(!row("PerrinSyndicate").standing_known);
+        assert_eq!(row("CephalonSudaSyndicate").steps[1].standing_needed, 44_000);
     }
 
     #[test]

@@ -657,9 +657,9 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
                 syndicates::SyndicateKind::OpenWorld => "Mondes ouverts",
                 syndicates::SyndicateKind::Other => "Autres",
             };
-            let steps: Vec<_> = row.steps.iter().map(|step| json!({
+            let steps: Vec<_> = row.steps.iter().enumerate().map(|(index, step)| json!({
                 "level": step.level, "title": step.title,
-                "standing": row.standing_known.then_some(step.standing_needed),
+                "standing": (row.standing_known || index > 0).then_some(step.standing_needed),
                 "credits": step.credits, "initiation": step.initiation,
                 "items": step.items.iter().map(|item| {
                     let metadata = item_catalog::presentation(&item.item_type);

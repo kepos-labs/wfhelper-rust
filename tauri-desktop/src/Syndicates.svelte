@@ -61,11 +61,12 @@
     const goalPools = new Map();
     const conflicts = new Map();
     for (const { row, steps } of plans) {
-      const pool = goalPools.get(row.dailyBin) ?? { id: row.dailyBin, names: [], standing: 0 };
+      const pool = goalPools.get(row.dailyBin) ?? { id: row.dailyBin, names: [], standing: 0, partial: false };
       pool.names.push(row.name);
       for (const step of steps) {
         credits += step.credits;
-        pool.standing = pool.standing == null || step.standing == null ? null : pool.standing + step.standing;
+        if (step.standing == null) pool.partial = true;
+        else pool.standing += step.standing;
         for (const item of step.items) {
           const previous = items.get(item.id);
           items.set(item.id, { ...item, count: item.count + (previous?.count ?? 0) });
@@ -379,10 +380,10 @@
         {#each totals.pools as pool (pool.id)}
           {@const remaining = poolsById.get(pool.id)?.remaining ?? null}
           {@const name = pool.names.join(', ')}
-          {#if pool.standing == null}
+          {#if pool.partial}
             <div class="plan-row plan-pool" data-syndicate-pool={pool.id}>
               <span class="plan-label" title={name}>{name}</span>
-              <span class="plan-muted">Réputation inconnue</span>
+              <span class="plan-muted">{pool.standing ? 'Au moins ' + count.format(pool.standing) + ' points' : 'Réputation inconnue'}</span>
             </div>
           {:else}
           {@const days = estimate(pool.standing, remaining)}
