@@ -387,6 +387,8 @@ async function seedSyndicateRecipes() {
   });
   const yareli = JSON.parse(await readFile(new URL('./fixtures/foundry-yareli.json', import.meta.url), 'utf8'));
   await writeFile(join(directory, 'catalogue-recettes-tauri.json'), JSON.stringify({
+    '/Lotus/Types/Recipes/Components/FormaBlueprint': recipe(
+      '/Lotus/Types/Items/MiscItems/Forma', '/Lotus/Types/Items/MiscItems/OrokinCell', 1),
     [bladeBlueprint]: recipe(blade, gallium, 4),
     '/Lotus/Types/Recipes/Weapons/InfTransformClawsBlueprint': recipe(keratinos, blade, 2),
     ...yareli,
@@ -984,8 +986,26 @@ async function exerciseInventoryAndWorkspace() {
     document.querySelector('dialog[open] [aria-label="Quantités du sacrifice"] dd')?.textContent.trim() === ${text(String(count))}
   `);
   await waitFor('the initial Forma stock in the open sacrifice', () => hasForma(1));
-  await writeSnapshot(stock(27, 9, 4));
+  await waitFor('the Orokin Cell component of Forma', () => evaluate(`
+    (() => {
+      const part = [...document.querySelectorAll('dialog[open] .component-list button')]
+        .find(node => node.firstElementChild.textContent.trim() === 'Cellule Orokin');
+      if (!part) return false;
+      if (part.getAttribute('aria-pressed') !== 'true') part.click();
+      return true;
+    })()
+  `));
+  const hasCell = count => evaluate(`
+    document.querySelector('dialog[open] #part-title')?.textContent.trim() === 'Cellule Orokin' &&
+    [...document.querySelectorAll('dialog[open] .part-panel header p')]
+      .some(node => node.textContent.trim() === ${text(`En stock · ${count}/1`)})
+  `);
+  await waitFor('the selected ingredient with empty stock', () => hasCell(0));
+  const updated = JSON.parse(stock(27, 9, 4));
+  updated.MiscItems.push({ ItemType: '/Lotus/Types/Items/MiscItems/OrokinCell', ItemCount: 17 });
+  await writeSnapshot(JSON.stringify(updated));
   await waitFor('the updated Forma stock in the same sacrifice dialog', () => hasForma(4));
+  await waitFor('the same selected ingredient with refreshed stock', () => hasCell(17));
   await closeSacrifice();
   console.log('Installed Windows Syndicates refreshed Forma stock while the sacrifice dialog stayed open.');
   await waitFor('the Forma sacrifice dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));

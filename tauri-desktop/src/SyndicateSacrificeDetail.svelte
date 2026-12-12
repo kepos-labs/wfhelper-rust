@@ -83,8 +83,10 @@
   });
   const showItemDetails = $derived(!recipeVisible && selectedComponent === null);
   let partSelection = $state.raw(null);
-  const part = $derived(showItemDetails && componentRecipes.includes(partSelection?.recipe)
-    ? partSelection.material : null);
+  const part = $derived(showItemDetails && partSelection
+    ? componentRecipes.find(recipe => recipe.blueprint === partSelection.blueprint)
+      ?.materials.find(material => material.id === partSelection.id)
+    : null);
   const priceTarget = $derived(selectedComponent?.node ?? part ?? (showItemDetails ? item : null));
 
   function selectPart(recipe, material, trigger) {
@@ -92,7 +94,7 @@
       partSelection = null;
       return;
     }
-    partSelection = { recipe, material, trigger };
+    partSelection = { blueprint: recipe.blueprint, id: material.id, trigger };
     if (!acquisition[material.id]?.rows) void loadSources(material);
   }
 
@@ -741,6 +743,7 @@
 {/snippet}
 
 <dialog bind:this={dialog} data-sacrifice-detail class:recipe-mode={recipeVisible && !parentDetail} aria-labelledby={parentDetail ? 'sacrifice-parent-title' : 'sacrifice-detail-title'} onclose={onClose} oncancel={cancelDialog}>
+  <div class="main-panel">
   <header class="sacrifice-header">
     <div class="sacrifice-image">
       <RelicImage image={item.image} fallback={item.fallback_image} size={recipeVisible ? 40 : 94} />
@@ -828,15 +831,6 @@
       </section>
     {/if}
 
-    {#if part}
-      <section class="part-panel" aria-labelledby="part-title">
-        <button type="button" class="header-button" aria-label="Fermer la fiche du composant" onclick={closePart}>×</button>
-        <h3 id="part-title">{part.name}</h3>
-        <button type="button" class="header-button" onclick={() => openWiki(part)}>Wiki</button>
-        {@render acquisitionList(part, acquisition[part.id])}
-        {@render marketPrice(part, prices[part.id])}
-      </section>
-    {/if}
     <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
       <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
       <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
@@ -962,6 +956,35 @@
   {/if}
   </div>
   {#if wikiError}<p class="notice wiki-error" role="alert">{wikiError}</p>{/if}
+  </div>
+  {#if part && !parentDetail}
+    {#key part.id}
+      {@const owned = stockFresh && itemPreview.revision === inventoryRevision ? part.available : null}
+      <section class="part-panel" aria-labelledby="part-title">
+        <div class="part-actions">
+          <button type="button" class="header-button" onclick={() => openWiki(part)}>Wiki</button>
+          <button type="button" class="header-button close-button" aria-label="Fermer la fiche du composant" onclick={closePart}>×</button>
+        </div>
+        <header class="sacrifice-header">
+          {#if part.image || part.fallback_image}
+            <div class="sacrifice-image">
+              <RelicImage image={part.image} fallback={part.fallback_image} size={94} />
+            </div>
+          {/if}
+          <div class="sacrifice-identity">
+            <h2 id="part-title">{part.name}</h2>
+            <p>{item.name}</p>
+            <p>En stock · {owned == null ? '—' : treeAmount(owned)}/{treeAmount(part.needed)}</p>
+          </div>
+        </header>
+        <div class="sacrifice-body">
+          <h3>Sources d’acquisition</h3>
+          {@render acquisitionList(part, acquisition[part.id])}
+          {@render marketPrice(part, prices[part.id])}
+        </div>
+      </section>
+    {/key}
+  {/if}
 </dialog>
 
 {#if detailedSource}
@@ -1085,9 +1108,33 @@
   .component-list > button:last-child { border-block-end: 0; }
   .component-list > button:hover { background: var(--control); }
   .component-list > button[aria-pressed=true] { background: var(--selected); }
-  .part-panel { background: var(--control); border-radius: .5rem; padding: .6rem; margin-block: .5rem; }
-  .part-panel > button:first-child { float: right; }
-  .part-panel h3 { display: inline-block; margin: 0 .5rem .5rem 0; }
+  .main-panel { display: contents; }
+  dialog[open]:has(> .part-panel) {
+    display: flex;
+    inline-size: min(1020px, 90vw);
+    overflow: hidden;
+  }
+  dialog:has(> .part-panel) .main-panel {
+    display: block;
+    flex: 1 1 620px;
+    min-inline-size: 0;
+    overflow: auto;
+  }
+  .part-panel {
+    flex: 1 1 400px;
+    min-inline-size: 0;
+    overflow: auto;
+    border-inline-start: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+  .part-actions { display: flex; justify-content: flex-end; gap: .35rem; padding: .7rem .75rem 0; }
+  .part-panel .sacrifice-header { padding-block-start: .4rem; }
+  .part-panel p { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
+  @media (max-width: 720px) {
+    dialog[open]:has(> .part-panel) { flex-direction: column; block-size: 85vh; }
+    dialog:has(> .part-panel) .main-panel, .part-panel { flex: 1; min-block-size: 0; }
+    .part-panel { border-inline-start: 0; border-block-start: 1px solid var(--border); }
+  }
   .component-list .part-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
   .component-list .partial { color: var(--warning); }
   .component-list .covered { color: var(--success); }

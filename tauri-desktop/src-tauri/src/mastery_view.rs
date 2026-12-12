@@ -625,6 +625,8 @@ struct EquipmentRecipe {
 struct EquipmentMaterial {
     id: String,
     name: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
     needed: String,
     available: Option<String>,
 }
@@ -792,11 +794,16 @@ fn equipment_recipes(
                 .ok()
             });
             let material =
-                |id: &str, needed: u64, count: Option<&recipes::Requirement>| EquipmentMaterial {
-                    id: id.into(),
-                    name: crate::item_catalog::name(id).into(),
-                    needed: needed.to_string(),
-                    available: count.map(|count| count.owned.to_string()),
+                |id: &str, needed: u64, count: Option<&recipes::Requirement>| {
+                    let metadata = crate::item_catalog::presentation(id);
+                    EquipmentMaterial {
+                        id: id.into(),
+                        name: metadata.name.into(),
+                        image: metadata.image,
+                        fallback_image: metadata.fallback_image,
+                        needed: needed.to_string(),
+                        available: count.map(|count| count.owned.to_string()),
+                    }
                 };
             let mut materials = vec![material(
                 blueprint,
