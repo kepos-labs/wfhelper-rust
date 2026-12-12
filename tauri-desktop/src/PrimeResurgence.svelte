@@ -71,14 +71,12 @@
           <li>
             <details>
               <summary>{pack.name}{cost(pack) ? ' · ' + cost(pack) : ''}</summary>
-              {#if pack.image}
-                <img src={pack.image} alt="" width="90" height="90" loading="lazy"
-                  onerror={(event) => recoverImage(event, pack)}>
-              {/if}
+              <RelicImage image={pack.image} size={90} />
               {#if pack.equipment?.length}
                 <ul>
                   {#each pack.equipment as item}
                     <li>
+                      <RelicImage image={item.image} fallback={item.fallbackImage} size={32} />
                       <strong>{item.name}</strong>{item.quantity > 1 ? ' × ' + number.format(item.quantity) : ''}
                       {#if item.owned != null} · {item.owned ? 'Possédé' : 'Non possédé'}{/if}
                       {#if item.masterable && onEquipment}
@@ -135,6 +133,6 @@
   .pack-list { display: grid; gap: .45rem; padding-inline-start: 0; list-style: none; }
   .pack-list > li { padding: .55rem .65rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .pack-list summary { cursor: pointer; }
-  .pack-list img { object-fit: contain; }
+  .pack-list li li :global(img) { vertical-align: middle; }
   .pack-list ul { display: grid; gap: .35rem; padding-inline-start: 1.15rem; }
 </style>

@@ -167,6 +167,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
                 (stock, circuit_calendar::plan(&payload, snapshot))
             },
         );
+        let catalog_ready = crate::equipment_catalog::active().is_some();
         let mut current_activities = activities(&payload, now, &stock);
         if let (Some(oracle), Some(bounties)) =
             (bounty_stages::cached_oracle(now), current_activities["bounties"].as_array_mut())
@@ -179,7 +180,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
             "source": state.source_timestamp_ms, "partial": partial, "warning": warning,
             "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
-            "activities": current_activities,
+            "activities": current_activities, "catalogReady": catalog_ready,
         });
         Ok(snapshot)
     }).await.map_err(|error| error.to_string())?

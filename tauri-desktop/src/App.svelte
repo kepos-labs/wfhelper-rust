@@ -598,6 +598,7 @@
     const stopCatalog = watchCatalog(invoke, listen, (status, changed) => {
       catalogStatus = status;
       if (!changed) return;
+      if (status.etag) void updateWorld.catalogReady();
       languageRevision++;
       searchIndex.clear();
       relicRevision = null;

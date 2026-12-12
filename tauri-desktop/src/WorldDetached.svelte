@@ -1,6 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { watchCatalog } from './itemLanguage.js';
+  import { createWorldRefresh } from './worldRefresh.js';
   import World from './World.svelte';
   import WorldAlerts from './WorldAlerts.svelte';
 
@@ -49,27 +52,25 @@
     } finally { if (mounted) pinBusy = false; }
   }
 
-  async function refresh() {
-    if (busy) return;
-    busy = true;
-    try {
-      const snapshot = await invoke('world_snapshot');
-      if (mounted) {
-        data = snapshot;
-        error = '';
-      }
-    } catch (reason) {
-      if (mounted) error = String(reason);
-    } finally { busy = false; }
-  }
+  const updateWorld = createWorldRefresh(() => invoke('world_snapshot'), state => {
+    if (!mounted) return;
+    data = state.data;
+    busy = state.busy;
+    error = state.error;
+  });
+  const refresh = () => updateWorld(true);
 
   onMount(() => {
     mounted = true;
     void readPin();
     const fetchesWorld = panel.id !== 'arbitrations' && panel.id !== 'fissure-alerts';
-    if (fetchesWorld) refresh();
-    const timer = fetchesWorld ? setInterval(refresh, 60_000) : null;
-    return () => { mounted = false; clearInterval(timer); };
+    if (!fetchesWorld) return () => { mounted = false; };
+    const stop = watchCatalog(invoke, listen, (status, changed) => {
+      if (changed && status.etag) void updateWorld.catalogReady();
+    });
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => { mounted = false; clearInterval(timer); stop(); };
   });
 </script>
 
