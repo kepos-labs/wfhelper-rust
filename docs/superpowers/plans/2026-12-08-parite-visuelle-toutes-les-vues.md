@@ -266,6 +266,12 @@ Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentP
 - Missions. Six ouvertures du Schéma de Forma sur la dernière mission, l’historique et le cumul à 1 200 et 650 px, Échap et retour du focus vérifiés. D:/Temp/wfh-mission-detail-{electron,rust}-{latest,entry,totals}-{1200,650}.png. Les détails de produit parent et de négociabilité divergent encore.
 - Réglages, Général. Rendu Electron isolé sur réponses simulées et frontend intégré dans Edge. Carte Inventaire de 350 × 285 contre 354 × 236. Choix des quatre sources Windows, annulation et refus, aide, export et reprise de configuration vérifiés sans modifier de profil. D:/Temp/wfh-general-settings-check-1212/reference.png et wfhelper-settings-general-1440-1212.png. Synchronisation activable, langue globale et comportement au démarrage restent ouverts.
 
+### Partenaires, comparaison annuelle et liens des ventes
+
+- Analyse. Graphify f0956692, sources Electron vérifiées sur 06fa6897. Le classement local reprend partnerRollup et limite le résultat à dix partenaires. Sur les données synthétiques, panneau de 594,375 × 122 puis 650 × 122 px dans les deux clients isolés. Le comparatif annuel mesure 562 × 187 dans Electron et 562,125 × 187,25 dans Edge. Les montants annuels restent entiers et un tiret distingue une période absente. Preuves D:/Temp/wfh-partners-{electron,tauri}-{1200,650}.png, trade-year-1488-1212.png, wfh-partners-years-{1200,650}.png.
+- Valorisation. Une correspondance exacte du catalogue du Marché en mémoire peut compléter une vente sans identifiant de jeu. Aucun envoi des noms de partenaires. Une référence contradictoire empêche la cotation et le lien. Sur le scénario D:/Temp/wfh-analytics-links.mjs, ouverture au clic et retour du focus après Échap, solde de 30, volume de 50. Les objets identifiés uniquement par nom et les cotations par rang restent ouverts.
+- Fiche commune. Passage d’un schéma à son produit, retour et fermeture sur la dernière mission, une entrée et le cumul. Relecture de Monde et des récompenses de reliques à 1 200 et 650 px dans Edge. Scénarios D:/Temp/wfh-parent-{test,world}-integrated.mjs. Les cas de composants ambigus ne proposent aucun parent arbitraire.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
