@@ -438,13 +438,14 @@ if mode == "foundry-set":
     sys.exit(0)
 
 if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
+    modern_layout = mode == "upgrade-after" or os.environ.get("WFHELPER_UPGRADE_FROM") == "0.1.5"
     if mode == "upgrade-before":
         skip_inventory = find(window, "the baseline no-inventory button",
                               lambda role, name: role in BUTTON_ROLES and name == "Continuer sans inventaire",
                               enabled=True)
         activate_button(skip_inventory, "Continuer sans inventaire")
     button(window, "Réglages")
-    if mode == "upgrade-after":
+    if modern_layout:
         button(window, "Apparence")
     scale = find(window, "text scale slider",
                  lambda role, name: role == "slider" and name == "Taille du texte",
@@ -472,7 +473,7 @@ if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
         incarnon = find(window, "Incarnon tab", lambda role, name:
                         role in BUTTON_ROLES and name == "Incarnon", enabled=True)
         activate_button(incarnon, "Incarnon")
-    visible_content(window, "État des armes Incarnon" if mode == "upgrade-after" else "Armes Incarnon")
+    visible_content(window, "État des armes Incarnon" if modern_layout else "Armes Incarnon")
     print(f"Verified the selected Incarnon tab ({mode}).")
     if mode == "upgrade-after":
         verify_upgraded_trade_ledger(window)

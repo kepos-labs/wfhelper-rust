@@ -136,6 +136,7 @@ jobs:
           $publicInstallers = @(
             @{ Version = '0.1.0'; Sha256 = '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849' }
             @{ Version = '0.1.1'; Sha256 = 'df2d53560fd7a2c4ef477a5348dac8dc196ecc5ef911420c6e81f22b7c5df7fd' }
+            @{ Version = '0.1.5'; Sha256 = '4f9bd439c1353fe3dad0dfebb50e2532c0a52c936f96f17fe11a61b22c83768d' }
           )
           $configDir = Join-Path $env:APPDATA 'lab.kepos.wfhelper'
           $preference = Join-Path $configDir 'inventory-source.json'

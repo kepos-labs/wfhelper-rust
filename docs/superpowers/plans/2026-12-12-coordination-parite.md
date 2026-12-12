@@ -51,6 +51,18 @@ La coordination inscrit pour chaque ligne le SHA testé, les résultats et les l
 
 Les autres écarts visuels, les fonctionnalités encore absentes des lots C à F et la validation en jeu des overlays restent suivis dans le projet global. Une régression connue introduite par le candidat reste à examiner. Préparer un bilan des changements cumulés depuis 0.1.5, des limites, des preuves et des points à tester. Attendre une autorisation distincte pour publier et mettre à jour le README de main lors de la publication.
 
+## Relevé du 12 décembre avant les recettes de migration
+
+| Critère | Vérification locale et limites |
+| --- | --- |
+| 1 | Assistant sous Edge à 650 et 1 200 px, attente, reprise, JSON annulé, erroné et valide, suivi explicite et choix sans inventaire. Scénarios synthétiques dans D:/Temp/wfh-integration-rank-1212/final.json. Attente du premier fichier à rejouer sur installation Windows. |
+| 2 | Cartes de mods à 710, 800, 801 et 1 450 px, quantité par rang et retour du focus. Hauteur de 330 px contre 329 dans Electron. Piles et identifiants miroir contrôlés séparément dans le cœur et Tauri. Yareli vérifiée dans D:/Temp/wfh-combined-foundry-retry.log. Offres par rang encore absentes. |
+| 3 | Comparaison des quatre sous-vues à 650 et 1 200 px. Contrôles de bornes sur Arbitrages, Baro et Cycles. La fiche de prime affiche 5–15 et la probabilité de la table (25 %). La fiche Electron indique 0,3 %, écart à conserver dans le suivi. D:/Temp/wfh-016-world-pair et D:/Temp/wfh-bounds-64fb9435-1212. |
+| 4 | Après redémarrage du profil de test, deux objectifs, quatre paliers et 1/2 Forma. Réputation absente avec rang connu, coûts préservés. Rang absent, total incomplet. Tests du cœur sur les deux sacrifices et comparaison avec données simulées dans D:/Temp/wfh-qa2-coord-01a269f3/lot-B.md. |
+| 5 | Sur le catalogue figé, 819 équipements. Deux Nécramechs et Sirocco reclassés, alias résolus avant filtrage des entrées hors catalogue. Jeu commun de cinq entrées créditées pour 28 000 XP. Avec profil synthétique chargé, 1/1 837 dans le Codex et les mêmes 264 fragments incomplets, toutes pages confondues. Sans profil, ne pas déduire zéro. D:/Temp/wfh-codex-64fb9435-f82d/after-check. |
+| 6 | Lith A1 reste exceptionnelle à quatre joueurs. Le rang 10 sans ventes reste sélectionné sur 48 heures. Chez Baro, les quatre raffinements distinguent une quantité absente et un zéro observé. Preuves D:/Temp/wfh-integration-rank-1212 et D:/Temp/wfh-baro-1797075621770. Cache VPS à confirmer sur les paquets. |
+| 7 | Numéro de candidat 0.1.6. Migration depuis les paquets publics 0.1.5 ajoutée aux recettes historiques, empreintes vérifiées contre GitHub. Les résultats du candidat précédent et du ZIP local ne valent pas validation du nouveau SHA. |
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.

@@ -603,7 +603,7 @@ jobs:
             exit 1
           fi
 
-      - name: Preserve the Linux profile when replacing the public 0.1.1 package
+      - name: Preserve Linux profiles when upgrading from 0.1.1 and 0.1.5
         if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
@@ -614,20 +614,9 @@ jobs:
           test "${#images[@]}" -eq 1
           candidate_deb=$(realpath "${debs[0]}")
           candidate_image=$(realpath "${images[0]}")
-          test_root=$(mktemp -d)
-          trap 'rm -rf -- "$test_root"' EXIT
-          release_url=https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.1
-          old_deb=WFHelper-Rust-0.1.1-linux-amd64.deb
-          old_image=WFHelper-Rust-0.1.1-linux-amd64.AppImage
-          curl --fail --silent --show-error --location "$release_url/$old_deb" --output "$test_root/$old_deb"
-          curl --fail --silent --show-error --location "$release_url/$old_image" --output "$test_root/$old_image"
-          (
-            cd "$test_root"
-            printf '%s  %s\n' \
-              d0203077778506f9dcf394afdd158efa7d33cd4ab8b76ab4befe19b722a2d226 "$old_deb" \
-              030faaaba82703fe22d2cddffbf15d84a59b96f697268a25d4d53a2fa7b29f09 "$old_image" | sha256sum --check
-          )
-          chmod +x "$test_root/$old_image" "$candidate_image"
+          profiles=$(mktemp -d)
+          trap 'rm -rf -- "$profiles"' EXIT
+          chmod +x "$candidate_image"
           ledger_fixture=$(realpath tauri-desktop/scripts/fixtures/upgrade-trade-ledger.json)
 
           check_profile() {
@@ -662,29 +651,50 @@ jobs:
           BASH
           }
 
-          sudo dpkg --install "$test_root/$old_deb"
-          check_profile "$test_root/deb-profile" upgrade-before /usr/bin/wfhelper-tauri
-          check_profile "$test_root/deb-profile" upgrade-baseline-restart /usr/bin/wfhelper-tauri
-          deb_preference="$test_root/deb-profile/config/lab.kepos.wfhelper/inventory-source.json"
-          deb_ledger="$(dirname "$deb_preference")/trade-ledger.json"
-          cp "$deb_preference" "$test_root/deb-preference.before.json"
-          cp "$ledger_fixture" "$deb_ledger"
-          sudo dpkg --install "$candidate_deb"
-          cmp "$test_root/deb-preference.before.json" "$deb_preference"
-          cmp "$ledger_fixture" "$deb_ledger"
-          check_profile "$test_root/deb-profile" upgrade-after /usr/bin/wfhelper-tauri
-          cmp "$ledger_fixture" "$deb_ledger"
+          verify_upgrade() {
+            export WFHELPER_UPGRADE_FROM="$1"
+            local test_root="$profiles/$1"
+            local release_url="https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v$1"
+            local old_deb="WFHelper-Rust-$1-linux-amd64.deb"
+            local old_image="WFHelper-Rust-$1-linux-amd64.AppImage"
+            mkdir "$test_root"
+            curl --fail --silent --show-error --location "$release_url/$old_deb" --output "$test_root/$old_deb"
+            curl --fail --silent --show-error --location "$release_url/$old_image" --output "$test_root/$old_image"
+            (
+              cd "$test_root"
+              printf '%s  %s\n' "$2" "$old_deb" "$3" "$old_image" | sha256sum --check
+            )
+            chmod +x "$test_root/$old_image"
+            sudo dpkg --install "$test_root/$old_deb"
+            check_profile "$test_root/deb-profile" upgrade-before /usr/bin/wfhelper-tauri
+            check_profile "$test_root/deb-profile" upgrade-baseline-restart /usr/bin/wfhelper-tauri
+            deb_preference="$test_root/deb-profile/config/lab.kepos.wfhelper/inventory-source.json"
+            deb_ledger="$(dirname "$deb_preference")/trade-ledger.json"
+            cp "$deb_preference" "$test_root/deb-preference.before.json"
+            cp "$ledger_fixture" "$deb_ledger"
+            sudo dpkg --install "$candidate_deb"
+            cmp "$test_root/deb-preference.before.json" "$deb_preference"
+            cmp "$ledger_fixture" "$deb_ledger"
+            check_profile "$test_root/deb-profile" upgrade-after /usr/bin/wfhelper-tauri
+            cmp "$ledger_fixture" "$deb_ledger"
 
-          active_image="$test_root/current.AppImage"
-          cp -p "$test_root/$old_image" "$active_image"
-          check_profile "$test_root/appimage-profile" upgrade-before "$active_image"
-          check_profile "$test_root/appimage-profile" upgrade-baseline-restart "$active_image"
-          image_preference="$test_root/appimage-profile/config/lab.kepos.wfhelper/inventory-source.json"
-          image_ledger="$(dirname "$image_preference")/trade-ledger.json"
-          cp "$image_preference" "$test_root/image-preference.before.json"
-          cp "$ledger_fixture" "$image_ledger"
-          cp -p "$candidate_image" "$active_image"
-          cmp "$ledger_fixture" "$image_ledger"
-          check_profile "$test_root/appimage-profile" upgrade-after "$active_image"
-          cmp "$test_root/image-preference.before.json" "$image_preference"
-          cmp "$ledger_fixture" "$image_ledger"
+            active_image="$test_root/current.AppImage"
+            cp -p "$test_root/$old_image" "$active_image"
+            check_profile "$test_root/appimage-profile" upgrade-before "$active_image"
+            check_profile "$test_root/appimage-profile" upgrade-baseline-restart "$active_image"
+            image_preference="$test_root/appimage-profile/config/lab.kepos.wfhelper/inventory-source.json"
+            image_ledger="$(dirname "$image_preference")/trade-ledger.json"
+            cp "$image_preference" "$test_root/image-preference.before.json"
+            cp "$ledger_fixture" "$image_ledger"
+            cp -p "$candidate_image" "$active_image"
+            cmp "$ledger_fixture" "$image_ledger"
+            check_profile "$test_root/appimage-profile" upgrade-after "$active_image"
+            cmp "$test_root/image-preference.before.json" "$image_preference"
+            cmp "$ledger_fixture" "$image_ledger"
+          }
+          verify_upgrade 0.1.1 \
+            d0203077778506f9dcf394afdd158efa7d33cd4ab8b76ab4befe19b722a2d226 \
+            030faaaba82703fe22d2cddffbf15d84a59b96f697268a25d4d53a2fa7b29f09
+          verify_upgrade 0.1.5 \
+            924025376729d0e36d67f9279fe369935e0e1d0d4acb6ebe46991908588cee35 \
+            d6ea9eead69876ecba12fa1cb42d9a27a5218f6ef3eb7ed85e363c4bdc563040
