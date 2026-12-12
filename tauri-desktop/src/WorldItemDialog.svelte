@@ -11,7 +11,7 @@
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
 
   let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic, detailRevision,
-    names = null, itemActions, itemDetails } = $props();
+    names = null, itemActions, itemDetails, tradeSet = null } = $props();
   let path = $state.raw([]);
   const item = $derived(path.at(-1)?.parent ?? original);
   const parent = $derived(equipment?.parent && equipment.parent.id !== original.id &&
@@ -86,6 +86,18 @@
   let equipment = $state.raw(null);
   let description = $state('');
   let recipes = $state.raw([]);
+  const activeSet = $derived(!path.length && tradeSet?.id === item.id ? tradeSet : null);
+  const groups = $derived.by(() => {
+    if (!activeSet) return recipes;
+    const ingredients = recipes.flatMap(recipe => recipe.materials);
+    const materials = activeSet.parts.map(part => ({
+      ...ingredients.find(row => row.id === part.id), ...part, available: part.owned, needed: part.required,
+    }));
+    const distinct = recipes.filter(recipe => recipe.materials.length !== materials.length ||
+      recipe.materials.some(row => !materials.some(part =>
+        part.id === row.id && part.needed === row.needed && part.available === row.available)));
+    return [{ blueprint: null, materials }, ...distinct];
+  });
   let market = $state.raw(null);
   let relic = $state.raw(null);
   function unknownStock(previous) {
@@ -103,7 +115,7 @@
   let relicQuoteIssue = $state('');
   let selection = $state.raw(null);
   const selectedMaterial = $derived(selection
-    ? recipes.find(recipe => recipe.blueprint === selection.blueprint)
+    ? groups.find(recipe => recipe.blueprint === selection.blueprint)
       ?.materials.find(material => material.id === selection.id)
     : null);
   let componentQuote = $state.raw(null);
@@ -397,6 +409,7 @@
         </div>
       </div>
       <p class="item-status">
+        {#if activeSet}<span>Ensemble · {activeSet.parts_owned}/{activeSet.parts_total}</span>{/if}
         {#if equipment?.prime}<span class="prime">Prime</span>{/if}
         {#if equipment?.vaulted}<span class="vault">En voûte</span>{/if}
         {#if equipment?.mastered}<span class="owned">Maîtrisé</span>
@@ -434,12 +447,13 @@
       {/if}
     </section>
   {/if}
-  {#if recipes.length || equipment?.recipes == null}
-  <section aria-label="Composants">
-    <h3>Composants</h3>
-    {#if recipeStatus}<p role="status">{recipeStatus}</p>{/if}
-    {#each recipes as recipe (recipe.blueprint)}
-      {#if recipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
+  {#if groups.length || equipment?.recipes == null}
+  <section aria-label={activeSet ? 'Pièces échangeables' : 'Composants'}>
+    <h3>{activeSet ? 'Pièces échangeables' : 'Composants'}</h3>
+    {#if recipeStatus && !activeSet}<p role="status">{recipeStatus}</p>{/if}
+    {#each groups as recipe (recipe.blueprint)}
+      {#if activeSet && recipe.blueprint && recipe === groups[1]}<h3>Recette de fabrication</h3>{/if}
+      {#if recipe.blueprint && recipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
       <dl>
         {#each recipe.materials as material (material.id)}
           <div>

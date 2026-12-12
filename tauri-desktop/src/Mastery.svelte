@@ -292,7 +292,8 @@
   const uncoveredMaterials = $derived(sharedMaterials.filter(row => row.partial || row.missing == null || BigInt(row.missing) > 0n));
   const visibleMaterials = $derived(showCoveredMaterials ? sharedMaterials : uncoveredMaterials);
   const plannerGroups = $derived(groupMasteryObjectives(objectives, trustedAccount ? materialPlan?.goals : null, plannerSort));
-  const selectedSet = $derived(data?.incomplete_sets?.find(row => row.id === detailId));
+  const selectedSet = $derived(tab === 'Collection' && family === setCategory
+    ? data?.incomplete_sets?.find(row => row.id === detailId) : null);
   const selectedEquipment = $derived(collectionById.get(detailId) ?? selectedSet);
   const equipmentDetail = $derived(data?.equipment_detail?.id === detailId ? data.equipment_detail : null);
   const selectedShardCopies = $derived(data?.archon_shards?.copies[detailId] ?? []);
@@ -2212,7 +2213,7 @@
 {/if}
 
   {#if selectedEquipment && tab !== 'Incarnon'}
-    <WorldItemDialog item={selectedEquipment} {names} {onSources} onClose={closeEquipment}
+    <WorldItemDialog item={selectedEquipment} {names} {onSources} onClose={closeEquipment} tradeSet={selectedSet}
       detailRevision={data?.source_revision}>
       {#snippet itemActions()}
         <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
@@ -2220,18 +2221,6 @@
       {#snippet itemDetails()}
         {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
         {#if selectedPlatinumRoute}{@render roadmapQuote(selectedPlatinumRoute)}{/if}
-        {#if selectedSet}
-          <h3>Composants de l’ensemble</h3>
-          <ul class="objective-list">
-            {#each selectedSet.parts as part (part.id)}
-              <li>
-                <button type="button" class="equipment-link" aria-label={'Sources · ' + part.name}
-                  onclick={() => showMaterialSources(part)}>{part.name}</button>
-                {count.format(BigInt(part.owned))}/{count.format(BigInt(part.required))}
-              </li>
-            {/each}
-          </ul>
-        {/if}
         <details open={selectedShardCopies.length > 0}>
           <summary>Progression et fabrication</summary>
           {@render equipmentContent(true)}
