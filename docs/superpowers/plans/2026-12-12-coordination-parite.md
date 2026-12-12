@@ -116,6 +116,12 @@ Référence 06fa6897. Graphify f0956692, arbiCompare.ts vérifié. Réemploi dir
 
 Build Vite, 227 tests JavaScript, 315 tests Tauri réussis et 9 ignorés. Les contrôles natifs des historiques précèdent le dernier durcissement des bornes des séries, couvert par la suite Rust. La validation des installateurs est distincte.
 
+## Saisie du Vitus et réglages initiaux
+
+- d93514ec reprend le modèle de probabilité de la référence et conserve les corrections locales par identifiant de partie et horodatage. Test Windows sur deux parties synthétiques, saisie de 6, changement du comparateur et du filtre, réimport, zéro, effacement et restauration. Rendu Edge vérifié à 650 et 1 200 px utiles. Sur une fenêtre de 2 560 px, Analyse de partie plafonne à 1 280 px comme la référence. Missions utilise la même règle, à contre-vérifier.
+- 473a575a ouvre Général sur profil neuf et conserve la dernière rubrique. Le délai des rappels neuf est de cinq minutes. Un contrôle a retrouvé dix minutes sur un profil existant et s’est arrêté avant écriture. Le binaire de recette avec identifiant Tauri distinct a conservé douze minutes après navigation. Distinguer profil WebView2 et dossier natif Windows. Rediriger APPDATA seul ne suffit pas pour isoler le second.
+- Preuves locales D:/Temp/wfh-55f7-vitus, isolated-test.log, arbi-650.json, arbi-1200.json, settings.log. 228 tests JavaScript, 316 tests Tauri réussis et 9 ignorés. La recette Linux sélectionne maintenant explicitement la rubrique Inventaire dans les réglages avant de vérifier AlecaFrame. Syntaxe Python vérifiée, passage installé à confirmer.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
