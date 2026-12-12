@@ -246,6 +246,7 @@ jobs:
             }
             if ($proxy.HasExited -or !(Test-Path -LiteralPath $portFile)) { throw 'The loopback World fixture did not start.' }
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
+            if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid loopback World fixture port.' }
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
             # ureq checks ALL_PROXY before HTTPS_PROXY.
             $env:ALL_PROXY = $env:HTTPS_PROXY

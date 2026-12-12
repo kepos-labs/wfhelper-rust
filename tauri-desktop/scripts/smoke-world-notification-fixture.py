@@ -165,5 +165,9 @@ if __name__ == "__main__":
                 }],
             },
         }
-        (directory / "proxy-port").write_text(str(server.server_port), encoding="ascii")
+        # The runner starts its HTTPS probe as soon as proxy-port exists.
+        # Publish only a complete port number, never a transient empty file.
+        ready = directory / "proxy-port.tmp"
+        ready.write_text(str(server.server_port), encoding="ascii")
+        ready.replace(directory / "proxy-port")
         server.serve_forever()
