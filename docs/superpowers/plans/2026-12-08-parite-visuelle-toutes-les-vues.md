@@ -242,6 +242,12 @@ Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentP
 - Référence Electron 06fa6897, fonction getPopoverRewards de DropsList vérifiée depuis Graphify f0956692. Même source synthétique Lith S1 avec huit intactes et deux éclatantes. À 1 200 et 650 px utiles, Electron mesure respectivement 369 et 325,8 px de large pour 130,6 px de haut. Le frontend Rust dans Edge mesure 368,2 et 320,4 px pour 130,4 px de haut. Captures locales D:/Temp/wfhelper-world-lith-popup-electron-{1200,650}.png et D:/Temp/wfh-popup-rust-{1200,650}.png. Les libellés restent traduits et le focus clavier est visible.
 - Profil isolé, données simulées, scénario D:/Temp/wfh-popup-rust.mjs. Image distante en erreur, icône locale, repli par bouton et clavier, détail rouvert et prix tardif ignoré. Une cotation simulée à 999 ne remplace pas celle à 45 de la nouvelle ouverture. Le Wiki conserve la priorité sur la probabilité. Les doublons sont distingués par chance exacte, jamais par position. Une source sans correspondance garde un statut inconnu.
 
+### Analyse des échanges et Statistiques · axes et flux
+
+- Graphify f0956692, fichiers AnalysisMonthlyChart, AnalysisRecentDays et chartData vérifiés contre 06fa6897. Import direct des fonctions de géométrie des flux et du pas des libellés. Les valeurs des transactions restent des entiers exacts jusqu’au tracé SVG.
+- Vente de 40, achat de 10 et troc à zéro le même jour. Le solde mensuel vaut 30 et les deux flux journaliers occupent 80 et 20 unités de hauteur. Les panneaux Electron et Rust mesurent respectivement 188 et 186,6 px de haut à 1 200 px utiles. Empilés à 650 px, ils occupent 387,25 et 384,47 px. Rust conserve un compteur de trocs et la consultation clavier. Captures D:/Temp/wfhelper-analytics-time-electron-{1200,650}.png et D:/Temp/wfh-flow-rust-{1200,650}.png. Les filtres laissent le bilan quotidien intact et l’archive de test conserve son solde de −5.
+- Statistiques dans Edge avec réponses simulées, un relevé unique placé au dernier jour de la période de 30 jours dans les deux formats, sans zéro inventé au début. Captures D:/Temp/wfh-stat-{normal,expanded}.png. La comparaison appariée des ressources avec Electron reste ouverte.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

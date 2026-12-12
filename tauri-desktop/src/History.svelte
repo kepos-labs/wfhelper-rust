@@ -2,9 +2,10 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
-  import { fillTradeChartMonths } from './historyChart.js';
+  import { chartWindow, fillTradeChartMonths } from './historyChart.js';
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
+  import TradeFlowChart from './TradeFlowChart.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, fifoCostBasis, summarizeTradeItems } from './tradeItems.js';
@@ -176,6 +177,7 @@
   const activeItemPage = $derived(Math.min(itemPage, itemPages - 1));
   const visibleItems = $derived(matchingItems.slice(activeItemPage * pageSize, (activeItemPage + 1) * pageSize));
   const activityRows = $derived(trading ? [] : (activeData?.rows ?? []).filter(row => dayInRange(row.date, start, end)));
+  const chartRows = $derived(chartWindow(activityRows, start, end));
   const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
   const chartResources = $derived([...new Map([...defaultChartResources, ...resources])]);
   const selectedChartIds = $derived(chartSelection ?? defaultChartResources.map(([id]) => id));
@@ -762,7 +764,7 @@
     <div class="history-charts-frame">
       <div class="history-charts" aria-label="Graphiques des statistiques">
         {#each chartCards as card (card.key)}
-          <HistoryChart rows={activityRows} resource={card.resource} counter={card.counter} icon={chartIcons[card.key]} {showBalance} {showChange}
+          <HistoryChart rows={chartRows} resource={card.resource} counter={card.counter} icon={chartIcons[card.key]} {showBalance} {showChange}
             onExpand={() => expandChart(card.key)} />
         {/each}
       </div>
@@ -963,7 +965,7 @@
             <form method="dialog"><button type="submit">Fermer</button></form>
           </div>
         </header>
-        <HistoryChart rows={activityRows} resource={expandedChart.resource} counter={expandedChart.counter} icon={chartIcons[expandedChart.key]}
+        <HistoryChart rows={chartRows} resource={expandedChart.resource} counter={expandedChart.counter} icon={chartIcons[expandedChart.key]}
           {showBalance} {showChange} expanded />
       </div>
     </dialog>
@@ -1016,24 +1018,12 @@
 
 {#snippet tradeHighlights()}
   {@render rankedItems('Objets les plus échangés dans le journal', topMoved)}
-  <div class="history-pair">
-    <HistoryChart
-      rows={monthlyFlows.map(flow => ({ date: flow.period + '-01', value: flow.balance }))}
-      counter={['value', 'Solde de platine par mois']} periodLabels
-      describeDay={(date, label) => {
-        const flow = monthlyFlows.find(entry => entry.period === date.slice(0, 7));
-        return label + ' · Reçu ' + display(flow.received) + ' p · Dépensé ' + display(flow.spent) + ' p · Solde ' + display(flow.balance, signed) + ' p';
-      }} />
-    <div class="recent-trades">
-      <HistoryChart rows={recentDays.map(day => ({ date: day.period, value: day.balance }))}
-        counter={['value', 'Échanges des dix derniers jours']}
-        describeDay={(date, label) => {
-          const flow = recentDays.find(entry => entry.period === date);
-          const countText = count.format(flow.transactions) + ' transaction(s)';
-          return label + ' · ' + countText + ' · Solde ' + display(flow.balance, signed) + ' p';
-        }} />
+  <div class="history-pair flow-charts">
+    <TradeFlowChart rows={monthlyFlows} />
+    <TradeFlowChart rows={recentDays} daily />
+  </div>
+  <div class="recent-trades">
       {#if todayTrades}
-        <p class="history-note">Aujourd’hui · {todayTrades.sales} ventes · {todayTrades.purchases} achats · {todayTrades.swaps} trocs</p>
         <details class="trade-flow">
           <summary>Détail jour par jour</summary>
           <div class="inventory-table trade-years-table">
@@ -1053,7 +1043,6 @@
           </div>
         </details>
       {/if}
-    </div>
   </div>
   <div class="history-pair">
     {@render rankedItems('Objets les plus vendus', bestSold)}

@@ -1,8 +1,9 @@
 <script>
+  import { labelStep } from '../../src/lib/stats/chartData.ts';
   import { projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
 
   let { rows, resource = null, counter = null, icon, showBalance = true, showChange = true,
-    onExpand, expanded = false, periodLabels = false, describeDay } = $props();
+    onExpand, expanded = false } = $props();
   const id = $props.id();
   let activeDate = $state(null);
 
@@ -13,16 +14,14 @@
     return series ? { ...series, bars: series.points, line: [], paths: [] } : null;
   });
   const heading = $derived(counter?.[1] ?? resource[1]);
-  const total = $derived(counter && !describeDay && showChange ? summarizeHistoryCounter(rows, counter[0]) : null);
+  const total = $derived(counter && showChange ? summarizeHistoryCounter(rows, counter[0]) : null);
   const number = new Intl.NumberFormat('fr-FR');
   const shortNumber = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
   const dayFormat = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
-  const monthFormat = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: 'numeric', timeZone: 'UTC' });
   const x = value => 12 + value * 7.76;
   const y = value => 8 + value * 1.44;
-  const barWidth = $derived(periodLabels ? Math.min(90, 530 / Math.max(1, rows.length))
-    : Math.min(25, 690 / ((model?.span ?? 0) + 1)));
+  const barWidth = $derived(Math.min(25, 690 / ((model?.span ?? 0) + 1)));
   const samples = $derived.by(() => {
     const dates = new Map();
     for (const point of model?.bars ?? []) dates.set(point.date, { ...point, change: point.value });
@@ -40,16 +39,18 @@
   });
   const labels = $derived.by(() => {
     if (!model) return [];
-    const steps = Math.min(4, model.span);
-    if (!steps || periodLabels) return model.start === model.end ? [model.start] : [model.start, model.end];
+    if (!model.span) return [{ date: model.start, position: 50 }];
+    const step = Math.max(labelStep(model.span), Math.ceil(model.span / 13));
     const start = Date.parse(model.start + 'T00:00:00Z');
-    return Array.from({ length: steps + 1 }, (_, index) => new Date(
-      start + Math.round(index * model.span / steps) * 86_400_000).toISOString().slice(0, 10));
+    return Array.from({ length: Math.floor(model.span / step) + 1 }, (_, index) => ({
+      date: new Date(start + index * step * 86_400_000).toISOString().slice(0, 10),
+      position: index * step * 100 / model.span,
+    }));
   });
 
   function dayLabel(value, endpoint) {
     const crossesYear = model.start.slice(0, 4) !== model.end.slice(0, 4);
-    const formatter = periodLabels ? monthFormat : endpoint && crossesYear ? dateFormat : dayFormat;
+    const formatter = endpoint && crossesYear ? dateFormat : dayFormat;
     return formatter.format(new Date(value + 'T00:00:00Z'));
   }
 
@@ -64,8 +65,7 @@
   }
 
   function sampleLabel(sample) {
-    const day = (periodLabels ? monthFormat : dateFormat).format(new Date(sample.date + 'T00:00:00Z'));
-    if (describeDay) return describeDay(sample.date, day);
+    const day = (dateFormat).format(new Date(sample.date + 'T00:00:00Z'));
     if (counter) return day + ' · ' + number.format(sample.change);
     const values = [];
     if (sample.balance != null) values.push('Solde ' + number.format(sample.balance));
@@ -93,6 +93,9 @@
       <div class="plot-body">
         <svg viewBox="0 0 800 160" preserveAspectRatio="none" aria-hidden="true"
           onpointermove={pickSample} onpointerdown={pickSample} onpointerleave={() => { activeDate = null; }}>
+          {#each labels as label}
+            <line class="axis guide" x1={x(label.position)} x2={x(label.position)} y1="8" y2="152" />
+          {/each}
           {#each ticks as _, index (index)}
             {@const position = ticks.length === 1 ? 50 : 100 * index / (ticks.length - 1)}
             <line class="axis" x1="0" x2="800" y1={y(position)} y2={y(position)} />
@@ -120,8 +123,11 @@
           {/if}
         </svg>
         <div class="date-axis">
-          {#each labels as label, index (label)}
-            <time datetime={label}>{dayLabel(label, index === 0 || index === labels.length - 1)}</time>
+          {#each labels as label, index (label.date)}
+            <time datetime={label.date} style:left={x(label.position) / 8 + '%'}
+              style:transform={'translateX(-' + label.position + '%)'}>
+              {dayLabel(label.date, index === 0 || index === labels.length - 1)}
+            </time>
           {/each}
         </div>
         <input class="chart-scrubber" type="range" min="0" max={Math.max(1, samples.length - 1)}
@@ -162,7 +168,16 @@
   .axis-values, .date-axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .75rem; }
   .axis-values { flex-direction: column; min-inline-size: 2rem; text-align: end; padding-block: .1rem 1.45rem; }
   .axis-values.constant { justify-content: center; }
-  .date-axis { flex-wrap: wrap; gap: 0 .25rem; padding-inline: .5rem; }
+  .date-axis { position: relative; height: 1.3rem; font-size: .68rem; }
+  .date-axis time { position: absolute; white-space: nowrap; }
+  .plot-body { container: graph / inline-size; }
+  @container graph (width < 42rem) {
+    .date-axis time:nth-child(even) { display: none; }
+  }
+  @container graph (width < 26rem) {
+    .date-axis time:not(:nth-child(4n+1)) { display: none; }
+  }
+  .guide { stroke-dasharray: 3 3; opacity: .65; }
   .axis { stroke: var(--border); vector-effect: non-scaling-stroke; }
   .zero, .sample-guide { stroke: var(--muted); }
   .sample-guide { stroke-dasharray: 3 2; }

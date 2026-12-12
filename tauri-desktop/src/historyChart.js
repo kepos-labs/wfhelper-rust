@@ -1,5 +1,13 @@
 const DAY = 86_400_000;
 
+// Missing days bound the viewport but are never observations or zero balances.
+export function chartWindow(rows, start, end) {
+  if (!rows.length) return rows;
+  const missing = [start, end].filter((date, index, bounds) =>
+    date && bounds.indexOf(date) === index && !rows.some(row => row.date === date));
+  return missing.length ? [...rows, ...missing.map(date => ({ date, resources: [] }))] : rows;
+}
+
 export function projectHistoryChart(rows, resource, metric) {
   return projectHistorySeries(rows, row => row.resources.find(entry => entry.id === resource)?.[metric], metric === 'delta');
 }
@@ -41,12 +49,16 @@ export function summarizeHistoryCounter(rows, field) {
   return { total: known ? total : null, known };
 }
 
-export function fillTradeChartMonths(flows, start, end) {
+export function fillTradeChartMonths(flows, start, end, now = new Date()) {
   if (!flows.length) return [];
   const monthIndex = period => Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7)) - 1;
-  const first = monthIndex(start || flows.at(-1).period);
-  const last = monthIndex(end || flows[0].period);
-  if (last < first || last - first > 240) return flows;
+  const current = now.getFullYear() * 12 + now.getMonth();
+  const latest = monthIndex(flows[0].period);
+  const bound = end ? Math.min(current, monthIndex(end)) : current;
+  const last = start || end ? Math.max(latest, bound) : latest;
+  // Match Electron's 24-month window without expanding an entire long archive.
+  const first = Math.max(last - 23, monthIndex(start || flows.at(-1).period));
+  if (last < first) return [];
 
   const observed = new Map(flows.map(flow => [flow.period, flow]));
   return Array.from({ length: last - first + 1 }, (_, offset) => {

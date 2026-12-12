@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
+import { chartWindow, fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
 
 const row = (date, balance) => ({ date, resources: [{ id: 'plat', balance }] });
+
+test('a sparse resource chart spans the requested dates without inventing endpoint stock', () => {
+  const rows = chartWindow([row('2026-03-30', '40')], '2026-03-01', '2026-03-31');
+  const model = projectHistoryResources(rows, 'plat', true, true);
+  assert.equal(model.span, 30);
+  assert.equal(model.line.length, 1);
+  assert.equal(model.line[0].x, 2900 / 30);
+  assert.deepEqual(model.bars, []);
+  assert.equal(projectHistoryCounter(rows, 'trades'), null);
+});
 
 test('Balance charts preserve large adjacent integers and break across missing days', () => {
   const model = projectHistoryChart([
@@ -55,10 +65,18 @@ test('daily counters preserve large totals, measured zeros and missing dates', (
 
 test('the monthly ledger chart includes empty calendar months across a year boundary', () => {
   const february = { period: '2026-02', received: 45n, spent: 36n, balance: 9n };
-  assert.deepEqual(fillTradeChartMonths([february], '2025-12-29', '2026-02-02'), [
+  assert.deepEqual(fillTradeChartMonths([february], '2025-12-29', '2026-02-02', new Date(2026, 1, 2)), [
     { period: '2025-12', received: 0n, spent: 0n, balance: 0n },
     { period: '2026-01', received: 0n, spent: 0n, balance: 0n },
     february,
   ]);
   assert.deepEqual(fillTradeChartMonths([], '2025-12-29', '2026-02-02'), []);
+});
+
+test('a long archive keeps the latest 24 months in order and excludes empty future months', () => {
+  const sale = { period: '2025-01', balance: 9007199254740993n };
+  const months = fillTradeChartMonths([sale], '1990-01-01', '2030-01-01', new Date(2026, 11, 1));
+  assert.equal(months.length, 24);
+  assert.equal(months[0], sale);
+  assert.equal(months.at(-1).period, '2026-12');
 });
