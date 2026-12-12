@@ -89,9 +89,6 @@
   let bulkPricesBusy = $state(false);
   let bulkPriceWarning = $state('');
   let detailId = $state(null);
-  let detailHeading = $state(null);
-  let detailDialog = $state(null);
-  let detailTrigger;
   let partDetail = $state.raw(null);
   let partTrigger;
   let linkError = $state('');
@@ -303,14 +300,6 @@
     ? cachedPlatinumRoutes?.find(row => row.id === detailId) : null);
 
   $effect(() => {
-    if (selectedEquipment && tab !== 'Incarnon' && tab !== 'Feuille de route' && detailDialog) {
-      if (!detailDialog.open) detailDialog.showModal();
-    } else if (detailDialog?.open) {
-      detailDialog.close();
-    }
-  });
-
-  $effect(() => {
     if (selectedIncarnon && tab === 'Incarnon' && incarnonDialog) {
       if (!incarnonDialog.open) incarnonDialog.showModal();
     } else if (incarnonDialog?.open) {
@@ -353,22 +342,15 @@
 
   async function showEquipment(id, event, loadAcquisition = false) {
     if (busy) return;
-    detailTrigger = event.currentTarget;
+    event.currentTarget.focus({ preventScroll: true });
     linkError = '';
     detailId = id;
-    await tick();
-    detailHeading?.focus();
     if (loadAcquisition) await refresh(false, true, true);
     else await refresh();
   }
 
   function closeEquipment() {
     detailId = null;
-  }
-
-  function restoreEquipmentFocus() {
-    if (detailTrigger?.isConnected) detailTrigger.focus({ preventScroll: true });
-    detailTrigger = null;
   }
 
   function focusCollectionCard(event) {
@@ -987,11 +969,7 @@
     if (initialItem) {
       linkedId = initialItem.id;
       detailId = initialItem.id;
-      refresh(false, true, true).then(async () => {
-        if (detailId !== initialItem.id) return;
-        await tick();
-        detailHeading?.focus();
-      });
+      refresh(false, true, true);
     } else {
       const loaded = refresh(tab === 'Incarnon', tab === 'Objectifs' && pins.length > 0,
         false, tab === 'Collection' && completionOpen);
@@ -2220,33 +2198,15 @@
   </dialog>
 {/if}
 
-  {#if selectedEquipment && tab === 'Feuille de route'}
-    <WorldItemDialog item={selectedEquipment} {names} {onSources} onClose={closeEquipment}>
+  {#if selectedEquipment && tab !== 'Incarnon'}
+    <WorldItemDialog item={selectedEquipment} {names} {onSources} onClose={closeEquipment}
+      detailRevision={data?.source_revision}>
       {#snippet itemActions()}
         <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
       {/snippet}
       {#snippet itemDetails()}
         {#if selectedRelicRoute}{@render roadmapRelicParts(selectedRelicRoute)}{/if}
         {#if selectedPlatinumRoute}{@render roadmapQuote(selectedPlatinumRoute)}{/if}
-        <details>
-          <summary>Progression et fabrication</summary>
-          {@render equipmentContent(true)}
-        </details>
-      {/snippet}
-    </WorldItemDialog>
-  {/if}
-  <dialog class="mastery-dialog" aria-labelledby="mastery-equipment-title" bind:this={detailDialog}
-    oncancel={(event) => { event.preventDefault(); closeEquipment(); }} onclose={restoreEquipmentFocus}>
-    {#if selectedEquipment && tab !== 'Incarnon' && tab !== 'Feuille de route'}
-      <header class="mastery-dialog-header">
-        <div class="dialog-art">{@render itemArt(selectedEquipment)}</div>
-        <div>
-          <h2 id="mastery-equipment-title" tabindex="-1" bind:this={detailHeading}>{selectedEquipment.name}</h2>
-          <span>{selectedEquipment.category}</span>
-        </div>
-        <button type="button" aria-label="Fermer la fiche" onclick={closeEquipment}>×</button>
-      </header>
-      <div class="mastery-dialog-body">
         {#if selectedSet}
           <h3>Composants de l’ensemble</h3>
           <ul class="objective-list">
@@ -2259,12 +2219,15 @@
             {/each}
           </ul>
         {/if}
-        {@render equipmentContent()}
-      </div>
-    {/if}
-  </dialog>
+        <details open={selectedShardCopies.length > 0}>
+          <summary>Progression et fabrication</summary>
+          {@render equipmentContent(true)}
+        </details>
+      {/snippet}
+    </WorldItemDialog>
+  {/if}
 
-  {#snippet equipmentContent(inRoadmap = false)}
+  {#snippet equipmentContent(sharedPanel = false)}
       <p>{selectedEquipment.category} · {equipmentDetail?.owned != null ? count.format(BigInt(equipmentDetail.owned)) + ' en stock' :
         selectedEquipment.owned === true ? 'Équipement possédé · quantité inconnue' : 'Quantité en stock inconnue'}</p>
       <p>{selectedEquipment.mastered ? 'Maîtrisé' : selectedEquipment.gilding ? 'À dorer' :
@@ -2289,7 +2252,7 @@
           {/each}
         </div>
       {/if}
-      {#if !inRoadmap}
+      {#if !sharedPanel}
       <button type="button" onclick={() => openWiki(selectedEquipment.name, selectedEquipment.id)}>Ouvrir sur le Wiki</button>
       <button type="button" onclick={() => openMarket(selectedEquipment.id)}>Ouvrir sur warframe.market</button>
       <button type="button" aria-pressed={pins.includes(selectedEquipment.id)} onclick={() => togglePin(selectedEquipment.id)}>Épingler</button>
@@ -2313,7 +2276,7 @@
           <p>Fabrication · {recipe.credits == null ? 'Coût inconnu' : count.format(BigInt(recipe.credits)) + ' crédits'}
             {#if recipe.pending && BigInt(recipe.pending) > 0n} · {count.format(BigInt(recipe.pending))} en fonderie{/if}
           </p>
-          {#if !inRoadmap}
+          {#if !sharedPanel}
           <ul class="objective-list">
             {#each recipe.materials as item}
               <li><div><strong>{item.name}</strong><p>{count.format(BigInt(item.needed))} requis ·

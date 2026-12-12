@@ -100,7 +100,11 @@
   }
   let relicQuoteBusy = $state(false);
   let relicQuoteIssue = $state('');
-  let selectedMaterial = $state.raw(null);
+  let selection = $state.raw(null);
+  const selectedMaterial = $derived(selection
+    ? recipes.find(recipe => recipe.blueprint === selection.blueprint)
+      ?.materials.find(material => material.id === selection.id)
+    : null);
   let componentQuote = $state.raw(null);
   let componentStatus = $state('');
   let componentSources = $state.raw(null);
@@ -116,7 +120,8 @@
   const format = new Intl.NumberFormat('fr-FR');
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' });
   const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-  const canonical = $derived(hasGameRef(item.id));
+  const itemId = $derived(item.id);
+  const canonical = $derived(hasGameRef(itemId));
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
   const gradeShort = ['Int', 'Exc', 'Imp', 'Écl'];
   const ownedRelicSources = $derived(Object.entries(equipment?.relic_stock ?? {})
@@ -156,7 +161,8 @@
       baroStatus = 'Historique indisponible pour cet objet.';
       return;
     }
-    const id = item.id;
+    const id = itemId;
+    void detailRevision;
     void invoke('world_item_detail', { id, includeRelicStock: true }).then(detail => {
       if (!active) return;
       equipment = detail;
@@ -168,7 +174,19 @@
       }
       recipeStatus = recipes.length ? '' : detail?.recipes == null && detail
         ? 'Catalogue de recettes indisponible.' : 'Aucune recette disponible pour cet objet.';
-    }).catch(() => { if (active) recipeStatus = 'Impossible de charger les composants.'; });
+    }).catch(() => {
+      if (!active) return;
+      equipment = null;
+      recipes = [];
+      recipeStatus = 'Impossible de charger les composants.';
+    });
+    return () => { active = false; };
+  });
+
+  $effect(() => {
+    if (relicId || !canonical) return;
+    const id = itemId;
+    let active = true;
     void invoke('world_market_price', { gameRef: id }).then(quote => {
       if (!active) return;
       market = quote;
@@ -209,7 +227,7 @@
     return () => { active = false; };
   });
 
-  function selectMaterial(material, event) {
+  function selectMaterial(recipe, material, event) {
     if (selectedMaterial === material) {
       closeMaterial();
       return;
@@ -221,12 +239,12 @@
     showAllSources = false;
     componentQuote = null;
     componentStatus = hasGameRef(material.id) ? 'Recherche d’une cotation…' : 'Cotation indisponible.';
-    selectedMaterial = material;
+    selection = { blueprint: recipe.blueprint, id: material.id };
   }
 
   function closeMaterial() {
     expanded = null;
-    selectedMaterial = null;
+    selection = null;
     const button = componentTrigger;
     componentTrigger = null;
     if (button?.isConnected) button.focus({ preventScroll: true });
@@ -268,41 +286,35 @@
   async function changeProduct(back) {
     const previous = back ? path.at(-1) : null;
     if (!back && !parent) return;
-    const next = back ? path.slice(0, -1) : [...path, { parent, treeOpen, tree, treeStatus }];
-    equipment = market = selectedMaterial = expanded = null;
+    const next = back ? path.slice(0, -1) : [...path, { parent, treeOpen }];
+    equipment = market = selection = expanded = null;
     recipes = [];
     description = '';
     baroStatus = 'Recherche dans l’historique…';
     recipeStatus = 'Chargement des composants…';
     marketStatus = 'Recherche d’une cotation…';
-    tree = previous?.tree ?? null;
     treeOpen = previous?.treeOpen ?? false;
-    treeStatus = previous?.treeStatus ?? '';
     path = next;
     await tick();
-    if (treeOpen && !tree && treeStatus === 'Chargement de l’arbre…') void loadTree();
     if (dialog?.open) {
       dialog.scrollTop = 0;
       dialog.querySelector(back ? '.close' : '.back')?.focus({ preventScroll: true });
     }
   }
 
-  async function toggleTree() {
-    treeOpen = !treeOpen;
-    if (!treeOpen || tree || treeStatus === 'Chargement de l’arbre…') return;
-    await loadTree();
-  }
-
-  async function loadTree() {
-    const owner = path;
+  $effect(() => {
+    if (!treeOpen) return;
+    void detailRevision;
+    let active = true;
+    tree = null;
     treeStatus = 'Chargement de l’arbre…';
-    try {
-      const result = await invoke('item_recipe_tree', { itemId: item.id, quantity: '1' });
-      if (path !== owner) return;
+    void invoke('item_recipe_tree', { itemId, quantity: '1' }).then(result => {
+      if (!active) return;
       tree = result;
-      treeStatus = tree?.root?.children?.length ? '' : 'Aucune sous-recette disponible.';
-    } catch { if (path === owner) treeStatus = 'Impossible de charger l’arbre.'; }
-  }
+      treeStatus = result?.root?.children?.length ? '' : 'Aucune sous-recette disponible.';
+    }).catch(() => { if (active) treeStatus = 'Impossible de charger l’arbre.'; });
+    return () => { active = false; };
+  });
 
   async function openMarket() {
     const owner = path;
@@ -375,7 +387,7 @@
             <button type="button" class="back" onclick={() => changeProduct(true)}>Retour</button>
           {/if}
           {#if canonical && !relicId}
-            <button type="button" aria-expanded={treeOpen} onclick={toggleTree}>Arbre de fabrication</button>
+            <button type="button" aria-expanded={treeOpen} onclick={() => treeOpen = !treeOpen}>Arbre de fabrication</button>
           {/if}
           {#if onSources && item.name}
             <button type="button" onclick={() => navigate(onSources)}>Wiki</button>
@@ -432,7 +444,7 @@
           <div>
             <dt><button type="button" class="component-toggle" aria-expanded={selectedMaterial === material}
               aria-controls={selectedMaterial === material ? 'world-component-details' : undefined}
-              onclick={(event) => selectMaterial(material, event)}>{material.name}</button></dt>
+              onclick={(event) => selectMaterial(recipe, material, event)}>{material.name}</button></dt>
             <dd class:owned={material.available != null && BigInt(material.available) >= BigInt(material.needed)}
               class:partial={material.available != null && BigInt(material.available) > 0n && BigInt(material.available) < BigInt(material.needed)}
               class:missing={material.available != null && BigInt(material.available) === 0n}>
@@ -468,14 +480,24 @@
     {#if selectedMaterial}
       <section id="world-component-details" class="component-detail" aria-labelledby="world-component-title">
         <div class="component-heading">
-          <h4 id="world-component-title">{selectedMaterial.name}</h4>
           <div class="item-actions">
             {#if onSources}<button type="button" onclick={() => navigate(onSources, selectedMaterial)}>Wiki</button>{/if}
             <button type="button" aria-label="Fermer le détail du composant" onclick={closeMaterial}>×</button>
           </div>
         </div>
-        <p class="item-meta">{item.name}</p>
-        <p>En stock · {quantity(selectedMaterial.available)} · Nécessaire · {quantity(selectedMaterial.needed)}</p>
+        <header>
+          {#if selectedMaterial.image || selectedMaterial.fallback_image}
+            <div class="detail-art">
+              <RelicImage image={selectedMaterial.image} fallback={selectedMaterial.fallback_image} size={94} />
+              <span aria-hidden="true">?</span>
+            </div>
+          {/if}
+          <div class="item-heading">
+            <h4 id="world-component-title">{selectedMaterial.name}</h4>
+            <p class="item-meta">{item.name}</p>
+            <p class="item-meta">En stock · {quantity(selectedMaterial.available)} · Nécessaire · {quantity(selectedMaterial.needed)}</p>
+          </div>
+        </header>
         {#if hasGameRef(selectedMaterial.id)}
           {#if sourceError}
             <p role="status">Sources indisponibles pour le moment.</p>
@@ -631,7 +653,8 @@
   .component-toggle { padding: .2rem .35rem; background: none; text-align: start; }
   .component-toggle[aria-expanded="true"] { color: var(--accent); border-color: currentColor; }
   .component-detail { margin: 0; border-block-start: 1px solid var(--border); }
-  .component-heading h4 { font-size: 1.35rem; margin: 0; }
+  .component-detail header { margin-block-start: .5rem; }
+  .component-detail header h4 { font-size: 1.35rem; margin: 0; }
   .component-detail > h4 { margin-block-start: 1.4rem; }
   .with-component { padding: 0; inline-size: min(1020px, 90vw); max-block-size: 85dvh; }
   .with-component > * { min-inline-size: 0; overflow-wrap: anywhere; padding: 1rem; }
