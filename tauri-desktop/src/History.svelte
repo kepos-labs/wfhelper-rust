@@ -5,6 +5,10 @@
   import { chartWindow, fillTradeChartMonths, summarizeHistoryCounter } from './historyChart.js';
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
+  import { ledgerSelection, newestFirst } from './tradeLedgerFilter.js';
+  import TradeDateRange from './TradeDateRange.svelte';
+  import TradeRowEditor from './TradeRowEditor.svelte';
+  import TradeLedgerTable from './TradeLedgerTable.svelte';
   import TradeFlowChart from './TradeFlowChart.svelte';
   import TradePartners from './TradePartners.svelte';
   import TradeYearCompare from './TradeYearCompare.svelte';
@@ -61,12 +65,9 @@
   const time = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const tradeDay = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
   const tradeMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const tradePresets = [
-    ['all', 'Tout'], [30, '30 jours'], [90, '90 jours'], [365, '365 jours'],
-    ['ytd', 'Depuis janvier'], ['lastYear', 'Année précédente'],
-  ];
+
   const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' jours']);
-  const presets = $derived(trading ? tradePresets : [['all', 'Tout'], ...statsPresets]);
+  const presets = $derived([['all', 'Tout'], ...statsPresets]);
   const startingPreset = untrack(() => trading ? 'ytd' : 30);
   const startingRange = untrack(() => historyRange(
     typeof startingPreset === 'number' ? startingPreset + 1 : startingPreset, new Date(), data?.basis === 'Jours UTC'));
@@ -80,7 +81,7 @@
   let end = $state(startingRange.to);
   let preset = $state(startingPreset);
   const reversed = $derived(Boolean(start && end && start > end));
-  let partnerQuery = $state('');
+
   let query = $state('');
   let type = $state('');
   let resource = $state('');
@@ -146,21 +147,16 @@
     [...new Map((activeData?.rows ?? []).flatMap(row => row.resources.map(entry => [entry.id, entry.label])))]);
   const filtered = $derived.by(() => {
     if (reversed) return [];
-    const term = query.trim().toLocaleLowerCase();
-    const partnerTerm = usingLedger ? partnerQuery.trim().toLocaleLowerCase() : '';
     return (activeData?.rows ?? []).filter(row => {
       const day = trading ? dayKey(new Date(row.date)) : row.date;
-      return dayInRange(day, start, end) && (trading
-        ? (!type || row.kind === type)
-          && (!partnerTerm || row.partner?.toLocaleLowerCase().includes(partnerTerm))
-          && (!term || row.items.some(item => [item.name, item.internalName, item.marketSlug]
-            .some(value => value?.toLocaleLowerCase().includes(term))))
-        : !resource || row.resources.some(entry => entry.id === resource));
+      return dayInRange(day, start, end) && (trading || !resource || row.resources.some(entry => entry.id === resource));
     });
   });
   const flows = $derived(trading ? groupTradeFlows(filtered, granularity) : []);
   const selectedFlow = $derived(flows.find(flow => flow.period === flowSelection));
   const rows = $derived(selectedFlow ? filtered.filter(row => tradePeriod(row.date, granularity) === selectedFlow.period) : filtered);
+  const ledgerRows = $derived(trading ? newestFirst(rows) : []);
+  const exportRowsInView = $derived(trading ? ledgerSelection(ledgerRows, query, type, usingLedger) : rows);
   const activeDays = $derived(trading ? new Set(rows.map(row => tradePeriod(row.date))).size : 0);
   const flowPages = $derived(Math.max(1, Math.ceil(flows.length / pageSize)));
   const activeFlowPage = $derived(Math.min(flowPage, flowPages - 1));
@@ -423,7 +419,7 @@
     pendingImport = null;
     editRow = null;
     applyPreset('all');
-    query = partnerQuery = type = error = exportError = exportStatus = '';
+    query = type = error = exportError = exportStatus = '';
     if (source === 'ledger' && !localTrades) void loadLedger();
   }
 
@@ -502,7 +498,7 @@
     ledgerError = ledgerMessage = '';
     await tick();
     editDialog?.showModal();
-    editForm?.elements.type.focus();
+    editForm?.elements.platChange.focus();
   }
 
   async function finishTradeEdit() {
@@ -547,6 +543,7 @@
   }
 
   async function exportRows(format) {
+    const rows = exportRowsInView;
     if (busy || ledgerBusy || editRow || exporting || reversed || !rows.length) return;
     exporting = true;
     exportStatus = '';
@@ -590,15 +587,13 @@
 {:else}
 
 {#if trading}
-  <div class="trade-range">
-    <div class="history-toolbar trade-range-presets" role="group" aria-label="Période">
-      {#each tradePresets as [value, label] (value)}
-        <button type="button" aria-pressed={preset === value} onclick={() => applyPreset(value)}>{label}</button>
-      {/each}
-      <button type="button" aria-pressed={preset === 'custom'} onclick={() => { preset = 'custom'; }}>Personnalisée</button>
-    </div>
-    {@render rangeBoundaries()}
-  </div>
+  <TradeDateRange {preset} {start} {end} {reversed} onChange={(value, range) => {
+    preset = value;
+    start = range.from;
+    end = range.to;
+    page = 0;
+    resetFlow();
+  }} />
   {#if reversed}<p class="notice" id="history-date-error" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
   <fieldset class="stats-mode source-toggle" aria-label="Source des échanges">
     <label><input type="radio" name="trade-source" checked={usingLedger} onchange={() => chooseTradeSource('ledger')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Registre local</label>
@@ -629,47 +624,8 @@
     <p>Le registre est vide. Ajoute un export d’échanges WFHelper pour commencer.</p>
   {/if}
   {#if editRow}
-    <dialog class="history-dialog ledger-dialog" bind:this={editDialog} aria-labelledby="ledger-edit-title"
-      oncancel={(event) => { event.preventDefault(); if (!ledgerBusy) void finishTradeEdit(); }}>
-    <form class="ledger-edit" aria-labelledby="ledger-edit-title" onsubmit={saveTrade} bind:this={editForm}>
-      <h2 id="ledger-edit-title">Corriger l’échange du {time.format(new Date(editRow.date))}</h2>
-      <p id="ledger-optional">Laisse les crédits ou la taxe vides si le montant est inconnu.</p>
-      <fieldset disabled={ledgerBusy}>
-        <legend>Détails de l’échange</legend>
-        <div class="history-boundaries">
-          <div>
-            <label for="ledger-partner">Partenaire</label>
-            <input id="ledger-partner" name="partner" value={editRow.partner ?? ''} maxlength="120"
-              spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="ledger-partner-help" />
-            <small id="ledger-partner-help">Vide pour effacer le partenaire enregistré.</small>
-          </div>
-          <div>
-            <label for="ledger-type">Type</label>
-            <select id="ledger-type" name="type" value={tradeKinds[editRow.kind]}>
-              {#each Object.entries(tradeKinds) as [label, value] (value)}<option {value}>{label}</option>{/each}
-            </select>
-          </div>
-          <div>
-            <label for="ledger-platinum">Platine (obligatoire)</label>
-            <input id="ledger-platinum" name="platChange" type="number" min="0" max="10000000" step="1" value={editRow.platinum} required />
-          </div>
-          <div>
-            <label for="ledger-credits">Crédits</label>
-            <input id="ledger-credits" name="credits" type="number" min="0" max="10000000000" step="1" value={editRow.credits ?? ''} aria-describedby="ledger-optional" />
-          </div>
-          <div>
-            <label for="ledger-tax">Taxe</label>
-            <input id="ledger-tax" name="tradeTax" type="number" min="0" max="10000000000" step="1" value={editRow.tax ?? ''} aria-describedby="ledger-optional" />
-          </div>
-        </div>
-      </fieldset>
-      {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
-      <div class="trade-flow-controls">
-        <button type="submit" disabled={ledgerBusy}>Enregistrer la correction</button>
-        <button type="button" disabled={ledgerBusy} onclick={finishTradeEdit}>Annuler</button>
-      </div>
-    </form>
-    </dialog>
+    <TradeRowEditor row={editRow} {tradeKinds} {time} saving={ledgerBusy} error={ledgerError}
+      onSave={saveTrade} onClose={finishTradeEdit} bind:dialog={editDialog} bind:form={editForm} />
   {/if}
   <p class="history-status" role="status">{ledgerBusy ? 'Traitement du registre…' : ledgerMessage}</p>
   {#if ledgerError && !pendingImport && !editRow}<p class="notice" role="alert">{ledgerError}</p>{/if}
@@ -778,7 +734,7 @@
       <button type="button" onclick={() => selectFlow('')}>Retirer le filtre</button>
     </p>
   {/if}
-  {#if !reversed && trading}<p class="history-note" id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(rows.length)} / {count.format(activeData.rows.length)} transactions</p>{/if}
+  {#if !reversed && trading}<p class="history-note" id="history-results" role="status" tabindex="-1" bind:this={status}>{count.format(exportRowsInView.length)} / {count.format(activeData.rows.length)} transactions</p>{/if}
   {#if tradeTotals && !reversed && activeData.rows.length}
     <TradeSummaryStrip totals={tradeTotals} {activeDays} transactions={rows.length} basis={estimatedLots} best={soldRanking[0]}
       {display} {displayTradeCents} {displayVariation} />
@@ -896,16 +852,9 @@
     <p>{data.duplicates} doublons · {data.rejected} transactions écartées · {data.rejectedItems} objets écartés</p>
   {/if}
   {#if trading && activeData.rows.length && !reversed}
-    <h2 class="history-section-title">Journal des transactions</h2>
-    <div class="filters" oninput={() => { page = 0; }} onchange={() => { page = 0; }}>
-      <label>Type<select bind:value={type} onchange={resetFlow}><option value="">Tous</option>
-        {#each ['Vente', 'Achat', 'Échange'] as value (value)}<option {value}>{value}</option>{/each}
-      </select></label>
-      <label>Objet<input type="search" bind:value={query} oninput={resetFlow} /></label>
-      {#if usingLedger}<label>Partenaire<input type="search" bind:value={partnerQuery} oninput={resetFlow} spellcheck="false" /></label>{/if}
-    </div>
-    {#if !rows.length}<p class="history-note">Aucune transaction pour cette sélection.</p>{/if}
-    {@render historyTable()}
+    <TradeLedgerTable rows={exportRowsInView} local={usingLedger} bind:query bind:type bind:page
+      disabled={ledgerBusy || Boolean(editRow) || Boolean(pendingImport) || exporting}
+      onEdit={beginTradeEdit} {onSources} {display} {time} />
   {:else if !trading && !reversed && activityRows.length}
     <details class="trade-flow history-readings">
       <summary>Relevés du tableau</summary>
@@ -971,7 +920,7 @@
 {/snippet}
 
 {#snippet exports()}
-  {@const unavailable = busy || ledgerBusy || Boolean(editRow) || exporting || !rows.length}
+  {@const unavailable = busy || ledgerBusy || Boolean(editRow) || exporting || !exportRowsInView.length}
   {#if trading}<button type="button" disabled={unavailable} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
   <button type="button" disabled={unavailable} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>
     {usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}
@@ -1085,34 +1034,14 @@
     <div class="inventory-table history-table" role="region" aria-labelledby="history-results" tabindex="0">
       <table>
         <thead><tr><th scope="col">Date</th>
-          {#if trading}
-            <th scope="col">Type</th><th scope="col">Objets</th><th scope="col">Platine</th><th scope="col">Crédits</th><th scope="col">Taxe</th>
-            {#if usingLedger}<th scope="col">Partenaire</th><th scope="col">Action</th>{/if}
-          {:else}
-            <th scope="col">{metric === 'delta' ? 'Variation' : 'Solde'}</th><th scope="col">Reliques ouvertes</th><th scope="col">Échanges</th><th scope="col">Jours joués</th>
-          {/if}
+          <th scope="col">{metric === 'delta' ? 'Variation' : 'Solde'}</th><th scope="col">Reliques ouvertes</th><th scope="col">Échanges</th><th scope="col">Jours joués</th>
         </tr></thead>
         <tbody>
           {#each visible as row}
             <tr>
-              <th scope="row">{trading ? time.format(new Date(row.date)) : row.date}</th>
-              {#if trading}
-                <td><span class="trade-kind" data-kind={row.kind}>{row.kind}</span></td>
-                <td>{#if row.items.length}
-                  <ul class="ledger-items">
-                    {#each row.items as item}<li><small>{item.direction}</small> {item.name} ×{display(item.quantity)}</li>{/each}
-                  </ul>
-                {:else}—{/if}</td>
-                <td>{display(row.platinum)}</td><td>{display(row.credits)}</td><td>{display(row.tax)}</td>
-                {#if usingLedger}
-                  <td>{row.partner ?? '—'}</td>
-                  <td><button type="button" disabled={ledgerBusy || Boolean(editRow) || Boolean(pendingImport) || exporting} onclick={event => beginTradeEdit(row, event)}
-                    aria-label={`Corriger l’échange du ${time.format(new Date(row.date))}`}>Corriger</button></td>
-                {/if}
-              {:else}
-                <td>{row.resources.filter(entry => !resource || entry.id === resource).map(entry => entry.label + ' ' + display(entry[metric], metric === 'delta' ? signed : count)).join(' · ') || '—'}</td>
-                <td>{display(row.relics)}</td><td>{display(row.trades)}</td><td>{display(row.days)}</td>
-              {/if}
+              <th scope="row">{row.date}</th>
+              <td>{row.resources.filter(entry => !resource || entry.id === resource).map(entry => entry.label + ' ' + display(entry[metric], metric === 'delta' ? signed : count)).join(' · ') || '—'}</td>
+              <td>{display(row.relics)}</td><td>{display(row.trades)}</td><td>{display(row.days)}</td>
             </tr>
           {/each}
         </tbody>
@@ -1151,9 +1080,6 @@
   .stats-follow .notice:empty { margin: 0; }
   .stats-mode { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem; min-inline-size: 0; }
   .source-toggle { border: 0; padding: 0; margin: .75rem 0 .45rem; }
-  .trade-range { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .9rem .35rem; }
-  .trade-range-presets button { padding: .2rem .4rem; }
-  .trade-range-presets button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
   .stats-mode legend { color: var(--muted); font-size: .8rem; }
   .history-dates { min-inline-size: 0; margin: .5rem 0 1rem; border: 1px solid var(--border); border-radius: .45rem; }
   .history-boundaries { display: flex; flex-wrap: wrap; gap: .45rem; }
@@ -1163,7 +1089,6 @@
   .history-note { color: var(--muted); font-size: .84rem; }
   .history-panel { min-inline-size: 0; padding: .65rem .8rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
   .history-panel h2 { color: var(--muted); font-size: .88rem; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; margin: 0 0 .35rem; }
-  .history-section-title { margin-block-start: 1.25rem; }
   .history-charts-frame { container: history-charts / inline-size; }
   .stats-content-frame { container: stats-content / inline-size; }
   .stats-content { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .8rem 1rem; }

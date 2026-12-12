@@ -154,6 +154,8 @@ fn project_ledger(path: &std::path::Path) -> Result<Value, String> {
     for (row, record) in rows.iter_mut().zip(ledger.rows) {
         row["id"] = record["id"].clone();
         row["partner"] = record["partner"].clone();
+        row["source"] = record["source"].clone();
+        row["editedAt"] = record["editedAt"].clone();
     }
     rows.sort_by_cached_key(|row| {
         std::cmp::Reverse(
@@ -396,7 +398,7 @@ mod tests {
     fn ledger_projection_and_selected_export_keep_edits_and_stable_ids() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("ledger.json");
-        let bytes = br#"[{"id":"a","sourceRecordId":"row-1","partner":"Synthetic",
+        let bytes = br#"[{"id":"a","sourceRecordId":"row-1","source":"gdpr","partner":"Synthetic",
             "type":"sale","date":"2026-01-02T03:04:05Z","platChange":25,"items":[]},
             {"id":"b","type":"trade","date":"2026-01-03T03:04:05Z","platChange":0,"items":[]}]"#;
         assert_eq!(ledger::import(&path, bytes).unwrap().added, 2);
@@ -406,6 +408,9 @@ mod tests {
         assert_eq!(snapshot["rows"][1]["kind"], "Achat");
         assert_eq!(snapshot["rows"][1]["credits"], "0");
         assert_eq!(snapshot["rows"][1]["partner"], "Synthetic");
+        assert_eq!(snapshot["rows"][1]["source"], "gdpr");
+        assert!(snapshot["rows"][1]["editedAt"].is_string());
+        assert!(snapshot["rows"][0]["editedAt"].is_null());
         let exported = ledger::export(&path, vec!["a".into()]).unwrap();
         let rows: Vec<Value> = serde_json::from_slice(&exported).unwrap();
         assert_eq!(rows.len(), 1);
