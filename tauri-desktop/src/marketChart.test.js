@@ -46,3 +46,13 @@ test('a missing interval separates channel segments and does not invent a candle
   assert.deepEqual(chart.candles.map(c => c.x), [10, 35, 85, 110]);
   assert.ok(chart.candles.every(c => !c.rising));
 });
+
+test('sparse sales keep bars, candles and hover positions aligned without crowding the last two hours', () => {
+  const rows = [0, 46, 47].map(time => ({ time, median: 7, volume: 1, candle: [6, 8, 4, 9] }));
+  const chart = marketChart(rows, ['median'], layout);
+  assert.deepEqual(chart.positions, [10, 60, 110]);
+  assert.deepEqual(chart.volume.map(bar => bar.x), chart.positions);
+  assert.deepEqual(chart.candles.map(candle => candle.x), chart.positions);
+  assert.deepEqual(chart.lines[0].segments[0].map(([x]) => x), chart.positions);
+  assert.deepEqual(marketChart(rows.slice(0, 1), ['median'], layout).positions, [60]);
+});

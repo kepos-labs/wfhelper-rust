@@ -1,9 +1,9 @@
 const valid = value => Number.isFinite(value) && value >= 0;
 
 export function marketChart(points, visible, { left, right, priceTop, priceBase, volumeHeight }) {
-  const start = points[0]?.time;
-  const end = points.at(-1)?.time;
-  const x = time => end === start ? (left + right) / 2 : left + (right - left) * (time - start) / (end - start);
+  // MarketBrowseStats allocates one slot per observation, including sparse periods.
+  const positions = points.map((_, index) => points.length === 1 ? (left + right) / 2
+    : left + (right - left) * index / (points.length - 1));
   const values = visible.flatMap(key => points.map(point => point[key]).filter(valid));
   // Electron MarketBrowseStats keeps one scale even when layers are hidden.
   for (const point of points) {
@@ -19,39 +19,40 @@ export function marketChart(points, visible, { left, right, priceTop, priceBase,
   const candles = [];
   const bands = [];
   let band;
-  for (const { time, candle, channel } of points) {
+  for (const [index, { candle, channel }] of points.entries()) {
+    const x = positions[index];
     if (candle) {
       const [open, close, minPrice, maxPrice] = candle;
-      candles.push({ x: x(time), top: y(maxPrice), bottom: y(minPrice),
+      candles.push({ x, top: y(maxPrice), bottom: y(minPrice),
         body: y(Math.max(open, close)), height: Math.max(1, Math.abs(y(open) - y(close))),
         rising: close >= open });
     }
     if (!channel) { band = null; continue; }
     if (!band) bands.push(band = { upper: [], lower: [] });
-    band.upper.push([x(time), y(channel[1])]);
-    band.lower.push([x(time), y(channel[0])]);
+    band.upper.push([x, y(channel[1])]);
+    band.lower.push([x, y(channel[0])]);
   }
   const lines = visible.flatMap(key => {
     const segments = [];
     let segment;
-    for (const point of points) {
+    for (const [index, point] of points.entries()) {
       if (!valid(point[key])) {
         segment = undefined;
         continue;
       }
       if (!segment) segments.push(segment = []);
-      segment.push([x(point.time), y(point[key])]);
+      segment.push([positions[index], y(point[key])]);
     }
     return segments.length ? [{ key, segments }] : [];
   });
   const peak = Math.max(0, ...points.map(point => valid(point.volume) ? point.volume : 0));
-  const volume = points.flatMap(point => {
+  const volume = points.flatMap((point, index) => {
     if (!valid(point.volume) || point.volume === 0) return [];
     const height = volumeHeight * point.volume / peak;
-    return [{ x: x(point.time), height }];
+    return [{ x: positions[index], height }];
   });
   return {
-    lines, volume, low, high, candles, peak, positions: points.map(point => x(point.time)),
+    lines, volume, low, high, candles, peak, positions,
     bands: bands.filter(b => b.upper.length > 1).map(b => [...b.upper, ...b.lower.reverse()].join(' ')),
   };
 }

@@ -48,7 +48,7 @@
   const availableTracks = $derived(tracks.filter(track => points.some(point => point[track.key] != null)));
   const model = $derived(buildPlot(points, width, availableTracks));
   const hoveredPoint = $derived(hovered == null ? null : points[hovered]);
-  const tooltipX = $derived(hovered == null ? 0 : Math.min(width - 180, Math.max(left, model.positions[hovered] + 8)));
+  const cursorX = $derived(model.positions[hovered] ?? 0);
 
   async function load() {
     if (busy || history) return;
@@ -69,9 +69,11 @@
   function buildPlot(points, width, displayedTracks) {
     if (!points.length) return { paths: [], bars: [], positions: [], priceTicks: [], volumeTicks: [], labels: [] };
     const plotWidth = width - left - right;
-    const barWidth = Math.max(1, Math.min(18, plotWidth / points.length * .75));
+    const barWidth = Math.max(1, Math.min(18, plotWidth / Math.max(1, points.length - 1) - 2));
+    const candleWidth = Math.max(3, barWidth * .6);
+    const inset = Math.max(barWidth, candleWidth) / 2;
     const plot = marketChart(points, displayedTracks.map(track => track.key), {
-      left: left + barWidth / 2, right: width - right - barWidth / 2, priceTop, priceBase, volumeHeight,
+      left: left + inset, right: width - right - inset, priceTop, priceBase, volumeHeight,
     });
     const { high, low, peak: maximumVolume, positions } = plot;
     const priceTicks = Array.from({ length: 5 }, (_, i) => ({
@@ -86,7 +88,7 @@
     });
     return {
       paths: plot.lines, bars: plot.volume, barWidth,
-      candles: plot.candles, bands: plot.bands, candleWidth: Math.max(3, barWidth * .6),
+      candles: plot.candles, bands: plot.bands, candleWidth,
       positions, priceTicks, volumeTicks, labels,
     };
   }
@@ -199,7 +201,8 @@
           {/if}
         </svg>
         {#if hoveredPoint}
-          <div class="history-tooltip" style:inset-inline-start={tooltipX + 'px'} aria-hidden="true">
+          <div class="history-tooltip" style:left={cursorX <= width / 2 ? cursorX + 12 + 'px' : null}
+            style:right={cursorX > width / 2 ? width - cursorX + 12 + 'px' : null} aria-hidden="true">
             <strong>{date.format(hoveredPoint.time)}</strong>
             {#if showCandles && hoveredPoint.candle}
               {#each hoveredPoint.candle as price, i}

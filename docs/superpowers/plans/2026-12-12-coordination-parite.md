@@ -47,7 +47,9 @@ Ce jalon reprend les sept critères des lots A et B initialement prévus pour la
 - Maîtrise, a5f0debc. La fiche du Daikyu et les totaux affichent 401 Rubedo pour 300 requis. Les réservations retiennent 300 unités après redémarrage. Le Forma et les deux Neurodes possédés sont inclus. Les schémas de cellule Orokin, Frost Prime et Rhino Prime ont des libellés distincts.
 - Marché, contrôle de l’interface Svelte compilée avec offres et ventes synthétiques. Ouvrir un mod R10 en cartes, puis Marché et Statistiques. Vérifier R10 sur 90 jours, aucune vente R10 sur 48 heures malgré des ventes R0, et aucun transfert du graphique R0 au rang 5 absent des deux périodes. Revenir aux offres, sélectionner R0 et vérifier le lot de deux à 14 pl avec un plafond unitaire de 6 puis 7 pl. Un seul chargement de l’historique à chaque largeur. L’initialisation depuis le rang des offres diffère du choix automatique de R0 dans Electron 06fa6897. Écart à soumettre lors de la revue de parité.
 
-Ces contrôles ne couvrent pas les paquets de la 0.1.7 ni les offres réelles du marché.
+- Marché, exécutable Windows GNU optimisé sur profil isolé. Le 12 décembre 2026, la consultation de Serration a rendu 89 observations au rang 10 et 38 au rang 0 sur 90 jours, puis 13 au rang 10 et aucune au rang 0 sur 48 heures. Contrôler les quantités du relevé courant plutôt que figer ces nombres. Comparer les six valeurs du dernier chandelier et du canal au JSON public, vérifier la séparation des barres de volume et le survol aux deux extrémités. Comme dans Electron, les observations sont équidistantes même en présence de créneaux sans ventes.
+
+Ces contrôles ne couvrent pas les paquets de la 0.1.7. Le filtrage du prix unitaire des lots a été testé sur des offres synthétiques.
 
 | Critère bloquant | Preuve attendue sur le candidat | État au cadrage |
 | --- | --- | --- |
