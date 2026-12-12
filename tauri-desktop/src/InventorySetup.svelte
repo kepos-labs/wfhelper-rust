@@ -26,9 +26,11 @@
   let helperStatus = $state.raw(null);
   let helperInstallFailed = $state(false);
   let helperFolderButton = $state();
+  let waitingForInventory = $state(false);
   const canDownloadHelper = $derived(helperStatus?.available && !helperStatus.installed);
   const progress = {
     automatic: 'Activation du suivi de l’inventaire…',
+    follow: 'Activation du suivi de l’inventaire…',
     json: 'Sélection et lecture de l’inventaire…',
     aleca: 'Sélection et lecture du cache AlecaFrame…',
     skip: 'Enregistrement du choix…',
@@ -104,10 +106,18 @@
         : action === 'aleca' ? 'pick_aleca_inventory_file' : null;
       const path = picker ? await invoke(picker) : null;
       if (picker && !path) return;
-      const source = await invoke('change_inventory_source', { path });
+      // Changing the source persists setup completion, even without a snapshot.
+      const checkFirstExport = firstRun && action === 'automatic';
+      const current = checkFirstExport ? await invoke('inventory_source') : null;
+      const source = current && current.state !== 'ready' ? current : await invoke('change_inventory_source', { path });
       if (picker && source?.state !== 'ready') {
         throw new Error(action === 'aleca' ? 'Ce cache AlecaFrame n’a pas pu être chargé.'
           : 'Cet instantané n’a pas pu être chargé.');
+      }
+      if (checkFirstExport && source.state !== 'ready') {
+        waitingForInventory = true;
+        await go('inventory');
+        return;
       }
       if (!firstRun || source.state !== 'ready') {
         await onComplete(source);
@@ -197,6 +207,14 @@
     </footer>
   {:else if step === 'inventory'}
   <p>Warframe ne fournit pas d’API locale d’inventaire. Choisis la source de ton stock.</p>
+  {#if waitingForInventory && selected === 'automatic'}
+    <div class="setup-options waiting">
+      <strong role="status">En attente de l’inventaire</strong>
+      <p>Aucun relevé lisible pour le moment. Réessaie une fois le fichier <code>inventory.json</code> disponible ou importe un fichier JSON.</p>
+      <button type="button" class="setup-primary" disabled={Boolean(busy)} onclick={() => choose('automatic')}>Réessayer</button>
+      <button type="button" disabled={Boolean(busy)} onclick={() => choose('json')}>Choisir un fichier JSON…</button>
+    </div>
+  {/if}
   <fieldset class="setup-sources" disabled={Boolean(busy)}>
     <legend class="sr-only">Source de l’inventaire</legend>
     {#if windows}
@@ -222,7 +240,7 @@
     <p role="status">{#if helperStatus?.installed}
       Helper{helperStatus.version ? ' ' + helperStatus.version : ''} téléchargé.
       Ouvre son dossier et lance <code>warframe-api-helper.exe</code> pendant que Warframe est ouvert.
-      Choisis ensuite Suivre l’instantané. Pour obtenir un nouveau relevé, relance le helper.
+      Choisis ensuite {waitingForInventory ? 'Réessayer' : 'Suivre l’instantané'}. Pour obtenir un nouveau relevé, relance le helper.
     {/if}</p>
   {/if}
   <p>Monde et les offres publiques du Marché restent accessibles sans inventaire. Tu peux connecter ton stock plus tard dans Réglages.</p>
@@ -238,10 +256,14 @@
         </button>
       {/if}
     {/if}
-    <button type="button" class:setup-primary={selected !== 'automatic' || !canDownloadHelper} disabled={Boolean(busy)}
-      onclick={() => choose(selected)}>
-      {selected === 'automatic' ? 'Suivre l’instantané' : selected === 'json' ? 'Choisir un fichier JSON…' : 'Choisir le cache AlecaFrame…'}
-    </button>
+    {#if selected === 'automatic' && waitingForInventory}
+      <button type="button" disabled={Boolean(busy)} onclick={() => choose('follow')}>Continuer avec le suivi automatique</button>
+    {:else}
+      <button type="button" class:setup-primary={selected !== 'automatic' || !canDownloadHelper} disabled={Boolean(busy)}
+        onclick={() => choose(selected)}>
+        {selected === 'automatic' ? 'Suivre l’instantané' : selected === 'json' ? 'Choisir un fichier JSON…' : 'Choisir le cache AlecaFrame…'}
+      </button>
+    {/if}
     {#if selected === 'automatic' && canDownloadHelper}
       <button type="button" class="setup-primary" disabled={Boolean(busy)} onclick={() => choose('installHelper')}>
         {helperInstallFailed ? 'Réessayer le téléchargement' : 'Télécharger le helper'}
@@ -308,6 +330,8 @@
   .setup-source small { color: var(--accent); font-weight: 700; }
   .setup-source span span { display: block; color: var(--muted); }
   .setup-options { border: 1px solid var(--border); border-radius: .62rem; margin: 1rem 0; padding: .85rem; min-inline-size: 0; background: var(--control); }
+  .waiting { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+  .waiting strong { color: var(--accent); font-family: var(--electron-display); text-transform: uppercase; }
   .theme-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: .5rem; }
   .swatches { display: flex; gap: .3rem; justify-content: center; margin-bottom: .35rem; }
   .swatches span { display: block; inline-size: .9rem; block-size: .9rem; border: 1px solid var(--border); border-radius: .2rem; }

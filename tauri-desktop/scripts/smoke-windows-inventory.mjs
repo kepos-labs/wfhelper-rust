@@ -904,6 +904,12 @@ async function exerciseInventoryAndWorkspace() {
   await openInstalledApp();
   await clickWizard('Suivant');
   await clickWizard('Suivre l’instantané');
+  await waitFor('the first-run assistant waiting for a real inventory', () =>
+    hasText('dialog[open] [role=status]', 'En attente de l’inventaire'));
+  await clickWizard('Réessayer');
+  await waitFor('a missing snapshot to keep the assistant open after retry', () =>
+    hasText('dialog[open] [role=status]', 'En attente de l’inventaire'));
+  await clickWizard('Continuer avec le suivi automatique');
   await waitFor('the first-run assistant to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Réglages');
   await click('button[data-settings-category=inventory]', 'Inventaire');
