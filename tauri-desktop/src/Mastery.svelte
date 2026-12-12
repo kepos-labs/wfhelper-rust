@@ -1876,7 +1876,7 @@
     {#if onlineCodexError}<p class="notice" role="alert">{onlineCodexError}</p>{/if}
     <details class="codex-sources">
       <summary>Sources et profil du Codex</summary>
-    <p>Les scans connus proviennent des fragments de l’inventaire et du profil connecté. Le Codex indique les autres scans comme inconnus.</p>
+      <p>Avec un profil chargé, les entrées absentes du relevé comptent pour zéro. Les correspondances ambiguës restent inconnues. Sans profil, seuls les fragments relevés dans l’inventaire ont un nombre de scans connu.</p>
     <div class="filters">
       <label>État<select bind:value={filter} onchange={() => { limit = 40; }}>
         <option value="all">Tous</option><option value="incomplete">Incomplets seulement</option>

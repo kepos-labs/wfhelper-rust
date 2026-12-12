@@ -166,8 +166,13 @@ function cardPart(rootId, part) {
 const modularCardComponent = /\/(?:HoverboardParts\/PartComponents\/.*Deck$|OperatorAmplifiers\/.*\/Barrel\/|SUModularSecondarySet1\/Barrel\/|InfKitGun\/Barrels\/)/;
 const recipeProducts = new Set(Object.values(recipes).map(recipe => recipe.resultType));
 const equipmentLevelCaps = new Map();
+const masteryProductCategories = new Map();
 for (const name of ['Weapons', 'Warframes', 'Sentinels', 'RailjackWeapons']) {
   for (const [id, row] of Object.entries(pepJson(`Export${name}.json`))) {
+    // Electron uses productCategory for these families, which WFCD groups
+    // with Warframes and Primary weapons respectively.
+    if (row.productCategory === 'MechSuits') masteryProductCategories.set(id, 'Nécramechs');
+    if (row.productCategory === 'OperatorAmps') masteryProductCategories.set(id, 'Amplificateurs');
     equipmentLevelCaps.set(id, Number.isSafeInteger(row.maxLevelCap) && row.maxLevelCap > 30 ? row.maxLevelCap : 30);
   }
 }
@@ -185,7 +190,7 @@ for (const category of [...categories, 'Pets', 'Railjack', 'Misc', 'Gear']) {
       if (merged.length) masteryCardParts.set(id, merged.slice(0, 8).map(part => cardPart(id, part)));
     }
     if (!masterable.has(id) && !sets.has(id) && !masterySets.has(id)) continue;
-    const display = {
+    const display = masteryProductCategories.get(id) ?? {
       Warframes: 'Warframes', Primary: 'Principales', Secondary: 'Secondaires', Melee: 'Mêlée',
       Sentinels: 'Compagnons', SentinelWeapons: 'Compagnons', Pets: 'Compagnons',
       Archwing: 'Archwing', 'Arch-Gun': 'Archwing', 'Arch-Melee': 'Archwing',

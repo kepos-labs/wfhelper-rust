@@ -272,8 +272,7 @@ struct Acquisition {
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
-    // Omit catalogue-only rows absent from the bundled Electron 06fa6897 view.
-    // Observed equipment is projected separately, so its progression stays visible.
+    // Same eligible equipment as Electron 06fa6897 getAllMasterableItems.
     MASTERABLE_IDS.lines().filter(|id| !matches!(*id,
         "/Lotus/Powersuits/SiriusOrion/OrionSuit" // SpecialItems
         | "/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon" // Arch-Melee
@@ -292,6 +291,18 @@ fn bundled_mastery_matches_the_electron_catalogue_without_unobserved_variants() 
     assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire"));
     assert!(!catalogue.contains("/Lotus/Powersuits/SiriusOrion/OrionSuit"));
     assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon"));
+}
+
+fn catalogue_progress(snapshot: &Value) -> (BTreeSet<&'static str>, Vec<mastery::MasteryItem<'_>>) {
+    let catalogue: BTreeSet<_> = masterable_ids().collect();
+    let mut tracked = mastery::tracked_with_catalog(snapshot, |id| {
+        let equipment = mastery_equipment_status(id);
+        (equipment.mastery_cap, equipment.mastery_xp_per_rank)
+    });
+    // Resolve aliases and modular parts first. Only catalogue entries can earn
+    // mastery XP or appear in the collection and its roadmap.
+    tracked.retain(|item| catalogue.contains(item.item_type));
+    (catalogue, tracked)
 }
 
 pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
@@ -1213,6 +1224,61 @@ fn objective_materials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Electron 06fa6897 computeMasteryProgress, bundled PEP 0.6.8 and WFCD 1.1276.6.
+    #[test]
+    fn mastery_catalogue_excludes_unlisted_observations_but_credits_aliases() {
+        let snapshot = json!({
+            "Suits": [
+                {"ItemType":"/Lotus/Powersuits/SiriusOrion/OrionSuit","XP":900000},
+                {"ItemType":"/Lotus/Powersuits/Excalibur/ExcaliburPrime","XP":900000}
+            ],
+            "SpaceMelee": [
+                {"ItemType":"/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon","XP":450000}
+            ],
+            "MechSuits": [
+                {"ItemType":"/Lotus/Powersuits/EntratiMech/ThanoTech","XP":1600000,"Polarized":5}
+            ],
+            "OperatorAmps": [
+                {"ItemType":"/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon","XP":450000}
+            ],
+            "XPInfo": [
+                {"ItemType":"/Lotus/Powersuits/EntratiMech/NechroTech","XP":1600000},
+                {"ItemType":"/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire","XP":450000},
+                {"ItemType":"/Lotus/QA/NoSuchItem","XP":1000}
+            ]
+        });
+        let (catalogue, tracked) = catalogue_progress(&snapshot);
+        let credits: BTreeMap<_, _> = tracked.iter()
+            .map(|row| (row.item_type, row.mastery_xp)).collect();
+        assert_eq!(credits, BTreeMap::from([
+            ("/Lotus/Powersuits/EntratiMech/ThanoTech", Some(8000)),
+            ("/Lotus/Powersuits/EntratiMech/NechroTech", Some(8000)),
+            ("/Lotus/Powersuits/Excalibur/ExcaliburPrime", Some(6000)),
+            ("/Lotus/Weapons/Tenno/Grimoire/TnGrimoire", Some(3000)),
+            ("/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon", Some(3000)),
+        ]));
+        assert!(tracked.iter().all(|row| catalogue.contains(row.item_type)));
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(28000));
+    }
+
+    #[test]
+    fn mastery_catalogue_uses_exported_categories_even_without_owned_equipment() {
+        let catalogue: BTreeSet<_> = masterable_ids().collect();
+        let mut totals = BTreeMap::new();
+        for id in catalogue {
+            *totals.entry(category(id, None)).or_insert(0) += 1;
+        }
+        assert_eq!(totals, BTreeMap::from([
+            ("Warframes", 119), ("Principales", 196), ("Secondaires", 154),
+            ("Mêlée", 235), ("Compagnons", 66), ("Archwing", 33),
+            ("Amplificateurs", 9), ("Nécramechs", 2), ("Autres", 5),
+        ]));
+        assert_eq!(category("/Lotus/Powersuits/EntratiMech/ThanoTech", Some("MechSuits")), "Nécramechs");
+        assert_eq!(category("/Lotus/Powersuits/EntratiMech/NechroTech", None), "Nécramechs");
+        let sirocco = "/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon";
+        assert_eq!(category(sirocco, Some("OperatorAmps")), "Amplificateurs");
+    }
 
     #[test]
     fn roadmap_does_not_fetch_relic_tables_on_a_cold_cache() {
@@ -2224,11 +2290,11 @@ pub async fn mastery_snapshot(
         let subsumed = |id, name, category| {
             (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
         };
-        let tracked = mastery::tracked_with_catalog(snapshot, |id| {
-            let equipment = mastery_equipment_status(id);
-            (equipment.mastery_cap, equipment.mastery_xp_per_rank)
-        });
-        let masterable: BTreeSet<_> = masterable_ids().filter(|id| included(id)).collect();
+        let (mut masterable, tracked) = catalogue_progress(snapshot);
+        // Hiding Founders changes the visible collection, not earned account XP.
+        if hide_founder == Some(true) {
+            masterable.retain(|id| included(id));
+        }
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
