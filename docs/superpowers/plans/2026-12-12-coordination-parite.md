@@ -78,6 +78,19 @@ Exécutables optimisés construits localement avec la même chaîne GNU, référ
 
 Au démarrage, le processus graphique WebView2 passe de 145,0 à 152,8 Mio privés et Rust de 15,2 à 15,4 Mio. Ce chiffre ne mesure pas la VRAM. Preuves locales sous D:/Temp/wfh-candidate-59544e1d, comparison.json et comparison-2.json. Le même binaire avec deux objectifs au rang 2, un Forma et 5 000 crédits affiche 1/2, 95 000 manquants et réputation inconnue. Vérification du zéro explicite et du rang connu dans forma.log. Le test installé Windows vérifie désormais ces deux informations séparément. La migration depuis les paquets publics reste à confirmer sur le dernier SHA.
 
+## Vérifications des lots C et D du 12 décembre
+
+Base de comparaison Electron 06fa6897. Graphify f0956692 identifie InventoryOrderBookPanel, identique dans la référence. Tests Windows locaux avec données synthétiques, sans publication.
+
+| Parcours | Correction et preuve | Écart ou vérification restante |
+| --- | --- | --- |
+| Inventaire → Marché 3b5273e1 | À 650 et 1 200 px utiles, la carte R3 affiche 16 p. R0 et R10 donnent 7 et 21 p, R4 reste vide. Échap rend le focus à la carte, le Marché conserve R3. D:/Temp/wfh-396-orders/check.mjs et final-*.log. | Le panneau couvre les cartes de mods à rang connu. La liste garde sa fiche. Publication d’annonces et profils non intégrés au panneau. |
+| Fonderie a42a3f3c | Recherche récursive limitée comme collectRecipeMaterialNames. Tests Rust Yareli, Tellurium, cycles, ambiguïté et coûts. | Confirmer le filtre Ensembles dans le paquet. |
+| Maîtrise → Wiki b079876f | Butcher conserve les scans par identifiant, la classe et les 13 planètes typiques. À 650 et 1 200 px, hauteurs de panneau conformes. D:/Temp/wfh-wiki-lot-c-39688177/checks.cjs. | Fiche plus courte d’environ 16 px. Le Wiki direct ne connaît pas les scans sans transfert. |
+| Analyse des échanges 39c6ac83 | Les dates ISO du registre sont comparées par instant. Une vente à 11 p précédant un achat à 6 p donne zéro unité rapprochée et une marge inconnue aux deux largeurs. D:/Temp/wfh-396-orders/fifo-*.log. | Le tableau de bord a été contrôlé par test de projection mensuelle et chronologie. Rejouer sur paquet. |
+
+Build Vite et 221 tests JavaScript réussis sur 39c6ac83. Suite Tauri Windows commune du lot C, 309 réussis, 9 ignorés. Les contrôles de rendu utilisent Edge avec commandes simulées. Les résultats des installateurs de la Preview 39688177 ne couvrent pas ce lot.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
