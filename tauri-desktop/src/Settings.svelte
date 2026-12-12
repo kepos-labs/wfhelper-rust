@@ -11,7 +11,7 @@
   import projectLicense from '../../LICENSE?raw';
 
   let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges } = $props();
-  const categories = [['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
+  const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
   const categoryKey = 'wfhelper-rust:settings-category';
@@ -58,6 +58,30 @@
   let exportBusy = $state(false);
   let exportStatus = $state('');
   let exportError = $state('');
+  const sourceBusy = $derived(inventoryBusy || pickerOpen || exportBusy);
+  const sourceMode = $derived(!inventory ? null : inventory.disabled ? 'none' :
+    inventory.automatic ? 'helper' : inventory.aleca ? 'aleca' : 'manual');
+  const sourceOptions = [
+    ...(windows ? [['helper', 'Helper']] : []),
+    ['manual', 'JSON'], ['aleca', 'AlecaFrame'], ['none', 'Sans inventaire'],
+  ];
+  let sourceHelp = $state(false);
+
+  async function selectSource(next) {
+    if (sourceBusy || next === sourceMode) return;
+    inventoryError = inventoryStatus = exportError = exportStatus = '';
+    if (next === 'manual') return browseInventory();
+    if (next === 'aleca') return browseInventory('pick_aleca_inventory_file');
+    if (next === 'helper') return changeSource(null);
+    if (next !== 'none') return;
+    inventoryBusy = true;
+    try {
+      inventory = await invoke('set_inventory_disabled', { disabled: true });
+      path = '';
+    } catch (reason) {
+      inventoryError = String(reason);
+    } finally { inventoryBusy = false; }
+  }
   let appearance = $state(getAppearance());
   let appearanceError = $state('');
   let textScale = $state(getTextScale());
@@ -259,7 +283,52 @@
   {/each}
 </div>
 
-{#if category === 'notifications'}
+{#if category === 'general'}
+  <div class="general-settings" data-settings-panel="general">
+    <article aria-labelledby="general-inventory">
+      <div class="general-title">
+        <h2 id="general-inventory">Inventaire</h2>
+        <button type="button" aria-label="À propos des sources" aria-expanded={sourceHelp}
+          aria-controls="general-source-help" onclick={() => { sourceHelp = !sourceHelp; }}>i</button>
+      </div>
+      <p>Choisis la source utilisée pour suivre tes objets.</p>
+      <p id="general-source-help" hidden={!sourceHelp}>
+        {#if windows}Helper suit le fichier inventory.json de Warframe API Helper. {/if}
+        JSON et AlecaFrame utilisent le fichier local choisi. Le mode sans inventaire ne supprime aucun fichier.
+      </p>
+      <div class="general-row" data-setting="inventory-source">
+        <div>
+          Source
+          {#if inventory && !inventory.disabled}
+            <small title={inventory.path}>{inventory.automatic ? 'Warframe API Helper' : inventory.aleca ? 'Cache AlecaFrame' : 'Fichier JSON'}
+              {#if !inventory.automatic && inventory.path} · {inventory.path.split(/[\\/]/).pop()}{/if}</small>
+          {/if}
+        </div>
+        <div class="source-options" role="group" aria-label="Source de l’inventaire">
+          {#each sourceOptions as [id, label]}
+            <button type="button" disabled={sourceBusy} data-segment-value={id}
+              aria-pressed={sourceMode === id} onclick={() => selectSource(id)}>{label}</button>
+          {/each}
+        </div>
+      </div>
+      {#if inventory?.disabled}<p>Le suivi des objets est suspendu. Les données du Monde restent disponibles.</p>{/if}
+      {#if inventory?.warning}<p class="notice">{inventory.warning}</p>{/if}
+      {#if inventoryStatus}<p role="status">{inventoryStatus}</p>{/if}
+      {#if inventoryError}<p class="notice" role="alert">{inventoryError}</p>{/if}
+      <div class="general-row" data-setting="inventory-export">
+        <div>Exporter l’inventaire<small>Enregistre une copie locale du dernier instantané valide.</small></div>
+        <button type="button" disabled={sourceBusy || !inventory || inventory.disabled || !['ready', 'previous'].includes(inventory.state)}
+          onclick={exportInventory}>Exporter en JSON</button>
+      </div>
+      {#if exportStatus}<p role="status">{exportStatus}</p>{/if}
+      {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
+    </article>
+    <article aria-labelledby="general-help">
+      <h2 id="general-help">Aide</h2>
+      <button type="button" disabled={sourceBusy} onclick={openInventorySetup}>Reprendre la configuration</button>
+    </article>
+  </div>
+{:else if category === 'notifications'}
   <SettingsNotifications />
 {:else if category === 'appearance'}
 <div class="settings-tabs sub-tabs" role="group" aria-label="Rubriques de l’apparence">
@@ -427,6 +496,24 @@
 {/if}
 
 <style>
+  .general-settings { columns: 3 320px; column-gap: .85rem; max-width: 1320px; }
+  .general-settings article { break-inside: avoid; margin-block-end: .85rem; padding: 1rem; border-radius: .75rem; border: 1px solid var(--border); background: var(--panel); }
+  .general-settings h2 { margin: 0 0 .625rem; font: 600 .95rem/1.45 var(--electron-display); letter-spacing: .03em; }
+  .general-title { display: flex; align-items: center; gap: .375rem; }
+  .general-title h2 { margin: 0; }
+  .general-title button { border-radius: 50%; width: 1.15rem; height: 1.15rem; line-height: 1; background: transparent; padding: 0; color: var(--muted); font-size: .75rem; }
+  .general-settings p[hidden] { display: none; }
+  .general-settings p, .general-row small { display: block; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+  .general-settings p { margin: .35rem 0; }
+  .general-settings p.notice { color: var(--warning); }
+  .general-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; font-size: .875rem; padding-block: .5rem; color: var(--muted); }
+  .general-row[data-setting="inventory-source"] { flex-wrap: wrap; row-gap: .2rem; }
+  .general-row > div { min-width: 0; }
+  .general-row > button { flex-shrink: 0; font-size: .75rem; }
+  .source-options { display: flex; flex-wrap: wrap; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; margin-inline-start: auto; }
+  .source-options button { flex-grow: 1; font-size: .75rem; padding: .25rem .5rem; border: 0; border-radius: 0; }
+  .source-options button[aria-pressed=true] { color: light-dark(white, #0a0e17); background: var(--accent); font-weight: 600; }
+  .source-options button:focus-visible { outline-offset: -2px; }
   .settings-tabs {
     display: flex;
     flex-wrap: wrap;
