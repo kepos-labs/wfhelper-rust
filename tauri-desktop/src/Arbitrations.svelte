@@ -34,6 +34,8 @@
   let presetName = $state('');
   let selected = $state('');
   let presetStatus = $state('');
+  let confirmation;
+  let pendingAction = $state('');
   let exportSelection = $state.raw(new Set());
   let exportBusy = $state(false);
   let exportStatus = $state('');
@@ -149,10 +151,22 @@
     changeFilters();
   }
 
-  function save() {
+  function confirmPreset(action) {
+    pendingAction = action;
+    confirmation.showModal();
+  }
+
+  function save(confirmed = false) {
     const name = presetName.trim();
     if (!name) return;
-    presets = saveArbitrationPreset(presets, name, filters);
+    const existing = presets.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (existing && !confirmed) return confirmPreset('replace');
+    const updated = saveArbitrationPreset(presets, name, filters);
+    if (updated === presets) {
+      presetStatus = 'Limite de 100 préréglages atteinte. Supprime un préréglage avant d’en ajouter un autre.';
+      return;
+    }
+    presets = updated;
     selected = name;
     presetName = '';
     presetStatus = 'Préréglage enregistré.';
@@ -167,8 +181,12 @@
   function apply() {
     const preset = presets.find(item => item.name === selected);
     if (!preset) return;
-    setFilters(preset);
-    presetStatus = 'Préréglage appliqué.';
+    const available = new Set(nodes.map(([id]) => id));
+    const valid = preset.nodes?.filter(id => available.has(id)) ?? [];
+    setFilters({ ...preset, nodes: valid.length ? valid : null });
+    presetStatus = preset.nodes?.length && !valid.length
+      ? 'Aucun nœud enregistré dans la rotation actuelle. Filtre de nœuds désactivé.'
+      : 'Préréglage appliqué.';
     changeFilters();
   }
 
@@ -289,7 +307,7 @@
           </select>
           <div class="preset-actions">
             <button type="button" onclick={apply} disabled={!selected}>Appliquer</button>
-            <button type="button" onclick={removePreset} disabled={!selected}>Supprimer</button>
+            <button type="button" onclick={() => confirmPreset('delete')} disabled={!selected}>Supprimer</button>
           </div>
           <form class="preset-actions" onsubmit={(event) => { event.preventDefault(); save(); }}>
             <label for="arbi-save" class="sr-only">Nom du préréglage</label>
@@ -298,6 +316,17 @@
           </form>
       </div>
       {#if presetStatus}<p role="status">{presetStatus}</p>{/if}
+      <dialog bind:this={confirmation} aria-labelledby="preset-confirmation">
+        <form method="dialog">
+          <p id="preset-confirmation">{pendingAction === 'delete'
+            ? 'Supprimer le préréglage « ' + selected + ' » ?'
+            : 'Remplacer le préréglage « ' + presetName.trim() + ' » ?'}</p>
+          <div class="preset-actions">
+            <button>Annuler</button>
+            <button onclick={() => pendingAction === 'delete' ? removePreset() : save(true)}>Confirmer</button>
+          </div>
+        </form>
+      </dialog>
     </section>
     </aside>
     <div class="arbitration-schedule">
@@ -457,6 +486,9 @@
   .node-filters { margin-block: .8rem; }
   .arbitration-panel { margin-block: .8rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; }
   .arbitration-panel h3 { margin: 0 0 .45rem; font-size: .76rem; letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
+  .arbitration-panel dialog { color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; max-width: min(26rem, 90vw); overflow-wrap: anywhere; }
+  .arbitration-panel dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .arbitration-panel dialog p { margin: 0 0 1rem; }
   .arbitration-presets { display: grid; min-inline-size: 0; gap: .4rem; }
   .preset-actions { display: flex; gap: .35rem; }
   .preset-actions button, .preset-actions input { min-inline-size: 0; flex: 1 1 auto; }

@@ -94,10 +94,12 @@ export function filterArbitrations(catalog, filters, favorites, now, search = ar
 export function saveArbitrationPreset(presets, name, filters) {
   const saved = text(name, 60);
   if (!saved) return presets;
+  const others = presets.filter(item => item.name.toLowerCase() !== saved.toLowerCase());
+  if (others.length >= 100) return presets;
   return [
-    ...presets.filter(item => item.name.toLowerCase() !== saved.toLowerCase()),
+    ...others,
     { name: saved, ...normalizeFilters(filters) },
-  ].slice(-100).sort((a, b) => collator.compare(a.name, b.name));
+  ].sort((a, b) => collator.compare(a.name, b.name));
 }
 
 export function removeArbitrationPreset(presets, name) {
