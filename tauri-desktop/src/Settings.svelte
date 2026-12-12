@@ -5,17 +5,18 @@
   import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
   import RewardCapture from './RewardCapture.svelte';
   import SidebarSettings from './SidebarSettings.svelte';
+  import SettingsNotifications from './SettingsNotifications.svelte';
   import UpdateCheck from './UpdateCheck.svelte';
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
   let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges } = $props();
-  const categories = [['inventory', 'Inventaire'], ['overlay', 'Overlays'],
+  const categories = [['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
   const categoryKey = 'wfhelper-rust:settings-category';
   const appearanceKey = 'wfhelper-rust:settings-appearance-tab';
-  let category = $state(readTab(categoryKey, categories));
+  let category = $state(readTab(categoryKey, categories, 'inventory'));
   let appearanceTab = $state(readTab(appearanceKey, appearanceTabs));
   let visible = $state(false);
   let busy = $state(false);
@@ -73,12 +74,12 @@
     ['market', 'Annonces du marché', 'Documentation de warframe.market'],
   ];
 
-  function readTab(key, options) {
+  function readTab(key, options, fallback = options[0][0]) {
     try {
       const value = localStorage.getItem(key);
       if (options.some(([id]) => id === value)) return value;
     } catch { /* The same controls remain available during this session. */ }
-    return options[0][0];
+    return fallback;
   }
 
   function storeTab(key, value) {
@@ -258,7 +259,9 @@
   {/each}
 </div>
 
-{#if category === 'appearance'}
+{#if category === 'notifications'}
+  <SettingsNotifications />
+{:else if category === 'appearance'}
 <div class="settings-tabs sub-tabs" role="group" aria-label="Rubriques de l’apparence">
   {#each appearanceTabs as [id, label] (id)}
     <button type="button" aria-pressed={appearanceTab === id}
