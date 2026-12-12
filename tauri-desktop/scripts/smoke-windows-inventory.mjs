@@ -1485,6 +1485,20 @@ async function exerciseSignedCatalog() {
     await waitFor('the cached version in Settings', () => evaluate(`
       document.querySelector('[data-setting=catalog-status]')?.textContent.includes(${text('WFCD ' + first.wfcd)})
     `));
+    await clickView('Reliques');
+    await waitFor('the offline relic planner', () => evaluate("!!document.querySelector('#relic-query')"));
+    // The pinned 1.1276.6 tables do not include this relic. No inventory is connected.
+    for (const query of ['videfictif', 'Voruna']) {
+      await evaluate(`(() => {
+        const field = document.querySelector('#relic-query');
+        field.value = ${text(query)};
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await waitFor('offline reward search for ' + query, () => evaluate(query === 'videfictif'
+        ? "document.body.innerText.includes('Aucune relique pour ces filtres')"
+        : "!!document.querySelector('[aria-label=\"Détails · Axi C13\"]')"));
+    }
+    console.log('Verified offline Axi C13 reward search without inventory.');
   } finally {
     await closeInstalledApp();
     offlineProxy = undefined;

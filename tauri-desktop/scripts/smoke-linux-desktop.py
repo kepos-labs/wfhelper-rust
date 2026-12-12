@@ -293,6 +293,18 @@ if mode in {"signed-catalog", "signed-catalog-offline"}:
     else:
         includes_content(window, "Mise à jour indisponible")
         assert saved.read_bytes() == tag
+        # A stock row alone could come from the inventory. Only the cached
+        # reward table can connect a Voruna search to the new Axi C13.
+        button(window, "Reliques")
+        includes_content(window, "Planificateur de reliques")
+        search_text(window, "Recherche", "videfictif")
+        includes_content(window, "Aucune relique pour ces filtres")
+        search_text(window, "Recherche", "Voruna")
+        find(window, "cached Axi C13 reward", lambda role, name:
+             role in DIALOG_TRIGGER_ROLES and name == "Détails · Axi C13")
+        find(window, "three intact relics in inventory", lambda role, name:
+             role in BUTTON_ROLES and name == "Intacte, 3 en stock")
+        print("Verified offline Axi C13 reward search and intact stock.")
     print(f"Verified {mode} with the installed client.")
     sys.exit(0)
 
