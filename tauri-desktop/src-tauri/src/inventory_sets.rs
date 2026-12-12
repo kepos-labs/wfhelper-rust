@@ -273,8 +273,10 @@ pub(crate) fn missing_mastery_set_parts<'a>(
             .filter_map(|&(id, required)| {
                 let crafted = recipes
                     .and_then(|book| book.get(id))
-                    .filter(|recipe| recipe.product != id && recipe.product != definition.0)
-                    .and_then(|recipe| stock.get(recipe.product.as_str()).copied())
+                    .map(|recipe| recipe.product.as_str())
+                    .or_else(|| crate::item_catalog::bundled_product(id))
+                    .filter(|&product| product != id && product != definition.0)
+                    .and_then(|product| stock.get(product).copied())
                     .unwrap_or_default();
                 let available = equipment
                     .get(id)

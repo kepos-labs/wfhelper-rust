@@ -18,13 +18,9 @@ fn timestamp(value: &Value) -> Option<u64> {
 fn reward_name(id: &str) -> String {
     let name = item_name(id);
     if name != "Blueprint" { return name.to_owned(); }
-    static PRODUCTS: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
-        include_str!("item_catalog/blueprint-products.tsv").lines()
-            .filter_map(|line| line.split_once('\t')).collect()
-    });
-    match PRODUCTS.binary_search_by_key(&id, |(key, _)| *key) {
-        Ok(index) => format!("Schéma · {}", item_name(PRODUCTS[index].1)),
-        Err(_) => format!("Schéma · {}", id.rsplit('/').next().unwrap_or(id)),
+    match crate::item_catalog::bundled_product(id) {
+        Some(product) => format!("Schéma · {}", item_name(product)),
+        None => format!("Schéma · {}", id.rsplit('/').next().unwrap_or(id)),
     }
 }
 

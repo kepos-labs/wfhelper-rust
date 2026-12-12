@@ -133,6 +133,16 @@ pub(crate) fn description(id: &str) -> Option<&'static str> {
     Some(DESCRIPTIONS[index].1)
 }
 
+static BLUEPRINT_PRODUCTS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    include_str!("item_catalog/blueprint-products.tsv").lines()
+        .filter_map(|line| line.split_once('\t')).collect()
+});
+
+pub(crate) fn bundled_product(blueprint: &str) -> Option<&'static str> {
+    let index = BLUEPRINT_PRODUCTS.binary_search_by_key(&blueprint, |(key, _)| *key).ok()?;
+    Some(BLUEPRINT_PRODUCTS[index].1)
+}
+
 /// Prefer the active generation, even if its recipes aren't sold on the market.
 pub(crate) fn component_blueprints<'a>(
     id: &str,
@@ -143,9 +153,8 @@ pub(crate) fn component_blueprints<'a>(
         .map(|(key, _)| key.as_str())
         .collect();
     if !active.is_empty() { return active; }
-    include_str!("item_catalog/blueprint-products.tsv").lines()
-        .filter_map(|line| line.split_once('\t'))
-        .filter_map(|(key, product)| (product == id).then_some(key))
+    BLUEPRINT_PRODUCTS.iter()
+        .filter_map(|&(key, product)| (product == id).then_some(key))
         .collect()
 }
 

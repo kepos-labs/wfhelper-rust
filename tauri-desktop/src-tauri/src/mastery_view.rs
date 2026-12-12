@@ -1564,6 +1564,9 @@ mod tests {
         let rhinos = routes.iter().find(|row| row.id == rhino).unwrap();
         assert!(!rhinos.direct);
         assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
+        let offline = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000))]), None);
+        assert_eq!(offline[0].parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet],
+            "a built chassis must not be priced again before the recipe cache loads");
         let parts = crate::inventory_sets::mastery_parts(&inventory, Some(&book));
         assert_eq!(parts[rhino].built, 1, "the crafted chassis counts, the held blueprints do not");
         assert!(!parts.contains_key(regular_hek));

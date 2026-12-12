@@ -81,10 +81,17 @@ mod tests {
         assert_eq!(report.rows[0].xp, Some(6000));
         assert_eq!(report.rows[0].parts.iter().map(|row| row.id).collect::<Vec<_>>(), [part]);
         assert!((report.rows[0].chance - 0.2431).abs() < 1e-12);
-        assert!(project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]), None)
-            .rows
-            .is_empty());
-        assert!(project(&inventory, &catalog, &BTreeMap::new(), Some(&book))
+        // The bundled recipe identifies the crafted chassis even before a refresh.
+        let offline = project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]), None);
+        assert_eq!(offline.rows.len(), 1);
+        assert_eq!(offline.rows[0].parts.iter().map(|row| row.id).collect::<Vec<_>>(), [part]);
+        assert_eq!(offline.rows[0].chance, report.rows[0].chance);
+        // An active recipe for a different product must not credit the old chassis.
+        let mut changed = book;
+        changed.values_mut().next().unwrap().product = "/Lotus/OtherChassis".into();
+        assert!(project(&inventory, &catalog, &BTreeMap::from([(rhino, Some(6000))]), Some(&changed))
+            .rows.is_empty());
+        assert!(project(&inventory, &catalog, &BTreeMap::new(), None)
             .rows
             .is_empty());
     }
