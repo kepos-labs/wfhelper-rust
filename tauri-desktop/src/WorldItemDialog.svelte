@@ -1,10 +1,46 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { sourceRelic } from './relicSource.js';
+  import { sortRelicRewards } from './relicSort.js';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
 
-  let { item, onEquipment, onSources, onClose } = $props();
+  let { item, onEquipment, onSources, onClose, lookupLoadedRelic } = $props();
+  let expanded = $state.raw(null);
+  let preview = $state.raw(null);
+  let previewError = $state('');
+  let detailButton = $state.raw(null);
+  let sourceButton;
+
+  async function toggleSource(row, counts, planner, button) {
+    if (expanded === row) {
+      expanded = null;
+      return;
+    }
+    expanded = row;
+    sourceButton = button;
+    preview = null;
+    previewError = '';
+    try {
+      const { relic: tables } = await invoke('wiki_search', {
+        query: row.place_query, mode: 'place', exact: true, page: 0, reload: false,
+      });
+      if (expanded !== row) return;
+      const result = sourceRelic(row.place_query, tables ?? {}, counts, planner);
+      if (result.variants.some(Boolean)) preview = result;
+      else previewError = 'Aucune récompense connue pour cette relique.';
+    } catch {
+      if (expanded === row) previewError = 'Récompenses indisponibles. Ferme et rouvre la source pour réessayer.';
+    }
+  }
+
+  async function closeDetail() {
+    const button = detailButton;
+    detailButton = null;
+    await tick();
+    button?.focus({ preventScroll: true });
+  }
   let dialog = $state();
   let equipment = $state.raw(null);
   let description = $state('');
@@ -120,6 +156,7 @@
       return;
     }
     componentTrigger = event.currentTarget;
+    expanded = null;
     componentSources = null;
     sourceError = false;
     showAllSources = false;
@@ -129,6 +166,7 @@
   }
 
   function closeMaterial() {
+    expanded = null;
     selectedMaterial = null;
     const button = componentTrigger;
     componentTrigger = null;
@@ -138,6 +176,11 @@
   function cancelDialog(event) {
     if (!selectedMaterial) return;
     event.preventDefault();
+    if (expanded) {
+      expanded = null;
+      sourceButton?.focus();
+      return;
+    }
     closeMaterial();
   }
 
@@ -180,18 +223,20 @@
 
   async function loadRelicQuotes(drops) {
     if (relicQuoteBusy) return;
+    const owner = detailButton;
     const ids = [...new Set(drops.map(reward => reward.item_id).filter(Boolean))];
     relicQuoteBusy = true;
     relicQuoteIssue = '';
     try {
       const quote = await invoke('relic_quotes', { ids });
+      if (owner !== detailButton) return;
       relicQuote = {
         ...quote, complete: ids.every(id => quote.prices?.[id] != null || quote.ducats?.[id] != null),
         sourceLabel: quote.from_snapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité',
         observed: new Date().toLocaleTimeString('fr-FR'),
       };
       relicQuoteIssue = quote.warning ?? '';
-    } catch { relicQuoteIssue = 'Cotation indisponible.'; }
+    } catch { if (owner === detailButton) relicQuoteIssue = 'Cotation indisponible.'; }
     finally { relicQuoteBusy = false; }
   }
 
@@ -215,7 +260,9 @@
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
 {:else}
-<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog} aria-labelledby="world-item-title" class:with-component={selectedMaterial != null}>
+<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog}
+  onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) cancelDialog(event); }}
+  aria-labelledby="world-item-title" class:with-component={selectedMaterial != null}>
   <div class="equipment-panel">
   <header>
     <RelicImage image={item.image ?? equipment?.image}
@@ -328,17 +375,46 @@
             <ul class="component-drops">
               {#each showAllSources ? componentSources.rows : componentSources.rows.slice(0, 5) as source}
                 <li>
-                  <span>{source.place}</span>
                   {#if source.kind === 'Relique' && source.place_query}
                     {@const counts = equipment?.relic_stock?.[source.place_query.trim().toLowerCase()]}
+                    {@const planner = lookupLoadedRelic?.(source.place_query)?.relic}
+                    <button class="source-row" type="button" aria-expanded={expanded === source}
+                      onclick={event => toggleSource(source, counts, planner, event.currentTarget)}>
+                    <span>{source.place}</span>
+                    {#if planner?.vaulted != null}
+                      <small class:retired={planner.vaulted}>{planner.vaulted ? 'Retirée' : 'Disponible'}</small>
+                    {/if}
                     {#each grades as grade, index}
                       {#if counts?.[index] > 0}
                         <small class="relic-stock" title={grade}>{grade} × {format.format(counts[index])}</small>
                       {/if}
                     {/each}
-                  {/if}
+                    <span class="source-chance">{source.chance == null ? '' : format.format(source.chance) + ' %'}</span>
+                    {#if source.rarity}<span>({rarityNames[source.rarity] ?? source.rarity})</span>{/if}
+                    <span aria-hidden="true">{expanded === source ? '⌄' : '›'}</span>
+                    </button>
+                    {#if expanded === source}
+                      <div class="source-preview">
+                        {#if preview}
+                          {@const first = preview.variants.findIndex(Boolean)}
+                          <b>{preview.name}</b> · {grades[first]}
+                          <div class="source-actions">
+                            <button type="button" onclick={event => { relicQuote = null; relicQuoteIssue = ''; detailButton = event.currentTarget; }}>Détail</button>
+                            <button type="button" onclick={() => invoke('wiki_open_page', { page: preview.name, relic: true })
+                              .catch(() => { if (expanded === source) previewError = 'Wiki indisponible.'; })}>Wiki</button>
+                          </div>
+                          {#each sortRelicRewards(preview.variants[first].rewards) as drop}
+                            <div class="source-drop"><span>{drop.name}</span><strong>{format.format(drop.chance)} %</strong></div>
+                          {/each}
+                        {/if}
+                        {#if previewError || !preview}<p role="status">{previewError || 'Lecture des récompenses…'}</p>{/if}
+                      </div>
+                    {/if}
+                  {:else}
+                  <span>{source.place}</span>
                   {#if source.chance != null}<strong>{format.format(source.chance)} %</strong>{/if}
                   {#if source.rarity}<span>({rarityNames[source.rarity] ?? source.rarity})</span>{/if}
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -364,9 +440,21 @@
       </section>
     {/if}
 </dialog>
+{#if detailButton && preview}
+  <RelicDetail relic={preview} initialGrade={preview.variants.findIndex(Boolean)} initialSquad={1} {grades}
+    quoteFor={() => relicQuote} quoteBusy={relicQuoteBusy} quoteIssue={relicQuoteIssue}
+    onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket} {onSources} onClose={closeDetail} />
+{/if}
 {/if}
 
 <style>
+  .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; text-align: start; width: 100%; background: transparent; padding: .3rem; border: 0; }
+  .source-row:hover, .source-row[aria-expanded=true] { background: var(--border); }
+  .source-row .retired { color: var(--danger); }
+  .source-chance { margin-inline-start: auto; color: var(--accent); }
+  .source-preview { width: 100%; min-width: 0; padding: .65rem; border-radius: .5rem; border: 1px solid var(--border); background: var(--panel); }
+  .source-actions, .source-drop { display: flex; gap: .6rem; justify-content: space-between; padding-block: .25rem; }
+  .source-actions button { flex: 1; }
   dialog { inline-size: min(44rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; padding: 1.15rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
   dialog::backdrop { background: rgb(0 0 0 / .55); }
   header { display: flex; gap: .9rem; align-items: flex-start; }

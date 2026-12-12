@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import { sourceRelic } from './relicSource.js';
   import RelicDetail from './RelicDetail.svelte';
   import { bestMarketOrder } from './marketFavorites.js';
   import { foundryDuration } from './foundryDuration.js';
@@ -229,24 +230,7 @@
     detailedSource = {
       trigger,
       grade: refinements.findIndex(([key]) => key === source.refinement),
-      relic: {
-        name: row.place_query,
-        vaulted: planner?.vaulted,
-        counts: ownedRelic(row) ?? (sameInventory ? planner.counts : refinements.map(() => '?')),
-        variants: refinements.map(([key], index) => {
-          if (!source.rewards[key]?.length) return null;
-          const known = planner?.variants[index]?.rewards ?? [];
-          const rewards = source.rewards[key].map(({ item, chance }) => {
-            const matches = known.filter(reward => reward.name === item);
-            if (matches.length !== 1) return { name: item, chance };
-            const reward = matches[0];
-            return { ...reward, chance, ...(sameInventory ? {} : {
-              owned: null, goal_missing: null, mastery_missing: null,
-            }) };
-          });
-          return { rewards };
-        }),
-      },
+      relic: sourceRelic(row.place_query, source.rewards, ownedRelic(row), planner, sameInventory),
     };
   }
 

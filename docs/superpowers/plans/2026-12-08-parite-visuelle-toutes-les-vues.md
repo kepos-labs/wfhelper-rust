@@ -233,6 +233,10 @@ Les [recettes Windows](https://github.com/kepos-labs/wfhelper-rust/actions/runs/
 - Reliques. Fiche accessible depuis les reliques et Baro, choix du raffinement et de l’escouade, stock et accès aux sources et au marché. À 1 440 × 900, fiche Baro de 680 × 288 contre 680 × 282 dans Electron. Une table incomplète garde une estimation indisponible. Preuve locale D:/Temp/wfhelper-relic-baro-detail-1212.png.
 - Validation locale sur profils isolés et données synthétiques. Compilation Vite et 204 tests JavaScript réussis. Suite Rust Windows de 292 tests réussis et 8 ignorés avant les derniers ajustements de présentation. Les tests de navigateur ne valident pas les paquets installés.
 
+### Monde · détail des sources
+
+Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentPanel. Le clic déplie une seule source à la fois. La fiche de détail réutilise la conversion des tables Wiki de Syndicats sans importer de quantités depuis un inventaire de révision inconnue. Le statut de retrait dépend du catalogue chargé et reste absent si inconnu. Simulation Edge sur le frontend de production à 1 200 et 650 px utiles, ouverture du détail, retour du focus par Échap, source vide et fermeture progressive vérifiés. Captures D:/Temp/wfh-preview-{1200,650}.png, scénario D:/Temp/wfh-preview.mjs. Le lancement du navigateur externe et la comparaison de la vignette avec Electron restent à vérifier.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
