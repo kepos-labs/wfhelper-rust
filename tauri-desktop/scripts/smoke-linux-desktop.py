@@ -532,7 +532,7 @@ if mode == "world-baro-wiki":
     button(detached, "Baro")
     button(detached, "Rubedo")
     button(detached, "Wiki")
-    visible_content(window, "Wiki")
+    visible_content(window, "Tables de butin")
     visible_content(window, "Rubedo")
     find(window, "the Rubedo drop source",
          lambda role, name: role in BUTTON_ROLES and name == "Détail de Baro CI Rubedo (Earth)")
