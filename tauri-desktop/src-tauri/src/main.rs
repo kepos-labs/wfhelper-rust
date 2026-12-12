@@ -14,6 +14,14 @@ mod inventory_source;
 mod inventory_sets;
 mod pet_genetics;
 mod item_catalog;
+
+#[tauri::command]
+async fn localized_item_names(language: String) -> Result<std::collections::BTreeMap<&'static str, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let names = item_catalog::ItemNames::new(&language);
+        names.iter().map(|(id, label)| (id, label.to_owned())).collect()
+    }).await.map_err(|error| error.to_string())
+}
 mod market_view;
 mod top_traded;
 mod mastery_view;
@@ -850,6 +858,7 @@ fn main() {
         .invoke_handler(world_windows::scope(tauri::generate_handler![
             relic_snapshot,
             inventory_snapshot,
+            localized_item_names,
             market_view::inventory_market_values,
             top_traded::top_traded,
             inventory_source::inventory_source,

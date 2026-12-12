@@ -7,6 +7,7 @@
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
   import { rankedRows } from './inventoryRanks.js';
+  import { itemNames, localizeRows } from './itemLanguage.js';
   import InventoryOrders from './InventoryOrders.svelte';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
@@ -295,9 +296,11 @@
     try {
       const snapshot = await invoke('inventory_snapshot', { force, seen: revision });
       if (snapshot) {
+        const names = await itemNames(invoke);
+        if (disposed) return;
         modRanks = snapshot.mod_ranks ?? null;
         const duplicates = new Map();
-        rows = snapshot.rows.map((row) => {
+        rows = localizeRows(snapshot.rows, names).map((row) => {
           const prefix = JSON.stringify([row.category, row.id]);
           const occurrence = duplicates.get(prefix) ?? 0;
           duplicates.set(prefix, occurrence + 1);
@@ -307,7 +310,7 @@
             key: row.build ? 'build:' + row.build.key : prefix + occurrence,
             group,
             quantity: BigInt(row.quantity),
-            search: normal([row.name, row.id, displayCategory({ ...row, group }), categoryName(row.category),
+            search: normal([row.name, row.originalName, row.id, displayCategory({ ...row, group }), categoryName(row.category),
               ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
           };
         });

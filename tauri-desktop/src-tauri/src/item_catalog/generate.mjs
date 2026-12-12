@@ -1,8 +1,9 @@
-// Usage: node generate.mjs <unpacked PEP 0.6.8 root> <unpacked WFCD 1.1276.6 root>
+// Usage: node generate.mjs <unpacked PEP 0.6.8 root> <unpacked WFCD 1.1276.6 root> [--name-keys-only]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [pepRoot, wfcdRoot] = process.argv.slice(2);
+const [pepRoot, wfcdRoot, mode] = process.argv.slice(2);
+if (mode !== undefined && mode !== '--name-keys-only') throw new Error('Unknown generator mode');
 if (!pepRoot || !wfcdRoot) {
   throw new Error('Provide the unpacked Public Export Plus and @wfcd/items package directories.');
 }
@@ -52,7 +53,11 @@ for (const category of pepCategories) {
     const texture = browseTexture(item.icon) || previous.texture;
     const description = cleanDescription(french[item.description]) || previous.description
       || cleanDescription(english[item.description]) || cleanDescription(item.description);
-    entries.set(id, { ...previous, name, texture, description });
+    // Electron composes relic and recipe names separately. Never borrow a product key.
+    const composed = category === 'Relics' && item.era && item.category;
+    const nameKey = !composed && typeof item.name === 'string' && item.name.startsWith('/Lotus/Language/')
+      ? item.name : null;
+    entries.set(id, { ...previous, name, texture, description, nameKey });
   }
 }
 
@@ -71,14 +76,26 @@ for (const [id, recipe] of Object.entries(json(pepRoot, 'ExportRecipes.json'))) 
   });
 }
 
-writeFileSync(new URL('./blueprint-products.tsv', import.meta.url), genericBlueprints.sort().join('\n') + '\n');
-
 const projected = [...entries]
   .filter(([, item]) => item.name || item.texture || item.image)
-  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-  .map(([id, { name, texture, image }]) => [id, name, texture, image].join('\t'));
-const output = projected.join('\n') + '\n';
-writeFileSync(new URL('./projection.tsv', import.meta.url), output);
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+const output = projected.map(([id, { name, texture, image }]) =>
+  [id, name, texture, image].join('\t')).join('\n') + '\n';
+const projection = new URL('./projection.tsv', import.meta.url);
+if (mode === '--name-keys-only' && readFileSync(projection, 'utf8') !== output) {
+  throw new Error('Pinned sources do not reproduce the current projection.tsv');
+}
+const nameKeys = projected.filter(([, item]) => item.nameKey).map(([id, { nameKey }]) => {
+  if (!cleanName(english[nameKey])) throw new Error(`Missing English fallback for ${id}`);
+  return [id, nameKey].join('\t');
+});
+if (!nameKeys.length) throw new Error('No item name keys found');
+writeFileSync(new URL('./name-keys.tsv', import.meta.url), nameKeys.join('\n') + '\n');
+console.log(`${nameKeys.length} direct name keys`);
+if (mode === '--name-keys-only') process.exit(0);
+
+writeFileSync(new URL('./blueprint-products.tsv', import.meta.url), genericBlueprints.sort().join('\n') + '\n');
+writeFileSync(projection, output);
 console.log(`${projected.length} identifiers, ${Buffer.byteLength(output)} UTF-8 bytes`);
 
 const descriptions = [...entries]

@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { itemNames, localizeRows } from './itemLanguage.js';
   import RelicImage from './RelicImage.svelte';
   import MasteryBreakdownRow from './MasteryBreakdownRow.svelte';
   import MasteryComponentDialog from './MasteryComponentDialog.svelte';
@@ -189,7 +190,7 @@
     (!family || row.category === family) && (!pinnedOnly || pins.includes(row.id)) &&
     matchesEquipmentAvailability(row, primeFilter, vaultFilter) &&
     matchesFoundryState(foundryStateById.get(row.id), effectiveFoundryFilter, data?.foundry_states_available) &&
-    (match(row.name) || match(row.id)) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
+    (match(row.name) || match(row.originalName ?? '') || match(row.id)) && (matchesCollectionStatus(row, filter, data?.mastery_history_available === true) ||
       (filter === 'subsumed' && row.subsumed === true) || (filter === 'not-subsumed' && row.subsumed === false) ||
       (filter === 'shards' && data?.archon_shards?.copies[row.id]?.length))), sort, undefined, platinumQuotes, sortReversed));
 
@@ -867,6 +868,9 @@
       const readAcquisitions = loadAcquisitions && (!cachedRoadmap || loadRecipes);
       const snapshot = await invoke('mastery_snapshot', { loadCircuit, loadRecipes, objectiveIds, loadGoalRequirements: tab === 'Objectifs', loadAcquisitions: readAcquisitions, detailId, hideFounder, loadCodex: tab === 'Codex', codexDetailId, loadCompletion,
         loadSets: tab === 'Collection' && family === setCategory, loadRelicRoutes, loadPlatinumRoutes, cachedRoadmap });
+      const names = await itemNames(invoke);
+      snapshot.collection = localizeRows(snapshot.collection, names);
+      snapshot.roadmap = localizeRows(snapshot.roadmap, names);
       if (disposed) return false;
       data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
         ? { ...snapshot, completion_error: previousCompletionError } : snapshot;

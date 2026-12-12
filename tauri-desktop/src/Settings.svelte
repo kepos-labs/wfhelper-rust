@@ -7,6 +7,19 @@
   import SidebarSettings from './SidebarSettings.svelte';
   import SettingsNotifications from './SettingsNotifications.svelte';
   import UpdateCheck from './UpdateCheck.svelte';
+  import { gameLanguages, readLanguage, saveLanguage } from './itemLanguage.js';
+  let gameLanguage = $state(readLanguage());
+  let languageError = $state('');
+  function chooseLanguage(event) {
+    try {
+      saveLanguage(event.currentTarget.value);
+      gameLanguage = event.currentTarget.value;
+      languageError = '';
+    } catch {
+      event.currentTarget.value = gameLanguage;
+      languageError = 'Impossible d’enregistrer la langue des objets.';
+    }
+  }
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
@@ -285,6 +298,20 @@
 
 {#if category === 'general'}
   <div class="general-settings" data-settings-panel="general">
+    <article aria-labelledby="general-language">
+      <h2 id="general-language">Langue</h2>
+      <label class="general-row" data-setting="game-language">
+        Noms des objets
+        <select value={gameLanguage} onchange={chooseLanguage}>
+          <option value="auto">Suivre l’interface (français)</option>
+          {#each Object.entries(gameLanguages) as [code, label]}
+            <option value={code}>{label}</option>
+          {/each}
+        </select>
+      </label>
+      <p>Inventaire, Fonderie et Maîtrise utilisent les traductions disponibles à leur prochaine ouverture.</p>
+      {#if languageError}<p class="notice" role="alert">{languageError}</p>{/if}
+    </article>
     <article aria-labelledby="general-inventory">
       <div class="general-title">
         <h2 id="general-inventory">Inventaire</h2>

@@ -1,15 +1,110 @@
 //! Exact-ID presentation from the public, versioned WFCD and PEP projections.
 
-use std::{collections::{HashMap, HashSet}, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 use wfhelper_rust::icons::browse_icon_url;
 
 const DATA: &str = include_str!("item_catalog/projection.tsv");
 const WFCD_IMAGES: &str = "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@1.1276.6/data/img/";
 
-static FRENCH_NAMES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../src/data/itemNames/fr.json"))
-        .expect("catalogue français WFHelper")
+static NAME_KEYS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    include_str!("item_catalog/name-keys.tsv")
+        .lines()
+        .map(|line| line.split_once('\t').expect("item ID and name key"))
+        .collect()
 });
+
+/// Direct PEP names only. Composed relics and recipes have no individual dictionary key.
+pub(crate) fn name_key(id: &str) -> Option<&'static str> {
+    let index = NAME_KEYS.binary_search_by_key(&id, |(key, _)| *key).ok()?;
+    Some(NAME_KEYS[index].1)
+}
+
+type Dictionary = HashMap<String, String>;
+
+fn dictionary(bytes: &[u8]) -> Dictionary {
+    let decoder = flate2::read::ZlibDecoder::new(bytes);
+    serde_json::from_reader(std::io::BufReader::new(decoder)).expect("bundled WFHelper item names")
+}
+
+static FRENCH_NAMES: LazyLock<Dictionary> =
+    LazyLock::new(|| dictionary(include_bytes!(concat!(env!("OUT_DIR"), "/fr.zlib"))));
+static ENGLISH_NAMES: LazyLock<Dictionary> =
+    LazyLock::new(|| dictionary(include_bytes!(concat!(env!("OUT_DIR"), "/en.zlib"))));
+
+/// Reuse one resolver per projection. The caller resolves "auto" before construction.
+/// Only the selected dictionary is parsed, plus English on the first missing translation.
+pub(crate) struct ItemNames {
+    localized: Option<Cow<'static, Dictionary>>,
+}
+
+impl ItemNames {
+    pub(crate) fn new(code: &str) -> Self {
+        let json: &[u8] = match code {
+            "fr" => {
+                return Self {
+                    localized: Some(Cow::Borrowed(&FRENCH_NAMES)),
+                }
+            }
+            "de" => include_bytes!(concat!(env!("OUT_DIR"), "/de.zlib")),
+            "es" => include_bytes!(concat!(env!("OUT_DIR"), "/es.zlib")),
+            "it" => include_bytes!(concat!(env!("OUT_DIR"), "/it.zlib")),
+            "ja" => include_bytes!(concat!(env!("OUT_DIR"), "/ja.zlib")),
+            "ko" => include_bytes!(concat!(env!("OUT_DIR"), "/ko.zlib")),
+            "pl" => include_bytes!(concat!(env!("OUT_DIR"), "/pl.zlib")),
+            "pt" => include_bytes!(concat!(env!("OUT_DIR"), "/pt.zlib")),
+            "ru" => include_bytes!(concat!(env!("OUT_DIR"), "/ru.zlib")),
+            "tc" => include_bytes!(concat!(env!("OUT_DIR"), "/tc.zlib")),
+            "th" => include_bytes!(concat!(env!("OUT_DIR"), "/th.zlib")),
+            "tr" => include_bytes!(concat!(env!("OUT_DIR"), "/tr.zlib")),
+            "uk" => include_bytes!(concat!(env!("OUT_DIR"), "/uk.zlib")),
+            "zh" => include_bytes!(concat!(env!("OUT_DIR"), "/zh.zlib")),
+            // English and unsupported codes both use the canonical English fallback.
+            _ => return Self { localized: None },
+        };
+        Self {
+            localized: Some(Cow::Owned(dictionary(json))),
+        }
+    }
+
+    /// Directly localizable items only, in canonical ID order. No per-row index search.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        NAME_KEYS.iter().map(move |&(id, key)| (id, self.name(key)))
+    }
+
+    /// Accept an exact catalog ID or a DE language key already held by the caller.
+    pub(crate) fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        let key = if id.starts_with("/Lotus/Language/") {
+            id
+        } else if let Some(key) = name_key(id) {
+            key
+        } else {
+            return name(id);
+        };
+        self.localized
+            .as_ref()
+            .and_then(|dict| dict.get(key))
+            .map(String::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| english_name(key))
+            .unwrap_or_else(|| name(id))
+    }
+}
+
+// Electron's sanitizeDisplayName strips one leading DE category marker from
+// the English fallback, keeping the marker if it is the entire name.
+fn english_name(key: &str) -> Option<&'static str> {
+    let raw = ENGLISH_NAMES.get(key)?.trim();
+    if let Some((tag, rest)) = raw.strip_prefix('<').and_then(|s| s.split_once('>')) {
+        if (1..=24).contains(&tag.len()) && !rest.trim().is_empty() {
+            return Some(rest.trim());
+        }
+    }
+    (!raw.is_empty()).then_some(raw)
+}
 
 static DESCRIPTIONS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
     include_str!("item_catalog/descriptions.tsv")
@@ -96,8 +191,10 @@ pub(crate) fn canonical_name(id: &str) -> Option<&'static str> {
 
 pub(crate) fn name(id: &str) -> &str {
     let basename = id.rsplit('/').next().unwrap_or(id);
-    if let Some(bundled) = FRENCH_NAMES.get(id).filter(|name| name.as_str() != basename) {
-        return bundled;
+    if id.starts_with("/Lotus/Language/") {
+        if let Some(bundled) = FRENCH_NAMES.get(id).filter(|name| name.as_str() != basename) {
+            return bundled;
+        }
     }
     row(id)
         .map(|row| row.name)
@@ -174,6 +271,66 @@ fn wfcd_image(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_keys_are_unique_exact_catalog_ids_with_an_english_fallback() {
+        assert!(NAME_KEYS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for &(id, key) in NAME_KEYS.iter() {
+            assert!(contains(id), "{id}");
+            assert!(key.starts_with("/Lotus/Language/"), "{id}");
+            assert!(ENGLISH_NAMES.get(key).is_some_and(|s| !s.trim().is_empty()), "{key}");
+        }
+        let id = "/Lotus/Types/Items/MiscItems/Tellurium";
+        assert_eq!(name_key(id), Some("/Lotus/Language/Items/Tellurium"));
+        assert_eq!(name_key("/Lotus/Other/Tellurium"), None);
+        assert_eq!(name_key("/Lotus/Types/Items/MiscItems/tellurium"), None);
+    }
+
+    #[test]
+    fn explicit_locales_do_not_change_default_names_or_invent_keys_for_composed_names() {
+        let id = "/Lotus/Types/Items/MiscItems/Tellurium";
+        let french = ItemNames::new("fr");
+        let german = ItemNames::new("de");
+        assert_eq!(french.name(id), "Tellure");
+        // The sparse German dictionary omits names identical to English.
+        assert_eq!(german.name(id), "Tellurium");
+        assert_eq!(ItemNames::new("unsupported").name(id), "Tellurium");
+        assert_eq!(name(id), "Tellure");
+        assert_eq!(french.name("/Lotus/Language/Items/Tellurium"), "Tellure");
+        assert_eq!(french.name("/Lotus/Other/Tellurium"), "Tellurium");
+        for composed in [
+            "/Lotus/Types/Game/Projections/T1VoidProjectionABronze",
+            "/Lotus/Types/Gameplay/EntratiLab/Quest/GargoyleRecipeItem",
+        ] {
+            assert_eq!(name_key(composed), None);
+            assert_eq!(german.name(composed), name(composed));
+        }
+        assert_eq!(german.name("/Lotus/Powersuits/Archwing/SupportJetPack/SupportJetPack"), "Amesha");
+    }
+
+    #[test]
+    fn offline_dictionaries_resolve_each_game_locale_including_both_chinese_variants() {
+        let id = "/Lotus/Objects/Tenno/Props/TnoLisetTextProjector";
+        for (locale, expected) in [
+            ("en", "Note Beacon"), ("de", "Nachrichten-Signal"), ("es", "Baliza de notas"),
+            ("fr", "Balise d'Annonces"), ("it", "Segnalatore Annunci"), ("ja", "お知らせビーコン"),
+            ("ko", "메모 비컨"), ("pl", "Znacznik Informacyjny"), ("pt", "Sinalizador de Mensagens"),
+            ("ru", "Маяк с Текстом"), ("tc", "註解標示"), ("th", "ไฟสัญญาณแสดงข้อความ"),
+            ("tr", "Not Göstergesi"), ("uk", "Маяк із текстом"), ("zh", "注释立标"),
+        ] {
+            assert_eq!(ItemNames::new(locale).name(id), expected, "{locale}");
+        }
+    }
+
+    #[test]
+    fn bulk_names_preserve_distinct_ids_sharing_a_key_and_match_single_lookups() {
+        let names = ItemNames::new("de");
+        let by_id: HashMap<_, _> = names.iter().collect();
+        assert_eq!(by_id.len(), NAME_KEYS.len());
+        for &(id, _) in NAME_KEYS.iter() {
+            assert_eq!(by_id[id], names.name(id), "{id}");
+        }
+    }
 
     #[test]
     fn wishlist_search_uses_localized_whole_names_and_keeps_exact_ids() {

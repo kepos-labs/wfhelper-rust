@@ -4,6 +4,9 @@
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import { foundryDuration } from './foundryDuration.js';
+  import { itemNames, localizeRows, localizePlan } from './itemLanguage.js';
+  let names;
+  let products;
   let { onSources, initialTab = null } = $props();
 
   const tabs = ['En cours', 'Recettes', 'Objectifs', 'À récolter'];
@@ -66,7 +69,7 @@
       if (recipeStatus === 'owned' && !(row.blueprints && BigInt(row.blueprints) > 0n)) return false;
       if (recipeStatus === 'missing' && (row.ready !== false || buildable(row))) return false;
       if (recipeStatus === 'unknown' && row.ready !== null) return false;
-      const search = normalize([row.name, row.id, ...row.materials].join(' '));
+      const search = normalize([row.name, row.originalName, row.id, ...row.materials].join(' '));
       return terms.every((term) => search.includes(term));
     }).sort((a, b) => {
       if (recipeSort === 'blueprints') {
@@ -100,12 +103,21 @@
       }
       const includeBuildableSets = needsSets;
       const previousRevision = data?.source_revision;
-      data = await invoke('foundry_snapshot', { includeBuildableSets, includeIngredients: includeBuildableSets });
+      const snapshot = await invoke('foundry_snapshot', { includeBuildableSets, includeIngredients: includeBuildableSets });
+      names = await itemNames(invoke);
+      products = new Map(snapshot.recipes.map(row => [row.id, row.product_id]));
+      data = {
+        ...snapshot, orders: localizeRows(snapshot.orders, names),
+        recipes: localizeRows(snapshot.recipes, names).map(row => row.ingredients
+          ? { ...row, ingredients: localizeRows(row.ingredients, names) } : row),
+        goals: localizeRows(snapshot.goals, names, products),
+        shopping: localizePlan(snapshot.shopping, names, products),
+      };
       loadedBuildableSets = includeBuildableSets;
       if (action === 'load_foundry_catalog' || action === 'import_recipes') catalogStatus = `${number.format(data.recipes.length)} recettes enregistrées pour les prochaines sessions.`;
       if (selected && (!watching || data.source_revision !== previousRevision)) {
         recipePlan = null;
-        recipePlan = await invoke('recipe_plan', { id: selected, expand: planMode === 'chain' });
+        recipePlan = localizePlan(await invoke('recipe_plan', { id: selected, expand: planMode === 'chain' }), names, products);
       }
       error = '';
     } catch (problem) {
@@ -128,7 +140,7 @@
     recipePlan = null;
     working = true;
     try {
-      recipePlan = await invoke('recipe_plan', { id, expand });
+      recipePlan = localizePlan(await invoke('recipe_plan', { id, expand }), names, products);
       error = '';
     } catch (problem) {
       error = String(problem);

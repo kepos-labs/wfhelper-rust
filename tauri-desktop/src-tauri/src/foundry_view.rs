@@ -9,6 +9,7 @@ use wfhelper_rust::{foundry, goal_file, mastery, recipes, Inventory};
 
 #[derive(Serialize)]
 pub struct Order {
+    product_id: String,
     name: String,
     category: Option<&'static str>,
     deadline: Option<i64>,
@@ -18,6 +19,7 @@ pub struct Order {
 
 #[derive(Serialize)]
 pub struct Recipe {
+    product_id: String,
     id: String,
     name: String,
     category: Option<&'static str>,
@@ -957,6 +959,7 @@ pub async fn foundry_snapshot(
                     .map_or(order.blueprint.as_str(), |recipe| recipe.product.as_str());
                 let metadata = item_catalog::presentation(id);
                 Order {
+                    product_id: id.into(),
                     name: metadata.name.into(),
                     category: foundry_category(id),
                     deadline: order.deadline_ms,
@@ -985,6 +988,7 @@ pub async fn foundry_snapshot(
                 let materials = material_names(recipe, &by_product);
                 let metadata = item_catalog::presentation(&recipe.product);
                 Recipe {
+                    product_id: recipe.product.clone(),
                     id: id.clone(),
                     name: metadata.name.into(),
                     category: foundry_category(&recipe.product),
