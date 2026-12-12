@@ -3,6 +3,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_profiles_use_five_minutes_without_changing_existing_reminders() {
+        let fresh: Settings = serde_json::from_str("{}").unwrap();
+        let saved: Settings = serde_json::from_str(r#"{"leadMinutes":10}"#).unwrap();
+        assert_eq!(fresh.lead_minutes, 5);
+        assert_eq!(saved.lead_minutes, 10);
+    }
+
+    #[test]
     fn favorite_and_manual_notifications_share_a_durable_occurrence_claim() {
         let now = 120 * MINUTE;
         let start = now + MINUTE;
@@ -205,7 +213,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            lead_minutes: 10,
+            lead_minutes: 5,
             system_enabled: true,
             rows: Vec::new(),
             favorite_enabled: false,

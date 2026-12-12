@@ -16,7 +16,7 @@
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
   const categoryKey = 'wfhelper-rust:settings-category';
   const appearanceKey = 'wfhelper-rust:settings-appearance-tab';
-  let category = $state(readTab(categoryKey, categories, 'inventory'));
+  let category = $state(readTab(categoryKey, categories));
   let appearanceTab = $state(readTab(appearanceKey, appearanceTabs));
   let visible = $state(false);
   let busy = $state(false);

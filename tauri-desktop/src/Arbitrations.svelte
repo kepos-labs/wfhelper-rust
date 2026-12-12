@@ -40,7 +40,7 @@
   let reminders = $state.raw(null);
   let remindersBusy = $state(false);
   let remindersMessage = $state('');
-  let noticeMinutes = $state(10);
+  let noticeMinutes = $state(5);
   let table = $state(null);
   const catalog = $derived(data?.rows ?? []);
   const options = (key) => [...new Set(catalog.map(row => row[key]).filter(Boolean))].sort(collator.compare);

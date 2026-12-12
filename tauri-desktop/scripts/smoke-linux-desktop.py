@@ -497,6 +497,9 @@ if mode == "syndicate-restart":
 
 if mode == "aleca-inventory":
     button(window, "Réglages")
+    # Scope the tab to Settings: the sidebar also contains an Inventaire button.
+    tabs = find(window, "settings tabs", lambda _, name: name == "Rubriques des réglages")
+    button(tabs, "Inventaire")
     visible_content(window, "Cache local AlecaFrame")
     visible_content(window, "Inventaire chargé")
     button(window, "Syndicats")
