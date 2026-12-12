@@ -41,23 +41,25 @@ pub(crate) struct Status {
 pub(crate) struct State {
     status: Status,
     pub(crate) origin: Origin,
-    names: Option<Arc<Names>>,
+    pub(crate) names: Option<Arc<Names>>,
 }
 
 // Share one ID index across all languages. Drop the JSON dictionaries after
 // joining their translated strings to the canonical IDs.
-struct Names {
+pub(crate) struct Names {
     ids: Vec<String>,
     labels: BTreeMap<String, Vec<String>>,
 }
 
 impl Names {
-    fn new(data: &Value) -> Result<Self, String> {
+    pub(crate) fn new(data: &Value) -> Result<Self, String> {
         let items = data["items"].as_object().ok_or("Objets absents")?;
         let languages = data["languages"]
             .as_object()
             .ok_or("Traductions absentes")?;
         let mut labels = BTreeMap::new();
+        let mut ids: Vec<_> = items.keys().cloned().collect();
+        ids.sort_unstable();
         for (code, dict) in languages {
             let pattern = dict["/Lotus/Language/Items/BlueprintAndItem"]
                 .as_str()
@@ -79,8 +81,7 @@ impl Names {
                 }
                 text.to_owned()
             };
-            let rows = items
-                .values()
+            let rows = ids.iter().map(|id| &items[id])
                 .map(
                     |item| match item["product"].as_str().and_then(|id| items.get(id)) {
                         Some(product) => pattern.replacen("|ITEM|", &translated(product), 1),
@@ -91,7 +92,7 @@ impl Names {
             labels.insert(code.clone(), rows);
         }
         Ok(Self {
-            ids: items.keys().cloned().collect(),
+            ids,
             labels,
         })
     }
@@ -100,6 +101,11 @@ impl Names {
         if let Some(labels) = self.labels.get(language).or_else(|| self.labels.get("en")) {
             output.extend(self.ids.iter().cloned().zip(labels.iter().cloned()));
         }
+    }
+
+    pub(crate) fn french(&self, id: &str) -> Option<&str> {
+        let index = self.ids.binary_search_by(|key| key.as_str().cmp(id)).ok()?;
+        self.labels.get("fr")?.get(index).map(String::as_str)
     }
 }
 
@@ -254,6 +260,7 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
     let _ = foundry_view::catalog(&mut library);
     apply_recipes(&mut library, recipes);
     library.catalog = Some(relics);
+    library.reward_index = None;
     library.components = components;
     library.public_catalog.names = Some(names);
     library.public_catalog.status = status;
@@ -279,8 +286,11 @@ fn cache_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 
 pub(crate) fn select_public(app: &AppHandle) -> Result<(), String> {
     let dir = cache_dir(app)?;
-    let refreshed = catalog_cache::refresh(&dir);
-    let bytes = if let Some(public) = catalog_cache::load(&dir) {
+    let (updated, error) = match catalog_cache::refresh(&dir) {
+        Ok(updated) => (updated, None),
+        Err(error) => (None, Some(error)),
+    };
+    let bytes = if let Some(public) = updated.or_else(|| catalog_cache::load(&dir)) {
         let bytes = serde_json::to_vec(&public.data["recipes"]).map_err(|e| e.to_string())?;
         install(app, public)?;
         bytes
@@ -291,7 +301,7 @@ pub(crate) fn select_public(app: &AppHandle) -> Result<(), String> {
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|e| e.to_string())?;
         save_recipes(&mut library, &bytes, Origin::Public)?;
-        library.public_catalog.status.error = refreshed.err();
+        library.public_catalog.status.error = error;
     }
     notify(app);
     Ok(())
@@ -305,7 +315,9 @@ fn synchronize(app: &AppHandle) -> Result<(), String> {
             notify(app);
         }
     }
-    if catalog_cache::refresh(&dir)? || status(app)?.etag.is_none() {
+    if let Some(updated) = catalog_cache::refresh(&dir)? {
+        install(app, updated)?;
+    } else if status(app)?.etag.is_none() {
         let cache = catalog_cache::load(&dir).ok_or("Catalogue du serveur illisible")?;
         install(app, cache)?;
     }

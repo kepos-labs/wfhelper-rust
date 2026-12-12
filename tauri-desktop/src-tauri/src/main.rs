@@ -67,6 +67,7 @@ struct Library {
     inventory_disabled: bool,
     inventory_configured: bool,
     catalog: Option<relics::Catalog>,
+    reward_index: Option<wfhelper_rust::reward_match::RewardIndex>,
     public_catalog: catalog_apply::State,
     components: std::collections::BTreeMap<String, (Option<String>, Option<u64>)>,
     recipes: Option<wfhelper_rust::recipes::RecipeBook>,

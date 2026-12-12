@@ -95,6 +95,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_catalogue_reward_matches_its_translated_blueprint_without_an_item_override() {
+        let data = serde_json::json!({
+            "items": {
+                "/Lotus/Recipe/New": {"name":"Fixture Blueprint","product":"/Lotus/Product","key":""},
+                "/Lotus/Product": {"name":"Fixture","product":"","key":"name"}
+            },
+            "languages":{"fr":{"name":"Ténacité Prime","/Lotus/Language/Items/BlueprintAndItem":"|ITEM| (Schéma)"}},
+            "relics":[{"uniqueName":"/Lotus/Test/New","name":"Lith X1 Intact","rewards":[
+                {"chance":10,"item":{"name":"Fixture Blueprint","uniqueName":"/Lotus/Recipe/New"}}
+            ]}]
+        });
+        let names = crate::catalog_apply::Names::new(&data).unwrap();
+        let index = localized_index(&Catalog::parse(&data).unwrap(), Some(&names));
+        for title in ["Ténacité Prime (Schéma)", "Fixture Blueprint"] {
+            assert_eq!(index.find(title).unwrap().item_id.as_deref(), Some("/Lotus/Recipe/New"));
+        }
+    }
+
+    #[test]
     fn resolves_one_catalog_match_but_rejects_disagreement() {
         let catalog = Catalog::parse(&serde_json::json!([
             {"uniqueName":"/Lotus/Projection","name":"Lith X1 Intact","rewards":[
@@ -338,7 +357,7 @@ pub(crate) fn prepare_catalog(app: &tauri::AppHandle) -> Result<(), String> {
         if let Some(catalog) = catalog {
             library.catalog.get_or_insert(catalog);
         }
-        if let Some(rows) = components.as_ref().and_then(|value| value.as_array()) {
+        if let Some(rows) = components.as_ref().and_then(|value| value.as_array()).filter(|_| library.components.is_empty()) {
             library.components.extend(rows.iter().filter_map(|row| {
                 let id = row["uniqueName"].as_str()?;
                 let image = row["imageName"].as_str().and_then(crate::public_image);
@@ -390,7 +409,12 @@ pub(crate) fn project_layouts(
     project_layouts_with(app, layouts, resolve_live_slot)
 }
 
+#[cfg(test)]
 pub(crate) fn reward_index(catalog: &Catalog) -> RewardIndex {
+    localized_index(catalog, None)
+}
+
+pub(crate) fn localized_index(catalog: &Catalog, names: Option<&crate::catalog_apply::Names>) -> RewardIndex {
     const VERIFIED_FRENCH_REWARDS: &[(&str, &str)] = &[
         (
             "/Lotus/Types/Recipes/Weapons/WeaponParts/SteflosPrimeStock",
@@ -399,9 +423,9 @@ pub(crate) fn reward_index(catalog: &Catalog) -> RewardIndex {
     ];
     let french_blueprints = french_prime_blueprint_labels(catalog);
     RewardIndex::with_names(catalog, |id| {
-        VERIFIED_FRENCH_REWARDS
+        names.and_then(|labels| labels.french(id)).or_else(|| VERIFIED_FRENCH_REWARDS
             .iter()
-            .find_map(|&(key, label)| (key == id).then_some(label))
+            .find_map(|&(key, label)| (key == id).then_some(label)))
             .or_else(|| french_blueprints.get(id).map(String::as_str))
             .unwrap_or_else(|| item_name(id))
     })
@@ -415,8 +439,11 @@ fn project_layouts_with(
     let state = app.state::<Mutex<Library>>();
     let mut library = state.lock().map_err(|error| error.to_string())?;
     let _ = refresh_inventory(&mut library);
-    let catalog = library.catalog.as_ref().ok_or("Catalogue indisponible.")?;
-    let index = reward_index(catalog);
+    if library.reward_index.is_none() {
+        let catalog = library.catalog.as_ref().ok_or("Catalogue indisponible.")?;
+        library.reward_index = Some(localized_index(catalog, library.public_catalog.names.as_deref()));
+    }
+    let index = library.reward_index.as_ref().ok_or("Index indisponible.")?;
     let quotes = app.state::<crate::market_view::RewardQuotes>();
     let quote_time = std::time::Instant::now();
     let held = library.inventory.modified().map(|_| {
@@ -433,7 +460,7 @@ fn project_layouts_with(
         titles
             .into_iter()
             .map(|candidates| {
-                let item = resolve(&index, &candidates);
+                let item = resolve(index, &candidates);
                 let id = item.and_then(|item| item.item_id.as_deref());
                 let owned = crate::reward_owned(held.as_ref(), id);
                 let progress = progress.as_ref().and_then(|progress| progress.get(id?));

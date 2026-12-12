@@ -291,8 +291,8 @@ fn store(dir: &Path, tag: &str, manifest: &str, bytes: &[u8]) -> io::Result<()> 
     Ok(())
 }
 
-/// Blocking. Returns true only after a validated replacement is visible on disk.
-pub(crate) fn refresh(dir: &Path) -> Result<bool, String> {
+/// Returns the verified replacement only after its atomic write succeeds.
+pub(crate) fn refresh(dir: &Path) -> Result<Option<Catalog>, String> {
     // Serialize the read/compare/replace sequence, without ever blocking load().
     static UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = UPDATE
@@ -312,7 +312,7 @@ pub(crate) fn refresh(dir: &Path) -> Result<bool, String> {
     refresh_from(dir, &ureq::Agent::new_with_config(config), URL)
 }
 
-fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, String> {
+fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<Option<Catalog>, String> {
     let current = read_cache(dir)
         .map_err(|_| "Lecture du cache du catalogue impossible.")?
         .map(|(catalog, revision)| (catalog.etag, revision));
@@ -339,7 +339,7 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
             .as_ref()
             .is_some_and(|(tag, _)| header.is_none_or(|h| h == tag)) =>
         {
-            return Ok(false)
+            return Ok(None)
         }
         200 => {}
         status => return Err(format!("Réponse du catalogue refusée (HTTP {status}).")),
@@ -355,12 +355,12 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
     // ureq's gzip reader yields the original JSON. Limit it after decompression.
     let bytes = bounded(response.body_mut().as_reader(), LIMIT)
         .map_err(|_| "Catalogue illisible ou supérieur à 80 Mio.")?;
-    let (_, next) = decode(&bytes, &tag).ok_or("Catalogue invalide ou empreinte incorrecte.")?;
+    let (catalog, next) = decode(&bytes, &tag).ok_or("Catalogue invalide ou empreinte incorrecte.")?;
     crate::catalog_signature::verify(&manifest, &tag, next.generated_at, next.generator)
         .ok_or("Signature du catalogue refusée.")?;
     if let Some((old_tag, previous)) = current {
         if old_tag == tag {
-            return Ok(false);
+            return Ok(None);
         }
         if !previous.accepts(&next) {
             return Err("Régression du catalogue refusée.".into());
@@ -389,7 +389,7 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
     }
     store(dir, &tag, &manifest, &bytes)
         .map_err(|_| "Écriture du cache du catalogue impossible.")?;
-    Ok(true)
+    Ok(Some(catalog))
 }
 
 #[cfg(test)]
@@ -475,7 +475,15 @@ mod tests {
             socket.write_all(b"\r\n").unwrap();
             socket.write_all(gzip).unwrap();
             drop(socket);
-            client.join().unwrap()
+            client.join().unwrap().map(|replacement| {
+                if let Some(catalog) = replacement {
+                    assert_eq!(catalog.etag, tag);
+                    assert_eq!(catalog.data, load(dir).unwrap().data);
+                    true
+                } else {
+                    false
+                }
+            })
         })
     }
 

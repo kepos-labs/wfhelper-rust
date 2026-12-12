@@ -915,23 +915,9 @@ fn action_label(access: roadmap::Access) -> &'static str {
 }
 
 static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
-static RELIC_ROUTE_CATALOG: OnceLock<wfhelper_rust::relics::Catalog> = OnceLock::new();
 
-fn relic_route_catalog() -> Result<&'static wfhelper_rust::relics::Catalog, String> {
-    if let Some(value) = RELIC_ROUTE_CATALOG.get() {
-        return Ok(value);
-    }
-    let data = fetch_json(crate::CATALOG)?;
-    let relics = wfhelper_rust::relics::Catalog::parse(&data)?;
-    Ok(RELIC_ROUTE_CATALOG.get_or_init(|| relics))
-}
-
-fn requested_relic_catalog<'a>(
-    explicit: bool,
-    cached: Option<&'a wfhelper_rust::relics::Catalog>,
-    fetch: impl FnOnce() -> Result<&'a wfhelper_rust::relics::Catalog, String>,
-) -> Option<Result<&'a wfhelper_rust::relics::Catalog, String>> {
-    cached.map(Ok).or_else(|| explicit.then(fetch))
+fn prepare_relic_routes(explicit: bool, fetch: impl FnOnce() -> Result<(), String>) -> Option<String> {
+    if explicit { fetch().err() } else { None }
 }
 
 fn catalog() -> Result<&'static Value, String> {
@@ -1294,9 +1280,9 @@ mod tests {
     #[test]
     fn roadmap_does_not_fetch_relic_tables_on_a_cold_cache() {
         let no_network = || panic!("a cache lookup must not fetch relic tables");
-        assert!(requested_relic_catalog(false, None, no_network).is_none());
-        let explicit = requested_relic_catalog(true, None, || Err("fixture unavailable".into()));
-        assert_eq!(explicit.unwrap().err().as_deref(), Some("fixture unavailable"));
+        assert!(prepare_relic_routes(false, no_network).is_none());
+        let explicit = prepare_relic_routes(true, || Err("fixture unavailable".into()));
+        assert_eq!(explicit.as_deref(), Some("fixture unavailable"));
     }
 
     #[test]
@@ -2258,7 +2244,10 @@ pub async fn mastery_snapshot(
             (None, None)
         };
         let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
-        let relic_catalog = requested_relic_catalog(load_relic_routes == Some(true), None, relic_route_catalog);
+        // Fetch outside the library lock only on explicit request. A signed
+        // catalogue arriving during the request must win over the fallback.
+        let explicit_relics = load_relic_routes == Some(true);
+        let fetch_error = prepare_relic_routes(explicit_relics, || crate::reward_capture::prepare_catalog(&app));
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
             Ok(regions) => (regions, None),
             Err(error) => (None, Some(error)),
@@ -2488,19 +2477,12 @@ pub async fn mastery_snapshot(
                 prices.clear();
             }
         }
-        let cached_relic_catalog = if cached_roadmap {
-            RELIC_ROUTE_CATALOG.get().or(library.catalog.as_ref())
-        } else {
-            None
-        };
-        let relic_catalog = relic_catalog.or_else(|| cached_relic_catalog.map(Ok));
-        let (relic_routes, relic_error) = match relic_catalog {
-            Some(Ok(catalog)) if trusted_inventory => {
+        let (relic_routes, relic_error) = match library.catalog.as_ref().filter(|_| cached_roadmap || explicit_relics) {
+            Some(catalog) if trusted_inventory => {
                 (Some(relic_routes::project(inventory, catalog, &route_targets(), library.recipes.as_ref())), None)
             }
-            Some(Ok(_)) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
-            Some(Err(error)) => (None, Some(error)),
-            None => (None, None),
+            Some(_) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
+            None => (None, fetch_error),
         };
         let source_revision = inventory.revision();
         Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, mastery_history_available, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })

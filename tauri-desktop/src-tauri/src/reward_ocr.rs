@@ -251,11 +251,10 @@ fn measures_live_reward_corpus() {
     use std::{path::PathBuf, time::{Duration, Instant}};
 
     let catalogue = std::env::var_os("WFHELPER_REPLAY_REWARD_CATALOG").expect("local catalogue path");
-    let catalog = wfhelper_rust::relics::Catalog::parse(
-        &serde_json::from_slice(&std::fs::read(catalogue).unwrap()).unwrap(),
-    )
-    .unwrap();
-    let index = crate::reward_capture::reward_index(&catalog);
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(catalogue).unwrap()).unwrap();
+    let catalog = wfhelper_rust::relics::Catalog::parse(&data).unwrap();
+    let names = data.get("languages").map(|_| crate::catalog_apply::Names::new(&data).unwrap());
+    let index = crate::reward_capture::localized_index(&catalog, names.as_ref());
     let manifest = PathBuf::from(
         std::env::var_os("WFHELPER_REPLAY_REWARD_MANIFEST").expect("corpus manifest path"),
     );
