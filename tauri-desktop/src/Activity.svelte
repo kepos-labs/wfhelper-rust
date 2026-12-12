@@ -16,6 +16,7 @@
   import MissionReplay from './MissionReplay.svelte';
   import { inventoryValue } from './inventoryValue.js';
   import RelicImage from './RelicImage.svelte';
+  import WorldItemDialog from './WorldItemDialog.svelte';
   import creditsIcon from '../../assets/Bounties/Credits.png?no-inline';
   import endoIcon from '../../assets/Bounties/Endo.png?no-inline';
   import platIcon from '../../assets/Platinum.png?no-inline';
@@ -37,6 +38,12 @@
   const missionDate = new Intl.DateTimeFormat('fr-FR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   let estimates = $state.raw({});
   let artwork = $state.raw({});
+  let rewardDetail = $state.raw(null);
+
+  function openReward(destination) {
+    const art = artwork[destination.id];
+    rewardDetail = { ...destination, image: art?.image, fallbackImage: art?.fallback_image };
+  }
   let received = $state(0);
   let measured = $state(0);
   $effect(() => {
@@ -371,24 +378,30 @@
   }
 </script>
 
-{#snippet rewardSources(item)}
-  {@const destination = onRewardSources && missionRewardSource(item)}
-  {#if destination}
-    <button class="activity-reward-link" type="button" aria-label={`Voir les sources de ${item.name}`}
-      onclick={() => onRewardSources(destination)}>Voir les sources</button>
-  {/if}
-{/snippet}
-
-{#snippet missionItems(items)}
+{#snippet missionItems(items, aggregate = false)}
   <div class="reward-head" aria-hidden="true"><span>Platine</span><span>Ducats</span></div>
   <ul class="activity-rewards">{#each items as item (item.key)}
     {@const estimate = values([item])}
+    {@const destination = missionRewardSource(item)}
     <li>
-      <span class="mission-image"><RelicImage image={artwork[item.key]?.image} fallback={artwork[item.key]?.fallback_image} size={30} /></span>
-      {#if onRewardSources && missionRewardSource(item)}
-        <button type="button" class="mission-item" aria-label={'Voir les sources de ' + item.name}
-          onclick={() => onRewardSources(missionRewardSource(item))}>{item.name}</button>
-      {:else}<span class="mission-item">{item.name}</span>{/if}
+      {#if destination}
+        <button type="button" class="mission-item" aria-haspopup="dialog" title={item.name}
+          onclick={() => openReward(destination)}>
+          <span class="mission-image"><RelicImage image={artwork[item.key]?.image} fallback={artwork[item.key]?.fallback_image} size={30} /></span>
+          <span>{item.name}</span>
+        </button>
+      {:else}<span class="mission-item"><span class="mission-image"></span><span>{item.name}</span></span>{/if}
+      <span class="mission-links">
+        {#if aggregate}
+          <button type="button" class="mission-filter" aria-pressed={selectedReward?.key === item.key}
+            aria-label={'Filtrer les relevés par ' + item.name} title="Filtrer les missions qui ont rapporté cet objet"
+            onclick={() => selectReward(item.key)}>{number.format(item.reports)} {item.reports === 1 ? 'relevé' : 'relevés'}</button>
+        {/if}
+        {#if destination && onRewardSources}
+          <button type="button" class="mission-wiki" title="Voir les sources dans le Wiki"
+            aria-label={'Voir les sources de ' + item.name} onclick={() => onRewardSources(destination)}>↗</button>
+        {/if}
+      </span>
       <span>×{number.format(BigInt(item.quantity))}</span>
       <span>{estimate.plat}</span><span>{estimate.ducats}</span>
     </li>
@@ -598,18 +611,8 @@
     {#if visibleRewards.length}
       <details class="activity-comparison">
         <summary>Récompenses de la période · {number.format(rewards.length)} objets</summary>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable tables need a focus target.) -->
-        <div class="activity-table" role="region" aria-label="Récompenses de la période" tabindex="0">
-          <table>
-            <thead><tr><th scope="col">Objet</th><th scope="col">Quantité totale</th><th scope="col">Relevés</th>{#if onRewardSources}<th scope="col">Sources</th>{/if}</tr></thead>
-            <tbody>{#each visibleRewards as reward (reward.key)}
-              <tr><th scope="row">
-                <button type="button" class="activity-reward-link" title={reward.key} aria-pressed={selectedReward?.key === reward.key}
-                  onclick={() => selectReward(reward.key)}>{reward.name}</button>
-              </th><td>{number.format(reward.quantity)}</td><td>{number.format(reward.reports)}</td>
-                {#if onRewardSources}<td>{@render rewardSources(reward)}</td>{/if}</tr>
-            {/each}</tbody>
-          </table>
+        <div role="region" aria-label="Récompenses de la période">
+          {@render missionItems(visibleRewards, true)}
         </div>
         {#if rewardPages > 1}
           <div class="inventory-pages" aria-label="Pages des récompenses">
@@ -811,6 +814,10 @@
 {/if}
 </section>
 
+{#if missionMode && rewardDetail}
+  <WorldItemDialog item={rewardDetail} onSources={onRewardSources} onClose={() => { rewardDetail = null; }} />
+{/if}
+
 <style>
   .activity-page { max-inline-size: 68rem; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
   .activity-heading p { margin-block: .2rem; }
@@ -857,15 +864,25 @@
   }
   .latest-mission-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; }
   .latest-mission-heading span, .activity-row-type, .activity-row-date { color: var(--muted); }
-  .reward-head, .activity-rewards li { display: grid; align-items: center; grid-template-columns: 2rem minmax(0,1fr) auto 4rem 3.5rem; gap: .5rem; text-align: end; }
+  .reward-head, .activity-rewards li { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto auto 4rem 3.5rem; gap: .5rem; text-align: end; }
   .reward-head { margin: .85rem 0 .75rem; }
   .reward-head span:first-child { grid-column: 4; }
   .activity-rewards { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; }
   .activity-rewards li { min-height: 2.5rem; font-size: .9rem; overflow-wrap: anywhere; }
   .activity-rewards li + li { border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
-  .mission-image { display: grid; place-items: center; }
-  .mission-item { min-width: 0; text-align: start; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
-  button.mission-item:hover { color: var(--accent); }
+  .mission-image { display: grid; place-items: center; flex: 0 0 2rem; }
+  .mission-item { display: flex; align-items: center; gap: .5rem; min-width: 0; text-align: start; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; }
+  .mission-item > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mission-links { display: inline-flex; gap: .3rem; align-items: center; }
+  .mission-links button { color: var(--muted); font-size: .75rem; background: transparent; padding: .1rem .25rem; }
+  .mission-links .mission-wiki { border: 0; font-size: .95rem; }
+  button.mission-item:hover, .mission-links button:hover, .mission-links button[aria-pressed="true"] { color: var(--accent); }
+  .mission-period .activity-rewards { color: var(--muted); }
+  @container (max-width: 32rem) {
+    .mission-links { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+    .reward-head, .activity-rewards li { grid-template-columns: minmax(0,1fr) auto 3.4rem 3rem; gap: .25rem; }
+    .reward-head span:first-child { grid-column: 3; }
+  }
   .activity-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
   .activity-totals > div { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
   .activity-totals dt, .arbitration-summary-grid dt { color: var(--muted); font-size: .85rem; }
@@ -908,5 +925,4 @@
   .activity-table tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
   .activity-parts ul { margin-block-start: .2rem; }
   .activity-reward-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-  .activity-reward-link { padding: .2rem .35rem; text-decoration: underline; text-underline-offset: .15em; }
 </style>
