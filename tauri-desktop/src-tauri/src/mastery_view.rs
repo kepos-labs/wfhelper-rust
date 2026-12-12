@@ -273,7 +273,7 @@ pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.t
 
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
     // Same eligible equipment as Electron 06fa6897 getAllMasterableItems.
-    MASTERABLE_IDS.lines().filter(|id| !matches!(*id,
+    crate::equipment_catalog::ids().filter(|id| !matches!(*id,
         "/Lotus/Powersuits/SiriusOrion/OrionSuit" // SpecialItems
         | "/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon" // Arch-Melee
         | "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire" // Canonical Grimoire
@@ -430,7 +430,7 @@ fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
 fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
     let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))?;
     let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     let by_product: BTreeMap<_, _> =
         usable_acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?
             .into_iter()
@@ -869,6 +869,17 @@ fn category(id: &str, observed: Option<&str>) -> &'static str {
     }
     if let Some(category) = crate::item_catalog::mastery_category(id) {
         return category;
+    }
+    if let Some(kind) = crate::equipment_catalog::active().and_then(|graph| graph.categories.get(id)) {
+        match kind.as_str() {
+            "Warframe" => return "Warframes",
+            "Primary" => return "Principales",
+            "Secondary" => return "Secondaires",
+            "Melee" => return "Mêlée",
+            "Archwing" => return "Archwing",
+            "Companion" => return "Compagnons",
+            _ => {}
+        }
     }
     match observed {
         Some("Suits") => "Warframes",

@@ -32,6 +32,7 @@ pub(crate) struct Status {
     components: usize,
     items: usize,
     manual_recipes: bool,
+    equipment_pending: bool,
     refreshing: bool,
     error: Option<String>,
 }
@@ -214,6 +215,7 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
     let recipes = recipes::parse_recipe_export(&data["recipes"])?;
     let relics = relics::Catalog::parse(&data["relics"])?;
     let names = Arc::new(Names::new(&data)?);
+    let equipment = crate::equipment_catalog::parse(&data);
     let components: BTreeMap<_, _> = data["components"]
         .as_array()
         .ok_or("Composants absents")?
@@ -243,6 +245,9 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
         return Ok(());
     }
     status.refreshing = previous.refreshing;
+    if let Some(graph) = equipment {
+        status.equipment_pending = crate::equipment_catalog::activate(status.etag.as_deref().unwrap(), graph);
+    }
     // Respect an import made while the worker was downloading or projecting.
     // A corrupt legacy file cannot replace the verified book. Keep the
     // original file intact even if it is unreadable.

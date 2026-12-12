@@ -177,7 +177,7 @@ fn row(id: &str) -> Option<&'static Row> {
 }
 
 pub(crate) fn contains(id: &str) -> bool {
-    row(id).is_some()
+    row(id).is_some() || crate::equipment_catalog::active().is_some_and(|graph| graph.names.contains_key(id))
 }
 
 /// A drop location identifies a relic family, not a particular inventory stack.
@@ -214,6 +214,7 @@ pub(crate) fn name(id: &str) -> &str {
     row(id)
         .map(|row| row.name)
         .filter(|value| !value.is_empty())
+        .or_else(|| crate::equipment_catalog::active()?.names.get(id).map(String::as_str))
         .unwrap_or(basename)
 }
 
@@ -222,7 +223,12 @@ pub(crate) fn presentation(id: &str) -> Presentation<'_> {
     Presentation {
         name: name(id),
         image: source.and_then(|row| browse_icon_url(row.texture)),
-        fallback_image: source.and_then(|row| wfcd_image(row.image)),
+        fallback_image: crate::equipment_catalog::active().and_then(|graph| {
+            let file = graph.images.get(id)?;
+            // Only a vetted basename and a validated numeric release are allowed.
+            wfcd_image(file)?;
+            Some(format!("https://cdn.jsdelivr.net/gh/WFCD/warframe-items@{}/data/img/{file}", graph.version))
+        }).or_else(|| source.and_then(|row| wfcd_image(row.image))),
     }
 }
 

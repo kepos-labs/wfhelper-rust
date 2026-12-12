@@ -6,7 +6,7 @@ Le générateur vérifie les versions, les empreintes SHA-512 du registre npm et
 
 ## Exploitation
 
-Avec Python 3.12, copier catalog.py dans ~/catalog-v1 et les trois unités dans ~/.config/systemd/user du compte de service. Le gestionnaire utilisateur doit rester actif après déconnexion.
+Avec Python 3.12, installer ensemble catalog.py, audit.py, equipment.py et rotations.py dans ~/catalog-v1 et les trois unités dans ~/.config/systemd/user du compte de service. Le gestionnaire utilisateur doit rester actif après déconnexion.
 
 ```sh
 cd ~/catalog-v1
@@ -23,3 +23,9 @@ Le proxy HTTPS transmet uniquement GET /v1/catalog sans paramètres à 127.0.0.1
 Le client vérifie le cache local au démarrage puis contacte le service toutes les six heures. Un import manuel de recettes reste prioritaire. Un ancien fichier sans provenance qui diffère du catalogue est préservé jusqu’au chargement public explicite dans la Fonderie. Les noms intégrés restent disponibles au premier démarrage hors connexion.
 
 Depuis ce répertoire, exécuter `python -B -m unittest -v` pour tester le contrat HTTP et la conservation du dernier relevé valide.
+
+## Générateur 3
+
+Les nouveaux champs equipment et varzia complètent le schéma 1. Les clients antérieurs peuvent les ignorer. Les clients récents continuent à lire les générations 1 et 2 avec les tables embarquées. Les calculs de Maîtrise utilisent un seul graphe d’équipement par session pour maintenir les références empruntées des fiches. Si un autre graphe arrive pendant la session, Réglages signale le redémarrage nécessaire. Les ensembles spéciaux issus de la référence Electron et les packs officiels absents des exports restent embarqués.
+
+Avant le remplacement du catalogue, le générateur compare les identifiants, les composants et les noms avec la génération courante. Le journal contient les différences agrégées et les diagnostics. Une erreur empêche la publication. Le cache Rust conserve aussi la génération antérieure vérifiée en cas de corruption locale.

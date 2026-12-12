@@ -8,6 +8,7 @@ mod api_helper_install;
 mod arbitration_reminders;
 mod catalog_apply;
 mod catalog_cache;
+mod equipment_catalog;
 mod foundry_view;
 mod history_view;
 mod inventory_follow;

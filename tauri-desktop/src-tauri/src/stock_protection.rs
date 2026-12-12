@@ -3,7 +3,6 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::LazyLock,
 };
 use wfhelper_rust::mastery;
 
@@ -131,10 +130,13 @@ fn ranked(entry: &Value, category: &str) -> Option<bool> {
 }
 
 pub(crate) fn project(snapshot: &Value) -> BTreeMap<(&str, &str), Facts> {
-    static MASTERABLE: LazyLock<BTreeSet<&str>> =
-        LazyLock::new(|| mastery_view::masterable_ids().collect());
-    static TRADABLE: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
-        super::ALL_DEFINITIONS
+    type Index = std::sync::OnceLock<BTreeSet<&'static str>>;
+    static MASTERABLE: [Index;2] = [const {Index::new()};2];
+    static TRADABLE: [Index;2] = [const {Index::new()};2];
+    let source = usize::from(crate::equipment_catalog::active().is_some());
+    let masterable = MASTERABLE[source].get_or_init(|| mastery_view::masterable_ids().collect());
+    let tradable = TRADABLE[source].get_or_init(|| {
+        super::all_definitions()
             .values()
             .flat_map(|definition| definition.2.iter().map(|(id, _)| *id))
             .chain(
@@ -215,12 +217,12 @@ pub(crate) fn project(snapshot: &Value) -> BTreeMap<(&str, &str), Facts> {
                     entry,
                     &["Tradable", "Tradeable", "IsTradable", "IsTradeable"],
                 )
-                .or_else(|| TRADABLE.contains(id).then_some(true))
+                .or_else(|| tradable.contains(id).then_some(true))
             };
             let facts = result.entry((category, id)).or_insert(Facts {
                 equipment_reserved: 0,
                 equipment_complete: true,
-                mastery_pending: (gear || MASTERABLE.contains(id)) && !mastered.contains(id),
+                mastery_pending: (gear || masterable.contains(id)) && !mastered.contains(id),
                 tradable: traded,
             });
             facts.equipment_reserved += u64::from(reserved);

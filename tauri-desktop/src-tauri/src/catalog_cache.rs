@@ -10,6 +10,7 @@ use wfhelper_rust::{recipes::parse_recipe_export, relics};
 
 const URL: &str = "https://82.70.239.253/v1/catalog";
 const CACHE: &str = "catalog-v1.cache";
+const PREVIOUS: &str = "catalog-v1.previous";
 const LIMIT: u64 = 80 * 1024 * 1024;
 const TAG_LEN: usize = 2 + 64; // Quotes around a SHA-256 hex digest.
 const LANGUAGES: [&str; 15] = [
@@ -28,7 +29,7 @@ struct Revision {
     generator: u64,
     pep: [u64; 3],
     wfcd: [u64; 3],
-    counts: [usize; 4 + LANGUAGES.len()],
+    counts: [usize; 4 + LANGUAGES.len() + 8],
 }
 
 impl Revision {
@@ -81,7 +82,7 @@ fn validate(data: &Value) -> Option<Revision> {
         generator: data.get("generator").map_or(Some(1), Value::as_u64)?,
         pep: version(&data["pep"])?,
         wfcd: version(&data["wfcd"])?,
-        counts: [0; 4 + LANGUAGES.len()],
+        counts: [0; 4 + LANGUAGES.len() + 8],
     };
     if data["schema"] != 1
         || revision.generator == 0
@@ -167,6 +168,19 @@ fn validate(data: &Value) -> Option<Revision> {
             return None;
         }
     }
+    if revision.generator >= 3 || data.get("equipment").is_some() {
+        let graph = crate::equipment_catalog::parse(data)?;
+        revision.counts[4 + LANGUAGES.len()..].copy_from_slice(&[
+            graph.masterable.len(),
+            graph.categories.len(),
+            graph.images.len(),
+            graph.prime_sets.len(),
+            graph.mastery_sets.len(),
+            graph.mastery_parts.len(),
+            graph.varzia.as_object()?.len(),
+            graph.names.len(),
+        ]);
+    }
     parse_recipe_export(&data["recipes"]).ok()?;
     let parsed = relics::Catalog::parse(&data["relics"]).ok()?;
     (parsed.len() == relics.len()).then_some(revision)
@@ -211,7 +225,11 @@ fn bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 fn read_cache(dir: &Path) -> io::Result<Option<(Catalog, Revision)>> {
-    let mut file = match File::open(dir.join(CACHE)) {
+    read_generation(&dir.join(CACHE))
+}
+
+fn read_generation(path: &Path) -> io::Result<Option<(Catalog, Revision)>> {
+    let mut file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -231,9 +249,13 @@ fn read_cache(dir: &Path) -> io::Result<Option<(Catalog, Revision)>> {
     Ok(decode(&bounded(file, LIMIT)?, tag))
 }
 
-/// Disk only. An unavailable or corrupt cache leaves the bundled catalogue usable.
+/// Disk only. Try the last verified generation before falling back to bundled data.
 pub(crate) fn load(dir: &Path) -> Option<Catalog> {
-    read_cache(dir).ok().flatten().map(|(catalog, _)| catalog)
+    read_cache(dir)
+        .ok()
+        .flatten()
+        .or_else(|| read_generation(&dir.join(PREVIOUS)).ok().flatten())
+        .map(|(catalog, _)| catalog)
 }
 
 fn store(dir: &Path, tag: &str, bytes: &[u8]) -> io::Result<()> {
@@ -310,6 +332,27 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
         }
         if !previous.accepts(&next) {
             return Err("Régression du catalogue refusée.".into());
+        }
+        // A bad current file must never displace a valid recovery copy.
+        let preserve = || -> io::Result<()> {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            io::copy(
+                &mut File::open(dir.join(CACHE))?.take(LIMIT + TAG_LEN as u64 + 2),
+                &mut tmp,
+            )?;
+            tmp.as_file().sync_all()?;
+            if !read_generation(tmp.path())?.is_some_and(|(copy, _)| copy.etag == old_tag) {
+                return Err(io::Error::other(
+                    "Le catalogue a changé pendant la mise à jour.",
+                ));
+            }
+            tmp.persist(dir.join(PREVIOUS))?;
+            Ok(())
+        };
+        preserve().map_err(|_| "Conservation du catalogue précédent impossible.")?;
+    } else if let Some((backup, previous)) = read_generation(&dir.join(PREVIOUS)).ok().flatten() {
+        if backup.etag != tag && !previous.accepts(&next) {
+            return Err("Catalogue antérieur à la copie de secours.".into());
         }
     }
     store(dir, &tag, &bytes).map_err(|_| "Écriture du cache du catalogue impossible.")?;
@@ -480,7 +523,9 @@ mod tests {
             .unwrap()
             .write_all(b" ")
             .unwrap();
-        assert!(load(dir).is_none());
+        assert_eq!(load(dir).unwrap().etag, tag);
+        assert!(request(dir, 200, &digest(&older), &gzip(&older), None).is_err());
+        assert_eq!(load(dir).unwrap().etag, tag);
         assert_eq!(request(dir, 200, &next, &gzip(&newer), None), Ok(true));
     }
 
@@ -519,7 +564,7 @@ mod tests {
             generator: 2,
             pep: [0, 6, 14],
             wfcd: [1, 1276, 57],
-            counts: [4000; 4 + LANGUAGES.len()],
+            counts: [4000; 4 + LANGUAGES.len() + 8],
         };
         let mut next = Revision {
             generated_at: 21,

@@ -26,14 +26,28 @@ static DEFINITIONS: LazyLock<Vec<Definition>> =
 static MASTERY_DEFINITIONS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     serde_json::from_str(MASTERY_DATA).expect("catalogue des ensembles de maîtrise")
 });
-static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(|| {
-    DEFINITIONS
-        .iter()
-        .chain(MASTERY_DEFINITIONS.iter())
-        .map(|row| (row.0, row))
-        .collect()
-});
-const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+fn project_sets(rows: &'static [crate::equipment_catalog::Set]) -> Vec<Definition> {
+    rows.iter().map(|(id, category, parts)| Definition(id, category,
+        parts.iter().map(|(part,n)| (part.as_str(), *n)).collect(), None)).collect()
+}
+
+fn prime_definitions() -> &'static [Definition] {
+    static LIVE: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
+    let Some(graph) = crate::equipment_catalog::active() else { return &DEFINITIONS };
+    LIVE.get_or_init(|| project_sets(&graph.prime_sets))
+}
+
+fn all_definitions() -> &'static BTreeMap<&'static str, &'static Definition> {
+    static LIVE: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
+    static INDEX: [std::sync::OnceLock<BTreeMap<&str, &Definition>>;2] = [const {std::sync::OnceLock::new()};2];
+    let graph = crate::equipment_catalog::active();
+    INDEX[usize::from(graph.is_some())].get_or_init(|| {
+        let additional = graph.map(|g| LIVE.get_or_init(|| project_sets(&g.mastery_sets)));
+        // The bundled non-Prime sets include hand-curated Electron overrides.
+        prime_definitions().iter().chain(additional.into_iter().flatten())
+            .chain(MASTERY_DEFINITIONS.iter()).map(|row| (row.0,row)).collect()
+    })
+}
 
 // WFHelper 2.1.1 keeps these masterable despite their SpecialItems classification.
 pub(crate) const VENARI_MASTERY_IDS: [&str; 2] = [
@@ -58,6 +72,9 @@ pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
             mastery_xp_per_rank: Some(200),
             ..EquipmentStatus::default()
         };
+    }
+    if let Some(status) = crate::equipment_catalog::active().and_then(|graph| graph.status(id)) {
+        return status;
     }
     static STATUS: LazyLock<BTreeMap<&str, EquipmentStatus>> = LazyLock::new(|| {
         let flag = |raw| match raw { "0" => Some(false), "1" => Some(true), _ => None };
@@ -112,10 +129,11 @@ struct Part {
 }
 
 pub(crate) fn is_prime_part(id: &str) -> bool {
-    static PARTS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
-        DEFINITIONS.iter().flat_map(|definition| definition.2.iter().map(|(part, _)| *part)).collect()
-    });
-    PARTS.contains(id)
+    type Parts = std::sync::OnceLock<BTreeSet<&'static str>>;
+    static PARTS: [Parts;2] = [const {Parts::new()};2];
+    PARTS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(||
+        prime_definitions().iter().flat_map(|definition| definition.2.iter().map(|(part, _)| *part)).collect()
+    ).contains(id)
 }
 
 /// Resolve a Prime weapon blueprint through the catalogue's exact set membership.
@@ -125,9 +143,11 @@ pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
     if recipe.contains('/') || !recipe.ends_with("Blueprint") {
         return None;
     }
-    static OWNERS: LazyLock<BTreeMap<&str, Option<&str>>> = LazyLock::new(|| {
+    type Owners = std::sync::OnceLock<BTreeMap<&'static str, Option<&'static str>>>;
+    static OWNERS: [Owners;2] = [const {Owners::new()};2];
+    let owners = OWNERS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(|| {
         let mut owners = BTreeMap::new();
-        for definition in DEFINITIONS.iter().filter(|definition| definition.0.starts_with("/Lotus/Weapons/")) {
+        for definition in prime_definitions().iter().filter(|definition| definition.0.starts_with("/Lotus/Weapons/")) {
             for &(part, _) in &definition.2 {
                 owners.entry(part).and_modify(|owner| {
                     if *owner != Some(definition.0) { *owner = None; }
@@ -136,7 +156,7 @@ pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
         }
         owners
     });
-    let weapon = OWNERS.get(id).copied().flatten()?;
+    let weapon = owners.get(id).copied().flatten()?;
     let name = crate::item_name(weapon);
     (name != weapon.rsplit('/').next().unwrap_or(weapon) && !name.is_empty()).then_some(name)
 }
@@ -168,11 +188,18 @@ pub(crate) fn mastery_parts(
             .expect("catalogue des composants de maîtrise")
     });
     let stock = stock_by_item(&inventory.rows);
-    let rows = ALL_DEFINITIONS
+    let all = all_definitions();
+    let projected;
+    let components = if let Some(graph) = crate::equipment_catalog::active() {
+        projected = graph.mastery_parts.iter().filter(|(root,_)| !all.contains_key(root.as_str()))
+            .map(|(root,parts)| (root.as_str(), parts.iter().map(|(id,n)| (id.as_str(),*n)).collect())).collect::<Vec<ComponentList>>();
+        &projected
+    } else { &*COMPONENTS };
+    let rows = all
         .values()
         .map(|Definition(root, _, parts, _)| (*root, parts.as_slice()))
-        .chain(COMPONENTS.iter().map(|(root, parts)| (*root, parts.as_slice())));
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+        .chain(components.iter().map(|(root, parts)| (*root, parts.as_slice())));
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     let equipment_ids = rows.clone().flat_map(|(_, parts)| parts.iter())
         .map(|&(id, _)| id)
         .filter(|id| is_equipment_part(id, &masterable));
@@ -237,7 +264,7 @@ pub(crate) fn missing_mastery_set_parts<'a>(
 ) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
-    let definitions = eligible.iter().filter_map(|id| ALL_DEFINITIONS.get(id).copied());
+    let definitions = eligible.iter().filter_map(|id| all_definitions().get(id).copied());
     let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(definitions.clone()));
     definitions.filter_map(move |definition| {
         let Definition(id, category, components, _) = definition;
@@ -265,7 +292,7 @@ pub(crate) fn missing_mastery_set_parts<'a>(
 fn equipment_part_ids<'a>(
     definitions: impl Iterator<Item = &'a Definition> + 'a,
 ) -> impl Iterator<Item = &'static str> + 'a {
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     definitions
         .flat_map(|definition| &definition.2)
         .map(|&(id, _)| id)
@@ -291,17 +318,13 @@ fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
     }
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
-    let mut definitions: BTreeMap<_, _> = DEFINITIONS
+    let mut definitions: BTreeMap<_, _> = prime_definitions()
         .iter()
         .map(|definition| (definition.0, definition))
         .collect();
     let equipment = incomplete_only.then(|| {
-        definitions.extend(
-            MASTERY_DEFINITIONS
-                .iter()
-                .map(|definition| (definition.0, definition)),
-        );
-        sellable_equipment(inventory.snapshot(), equipment_part_ids(MASTERY_DEFINITIONS.iter()))
+        definitions.extend(all_definitions());
+        sellable_equipment(inventory.snapshot(), equipment_part_ids(all_definitions().values().copied()))
     });
     definitions
         .into_values()
@@ -411,10 +434,11 @@ impl<'a> RewardSetProgress<'a> {
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<([u64; 2], [u64; 2])> {
-        static PARENTS: LazyLock<BTreeMap<&'static str, Option<&'static Definition>>> =
-            LazyLock::new(|| {
+        type Parents = std::sync::OnceLock<BTreeMap<&'static str, Option<&'static Definition>>>;
+        static PARENTS: [Parents;2] = [const {Parents::new()};2];
+        let parents = PARENTS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(|| {
                 let mut parents = BTreeMap::new();
-                for definition in DEFINITIONS.iter() {
+                for definition in prime_definitions() {
                     if definition.2.len() < 2 { continue; }
                     for &(part, _) in &definition.2 {
                         parents.entry(part).and_modify(|parent| *parent = None).or_insert(Some(definition));
@@ -424,7 +448,7 @@ impl<'a> RewardSetProgress<'a> {
             });
         let aliases = crate::reward_aliases(id);
         let mut matches = std::iter::once(id).chain(aliases.iter().flatten().map(String::as_str))
-            .filter_map(|variant| PARENTS.get_key_value(variant));
+            .filter_map(|variant| parents.get_key_value(variant));
         let (&part, definition) = matches.next()?;
         // Never attach a part to an arbitrary parent if the catalog disagrees.
         let definition = *definition.as_ref()?;

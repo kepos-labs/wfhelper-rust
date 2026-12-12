@@ -155,6 +155,9 @@ static FOUNDRY_CATEGORIES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
 });
 
 fn foundry_category(id: &str) -> Option<&'static str> {
+    if let Some(kind) = crate::equipment_catalog::active().and_then(|graph| graph.categories.get(id)) {
+        return Some(kind.as_str());
+    }
     let index = FOUNDRY_CATEGORIES
         .binary_search_by(|(candidate, _)| candidate.cmp(&id))
         .ok()?;
@@ -435,9 +438,7 @@ pub(crate) fn missing_for_mastery(library: &Library) -> Result<recipes::Counts, 
         .recipes
         .as_ref()
         .ok_or("Catalogue de recettes indisponible.")?;
-    let masterable = include_str!("wfcd-masterable-1.1276.6.txt")
-        .lines()
-        .collect();
+    let masterable = crate::equipment_catalog::ids().collect();
     mastery_requirements(book, &library.inventory, &masterable)
 }
 

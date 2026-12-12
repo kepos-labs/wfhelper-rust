@@ -1,5 +1,8 @@
 """Read-only public catalog. Never unpack or execute npm package code."""
 import gzip
+import audit
+import equipment
+import rotations
 import hashlib
 import json
 import os
@@ -17,7 +20,7 @@ ROOT = Path(os.environ.get("CATALOG_STATE", "state"))
 LANGS = "en fr de es it ja ko pl pt ru tc th tr uk zh".split()
 CATEGORIES = "Warframes Weapons Sentinels Resources Keys Gear Arcanes Upgrades Relics RailjackWeapons FusionBundles Drones".split()
 LIMIT = 80 * 1024**2
-GENERATOR = 2
+GENERATOR = 3
 REGISTRY = "https://registry.npmjs.org/"
 PACKAGES = ["warframe-public-export-plus", "@wfcd/items"]
 
@@ -69,7 +72,12 @@ def generate(pep, wfcd):
     recipes = {}
     extra_files = {"ExportCustoms.json", "ExportAbilities.json", "ExportVirtuals.json"}
     wanted = ["Export" + name + ".json" for name in CATEGORIES + ["Recipes"]] + sorted(extra_files)
-    for name, rows in read_files(pep, wanted):
+    exports = {}
+    for name, rows in read_files(pep, set(wanted + equipment.PEP_FILES + rotations.PEP_FILES)):
+        if name in equipment.PEP_FILES or name in rotations.PEP_FILES:
+            exports[name] = rows
+        if name not in wanted:
+            continue
         for uid, item in rows.items():
             if not uid.startswith("/Lotus/"):
                 continue
@@ -103,7 +111,7 @@ def generate(pep, wfcd):
         if product:
             items[uid]["name"] = en[pattern].replace("|ITEM|", product)
     items = {k: v for k, v in items.items() if v["name"]}
-    raw = dict(read_files(wfcd, ["data/json/Relics.json", "data/json/Components.json"]))
+    raw = dict(read_files(wfcd, ["data/json/Relics.json", *equipment.WFCD_FILES]))
     relics = []
     for row in raw["data/json/Relics.json"]:
         # WFCD includes generic tier definitions alongside rollable relics.
@@ -115,7 +123,8 @@ def generate(pep, wfcd):
         relics.append(relic)
     components = [keep(r, "uniqueName name imageName ducats") for r in raw["data/json/Components.json"]]
     return dict(schema=1, generator=GENERATOR, generated_at=int(time.time()), pep=pep["version"], wfcd=wfcd["version"],
-                items=items, languages=languages, recipes=recipes, components=components, relics=relics)
+                items=items, languages=languages, recipes=recipes, components=components, relics=relics,
+                equipment=equipment.generate(raw, exports, recipes), varzia=rotations.generate(exports))
 
 
 def validate(data, previous=None):
@@ -187,6 +196,13 @@ def refresh():
             print("unchanged", etag)
             return
     data = generate(pep, wfcd)
+    validate(data, previous)
+    report = audit.compare(previous, data)
+    print(json.dumps({key: report[key] for key in ("changes", "warnings", "errors")}))
+    if report["errors"]:
+        raise ValueError("catalog audit failed")
+    if len(data["varzia"]) < max(110, .95 * len((previous or {}).get("varzia", {}))):
+        raise ValueError("missing Prime Resurgence bundles")
     print("counts", {k: len(data[k]) for k in ("recipes","relics","components","items","languages")})
     publish(data, previous)
 

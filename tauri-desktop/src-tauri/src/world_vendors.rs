@@ -35,7 +35,7 @@ fn prime_item(id: &str, stock: &Stock) -> Option<Value> {
     Some(json!({
         "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
         "owned": stock.owns(id),
-        "masterable": crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id),
+        "masterable": crate::equipment_catalog::ids().any(|entry| entry == id),
     }))
 }
 
@@ -52,7 +52,7 @@ fn resurgence_packs(inventory: &Value, stock: &Stock) -> Vec<Value> {
             if !id.starts_with(PACK_PREFIX) || !seen.insert(id) {
                 return None;
             }
-            let pack = &CATALOG[id];
+            let pack = crate::equipment_catalog::active().and_then(|graph| graph.varzia.get(id)).unwrap_or(&CATALOG[id]);
             let equipment: Option<Vec<_>> = pack["components"].as_array().map(|components| {
                 components.iter().filter_map(|component| {
                     let id = canonical_id(text(&component["typeName"])?);
@@ -105,7 +105,7 @@ pub(super) fn snapshot(payload: &Value, now: i64, stock: &Stock) -> Value {
             let catalog_id = vendor_id(entry).filter(|id| item_catalog::contains(id));
             let item = catalog_id.as_deref().map(item_catalog::presentation);
             let masterable = catalog_id.as_ref().is_some_and(|id|
-                crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id));
+                crate::equipment_catalog::ids().any(|entry| entry == id));
             Some(json!({
                 "name": named(entry)?, "end": end,
                 "id": catalog_id, "image": item.as_ref().and_then(|item| item.image.as_deref()),

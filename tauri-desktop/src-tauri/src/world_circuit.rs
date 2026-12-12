@@ -1,5 +1,5 @@
 use super::{baro, rows, text};
-use crate::{item_catalog, mastery_view::{MASTERABLE_IDS, OFFLINE_INCARNON_CATALOG}};
+use crate::{item_catalog, mastery_view::OFFLINE_INCARNON_CATALOG};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use wfhelper_rust::incarnon::{self, IncarnonKind, CIRCUIT_ROTATION};
@@ -27,7 +27,7 @@ pub(super) fn plan(payload: &Value, snapshot: Option<&Value>) -> Value {
     let visible_normal = rows(&normal["current"]).filter_map(text);
     normal["rewards"] = Value::Array(visible_normal.map(|name| {
         let search = key(name);
-        let mut matches = MASTERABLE_IDS.lines().filter(|id|
+        let mut matches = crate::equipment_catalog::ids().filter(|id|
             id.starts_with("/Lotus/Powersuits/") && key(item_catalog::name(id)) == search);
         let id = matches.next().filter(|_| matches.next().is_none());
         let meta = id.map(item_catalog::presentation);

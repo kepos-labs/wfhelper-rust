@@ -13,7 +13,6 @@ mod codex;
 const DROP_TABLES: &str = "https://drops.warframestat.us/data/all.json";
 const PAGE_SIZE: usize = 60;
 const VEILBREAKER_SOURCE: &str = "https://www.warframe.com/en/patch-notes/pc/35-0-0";
-const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
     let mut aliases: Vec<_> = include_str!("wiki_items.tsv")
         .lines()
@@ -127,8 +126,7 @@ fn item_links(app: &tauri::AppHandle, query: &str) -> Option<ItemLinks<'static>>
         .any(|(_, row_id, count)| row_id == id && *count > 0)
         .then(|| target(id));
     let mastery_id = parent.unwrap_or(id);
-    let mastery = MASTERABLE_IDS
-        .lines()
+    let mastery = crate::equipment_catalog::ids()
         .any(|row| row == mastery_id)
         .then(|| target(mastery_id));
     (inventory.is_some() || mastery.is_some()).then_some(ItemLinks { inventory, mastery })
