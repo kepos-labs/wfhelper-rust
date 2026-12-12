@@ -80,7 +80,8 @@
   let era = $state(readRelicEra(eras));
   let query = $state('');
   let ownership = $state('owned');
-  let refinement = $state('owned');
+  let preferredRefinement = $state('owned');
+  const refinement = $derived(!source && preferredRefinement === 'owned' ? 'all' : preferredRefinement);
   let vault = $state('any');
   let copies = $state('any');
   let squad = $state(1);
@@ -877,19 +878,19 @@
         <input id="relic-query" type="search" maxlength="200" bind:value={query} placeholder="Relique, récompense ou raffinement"
           aria-describedby={refinementSearch ? 'relic-search-refinement' : undefined} oninput={() => { limit = 24; }}>
       </div>
-      <label>Stock<select bind:value={ownership} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}><option value="owned">Possédées</option><option value="all">Toutes</option><option value="missing">Non possédées</option></select></label>
+      <label>Stock<select bind:value={() => source ? ownership : 'all', value => ownership = value} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}><option value="owned">Possédées</option><option value="all">Toutes</option><option value="missing">Non possédées</option></select></label>
       <div class="filter-field">
         <label for="reward-stock">Récompenses</label>
-        <select id="reward-stock" bind:value={rewardStock} aria-describedby={!source ? 'relic-stock-unavailable' : [goalsWarning && 'relic-goals-unavailable', masteryWarning && 'relic-mastery-unavailable'].filter(Boolean).join(' ') || undefined} disabled={!source}>
+        <select id="reward-stock" bind:value={() => source ? rewardStock : 'any', value => rewardStock = value} aria-describedby={!source ? 'relic-stock-unavailable' : [goalsWarning && 'relic-goals-unavailable', masteryWarning && 'relic-mastery-unavailable'].filter(Boolean).join(' ') || undefined} disabled={!source}>
           <option value="any">Toutes</option><option value="held">Au moins une en stock</option><option value="missing">Au moins une hors stock</option>
           <option value="goal" disabled={goalsWarning !== null}>Pour mes fabrications</option>
           <option value="mastery" disabled={masteryWarning !== null}>Pour ma maîtrise</option>
         </select>
       </div>
-      <label>Raffinement<select bind:value={refinement}><option value="owned">Meilleur possédé</option><option value="all">Intacte par défaut</option>{#each grades as grade, index}<option value={index}>{grade}</option>{/each}</select></label>
+      <label>Raffinement<select bind:value={() => refinement, value => preferredRefinement = value}><option value="owned" disabled={!source}>Meilleur possédé</option><option value="all">Intacte par défaut</option>{#each grades as grade, index}<option value={index}>{grade}</option>{/each}</select></label>
       <div class="filter-field">
         <label for="relic-copies">Copies</label>
-        <select id="relic-copies" bind:value={copies} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}>
+        <select id="relic-copies" bind:value={() => source ? copies : 'any', value => copies = value} disabled={!source} aria-describedby={!source ? 'relic-stock-unavailable' : undefined}>
           <option value="any">Toutes</option>
           {#each copyThresholds as threshold (threshold)}
             <option value={threshold}>Plus de {threshold}</option>
@@ -997,10 +998,10 @@
           {#if !relic.unrefined}
           <div class="grades" aria-label="Raffinement">
             {#each grades as name, index}
-              <button title={name} aria-label={name + ', ' + relic.counts[index] + ' en stock'} aria-pressed={grade === index}
+              <button title={name} aria-label={name + ', ' + (source ? relic.counts[index] + ' en stock' : 'stock inconnu')} aria-pressed={grade === index}
                 disabled={typeof refinement === 'number' || (refinement === 'owned' ? !relic.counts[index] : !relic.variants[index])}
                 onclick={() => { selections[relic.id] = index; }}>
-                {['Int.', 'Exc.', 'Imp.', 'Écl.'][index]} <b>{relic.counts[index]}</b>
+                {['Int.', 'Exc.', 'Imp.', 'Écl.'][index]} <b>{source ? relic.counts[index] : '—'}</b>
               </button>
             {/each}
           </div>
@@ -1025,7 +1026,7 @@
     {#if results.length > limit}<button class="more" onclick={() => { limit += 24; }}>Afficher 24 de plus</button>{/if}
     {/snippet}
     {#if detailRelic}
-      <RelicDetail relic={detailRelic} initialGrade={selection(detailRelic)} initialSquad={squad}
+      <RelicDetail relic={detailRelic} stockKnown={Boolean(source)} initialGrade={selection(detailRelic)} initialSquad={squad}
         {grades} {quoteFor} quoteBusy={quoteJob !== null} {quoteIssue}
         onLoadQuotes={(drops, force) => loadQuotes([detailRelic], force, () => drops)}
         onMarket={showMarket} onSources={showItemSources} onClose={() => { detailedRelic = null; }} />

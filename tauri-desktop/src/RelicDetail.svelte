@@ -7,7 +7,7 @@
   import { ducatsPerPlat, rewardChance, rewardValueBreakdown } from './relicMath.js';
   import { sortRelicRewards } from './relicSort.js';
 
-  let { relic, initialGrade, initialSquad, grades, quoteFor, quoteBusy, quoteIssue,
+  let { relic, stockKnown = true, initialGrade, initialSquad, grades, quoteFor, quoteBusy, quoteIssue,
     onLoadQuotes, onMarket, onSources, onClose } = $props();
 
   let dialog = $state();
@@ -98,7 +98,9 @@
       <span class="availability" class:archived={relic.vaulted === true} class:active={relic.vaulted === false}>
         {relic.vaulted === true ? 'Archivée' : relic.vaulted === false ? 'Non archivée' : 'Disponibilité inconnue'}
       </span>
-      {#if !simple}
+      {#if !stockKnown}
+        <span class="count">Stock inconnu</span>
+      {:else if !simple}
         {#each grades as label, index}
           {#if relic.counts[index] > 0}<span class="count">{label} ×{relic.counts[index]}</span>{/if}
         {/each}
@@ -128,7 +130,7 @@
       {:else}
         <div class="grades" role="group" aria-label="Raffinement">
           {#each options as { name, index } (index)}
-            <button type="button" aria-pressed={index === grade} title={relic.counts[index] + ' en stock'}
+            <button type="button" aria-pressed={index === grade} title={stockKnown && Number.isFinite(relic.counts[index]) ? relic.counts[index] + ' en stock' : 'Stock inconnu'}
               onclick={() => { selectedReward = null; selectedGrade = index; }}>{name}</button>
           {/each}
         </div>
