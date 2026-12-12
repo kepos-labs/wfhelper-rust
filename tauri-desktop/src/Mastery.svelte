@@ -1984,7 +1984,10 @@
                 </table>
                 <footer>
                   {#if result.total > 40}<span>40 sur {count.format(result.total)}</span>{/if}
-                  <button type="button" onclick={() => onSources({ name: enemyQuery, mode: 'place', exact: false })}>Tout rechercher dans le Wiki</button>
+                  <button type="button" onclick={() => onSources({
+                    name: enemyQuery, mode: 'place', exact: false,
+                    codexEntry: { id: selectedCodex.id, scans: selectedCodex.scans },
+                  })}>Tout rechercher dans le Wiki</button>
                 </footer>
               {:else}<p role="status">Aucune table de butin pour cette source.</p>{/if}
             {:catch}

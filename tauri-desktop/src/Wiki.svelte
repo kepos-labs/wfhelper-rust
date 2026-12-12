@@ -380,15 +380,21 @@
   onclose={() => { selectedEnemy = null; drops = null; openError = ''; }}>
   {#if drops}
     {@const enemy = selectedEnemy?.enemy}
+    {@const scans = enemy?.id && enemy.id === initialQuery?.codexEntry?.id ? initialQuery.codexEntry.scans : null}
     <div data-enemy-modal>
       <header class="enemy-title">
         {#if enemy?.image}<div class="art"><RelicImage image={enemy.image} size={108} /></div>{/if}
         <div class="identity">
           <h2 id="wiki-detail-name">{enemy?.name ?? enemyName}</h2>
           {#if enemy?.faction}<b>{enemy.faction}</b>{/if}
+          {#if enemy?.class}<b class="level">{enemy.class === 'Melee' ? 'Mêlée' : enemy.class}</b>{/if}
           {#if enemy?.baseLevel != null}<b class="level">Niveau de base {enemy.baseLevel}</b>{/if}
           {#if enemy?.description}<p>{enemy.description}</p>{/if}
-          {#if enemy?.scans != null}<p>{enemy.scans} scans requis pour le Codex</p>{/if}
+          {#if scans != null}
+            <p>{format.format(scans)}{enemy.scans == null ? '' : ' / ' + format.format(enemy.scans)} scans</p>
+          {:else if enemy?.scans != null}
+            <p>{enemy.scans} scans requis pour le Codex</p>
+          {/if}
         </div>
         <div>
           <button type="button" class="wiki-link" onclick={() => openWiki(enemyName)}>↗ Wiki</button>
@@ -487,7 +493,7 @@
   .source-kind { display: inline-block; margin-inline-end: .35rem; padding-inline: .25rem; border: 1px solid var(--border); border-radius: .2rem; color: var(--muted); font-size: .72rem; }
   .drop-rarity { display: inline-block; margin-inline-end: .35rem; color: var(--accent); }
   .wiki-details { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
-  .spawn-panel { padding: .65rem .8rem; }
+  .spawn-panel { padding: .625rem .75rem; }
   .spawn-heading { display: flex; flex-wrap: wrap; justify-content: start; align-items: baseline; gap: .35rem .65rem; }
   .spawn-heading > span { color: var(--muted); font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; }
   .spawn-heading button { font: 600 .875rem/1.25rem var(--electron-display); }

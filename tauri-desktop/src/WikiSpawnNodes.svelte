@@ -35,9 +35,22 @@
     <button type="button" class="spawn-toggle" data-enemy-nodes-toggle aria-expanded={expanded}
       onclick={() => { expanded = !expanded; }}>{expanded ? 'Réduire la liste' : 'Afficher les ' + nodes.length + ' nœuds'}</button>
   {/if}
+{:else if !groups.length && info?.enemy?.factionPlanets?.length}
+  <div data-enemy-faction-planets>
+    <span>Planètes typiques · {info.enemy.faction}</span>
+    <div>
+      {#each info.enemy.factionPlanets as planet (planet)}
+        <span>{planet}</span>
+      {/each}
+    </div>
+  </div>
 {/if}
 
 <style>
+  [data-enemy-faction-planets] { display: grid; gap: .375rem; margin-block-start: .375rem; color: var(--muted); }
+  [data-enemy-faction-planets] > span { font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; }
+  [data-enemy-faction-planets] div { display: flex; flex-wrap: wrap; gap: .375rem; }
+  [data-enemy-faction-planets] div span { font-size: .82rem; line-height: 1.5; border: 1px solid var(--border); border-radius: .375rem; padding: .125rem .375rem; background: var(--control); }
   .spawn-planets { display: flex; align-items: baseline; gap: .5rem; margin-block-start: .375rem; font-size: .875rem; line-height: 1.25rem; }
   .spawn-planets span, th { font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .spawn-planets span { flex: 0 0 5rem; }

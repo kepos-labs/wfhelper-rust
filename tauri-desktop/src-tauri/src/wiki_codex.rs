@@ -49,6 +49,7 @@ pub(super) fn spawn_nodes(name: &str, mode: SearchMode) -> Vec<&'static SpawnNod
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Enemy {
+    id: String,
     name: String,
     image: Option<String>,
     faction: Option<String>,
@@ -58,6 +59,7 @@ pub(super) struct Enemy {
     link: String,
     base_level: Option<u64>,
     planets: Vec<String>,
+    faction_planets: Vec<String>,
     tiles: Vec<String>,
     missions: Vec<String>,
 }
@@ -85,11 +87,7 @@ fn index(data: &Value) -> BTreeMap<String, Option<Enemy>> {
     let mut entries = BTreeMap::new();
     for (source, prefer) in [("requirements", true), ("extraInfo", false)] {
         let mut current = BTreeMap::new();
-        for row in data[source]
-            .as_object()
-            .into_iter()
-            .flat_map(|rows| rows.values())
-        {
+        for (id, row) in data[source].as_object().into_iter().flatten() {
             let Some(name) = text(row, "name") else {
                 continue;
             };
@@ -101,7 +99,19 @@ fn index(data: &Value) -> BTreeMap<String, Option<Enemy>> {
             {
                 continue;
             }
+            let planets = list(row, "planets");
+            let tiles = list(row, "tileSets");
+            let missions = list(row, "missions");
+            let faction_planets = if planets.is_empty() && tiles.is_empty() && missions.is_empty() {
+                faction
+                    .as_deref()
+                    .map(|key| list(&data["factionPlanets"], key))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let entry = Enemy {
+                id: id.clone(),
                 image: row["image"]
                     .as_str()
                     .and_then(crate::mastery_view::codex::codex_image),
@@ -112,9 +122,10 @@ fn index(data: &Value) -> BTreeMap<String, Option<Enemy>> {
                 class: text(row, "type"),
                 description: text(row, "description"),
                 base_level: row["baseLevel"].as_u64(),
-                planets: list(row, "planets"),
-                tiles: list(row, "tileSets"),
-                missions: list(row, "missions"),
+                planets,
+                faction_planets,
+                tiles,
+                missions,
             };
             current
                 .entry(key)
@@ -217,6 +228,27 @@ mod tests {
         assert_eq!(spawn_panel(" swarm mutalist mo "), exact);
         assert!(spawn_panel("Mutalist MOA").is_null());
         assert!(spawn_panel("Cetus Bounty").is_null());
+    }
+
+    #[test]
+    fn faction_hints_keep_the_codex_identity_and_never_replace_explicit_spawns() {
+        let panel = spawn_panel("Butcher");
+        let butcher = &panel["enemy"];
+        assert_eq!(
+            butcher["id"],
+            "/Lotus/Types/Enemies/Grineer/AIWeek/BladeSawman"
+        );
+        assert_eq!(butcher["class"], "Melee");
+        assert_eq!(butcher["scans"], 20);
+        assert_eq!(butcher["planets"], json!([]));
+        let planets = butcher["factionPlanets"].as_array().unwrap();
+        assert_eq!(planets.len(), 13);
+        assert_eq!(planets[0], "Ceres");
+        assert_eq!(planets[12], "Zariman");
+        assert_eq!(
+            spawn_panel("Swarm Mutalist MOA")["enemy"]["factionPlanets"],
+            json!([])
+        );
     }
 
     #[test]
