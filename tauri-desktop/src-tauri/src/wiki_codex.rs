@@ -30,6 +30,7 @@ pub(super) struct SpawnNode {
     min_level: u16,
     max_level: u16,
     dark_sector: bool,
+    tile_set: String,
 }
 
 pub(super) fn spawn_nodes(name: &str, mode: SearchMode) -> Vec<&'static SpawnNode> {
@@ -49,6 +50,7 @@ pub(super) fn spawn_nodes(name: &str, mode: SearchMode) -> Vec<&'static SpawnNod
 #[serde(rename_all = "camelCase")]
 pub(super) struct Enemy {
     name: String,
+    image: Option<String>,
     faction: Option<String>,
     scans: Option<u64>,
     class: Option<String>,
@@ -100,6 +102,9 @@ fn index(data: &Value) -> BTreeMap<String, Option<Enemy>> {
                 continue;
             }
             let entry = Enemy {
+                image: row["image"]
+                    .as_str()
+                    .and_then(crate::mastery_view::codex::codex_image),
                 link: text(row, "link").unwrap_or_else(|| name.clone()),
                 name,
                 faction,
@@ -131,6 +136,39 @@ pub(super) fn enemy(name: &str) -> Option<&'static Enemy> {
     CODEX.get(&name.trim().to_lowercase())?.as_ref()
 }
 
+// Only free-text location searches may expand a partial name. Never infer
+// a drop source or a Codex identity from an ambiguous substring.
+pub(super) fn spawn_panel(name: &str) -> Value {
+    let query = name.trim().to_lowercase();
+    let sole = |prefix: bool| {
+        let mut matches = CODEX.iter().filter(|(key, _)| {
+            if prefix {
+                key.starts_with(&query)
+            } else {
+                key.contains(&query)
+            }
+        });
+        let (_, candidate) = matches.next()?;
+        if matches.next().is_some() {
+            None
+        } else {
+            candidate.as_ref()
+        }
+    };
+    let found = match CODEX.get(&query) {
+        Some(entry) => entry.as_ref(),
+        None if query.chars().count() >= 3 => sole(true).or_else(|| sole(false)),
+        None => None,
+    };
+    let Some(found) = found else {
+        return Value::Null;
+    };
+    serde_json::json!({
+        "enemy": found,
+        "spawn_nodes": spawn_nodes(&found.name, SearchMode::Place),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +183,7 @@ mod tests {
             ("SolNode153", "Brugia", "Sauvetage"),
         ] {
             let row = rows.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(row.tile_set, "Infested Ship");
             assert_eq!(
                 (row.planet.as_str(), row.node.as_str(), row.mission.as_str()),
                 ("Éris", name, mission)
@@ -165,6 +204,19 @@ mod tests {
         assert!(spawn_nodes("Deimos Swarm Mutalist MOA", SearchMode::Enemy)
             .iter()
             .all(|row| row.id != "SolNode162" && row.id != "SolNode153"));
+    }
+
+    #[test]
+    fn location_search_keeps_exact_enemy_ahead_of_ambiguous_suffixes() {
+        let exact = spawn_panel("Swarm Mutalist MOA");
+        assert_eq!(exact["enemy"]["name"], "Swarm Mutalist MOA");
+        assert_eq!(
+            exact["enemy"]["image"],
+            "https://assets.wfhelper.com/enemies/NaniteInfestedMoa.png"
+        );
+        assert_eq!(spawn_panel(" swarm mutalist mo "), exact);
+        assert!(spawn_panel("Mutalist MOA").is_null());
+        assert!(spawn_panel("Cetus Bounty").is_null());
     }
 
     #[test]

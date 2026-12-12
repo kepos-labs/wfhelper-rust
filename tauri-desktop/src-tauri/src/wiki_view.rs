@@ -177,6 +177,7 @@ pub(crate) enum Mode {
     Item,
     Place,
     Enemy,
+    Spawn,
     Parent,
 }
 
@@ -294,6 +295,7 @@ pub(crate) async fn wiki_search(
     // This relation is bundled metadata. Return it before taking the drop
     // catalogue lock or fetching the public tables.
     let mode = match mode {
+        Mode::Spawn => return Ok(codex::spawn_panel(&query)),
         Mode::Parent => {
             return Ok(serde_json::json!({
                 "item_parent": item_id.as_deref().and_then(sacrifice_parent),

@@ -315,7 +315,7 @@ fn extra_entries(catalog: &Value) -> Vec<ExtraEntry<'_>> {
     groups.into_values().collect()
 }
 
-fn codex_image(source: &str) -> Option<String> {
+pub(crate) fn codex_image(source: &str) -> Option<String> {
     const BASE: &str = "https://assets.wfhelper.com/";
     let (directory, filename) = source.strip_prefix(BASE)
         .and_then(|path| path.split_once('/')).unwrap_or(("enemies", source));

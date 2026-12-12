@@ -289,6 +289,12 @@ Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentP
 - Syndicats. Quatre états de réputation à 1 440 et 760 px, jauge de 6 px à 22,73 % dans les deux composants. Panneau de plafonds supplémentaire côté Rust. Preuves D:/Temp/wfhelper-syndicates-pair-7Sj03R.
 - Maîtrise. À 650 px, panneau des éclats de 98,2 px dans Electron et 98,625 px dans Edge. Quatre éclats dont un inconnu, détail de Rhino, retour du focus, icônes de secours et cas sans couleur identifiée. Relecture avec images synthétiques à 1 280 et 650 px dans D:/Temp/shard-integrated.mjs. Restent les images réelles du candidat, les langues identiques et la recette installée.
 
+### Inventaire, Fonderie et Wiki
+
+- Inventaire. Comparaison des grilles à 1 450, 801/802, 800 et 710 px, respectivement 5, 2, 4 et 3 colonnes. Carte de mod de 320 px contre 329 dans Electron. Plafond issu du catalogue du Marché par ID, sans nouvelle requête par carte. Les offres par rang et la répartition des exemplaires restent à vérifier séparément. D:/Temp/wfh-cards1212 et D:/Temp/wfh-rank1212.
+- Fonderie. Yareli disponible, retrait du schéma de châssis puis retour, résultat 1 → 0 → 1 dans les deux parcours. Le calcul Rust distingue une pièce disponible, son schéma réservé et le stock inconnu. Les données détaillées sont demandées uniquement par la vue Fonderie. Profils synthétiques et captures D:/Temp/foundry-reference-xlIrte/set.png et D:/Temp/foundry-cards-1212.png. Illustrations et filtres avancés à comparer.
+- Wiki. Référence Electron 06fa6897 vérifiée après repérage Graphify f0956692. Le générateur conserve les 307 nœuds et les correspondances des 539 ennemis, avec le décor en plus. Recherche de Swarm Mutalist Moa, 12 puis 53 nœuds, ouverture de la fiche avec 12 lignes et retour à la liste dépliée. À 1 450 et 710 px, hauteur du panneau Electron de 452,32 et 470,76 px contre 456,25 et 475 px sous Edge. Vérifications supplémentaires du focus après Échap, des réponses tardives et du panneau local hors ligne. Captures D:/Temp/wiki-{ref,tauri}1212-*.png. La langue, les données de profil, les illustrations distantes et le butin de la fiche ne sont pas appariés. L’enregistrement automatique des traces Electron hors lanceur Playwright a émis un avertissement, les captures directes sont disponibles.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

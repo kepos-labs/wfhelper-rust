@@ -26,8 +26,8 @@ const result = await build({
       return ids.length ? [[entry.name.trim().toLowerCase(), ids]] : [];
     }));
     module.exports = {
-      nodes: nodes.map(({ nodeId: id, node, planet, mission, minLevel, maxLevel, darkSector }) =>
-        ({ id, node, planet, mission, minLevel, maxLevel, darkSector })),
+      nodes: nodes.map(({ nodeId: id, node, planet, mission, minLevel, maxLevel, darkSector, tileSet }) =>
+        ({ id, node, planet, mission, minLevel, maxLevel, darkSector, tileSet })),
       enemies,
     };
   `, resolveDir: root },
