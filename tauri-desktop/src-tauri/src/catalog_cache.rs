@@ -556,6 +556,14 @@ mod tests {
         let tag = digest(&body);
         let wire = gzip(&body);
         assert!(request(dir, 304, &tag, &[], None).is_err());
+        // The pre-signature client stored the tag directly above the JSON.
+        // Sending that tag on upgrade would trap the new client in a 304 loop.
+        fs::create_dir_all(dir).unwrap();
+        let legacy = [tag.as_bytes(), b"\n", body.as_slice()].concat();
+        fs::write(dir.join(CACHE), &legacy).unwrap();
+        assert!(load(dir).is_none());
+        assert!(request(dir, 503, &tag, &[], None).is_err());
+        assert_eq!(fs::read(dir.join(CACHE)).unwrap(), legacy);
         assert_eq!(request(dir, 200, &tag, &wire, None), Ok(true));
         let cached = load(dir).unwrap();
         assert_eq!(cached.etag, tag);
@@ -572,13 +580,44 @@ mod tests {
         assert_eq!(load(dir).unwrap().etag, tag);
 
         data["wfcd"] = json!("1.1276.100");
+        // A game update introduces a relic and a reward absent from the bundled data.
+        let id = "/Lotus/Types/Game/Projections/T1VoidProjectionFutureBronze";
+        let part = "/Lotus/Item/Future";
+        let key = "/Lotus/Language/Test/Future";
+        data["items"][part] = json!({"key":key, "name":"Future Prime", "product":""});
+        data["languages"]["en"][key] = json!("Future Prime");
+        data["languages"]["fr"][key] = json!("Avenir Prime");
+        data["relics"].as_array_mut().unwrap().push(json!({
+            "uniqueName":id, "name":"Lith Z999 Intact",
+            "rewards":[{"chance":2,"item":{"uniqueName":part,"name":"Future Prime","ducats":100}}]
+        }));
         let newer = serde_json::to_vec(&data).unwrap();
         let next = digest(&newer);
         assert_eq!(
             request(dir, 200, &next, &gzip(&newer), Some(&tag)),
             Ok(true)
         );
-        assert_eq!(load(dir).unwrap().etag, next);
+        let offline = load(dir).unwrap();
+        assert_eq!(offline.etag, next);
+        let names = crate::catalog_apply::Names::new(&offline.data).unwrap();
+        assert_eq!(names.french(part), Some("Avenir Prime"));
+        let mut library = crate::Library {
+            inventory_disabled: true,
+            catalog: Some(offline.relics),
+            ..Default::default()
+        };
+        let snapshot = crate::refresh(&mut library, false, Some("unseen".into()), Some(id))
+            .unwrap().unwrap();
+        assert_eq!(snapshot.relics.len(), 1);
+        let relic = &snapshot.relics[0];
+        assert_eq!(relic.name, "Lith Z999");
+        assert_eq!(relic.counts, [0; 4]);
+        let reward = &relic.variants[0].as_ref().unwrap().rewards[0];
+        assert_eq!(reward.item_id.as_deref(), Some(part));
+        assert_eq!(reward.owned, None);
+        assert_eq!(reward.ducats, Some(100));
+        assert_eq!(reward.chance, 2.0);
+        assert_eq!(reward.rarity.as_deref(), Some("Rare"));
 
         // A syntactically valid local edit must invalidate the conditional request.
         fs::OpenOptions::new()

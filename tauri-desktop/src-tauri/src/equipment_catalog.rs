@@ -17,7 +17,7 @@ type Status = (
     Option<u8>,
     Option<u64>,
 );
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub(crate) struct Equipment {
     pub masterable: Vec<String>,
     status: BTreeMap<String, Status>,
@@ -37,12 +37,13 @@ pub(crate) struct Equipment {
     #[serde(skip)]
     pub version: String,
 }
-static ACTIVE: OnceLock<(String, Equipment)> = OnceLock::new();
+static ACTIVE: OnceLock<Equipment> = OnceLock::new();
 pub(crate) fn active() -> Option<&'static Equipment> {
-    ACTIVE.get().map(|(_, data)| data)
+    ACTIVE.get()
 }
-pub(crate) fn activate(tag: &str, data: Equipment) -> bool {
-    ACTIVE.get_or_init(|| (tag.to_owned(), data)).0 != tag
+pub(crate) fn activate(data: Equipment) -> bool {
+    // A re-signature or a relic-only update changes the ETag without changing this graph.
+    ACTIVE.set(data).is_err_and(|next| ACTIVE.get() != Some(&next))
 }
 pub(crate) fn ids() -> impl Iterator<Item = &'static str> {
     let ready = active();

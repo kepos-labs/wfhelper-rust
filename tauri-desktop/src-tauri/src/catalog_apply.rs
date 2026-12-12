@@ -270,7 +270,7 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
         if crate::equipment_catalog::active().is_none() && !graph.syndicates.is_null() {
             wfhelper_rust::syndicates::activate_ranks(&graph.syndicates)?;
         }
-        status.equipment_pending = crate::equipment_catalog::activate(status.etag.as_deref().unwrap(), graph);
+        status.equipment_pending = crate::equipment_catalog::activate(graph);
     }
     // Respect an import made while the worker was downloading or projecting.
     // A corrupt legacy file cannot replace the verified book. Keep the

@@ -320,7 +320,7 @@
             Catalogue intégré
           {/if}
           {#if catalogStatus.manual_recipes} · Recettes importées{/if}
-          {#if catalogStatus.equipment_pending} · Nouveaux équipements disponibles au redémarrage{/if}
+          {#if catalogStatus.equipment_pending} · Redémarrez pour appliquer toutes les données du catalogue{/if}
           {#if catalogStatus.refreshing} · Vérification en cours…
           {:else if catalogStatus.error} · Mise à jour indisponible{/if}
         </p>
