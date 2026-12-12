@@ -3,13 +3,11 @@
   import { invoke } from '@tauri-apps/api/core';
   import { marketChart } from './marketChart.js';
 
-  let { slug } = $props();
+  let { slug, offerRank } = $props();
   let history = $state.raw(null);
   let busy = $state(false);
   let error = $state('');
   let period = $state('days_90');
-  // null is a real bucket for trades without a reported rank.
-  let rank = $state(undefined);
   let chartWidth = $state(0);
   let hovered = $state(null);
   let series = $state({ median: true, moving_average: true, average_price: false });
@@ -36,11 +34,14 @@
   ];
   const width = $derived(Math.max(480, chartWidth || 900));
   const observations = $derived(history?.[period] ?? []);
-  const ranks = $derived([...new Set([...(history?.days_90 ?? []), ...(history?.hours_48 ?? [])]
-    .map(point => point.rank ?? null))].sort((a, b) => (a ?? -1) - (b ?? -1)));
-  const selectedRank = $derived(rank === undefined
-    ? ranks.find(value => observations.some(point => (point.rank ?? null) === value))
-    : rank);
+  const ranks = $derived.by(() => {
+    const values = new Set([...(history?.days_90 ?? []), ...(history?.hours_48 ?? [])]
+      .map(point => point.rank ?? null));
+    if (offerRank != null) values.add(offerRank);
+    return [...values].sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
+  });
+  // Keep the choice across periods. A new offer filter resets it without refetching.
+  let selectedRank = $derived(offerRank ?? ranks[0]);
   const points = $derived(observations.filter(point => (point.rank ?? null) === selectedRank));
   const availableTracks = $derived(tracks.filter(track => points.some(point => point[track.key] != null)));
   const model = $derived(buildPlot(points, width, availableTracks));
@@ -122,7 +123,7 @@
         <div class="history-tabs" role="group" aria-label="Rang">
           {#each ranks as value (value)}
             <button type="button" aria-pressed={selectedRank === value}
-              onclick={() => { rank = value; hovered = null; }}>{value == null ? 'Non renseigné' : 'Rang ' + value}</button>
+              onclick={() => { selectedRank = value; hovered = null; }}>{value == null ? 'Non renseigné' : 'Rang ' + value}</button>
           {/each}
         </div>
       </div>

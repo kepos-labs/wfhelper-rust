@@ -41,6 +41,14 @@ Terminer les contrôles autonomes des [lots 3 à 9](2026-12-12-resilience.md) su
 
 Ce jalon reprend les sept critères des lots A et B initialement prévus pour la 0.1.6. Rejouer la migration depuis la 0.1.6 après sa publication et conserver le contrôle historique depuis la 0.1.5.
 
+### Contrôles locaux après le gel du candidat 0.1.6
+
+- Inventaire, 966a9a50. À 950 et 1 500 px, la liste et les cartes rendent 12 copies réparties entre les rangs 0, 2, 3 et inconnu. Les catégories filtrées totalisent chacune 6 copies après déduplication. Le plafond de 3 fourni par l’inventaire reste disponible hors connexion.
+- Maîtrise, a5f0debc. La fiche du Daikyu et les totaux affichent 401 Rubedo pour 300 requis. Les réservations retiennent 300 unités après redémarrage. Le Forma et les deux Neurodes possédés sont inclus. Les schémas de cellule Orokin, Frost Prime et Rhino Prime ont des libellés distincts.
+- Marché, contrôle de l’interface Svelte compilée avec offres et ventes synthétiques. Ouvrir un mod R10 en cartes, puis Marché et Statistiques. Vérifier R10 sur 90 jours, aucune vente R10 sur 48 heures malgré des ventes R0, et aucun transfert du graphique R0 au rang 5 absent des deux périodes. Revenir aux offres, sélectionner R0 et vérifier le lot de deux à 14 pl avec un plafond unitaire de 6 puis 7 pl. Un seul chargement de l’historique à chaque largeur. L’initialisation depuis le rang des offres diffère du choix automatique de R0 dans Electron 06fa6897. Écart à soumettre lors de la revue de parité.
+
+Ces contrôles ne couvrent pas les paquets de la 0.1.7 ni les offres réelles du marché.
+
 | Critère bloquant | Preuve attendue sur le candidat | État au cadrage |
 | --- | --- | --- |
 | 1. Premier lancement | Avec le helper installé sans export, rester en attente, réessayer, choisir un JSON ou confirmer explicitement le suivi. Tester aussi le mode sans inventaire puis la reconnexion, et le maintien du dernier stock valide après un fichier tronqué. | Assistant vérifié sur profils synthétiques, recette Windows adaptée à rejouer |

@@ -509,7 +509,7 @@
 
           {#if historyOpened}
             {#key slug}
-              <div hidden={content !== 'stats'}><MarketHistory {slug} /></div>
+              <div hidden={content !== 'stats'}><MarketHistory {slug} offerRank={rank} /></div>
             {/key}
           {/if}
           {#if content === 'orders'}
