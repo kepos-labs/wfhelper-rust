@@ -19,7 +19,15 @@ mod daily_trades;
 fn parse_stats(content: &str) -> Result<Value, String> {
     let value = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .map_err(|error| error.to_string())?;
-    Ok(project_stats(stats::parse(&value)?))
+    let mut result = project_stats(stats::parse(&value)?);
+    // Statistics are a read-only archive. Never append embedded trades to the
+    // local ledger or add them to the daily counters already in the export.
+    if value.get("entries").is_none() {
+        if let Some(rows) = value["trades"].as_array() {
+            result["tradeArchive"] = embedded_trade_archive(rows)?;
+        }
+    }
+    Ok(result)
 }
 
 fn project_stats(history: stats::StatsHistory) -> Value {
@@ -108,13 +116,69 @@ pub(crate) fn stop_stats_source() -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) async fn import_trades(content: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let history = trades::parse_json(content.trim_start_matches('\u{feff}').as_bytes())
-            .map_err(|error| error.to_string())?;
-        let rows = project_trades(history.trades);
-        Ok(json!({"rows": rows, "duplicates": history.duplicate_trades,
-            "rejected": history.rejected_trades, "rejectedItems": history.rejected_items}))
-    }).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || trade_archive(content.trim_start_matches('\u{feff}').as_bytes()))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn trade_archive(bytes: &[u8]) -> Result<Value, String> {
+    let history = trades::parse_json(bytes).map_err(|error| error.to_string())?;
+    Ok(json!({"rows": project_trades(history.trades), "duplicates": history.duplicate_trades,
+        "rejected": history.rejected_trades, "rejectedItems": history.rejected_items}))
+}
+
+// Adapt AlecaFrame tx/rx to the existing validated, anonymous WFHelper reader.
+fn embedded_trade_archive(rows: &[Value]) -> Result<Value, String> {
+    if rows.len() > 10_000 {
+        return Err("Archive AlecaFrame supérieure à 10 000 échanges".into());
+    }
+    let mut normalized = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        if row["type"].is_string() {
+            // Electron's own stats export can contain native WFHelper trades.
+            normalized.push(row.clone());
+            continue;
+        }
+        let kind = match row["type"].as_u64() {
+            Some(0) => "sale",
+            Some(1) => "purchase",
+            Some(2) => "trade",
+            _ => {
+                normalized.push(Value::Null);
+                continue;
+            }
+        };
+        let mut items = Vec::new();
+        // The native reader rejects more than twelve items. Keep at most one
+        // extra to trigger that validation without expanding unbounded arrays.
+        for (key, direction) in [("tx", "given"), ("rx", "received")] {
+            for item in row[key].as_array().into_iter().flatten() {
+                if items.len() > 12 {
+                    break;
+                }
+                let id = item["name"].as_str().unwrap_or("").trim();
+                if id == "/AF_Special/Platinum" {
+                    continue;
+                }
+                let display = item["displayName"].as_str().unwrap_or("").trim();
+                let name = if display.is_empty() || display.starts_with('/') {
+                    let path = if id.is_empty() { display } else { id };
+                    path.rsplit('/').next().unwrap_or_default()
+                } else {
+                    display
+                };
+                items.push(json!({"internalName":id, "displayName":name,
+                    "count":item.get("cnt").cloned().unwrap_or_else(|| 1.into()), "direction":direction}));
+            }
+        }
+        // A temporary row key distinguishes simultaneous trades. It is never
+        // persisted, returned to the renderer or derived from the partner.
+        let platinum = row.get("totalPlat").cloned().or_else(|| (kind == "trade").then(|| json!(0)));
+        normalized.push(json!({
+            "id":format!("aleca-preview-{index}"), "date":row["ts"], "type":kind,
+            "platChange":platinum, "items":items
+        }));
+    }
+    trade_archive(&serde_json::to_vec(&normalized).map_err(|error| error.to_string())?)
 }
 
 fn project_trades(trades: Vec<trades::Trade>) -> Vec<Value> {
@@ -393,6 +457,77 @@ fn trades_csv(rows: &[trades::Trade]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aleca_stats_project_two_days_without_adding_the_same_trade_twice() {
+        let payload = json!({
+            "generalDataPoints":[
+                {"ts":"2026-12-06T11:00:00.000Z","plat":100,"credits":0,"endo":0,"ducats":0,"aya":0,"vitus":0,"trades":0},
+                {"ts":"2026-12-07T11:00:00.000Z","plat":125,"credits":10,"endo":0,"ducats":5,"aya":0,"vitus":0,"trades":1}
+            ],
+            "trades":[{"ts":"2026-12-07T11:00:00.000Z","type":0,"totalPlat":25,"user":"synthetic-partner",
+                "tx":[{"name":"/Lotus/Types/Items/MiscItems/Forma","displayName":"Forma","cnt":1}]}]
+        });
+        let report = parse_stats(&payload.to_string()).unwrap();
+        let rows = report["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["date"], "2026-12-07");
+        assert_eq!(rows[0]["trades"], "1");
+        assert_eq!(rows[1]["trades"], "0");
+        let resource = |id: &str| rows[0]["resources"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(resource("plat")["balance"], "125");
+        assert_eq!(resource("plat")["delta"], "25");
+        assert_eq!(resource("credits")["delta"], "10");
+        assert_eq!(resource("ducats")["delta"], "5");
+        let archive = &report["tradeArchive"];
+        assert_eq!(archive["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(archive["rows"][0]["kind"], "Vente");
+        assert_eq!(archive["rows"][0]["platinum"], "25");
+        assert_eq!(archive["rows"][0]["items"][0]["name"], "Forma");
+        assert_eq!(archive["rows"][0]["items"][0]["direction"], "Donné");
+        assert!(!report.to_string().contains("synthetic-partner"));
+        let exported = stats_export(rows, report["basis"].as_str().unwrap()).unwrap();
+        assert_eq!(parse_stats(&exported.to_string()).unwrap()["rows"], report["rows"]);
+    }
+
+    #[test]
+    fn aleca_trade_archive_separates_same_time_rows_and_preserves_native_exports() {
+        let ts = "2026-12-07T10:00:00+01:00";
+        let value = json!({
+            "history":[{"date":"2026-12-07","absPlat":0,"dailyTrades":0}],
+            "trades":[
+                {"ts":ts,"type":1,"totalPlat":15,"tx":[{"name":"/AF_Special/Platinum","cnt":15}],
+                 "rx":[{"name":"/Lotus/Items/QA","displayName":"Objet","cnt":2}]},
+                {"ts":ts,"type":2,"totalPlat":0,"tx":[{"name":"/AF_Special/Imprint/Félix"}]},
+                {"ts":ts,"type":7,"totalPlat":8},
+                {"id":"native","date":ts,"type":"sale","platChange":4,"items":[],"partner":"not-for-ui"}
+            ]
+        });
+        let report = parse_stats(&value.to_string()).unwrap();
+        let archive = &report["tradeArchive"];
+        let rows = archive["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(archive["rejected"], 1);
+        assert_eq!(rows[0]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["items"][0]["direction"], "Reçu");
+        assert_eq!(rows[0]["items"][0]["quantity"], "2");
+        assert_eq!(rows[1]["kind"], "Échange");
+        assert_eq!(rows[1]["items"][0]["name"], "Félix");
+        assert_eq!(rows[2]["platinum"], "4");
+        assert!(!report.to_string().contains("not-for-ui"));
+        assert_eq!(report["rows"][0]["trades"], "0");
+    }
+
+    #[test]
+    fn aleca_rejects_incomplete_sales_without_inventing_zero_platinum() {
+        let report = parse_stats(r#"{
+          "generalDataPoints":[{"ts":"2026-12-07","plat":10}],
+          "trades":[{"ts":"2026-12-07T10:00:00Z","type":0,"tx":[{"name":"Forma","cnt":1}]}]
+        }"#).unwrap();
+        assert_eq!(report["tradeArchive"]["rejected"], 1);
+        assert_eq!(report["tradeArchive"]["rows"], json!([]));
+        assert!(report["rows"][0]["trades"].is_null());
+    }
 
     #[test]
     fn ledger_projection_and_selected_export_keep_edits_and_stable_ids() {

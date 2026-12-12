@@ -31,7 +31,8 @@
   import relicIcon from '../../assets/world-icons/relic-lith.png?no-inline';
   import tradeIcon from '../../assets/icons/misc/trade.png?no-inline';
 
-  let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger'), onSources } = $props();
+  let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger'),
+    statsTrades = null, openStatsTrades, onSources } = $props();
   const trading = $derived(mode === 'trades');
   const statsViewKey = 'wfhelper-rust:stats-view';
   const statsChartsKey = 'wfhelper-rust:stats-chart-resources';
@@ -133,7 +134,8 @@
       && (!search || row.partner?.toLocaleLowerCase().includes(search)
         || row.items.some(item => item.name.toLocaleLowerCase().includes(search))));
   });
-  const activeData = $derived(trading ? (usingLedger ? localTrades : data) : showArchive ? data : localStats?.snapshot);
+  const usingStats = $derived(trading && tradeSource === 'stats' && statsTrades?.rows?.length > 0);
+  const activeData = $derived(trading ? (usingLedger ? localTrades : usingStats ? statsTrades : data) : showArchive ? data : localStats?.snapshot);
   const session = $derived(!trading && !showArchive
     ? localSession(localStats?.snapshot, localClock) : null);
   let followedFile = $state('');
@@ -597,7 +599,10 @@
   {#if reversed}<p class="notice" id="history-date-error" role="alert">La date de fin doit être égale ou postérieure à la date de début.</p>{/if}
   <fieldset class="stats-mode source-toggle" aria-label="Source des échanges">
     <label><input type="radio" name="trade-source" checked={usingLedger} onchange={() => chooseTradeSource('ledger')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Registre local</label>
-    <label><input type="radio" name="trade-source" checked={!usingLedger} onchange={() => chooseTradeSource('archive')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Archive en lecture seule</label>
+    <label><input type="radio" name="trade-source" checked={!usingLedger && !usingStats} onchange={() => chooseTradeSource('archive')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Archive en lecture seule</label>
+    {#if statsTrades?.rows?.length}
+      <label><input type="radio" name="trade-source" checked={usingStats} onchange={() => chooseTradeSource('stats')} disabled={busy || ledgerBusy || Boolean(editRow) || exporting} /> Export Statistiques · lecture seule</label>
+    {/if}
   </fieldset>
 {/if}
 {#if usingLedger}
@@ -638,6 +643,15 @@
     {@render exports()}
     {@render archiveImport('Importer un historique JSON…')}
   </div>
+  {#if showArchive && data?.tradeArchive}
+    <p class="history-note" role="status">
+      {data.rows.length} jour(s) · {data.tradeArchive.rows.length} échange(s) en lecture seule
+      {#if data.tradeArchive.rejected} · {data.tradeArchive.rejected} écarté(s){/if}
+      {#if data.tradeArchive.rows.length && openStatsTrades}
+        <button onclick={openStatsTrades}>Voir les échanges de cet export</button>
+      {/if}
+    </p>
+  {/if}
   <details class="stats-follow">
     <summary>Source et suivi des statistiques <small>· {activeData?.basis ?? 'Historique des ressources'}</small></summary>
     <div class="stats-follow-body">
@@ -848,8 +862,8 @@
       {/if}
     </details>
   {/if}
-  {#if trading && !usingLedger && (data?.duplicates || data?.rejected || data?.rejectedItems)}
-    <p>{data.duplicates} doublons · {data.rejected} transactions écartées · {data.rejectedItems} objets écartés</p>
+  {#if trading && !usingLedger && (activeData?.duplicates || activeData?.rejected || activeData?.rejectedItems)}
+    <p>{activeData.duplicates} doublons · {activeData.rejected} transactions écartées · {activeData.rejectedItems} objets écartés</p>
   {/if}
   {#if trading && activeData.rows.length && !reversed}
     <TradeLedgerTable rows={exportRowsInView} local={usingLedger} bind:query bind:type bind:page

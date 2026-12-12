@@ -734,13 +734,17 @@
       {/await}
     {:else if view === 'Statistiques'}
       {#await import('./History.svelte') then { default: History }}
-        <History mode="stats" bind:data={statsHistory} />
+        <History mode="stats" bind:data={statsHistory} openStatsTrades={() => {
+          tradeSource = 'stats';
+          navigate('Analyse des échanges');
+        }} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}
     {:else if view === 'Analyse des échanges'}
       {#await import('./History.svelte') then { default: History }}
-        <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource onSources={showItemSources} />
+        <History mode="trades" bind:data={tradeHistory} statsTrades={statsHistory?.tradeArchive}
+          bind:localTrades={localTradeHistory} bind:tradeSource onSources={showItemSources} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}
