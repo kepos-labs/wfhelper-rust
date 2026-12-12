@@ -1530,7 +1530,10 @@ async function exerciseOfflineMasteryPrices() {
     "[Environment]::GetFolderPath('LocalApplicationData')"], { encoding: 'utf8', windowsHide: true }).trim();
   assert(local, 'The runner LocalAppData directory could not be resolved.');
   const cacheDirectory = join(local, applicationId);
-  const marketCache = join(cacheDirectory, 'market-public-prices-v1.json');
+  // Baro history shares the upstream host. Give the bulk feed its own
+  // CONNECT authority and seed the corresponding snapshot::cache_path.
+  const priceSource = 'https://prices.invalid/v1/snapshot';
+  const marketCache = join(cacheDirectory, 'market-pilot-prices-v1-3bcdcadfeed2d0a1.json');
   const rhino = '/Lotus/Powersuits/Rhino/RhinoPrime';
   const helmet = '/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint';
   const analogousHelmet = '/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint';
@@ -1574,7 +1577,7 @@ async function exerciseOfflineMasteryPrices() {
     }));
     await writeFile(preference, JSON.stringify(snapshot));
     for (let launchNumber = 1; launchNumber <= 2; launchNumber++) {
-      await openInstalledApp({ priceSource: 'upstream' });
+      await openInstalledApp({ priceSource });
       await clickView('Maîtrise');
       await click('main button', 'Feuille de route');
       await click('main .roadmap-controls button[aria-disabled="false"]', 'Platine');
@@ -1625,7 +1628,7 @@ async function exerciseOfflineMasteryPrices() {
       console.log(`Installed offline Mastery: exact Rhino Prime cost is 17.5 platinum (launch ${launchNumber}).`);
       await closeInstalledApp();
     }
-    assert(!attemptedAuthorities.some(authority => authority.includes('api.wfhelper.com:443')),
+    assert(!attemptedAuthorities.some(authority => authority.includes(new URL(priceSource).hostname + ':443')),
       'A fresh market cache should not request the bulk feed.');
   } finally {
     try {
