@@ -279,6 +279,23 @@ window = find(
     lambda role, name: role in {"frame", "window"} and name == "WFHelper Rust",
 )
 mode = sys.argv[1]
+if mode in {"signed-catalog", "signed-catalog-offline"}:
+    button(window, "Réglages")
+    includes_content(window, "Catalogue en cache")
+    cache = Path(os.environ["XDG_CACHE_HOME"]) / "lab.kepos.wfhelper/catalog/catalog-v1.cache"
+    with cache.open("rb") as stream:
+        tag = stream.readline(100).strip()
+        manifest = stream.readline(320).strip()
+    assert manifest.startswith(b"wfhelper-catalog-v1:") and tag.strip(b'"') == manifest.split(b":")[4]
+    saved = cache.with_suffix(".first-tag")
+    if mode == "signed-catalog":
+        saved.write_bytes(tag)
+    else:
+        includes_content(window, "Mise à jour indisponible")
+        assert saved.read_bytes() == tag
+    print(f"Verified {mode} with the installed client.")
+    sys.exit(0)
+
 if mode in {"mission-archive", "mission-archive-restart"}:
     if mode == "mission-archive":
         button(window, "Continuer sans inventaire")

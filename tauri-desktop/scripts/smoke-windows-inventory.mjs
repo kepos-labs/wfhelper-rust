@@ -1463,6 +1463,33 @@ async function exerciseOnlineCodex() {
 }
 
 
+async function exerciseSignedCatalog() {
+  const status = () => evaluate("window.__TAURI_INTERNALS__.invoke('catalog_status')");
+  await openInstalledApp();
+  await waitFor('the signed public catalogue', async () => {
+    const data = await status();
+    return data.etag && !data.refreshing && !data.error;
+  }, 75000);
+  const first = await status();
+  assert(first.recipes > 1800 && first.relics > 3000 && first.items > 6500);
+  await closeInstalledApp();
+  offlineProxy = 'http://127.0.0.1:9';
+  try {
+    await openInstalledApp();
+    await waitFor('the signed catalogue after an offline restart', async () => {
+      const data = await status();
+      return !data.refreshing && data.error && data.etag === first.etag;
+    });
+    await clickView('Réglages');
+    await waitFor('the cached version in Settings', () => evaluate(`
+      document.querySelector('[data-setting=catalog-status]')?.textContent.includes(${text('WFCD ' + first.wfcd)})
+    `));
+  } finally {
+    await closeInstalledApp();
+    offlineProxy = undefined;
+  }
+}
+
 async function exerciseOfflineMasteryPrices() {
   const local = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
     "[Environment]::GetFolderPath('LocalApplicationData')"], { encoding: 'utf8', windowsHide: true }).trim();
@@ -1583,6 +1610,7 @@ try {
   if (process.env.WFHELPER_SMOKE_UPGRADE_LEDGER === 'true') {
     await exerciseUpgradedTradeLedger();
   } else if (process.env.WFHELPER_SMOKE_MASTERY_CACHE === 'true') {
+    if (process.env.GITHUB_REF === 'refs/heads/rust/test-electron-reuse') await exerciseSignedCatalog();
     await exerciseOfflineMasteryPrices();
   } else if (process.env.WFHELPER_SMOKE_MANAGED_HELPER === 'true') {
     await exerciseManagedHelper();
