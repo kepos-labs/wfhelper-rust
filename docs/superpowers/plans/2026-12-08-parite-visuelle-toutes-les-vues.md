@@ -1,5 +1,7 @@
 # Parité visuelle de toutes les vues de WFHelper Rust
 
+Depuis le 12 décembre, le [plan de coordination](2026-12-12-coordination-parite.md) répartit ces scénarios entre les trois fils. Les critères de ce document restent applicables.
+
 > Appliquer les lots dans des branches de travail isolées lorsque des fichiers risquent de se chevaucher. Confier l’intégration des composants communs et la recette finale à un seul responsable. Utiliser `superpowers:subagent-driven-development` pour les lots indépendants ou `superpowers:executing-plans` pour l’intégration.
 
 **Objectif.** Retrouver dans WFHelper Rust la présentation et les parcours de la référence Electron, de l’ouverture de l’application aux fenêtres et overlays atteignables depuis ses vues.

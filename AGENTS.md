@@ -1,5 +1,7 @@
 # WFHelper Rust — règles de développement
 
+Pour les travaux de parité, suivre le [plan de coordination des trois fils](docs/superpowers/plans/2026-12-12-coordination-parite.md). Le fil principal attribue les fichiers et intègre les changements. Les fils Parité visuelle et Backend lui transmettent leurs résultats avant toute intégration.
+
 Ces instructions s’appliquent à l’ensemble du dépôt, y compris aux sous-agents. La demande actuelle de l’utilisateur fixe le périmètre et les écarts voulus. Pour toute modification visuelle, lire et appliquer la [méthode de parité Electron → Tauri](docs/parite-visuelle.md) avant de modifier le rendu.
 
 ## Identifier le bon code
