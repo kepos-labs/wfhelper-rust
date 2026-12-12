@@ -58,6 +58,7 @@
   const challenge = $derived(selected?.challenge ? describeRivenChallenge(selected.challenge) : null);
   const canPreviewRanks = $derived(selected?.attributes.some(attribute => attribute.rank_values));
   let offers = $state.raw(null);
+  let offerLimit = $state(20);
   let offerBusy = $state(false);
   let offerError = $state('');
   let offerFilters = $state({
@@ -146,6 +147,7 @@
   }
 
   function setTab(value) {
+    if (tab !== value) query = '';
     if (value === 'finder' && !catalog) loadCatalog();
     if (value === 'finder') offerFilters.activeOnly = true;
     tab = value;
@@ -160,6 +162,8 @@
     const generation = ++offerGeneration;
     offerBusy = true;
     offerError = '';
+    offers = null;
+    offerLimit = 20;
     try {
       const marketKeys = (positive) => matchStats ? [...new Set(comparable
         .filter((attribute) => attribute.positive === positive)
@@ -548,9 +552,9 @@
           {#if invalidRerolls}<p id="riven-rerolls-error" class="notice">Saisis des nombres entiers de relances, du minimum au maximum.</p>{/if}
         </fieldset>
         {#if offers}
-        <p role="status">{number.format(shownOffers.length)} / {number.format(offers.rows.length)} annonces{shownOffers.length > 20 ? ' · 20 affichées' : ''}</p>
+        <p role="status">{number.format(shownOffers.length)} / {number.format(offers.rows.length)} annonces{shownOffers.length > offerLimit ? ' · ' + offerLimit + ' affichées' : ''}</p>
         <div class="offer-grid">
-          {#each shownOffers.slice(0, 20) as offer (offer.id)}
+          {#each shownOffers.slice(0, offerLimit) as offer (offer.id)}
             <article>
               {#if offer.similarity != null}<strong>Similarité · {offer.similarity} %</strong>{/if}
               <h4>{number.format(offer.price)} plat. · {offer.direct ? 'Vente directe' : offer.starting_price ? 'Prix de départ' : 'Achat immédiat'}</h4>
@@ -568,6 +572,9 @@
             <p>Aucune offre pour ce filtre.</p>
           {/each}
         </div>
+        {#if shownOffers.length > offerLimit}
+          <button onclick={() => offerLimit += 20}>Afficher plus d’annonces</button>
+        {/if}
         {/if}
 {/snippet}
 
