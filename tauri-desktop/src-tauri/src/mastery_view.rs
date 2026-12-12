@@ -208,15 +208,29 @@ fn platinum_routes(
     inventory: &wfhelper_rust::Inventory,
     targets: &BTreeMap<&str, Option<u64>>,
     recipes: Option<&recipes::RecipeBook>,
+    prices: Option<&BTreeMap<String, crate::market_view::RecentQuote>>,
 ) -> Vec<PlatinumRoute> {
     let eligible: BTreeSet<_> = targets.keys().copied().collect();
     let direct = include_str!("item_catalog/mastery-direct-trades.tsv")
         .lines()
         .filter_map(|row| row.split_once('\t'))
         .filter(|(id, _)| eligible.contains(id))
-        .map(|(id, group)| (id, group, Vec::new()));
+        .collect::<BTreeMap<_, _>>();
     let (stock, pending) = crate::foundry_view::craft_inventory(inventory);
-    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes, true)
+    let mut extra_sets = Vec::new();
+    let mut extra_direct = Vec::new();
+    if let Some(prices) = prices.filter(|prices| !prices.is_empty()) {
+        for id in masterable_ids().filter(|id| eligible.contains(id) && !direct.contains_key(id)
+            && !crate::inventory_sets::has_mastery_set(id)) {
+            let Some(parts) = card_parts::market_parts(id, |key| prices.contains_key(key), recipes) else { continue };
+            if parts.is_empty() {
+                extra_direct.push((id, category(id, None)));
+                continue;
+            }
+            extra_sets.push((id, category(id, None), parts));
+        }
+    }
+    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes, &extra_sets)
         .filter_map(|(id, group, mut parts)| {
             let mut resources = Vec::new();
             for (key, required) in card_parts::prerequisites(id) {
@@ -237,7 +251,8 @@ fn platinum_routes(
             route.resources = resources;
             Some(route)
         })
-        .chain(direct.map(|(id, group, parts)| platinum_route(id, group, parts, targets[id])))
+        .chain(direct.into_iter().chain(extra_direct)
+            .map(|(id, group)| platinum_route(id, group, Vec::new(), targets[id])))
         .collect()
 }
 
@@ -1507,7 +1522,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]), None);
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]), None, None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, rhino);
         assert_eq!(routes[0].xp, Some(3600));
@@ -1517,7 +1532,7 @@ mod tests {
         assert_eq!(routes[0].resources.len(), 1);
         assert_eq!(routes[0].resources[0].id, "/Lotus/Types/Items/MiscItems/OrokinCell");
         assert_eq!(routes[0].resources[0].missing, 3);
-        assert!(platinum_routes(&inventory, &BTreeMap::new(), None).is_empty());
+        assert!(platinum_routes(&inventory, &BTreeMap::new(), None, None).is_empty());
     }
 
     #[test]
@@ -1537,7 +1552,7 @@ mod tests {
             std::fs::write(&path, snapshot.to_string()).unwrap();
             let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
             std::fs::remove_file(&path).unwrap();
-            let rows = platinum_routes(&inventory, &targets, None);
+            let rows = platinum_routes(&inventory, &targets, None, None);
             if held == 2 {
                 assert!(rows.is_empty());
             } else {
@@ -1575,7 +1590,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]), None);
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]), None, None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, dera);
         assert_eq!(routes[0].category, "Principales");
@@ -1609,7 +1624,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000)), (hek, None), (regular_hek, Some(3000))]), Some(&book));
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000)), (hek, None), (regular_hek, Some(3000))]), Some(&book), None);
         assert_eq!(routes.len(), 2);
         let heks = routes.iter().find(|row| row.id == hek).unwrap();
         assert!(heks.direct && heks.parts.is_empty());
@@ -1618,7 +1633,7 @@ mod tests {
         let rhinos = routes.iter().find(|row| row.id == rhino).unwrap();
         assert!(!rhinos.direct);
         assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
-        let offline = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000))]), None);
+        let offline = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000))]), None, None);
         assert_eq!(offline[0].parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet],
             "a built chassis must not be priced again before the recipe cache loads");
         let parts = crate::inventory_sets::mastery_parts(&inventory, Some(&book));
@@ -2538,7 +2553,7 @@ pub async fn mastery_snapshot(
         };
         let platinum_routes = (trusted_inventory && (load_platinum_routes == Some(true)
             || roadmap_prices.as_ref().is_some_and(|prices| !prices.is_empty())))
-            .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
+            .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref(), roadmap_prices.as_ref()));
         if let Some(prices) = &mut roadmap_prices {
             if let Some(routes) = &platinum_routes {
                 let ids: BTreeSet<_> = routes.iter().flat_map(|route| {

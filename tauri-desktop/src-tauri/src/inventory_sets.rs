@@ -257,39 +257,44 @@ pub(crate) fn mastery_parts(
     }).collect()
 }
 
+pub(crate) fn has_mastery_set(id: &str) -> bool {
+    all_definitions().contains_key(id)
+}
+
 pub(crate) fn missing_mastery_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
     recipes: Option<&'a RecipeBook>,
-    include_complete: bool,
+    market_sets: &'a [(&'static str, &'static str, MissingParts)],
 ) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
     let definitions = eligible.iter().filter_map(|id| all_definitions().get(id).copied());
     let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(definitions.clone()));
-    definitions.filter_map(move |definition| {
-        let Definition(id, category, components, _) = definition;
-        let missing = components
-            .iter()
-            .filter_map(|&(id, required)| {
-                let crafted = recipes
-                    .and_then(|book| book.get(id))
-                    .map(|recipe| recipe.product.as_str())
-                    .or_else(|| crate::item_catalog::bundled_product(id))
-                    .filter(|&product| product != id && product != definition.0)
-                    .and_then(|product| stock.get(product).copied())
-                    .unwrap_or_default();
-                let available = equipment
-                    .get(id)
-                    .copied()
-                    .unwrap_or_else(|| part_owned(id, &stock, &pending));
-                let in_foundry = pending.get(id).copied().unwrap_or_default();
-                let unfilled = required.saturating_sub(available.saturating_add(crafted).saturating_add(in_foundry));
-                (unfilled > 0).then_some((id, unfilled))
-            })
-            .collect::<MissingParts>();
-        (include_complete || !missing.is_empty()).then_some((*id, *category, missing))
-    })
+    definitions.map(|d| (d.0, d.1, &d.2))
+        .chain(market_sets.iter().map(|(id, category, parts)| (*id, *category, parts)))
+        .map(move |(root, category, components)| {
+            let missing = components
+                .iter()
+                .filter_map(|&(id, required)| {
+                    let crafted = recipes
+                        .and_then(|book| book.get(id))
+                        .map(|recipe| recipe.product.as_str())
+                        .or_else(|| crate::item_catalog::bundled_product(id))
+                        .filter(|&product| product != id && product != root)
+                        .and_then(|product| stock.get(product).copied())
+                        .unwrap_or_default();
+                    let available = equipment
+                        .get(id)
+                        .copied()
+                        .unwrap_or_else(|| part_owned(id, &stock, &pending));
+                    let in_foundry = pending.get(id).copied().unwrap_or_default();
+                    let unfilled = required.saturating_sub(available.saturating_add(crafted).saturating_add(in_foundry));
+                    (unfilled > 0).then_some((id, unfilled))
+                })
+                .collect::<MissingParts>();
+            (root, category, missing)
+        })
 }
 
 fn equipment_part_ids<'a>(

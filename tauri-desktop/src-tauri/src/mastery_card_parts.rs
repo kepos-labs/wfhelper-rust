@@ -28,6 +28,40 @@ pub(super) fn prerequisites(root: &str) -> impl Iterator<Item = (&'static str, u
     })
 }
 
+// Supplement WFCD's tradable flags only with exact references from the price cache.
+// None means incomplete evidence; an empty list means a whole weapon is traded.
+pub(super) fn market_parts(
+    root: &str,
+    listed: impl Fn(&str) -> bool,
+    book: Option<&wfhelper_rust::recipes::RecipeBook>,
+) -> Option<Vec<(&'static str, u64)>> {
+    if !listed(root) { return None; }
+    let Some(parts) = PARTS.get(root) else {
+        // Pet imprints can share a game reference with the companion itself.
+        return (root.starts_with("/Lotus/Weapons/") || root.starts_with("/Lotus/Types/Sentinels/SentinelWeapons/"))
+            .then(Vec::new);
+    };
+    let mut result = Vec::new();
+    for PartDefinition(id, count, _, _, blueprints) in parts {
+        if id.starts_with("/Lotus/Types/Items/") || id.starts_with("/Lotus/Weapons/") {
+            continue; // handled as prerequisites
+        }
+        let key = if listed(id) {
+            *id
+        } else {
+            let mut candidates = blueprints.iter().filter(|(key, _)| {
+                listed(key) && book.and_then(|rows| rows.get(*key))
+                    .is_none_or(|recipe| recipe.product == *id)
+            });
+            let key = candidates.next()?.0;
+            if candidates.next().is_some() { return None; }
+            key
+        };
+        result.push((key, *count));
+    }
+    (!result.is_empty()).then_some(result)
+}
+
 #[derive(Serialize)]
 pub(super) struct CardPart {
     id: &'static str,
@@ -85,6 +119,20 @@ pub(super) fn project(root: &str, inventory: Option<&(Counts, Counts)>) -> Vec<C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn price_cache_requires_exact_parts_and_never_prices_a_pet_as_its_imprint() {
+        let pet = "/Lotus/Types/Game/CatbrowPet/CheshireCatbrowPetPowerSuit";
+        assert!(market_parts(pet, |_| true, None).is_none());
+        let laser = "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol";
+        assert_eq!(market_parts(laser, |id| id == laser, None), Some(vec![]));
+        let cinta = "/Lotus/Weapons/Tenno/Bows/DaxDuviriAsymetricalBow/DaxDuviriAsymmetricalLongBowPlayerWeapon";
+        let listed = |id: &str| id == cinta || id.ends_with("Blueprint");
+        let parts = market_parts(cinta, listed, None).unwrap();
+        assert_eq!(parts.len(), 5);
+        assert!(parts.iter().all(|(id, _)| id.ends_with("Blueprint")));
+        assert!(market_parts(cinta, |id| listed(id) && id != parts[1].0, None).is_none());
+    }
 
     #[test]
     fn card_marks_keep_pending_blueprint_and_built_stock_distinct() {
