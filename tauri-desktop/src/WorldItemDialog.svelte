@@ -33,6 +33,9 @@
   const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const canonical = $derived(hasGameRef(item.id));
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
+  const ownedRelicSources = $derived(Object.entries(equipment?.relic_stock ?? {})
+    .filter(([, counts]) => counts.some(count => count > 0))
+    .map(([name]) => name));
   const rarityNames = { Common: 'Commune', Uncommon: 'Peu commune', Rare: 'Rare', Legendary: 'Légendaire' };
   const relicId = $derived(canonical && /\/Lotus\/(?:Relics\/|Types\/Game\/Projections\/)/u.test(item.id));
   const relicGrade = $derived(
@@ -63,7 +66,7 @@
       return;
     }
     const id = item.id;
-    void invoke('world_item_detail', { id }).then(detail => {
+    void invoke('world_item_detail', { id, includeRelicStock: true }).then(detail => {
       if (!active) return;
       equipment = detail;
       description = detail?.description ?? '';
@@ -95,7 +98,7 @@
     if (!hasGameRef(material?.id)) return;
     let active = true;
     void invoke('wiki_search', {
-      query: material.name, itemId: material.id, mode: 'item', exact: true, page: 0, reload: false,
+      query: material.name, itemId: material.id, mode: 'item', exact: true, page: 0, reload: false, ownedRelicSources,
     }).then(result => {
       if (active && selectedMaterial === material) componentSources = result;
     }).catch(() => {
@@ -326,6 +329,14 @@
               {#each showAllSources ? componentSources.rows : componentSources.rows.slice(0, 5) as source}
                 <li>
                   <span>{source.place}</span>
+                  {#if source.kind === 'Relique' && source.place_query}
+                    {@const counts = equipment?.relic_stock?.[source.place_query.trim().toLowerCase()]}
+                    {#each grades as grade, index}
+                      {#if counts?.[index] > 0}
+                        <small class="relic-stock" title={grade}>{grade} × {format.format(counts[index])}</small>
+                      {/if}
+                    {/each}
+                  {/if}
                   {#if source.chance != null}<strong>{format.format(source.chance)} %</strong>{/if}
                   {#if source.rarity}<span>({rarityNames[source.rarity] ?? source.rarity})</span>{/if}
                 </li>
@@ -397,6 +408,7 @@
   .component-drops li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding-block: .375rem; overflow-wrap: anywhere; }
   .component-drops li + li { border-block-start: 1px dashed var(--border); }
   .component-drops strong { color: var(--accent); font-size: .75rem; white-space: nowrap; }
+  .relic-stock { color: var(--success); border: 1px solid currentColor; border-radius: 999px; padding: 0 .3rem; font-size: .7rem; }
   .component-drops span + span, .component-drops strong + span { color: var(--muted); }
   .recipe-tree { padding-inline-start: 1.2rem; }
 </style>

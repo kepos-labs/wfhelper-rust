@@ -679,13 +679,13 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
             })
         }).collect();
         Ok(json!({"source": source, "revision": inventory.revision(), "warning": warning, "cap": report.daily_cap, "credits": report.credits,
-            "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows), "sacrificeProtection": protection}))
+            "rows": rows, "relicStock": relic_source_stock(&inventory.rows), "sacrificeProtection": protection}))
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-fn syndicate_relic_stock(rows: &[(String, String, u64)]) -> BTreeMap<String, [u64; 4]> {
+pub(crate) fn relic_source_stock(rows: &[(String, String, u64)]) -> BTreeMap<String, [u64; 4]> {
     use wfhelper_rust::relics::{self, QUALITY_LABELS};
 
     let suffixes = [" Intact", " Exceptional", " Flawless", " Radiant"];
@@ -713,7 +713,7 @@ fn syndicate_sources_use_exact_catalog_names_and_keep_owned_refinements_separate
         ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionHydroidPrimeBBronze", 4),
         ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionNotInCatalogBronze", 9),
     ].map(|(kind, id, count)| (kind.to_owned(), id.to_owned(), count));
-    let stock = syndicate_relic_stock(&rows);
+    let stock = relic_source_stock(&rows);
     assert_eq!(stock.len(), 2);
     assert_eq!(stock["lith s1 relic"], [8, 0, 0, 2]);
     assert_eq!(stock["lith b2 relic"], [4, 0, 0, 0]);

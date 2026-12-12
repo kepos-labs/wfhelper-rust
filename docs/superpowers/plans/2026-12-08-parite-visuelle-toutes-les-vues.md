@@ -226,6 +226,13 @@ Les [recettes Windows](https://github.com/kepos-labs/wfhelper-rust/actions/runs/
 - **Monde → Circuit → Rhino.** Le panneau de composant suit `ComponentPanel.svelte` et `DropsList.svelte`. Les Neurodes passent de cinq à six sources à 1 200 et 650 px utiles. Sur une fenêtre de 490 px les panneaux s’empilent. La priorité aux reliques possédées et les aperçus imbriqués restent ouverts. Captures `D:/Temp/wfhelper-world-drops-*`.
 - **Reliques.** La bascule de `RelicViewSwitch.svelte` conserve le choix entre les ouvertures. La fiche simple consulte le raffinement sélectionné et gère une relique de vendeur sans récompenses. Scénarios Rust à 1 440, 620 et 460 px, captures `D:/Temp/wfhelper-relic-*-1212.png`. La fiche détaillée conserve une grille distincte. La comparaison Electron à toutes les largeurs et la recette native de ces nouveaux parcours restent ouvertes.
 
+### Tableau de bord et fiches des reliques
+
+- Tableau de bord. Après repérage Graphify, vérification de WidgetFrame et du registre sur Electron 06fa6897. Sur données synthétiques, dix modules par défaut dans le même ordre. Largeurs utiles de 1 175, 1 050 et 575 px, cartes respectives de 580, 1 050 et 575 px à moins d’un pixel près. Filtre Lith conservé au rechargement, limite de lignes, masquage et annulation vérifiés. Les raccourcis des cartes vides ouvrent Inventaire et Analyse des échanges. Restent spécifiques à Rust le bouton Actualiser et les commandes de disposition. Preuves locales D:/Temp/wfhelper-dashboard-pair-QtfH55.
+- Monde. Comparaison à 1 200 et 650 px des sources de composants, huit résultats dont Lith S1 en tête avec huit intactes et deux radieuses. Le détail au survol et le statut des reliques retirées restent à rapprocher. Preuves locales D:/Temp/wfhelper-world-owned-*.png.
+- Reliques. Fiche accessible depuis les reliques et Baro, choix du raffinement et de l’escouade, stock et accès aux sources et au marché. À 1 440 × 900, fiche Baro de 680 × 288 contre 680 × 282 dans Electron. Une table incomplète garde une estimation indisponible. Preuve locale D:/Temp/wfhelper-relic-baro-detail-1212.png.
+- Validation locale sur profils isolés et données synthétiques. Compilation Vite et 204 tests JavaScript réussis. Suite Rust Windows de 292 tests réussis et 8 ignorés avant les derniers ajustements de présentation. Les tests de navigateur ne valident pas les paquets installés.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

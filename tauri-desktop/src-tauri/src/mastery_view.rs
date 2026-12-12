@@ -629,12 +629,40 @@ pub(crate) struct WorldItemDetail {
     mastered: bool,
     owned: Option<bool>,
     recipes: Option<Vec<EquipmentRecipe>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relic_stock: Option<BTreeMap<String, [u64; 4]>>,
+}
+
+fn component_relic_stock(
+    requested: bool,
+    trusted: bool,
+    recipes: Option<&[EquipmentRecipe]>,
+    rows: &[(String, String, u64)],
+) -> Option<BTreeMap<String, [u64; 4]>> {
+    (requested && trusted && recipes.is_some_and(|recipes| !recipes.is_empty()))
+        .then(|| crate::world_view::relic_source_stock(rows))
+}
+
+#[cfg(test)]
+#[test]
+fn component_sources_never_prioritize_stale_stock_or_send_it_to_unrelated_views() {
+    let rows = vec![("LevelKeys".into(), "/Lotus/Types/Game/Projections/T1VoidProjectionAPlatinum".into(), 2)];
+    let recipes = [EquipmentRecipe {
+        blueprint: "test".into(), blueprint_name: "test".into(), reusable: false,
+        pending: None, credits: None, materials: vec![],
+    }];
+    let stock = component_relic_stock(true, true, Some(&recipes), &rows).unwrap();
+    assert_eq!(stock["lith s1 relic"], [0, 0, 0, 2]);
+    assert!(component_relic_stock(true, false, Some(&recipes), &rows).is_none());
+    assert!(component_relic_stock(false, true, Some(&recipes), &rows).is_none());
+    assert!(component_relic_stock(true, true, Some(&[]), &rows).is_none());
 }
 
 #[tauri::command]
 pub(crate) async fn world_item_detail(
     app: tauri::AppHandle,
     id: String,
+    include_relic_stock: Option<bool>,
 ) -> Result<Option<WorldItemDetail>, String> {
     if !id.starts_with("/Lotus/") || id.len() > 500 || id.chars().any(char::is_control) {
         return Err("Identifiant d’objet Warframe invalide.".into());
@@ -660,7 +688,11 @@ pub(crate) async fn world_item_detail(
         let stock = trusted.then(|| crate::foundry_view::craft_inventory(inventory));
         let recipes = library.recipes.as_ref().filter(|_| recipes_available)
             .map(|book| equipment_recipes(&id, book, stock.as_ref()));
+        let relic_stock = component_relic_stock(
+            include_relic_stock.unwrap_or(false), trusted, recipes.as_deref(), &inventory.rows,
+        );
         Ok(Some(WorldItemDetail {
+            relic_stock,
             description: crate::item_catalog::description(&id),
             image: presentation.image,
             fallback_image: presentation.fallback_image,
