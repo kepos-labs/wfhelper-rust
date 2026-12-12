@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { missionHistoryOverview, missionRewardSource, rewardSummary, withReward } from './missionRewardSummary.js';
+import { missionHistoryOverview, missionRewardSource, missionPeriodStart, rewardSummary, withReward } from './missionRewardSummary.js';
+
+test('les fenêtres de mission restent glissantes sauf pour aujourd’hui', () => {
+  const now = new Date(2026, 9, 27, 12);
+  for (const days of [7, 30]) {
+    assert.equal(now.getTime() - missionPeriodStart(days, now), days * 86_400_000);
+  }
+  assert.equal(missionPeriodStart(1, now), new Date(2026, 9, 27).getTime());
+  assert.equal(missionPeriodStart('all', now), null);
+});
 
 const ferrite = '/Lotus/Items/Ferrite';
 const item = (key, name, quantity) => ({ key, name, quantity });

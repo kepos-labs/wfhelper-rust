@@ -1,5 +1,12 @@
 import { dayKey } from './historyDates.js';
 
+// Electron missionRewardRows.ts uses rolling windows except for local today.
+export function missionPeriodStart(period, now) {
+  if (period === 'all') return null;
+  if (period === 1) return new Date(now).setHours(0, 0, 0, 0);
+  return now.getTime() - period * 86_400_000;
+}
+
 const alphabetic = new Intl.Collator('fr-FR');
 
 export function rewardSummary(rows) {

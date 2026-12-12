@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
-  import { missionHistoryOverview, missionRewardSource, rewardSummary, withReward } from './missionRewardSummary.js';
+  import { missionHistoryOverview, missionRewardSource, missionPeriodStart, rewardSummary, withReward } from './missionRewardSummary.js';
   import { matchesArbitrationRuns, eligibleArbitrationRun } from './arbitrationRunFilters.js';
   import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
   import { activityNoteKey } from './activityNotes.js';
@@ -161,8 +161,9 @@
     const { from, to } = kind === 'profit-taker' && period === 'custom'
       ? { from: customFrom, to: customTo }
       : historyRange(period, day);
+    const since = missionMode ? missionPeriodStart(period, day) : null;
     return (source?.rows ?? []).filter(row =>
-      dayInRange(dayKey(new Date(row.date)), from, to)
+      (missionMode ? since === null || row.date >= since : dayInRange(dayKey(new Date(row.date)), from, to))
       && (!missionType || row.type === missionType)
       && (kind !== 'arbitrations' || matchesArbitrationRuns(row, arbitrationFilters))
       && (kind !== 'profit-taker' || (matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates)
@@ -173,13 +174,14 @@
   const rewards = $derived(missionMode ? rewardSummary(filtered) : []);
   const selectedReward = $derived(rewards.find(reward => reward.key === rewardKey));
   const rows = $derived(missionMode ? withReward(filtered, selectedReward?.key) : filtered);
-  const rewardPages = $derived(Math.max(1, Math.ceil(rewards.length / pageSize)));
+  const periodRewards = $derived(selectedReward ? rewardSummary(rows) : rewards);
+  const rewardPages = $derived(Math.max(1, Math.ceil(periodRewards.length / pageSize)));
   const currentRewardPage = $derived(Math.min(rewardPage, rewardPages - 1));
-  const visibleRewards = $derived(rewards.slice(currentRewardPage * pageSize, (currentRewardPage + 1) * pageSize));
+  const visibleRewards = $derived(periodRewards.slice(currentRewardPage * pageSize, (currentRewardPage + 1) * pageSize));
   const totalMissions = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.count), 0n) : 0n);
   const totalCredits = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.credits), 0n) : 0n);
   const totalEndo = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.endo), 0n) : 0n);
-  const filteredValues = $derived(missionMode ? values(selectedReward ? rewardSummary(rows) : rewards) : null);
+  const filteredValues = $derived(missionMode ? values(periodRewards) : null);
   const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => !row.duplicate && row.timings?.exclusion === null) :
     rows.filter(row => eligibleArbitrationRun(row) && row.duration > 0));
   const best = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) =>
@@ -342,7 +344,8 @@
     void pollActivity();
     const timer = setInterval(() => {
       const now = new Date();
-      if (dayKey(day) !== dayKey(now)) day = now;
+      if (dayKey(day) !== dayKey(now) || (missionMode && (period === 7 || period === 30)
+        && now.getTime() - day.getTime() >= 60_000)) day = now;
       void pollActivity();
     }, 4000);
     return () => {
@@ -610,7 +613,7 @@
     {@render missionTotals(filteredValues, totalCredits, totalEndo, totalMissions)}
     {#if visibleRewards.length}
       <details class="activity-comparison">
-        <summary>Récompenses de la période · {number.format(rewards.length)} objets</summary>
+        <summary>Récompenses de la période · {number.format(periodRewards.length)} objets</summary>
         <div role="region" aria-label="Récompenses de la période">
           {@render missionItems(visibleRewards, true)}
         </div>
