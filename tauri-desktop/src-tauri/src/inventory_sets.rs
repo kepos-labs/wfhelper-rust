@@ -261,6 +261,7 @@ pub(crate) fn missing_mastery_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
     recipes: Option<&'a RecipeBook>,
+    include_complete: bool,
 ) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
@@ -287,7 +288,7 @@ pub(crate) fn missing_mastery_set_parts<'a>(
                 (unfilled > 0).then_some((id, unfilled))
             })
             .collect::<MissingParts>();
-        (!missing.is_empty()).then_some((*id, *category, missing))
+        (include_complete || !missing.is_empty()).then_some((*id, *category, missing))
     })
 }
 

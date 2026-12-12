@@ -2,6 +2,7 @@ const nameOrder = new Intl.Collator('fr-FR', { sensitivity: 'base' });
 const price = value => Number.isFinite(value) && value > 0 ? value : null;
 
 export function estimateMasteryPlatinum(item, quotes) {
+  if (item.resources?.length) return null;
   if (item.direct) {
     const cost = price(quotes.get(item.id));
     return cost == null ? null : { cost, purchase: 'equipment' };

@@ -20,6 +20,14 @@ static PARTS: LazyLock<CardCatalogue> = LazyLock::new(|| {
     rows.into_iter().collect()
 });
 
+// Commercial sets omit raw materials and sometimes the weapons consumed by a pair.
+pub(super) fn prerequisites(root: &str) -> impl Iterator<Item = (&'static str, u64)> {
+    PARTS.get(root).into_iter().flatten().filter_map(|part| {
+        (part.0.starts_with("/Lotus/Types/Items/") || part.0.starts_with("/Lotus/Weapons/"))
+            .then_some((part.0, part.1))
+    })
+}
+
 #[derive(Serialize)]
 pub(super) struct CardPart {
     id: &'static str,

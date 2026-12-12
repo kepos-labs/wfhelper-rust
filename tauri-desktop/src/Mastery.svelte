@@ -264,7 +264,9 @@
     return route ? { ...route, rows: localizeEquipment(route.rows, names) } : null;
   });
   const cachedPlatinumRows = $derived(trustedAccount && roadmapPlatinumSnapshot?.revision === data?.source_revision
-    ? localizeEquipment(roadmapPlatinumSnapshot?.rows, names) : null);
+    ? localizeEquipment(roadmapPlatinumSnapshot?.rows, names)?.map(row => ({
+        ...row, resources: localizeRows(row.resources, names),
+      })) : null);
   const cachedPlatinumRoutes = $derived(cachedPlatinumRows ? rankMasteryPlatinum(cachedPlatinumRows, platinumQuotes, 'recommended') : null);
   const easyXp = $derived(trustedAccount ? summarizeRoadmapRoute((data?.roadmap ?? []).map(item => ({
     xp: item.xp ?? collectionById.get(item.id)?.remaining_xp,
@@ -1611,6 +1613,7 @@
           {#snippet details()}
             {#if item.estimate}
               <p>{item.category} · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}</p>
+            {:else if item.resources?.length}<p>{item.category} · Ressources manquantes</p>
             {:else if item.direct}<p>{item.category} · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
             {:else}<p>{item.category} · Estimation indisponible</p>{/if}
           {/snippet}
@@ -2313,13 +2316,16 @@
 {/snippet}
 
 {#snippet roadmapQuote(item)}
+  {#if item.resources?.length}
+    <p>À récolter · {item.resources.map(part => part.name + ' × ' + count.format(part.missing)).join(' · ')}</p>
+  {/if}
   <p role="status">{item.estimate ? 'Estimation · ' + platinumNumber.format(item.estimate.cost) + ' platines' : 'Estimation indisponible'}</p>
   {#if item.parts.length}
     <details>
       <summary>Prix des pièces</summary>
       <ul>{#each item.parts as part (part.id)}
         <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
-          ? platinumNumber.format(platinumQuotes.get(part.id)) + ' platines par pièce'
+          ? platinumNumber.format(platinumQuotes.get(part.id)) + (part.id.startsWith('/Lotus/Weapons/') ? ' platines par ensemble prérequis' : ' platines par pièce')
           : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
       {/each}</ul>
       {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}

@@ -17,6 +17,14 @@ test('all missing pieces must have a positive exact quote before comparing a ful
   deepEqual(estimateMasteryPlatinum(row, quotes), { cost: 22, partsCost: 22, setPrice: 30, purchase: 'parts' });
 });
 
+test('a set quote cannot cover a missing non-tradable resource or earn XP per platinum', () => {
+  const quotes = new Map([['/Lotus/A', 7], ['/Lotus/B', 8], ['/Lotus/Set', 20]]);
+  const [blocked] = rankMasteryPlatinum([{ ...row, resources: [{ id: '/Lotus/Cell', missing: 1 }] }], quotes);
+  equal(blocked.estimate, null);
+  equal(blocked.efficiency, null);
+  equal(estimateMasteryPlatinum({ ...row, resources: [] }, quotes).cost, 20);
+});
+
 test('request deduplication never splits one item and respects the backend quote cap', () => {
   const second = { id: '/Lotus/Set2', parts: [{ id: '/Lotus/A' }, { id: '/Lotus/C' }] };
   deepEqual(selectMasteryQuoteIds([row, second], new Map(), 4), ['/Lotus/A', '/Lotus/B', '/Lotus/Set']);

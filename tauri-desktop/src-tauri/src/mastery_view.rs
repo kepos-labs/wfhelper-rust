@@ -193,6 +193,7 @@ struct PlatinumRoute {
     image: Option<String>,
     fallback_image: Option<String>,
     parts: Vec<PlatinumPart>,
+    resources: Vec<PlatinumPart>,
     direct: bool,
 }
 
@@ -214,9 +215,29 @@ fn platinum_routes(
         .filter_map(|row| row.split_once('\t'))
         .filter(|(id, _)| eligible.contains(id))
         .map(|(id, group)| (id, group, Vec::new()));
-    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes)
-        .chain(direct)
-        .map(|(id, group, parts)| platinum_route(id, group, parts, targets[id]))
+    let (stock, pending) = crate::foundry_view::craft_inventory(inventory);
+    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes, true)
+        .filter_map(|(id, group, mut parts)| {
+            let mut resources = Vec::new();
+            for (key, required) in card_parts::prerequisites(id) {
+                if parts.iter().any(|(part, _)| *part == key) { continue; }
+                let mut missing = required.saturating_sub(stock.get(key).copied().unwrap_or_default());
+                if missing == 0 { continue; }
+                if key.starts_with("/Lotus/Weapons/") {
+                    for blueprint in crate::item_catalog::component_blueprints(key, recipes) {
+                        missing = missing.saturating_sub(pending.get(blueprint).copied().unwrap_or_default());
+                    }
+                    if missing > 0 { parts.push((key, missing)); }
+                } else {
+                    resources.push(PlatinumPart { id: key, name: item_name(key), missing });
+                }
+            }
+            if parts.is_empty() { return None; }
+            let mut route = platinum_route(id, group, parts, targets[id]);
+            route.resources = resources;
+            Some(route)
+        })
+        .chain(direct.map(|(id, group, parts)| platinum_route(id, group, parts, targets[id])))
         .collect()
 }
 
@@ -250,6 +271,7 @@ fn platinum_route(
         image: metadata.image,
         fallback_image: metadata.fallback_image,
         direct: parts.is_empty(),
+        resources: Vec::new(),
         parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
     }
 }
@@ -1492,7 +1514,39 @@ mod tests {
         assert_eq!(routes[0].parts.len(), 1);
         assert_eq!(routes[0].parts[0].id, helmet);
         assert_eq!(routes[0].parts[0].missing, 1);
+        assert_eq!(routes[0].resources.len(), 1);
+        assert_eq!(routes[0].resources[0].id, "/Lotus/Types/Items/MiscItems/OrokinCell");
+        assert_eq!(routes[0].resources[0].missing, 3);
         assert!(platinum_routes(&inventory, &BTreeMap::new(), None).is_empty());
+    }
+
+    #[test]
+    fn matched_link_and_blueprint_still_need_two_built_pistols() {
+        let pair = "/Lotus/Weapons/Tenno/Akimbo/PrimeAkimboShotGun";
+        let pistol = "/Lotus/Weapons/Tenno/Pistol/BroncoPrime";
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-pair-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let targets = BTreeMap::from([(pair, Some(3000))]);
+        for held in 0..=2 {
+            let snapshot = json!({
+                "Recipes":[{"ItemType":"/Lotus/Types/Recipes/Weapons/AkbroncoPrimeBlueprint","ItemCount":1}],
+                "MiscItems":[{"ItemType":"/Lotus/Types/Recipes/Weapons/WeaponParts/AkbroncoPrimeLink","ItemCount":1}],
+                "Pistols":vec![json!({"ItemType":pistol,"XP":0});held],
+            });
+            std::fs::write(&path, snapshot.to_string()).unwrap();
+            let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let rows = platinum_routes(&inventory, &targets, None);
+            if held == 2 {
+                assert!(rows.is_empty());
+            } else {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].parts.len(), 1);
+                assert_eq!(rows[0].parts[0].id, pistol);
+                assert_eq!(rows[0].parts[0].missing, 2 - held as u64);
+            }
+        }
     }
 
     #[test]

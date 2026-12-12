@@ -238,7 +238,7 @@ pub(super) fn project(
         excessive_stock: 0,
     };
     let ids: BTreeSet<_> = eligible.keys().copied().collect();
-    for (id, _, parts) in inventory_sets::missing_mastery_set_parts(inventory, &ids, recipes) {
+    for (id, _, parts) in inventory_sets::missing_mastery_set_parts(inventory, &ids, recipes, false) {
         if parts.iter().any(|(part, _)| !stock.contains_key(part)) {
             continue;
         }

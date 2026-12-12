@@ -1565,7 +1565,8 @@ async function exerciseOfflineMasteryPrices() {
       PlayerLevel: 15,
       XPInfo: [],
       Suits: [],
-      MiscItems: [{ ItemType: syntheticItem, ItemCount: 2 }],
+      MiscItems: [{ ItemType: syntheticItem, ItemCount: 2 },
+        { ItemType: '/Lotus/Types/Items/MiscItems/OrokinCell', ItemCount: 3 }],
       Recipes: ['', 'Chassis', 'Systems'].map(part => ({
         ItemType: '/Lotus/Types/Recipes/WarframeRecipes/RhinoPrime' + part + 'Blueprint',
         ItemCount: 1,
