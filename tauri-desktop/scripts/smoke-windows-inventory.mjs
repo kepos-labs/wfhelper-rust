@@ -1464,11 +1464,12 @@ async function exerciseOnlineCodex() {
 
 
 async function exerciseSignedCatalog() {
-  const status = () => evaluate("window.__TAURI_INTERNALS__.invoke('catalog_status')");
+  // WebView2 exposes its debugger before Tauri injects the IPC bridge.
+  const status = () => evaluate("window.__TAURI_INTERNALS__?.invoke?.('catalog_status')");
   await openInstalledApp();
   await waitFor('the signed public catalogue', async () => {
     const data = await status();
-    return data.etag && !data.refreshing && !data.error;
+    return data?.etag && !data.refreshing && !data.error;
   }, 75000);
   const first = await status();
   assert(first.recipes > 1800 && first.relics > 3000 && first.items > 6500);
@@ -1478,7 +1479,7 @@ async function exerciseSignedCatalog() {
     await openInstalledApp();
     await waitFor('the signed catalogue after an offline restart', async () => {
       const data = await status();
-      return !data.refreshing && data.error && data.etag === first.etag;
+      return data?.etag === first.etag && !data.refreshing && data.error;
     });
     await clickView('Réglages');
     await waitFor('the cached version in Settings', () => evaluate(`
