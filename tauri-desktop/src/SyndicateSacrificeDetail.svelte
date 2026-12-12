@@ -82,7 +82,24 @@
     untrack(() => void recalculateRecipe());
   });
   const showItemDetails = $derived(!recipeVisible && selectedComponent === null);
-  const priceTarget = $derived(selectedComponent?.node ?? (showItemDetails ? item : null));
+  let partSelection = $state.raw(null);
+  const part = $derived(showItemDetails && componentRecipes.includes(partSelection?.recipe)
+    ? partSelection.material : null);
+  const priceTarget = $derived(selectedComponent?.node ?? part ?? (showItemDetails ? item : null));
+
+  function selectPart(recipe, material, trigger) {
+    if (part === material) {
+      partSelection = null;
+      return;
+    }
+    partSelection = { recipe, material, trigger };
+    if (!acquisition[material.id]?.rows) void loadSources(material);
+  }
+
+  function closePart() {
+    partSelection?.trigger.focus();
+    partSelection = null;
+  }
   const platinum = value => amount.format(value) + (value < 2 ? ' platine' : ' platines');
   const treeAmount = value => amount.format(BigInt(value));
   const searchSources = (target, page, ownedRelicSources) => invoke('wiki_search', {
@@ -438,6 +455,7 @@
   }
 
   async function toggleRecipeVisibility() {
+    partSelection = null;
     if (!recipeTree) {
       await loadRecipe();
       return;
@@ -450,6 +468,8 @@
   function dismissNestedDetails() {
     if (parentDetail) {
       void closeParent();
+    } else if (part) {
+      closePart();
     } else if (selectedComponent) {
       void backToRecipe();
     } else if (recipeVisible) {
@@ -781,13 +801,7 @@
   {/if}
   <div class="sacrifice-body" hidden={parentDetail !== null} inert={parentDetail !== null}>
   <div hidden={!showItemDetails}>
-    <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
-      <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
-      <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
-      <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
-    </dl>
     {#if !stockFresh}<p role="status">Quantités du sacrifice à confirmer avec un inventaire récent.</p>{/if}
-    <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
 
     {#if componentRecipes.length}
       <section aria-labelledby="sacrifice-components-title">
@@ -795,22 +809,40 @@
         {#if item.count > 1}<p class="components-note">Quantités pour une fabrication.</p>{/if}
         {#each componentRecipes as recipe (recipe.blueprint)}
           {#if componentRecipes.length > 1}<h4>{recipe.blueprint_name}</h4>{/if}
-          <dl class="component-list">
+          <div class="component-list">
             {#each recipe.materials as material (material.id)}
               {@const available = stockFresh && itemPreview.revision === inventoryRevision ? material.available : null}
               {@const covered = available != null && BigInt(available) >= BigInt(material.needed)}
-              <div>
-                <dt>{material.name}</dt>
-                <dd class:covered class:missing={available != null && !covered}
+              <button type="button" aria-pressed={part === material}
+                onclick={(event) => selectPart(recipe, material, event.currentTarget)}>
+                <span>{material.name}</span>
+                <span class="part-count" class:covered class:missing={available != null && BigInt(available) === 0n}
+                  class:partial={available != null && !covered && BigInt(available) > 0n}
                   title={available == null ? 'Quantité disponible inconnue' : undefined}>
-                  {available == null ? '—' : treeAmount(available)} / {treeAmount(material.needed)}
-                </dd>
-              </div>
+                  {available == null ? '—' : treeAmount(available)}/{treeAmount(material.needed)}
+                </span>
+              </button>
             {/each}
-          </dl>
+          </div>
         {/each}
       </section>
     {/if}
+
+    {#if part}
+      <section class="part-panel" aria-labelledby="part-title">
+        <button type="button" class="header-button" aria-label="Fermer la fiche du composant" onclick={closePart}>×</button>
+        <h3 id="part-title">{part.name}</h3>
+        <button type="button" class="header-button" onclick={() => openWiki(part)}>Wiki</button>
+        {@render acquisitionList(part, acquisition[part.id])}
+        {@render marketPrice(part, prices[part.id])}
+      </section>
+    {/if}
+    <dl class="sacrifice-quantity" aria-label="Quantités du sacrifice">
+      <div><dt>En stock</dt><dd>{amount.format(item.owned)}</dd></div>
+      <div><dt>Nécessaire</dt><dd>{amount.format(item.count)}</dd></div>
+      <div><dt>Manquant</dt><dd>{amount.format(missing)}</dd></div>
+    </dl>
+    <SyndicateReservations {item} {inventoryRevision} {stockFresh} {recipeProtection} />
 
     <h3>Sources d’acquisition</h3>
     {@render acquisitionList(item, acquisition[item.id])}
@@ -1030,11 +1062,19 @@
     font: 600 .95rem/1.5 var(--electron-display);
     letter-spacing: .03em;
   }
-  .sacrifice-quantity { margin: 0 0 .7rem; font-size: .82rem; }
+  .sacrifice-quantity { margin: .7rem 0; font-size: .82rem; }
   .sacrifice-quantity dd { font-variant-numeric: tabular-nums; }
   .components-note { font-size: .82rem; }
   .component-list { display: block; margin: 0; }
-  .component-list > div {
+  .component-list > button {
+    width: 100%;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    padding-inline: .25rem;
+    border: 0;
+    border-radius: 0;
     display: flex;
     justify-content: space-between;
     align-items: baseline;
@@ -1042,9 +1082,14 @@
     padding-block: .35rem;
     border-block-end: 1px dashed var(--border);
   }
-  .component-list > div:last-child { border-block-end: 0; }
-  .component-list dt { color: inherit; }
-  .component-list dd { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .component-list > button:last-child { border-block-end: 0; }
+  .component-list > button:hover { background: var(--control); }
+  .component-list > button[aria-pressed=true] { background: var(--selected); }
+  .part-panel { background: var(--control); border-radius: .5rem; padding: .6rem; margin-block: .5rem; }
+  .part-panel > button:first-child { float: right; }
+  .part-panel h3 { display: inline-block; margin: 0 .5rem .5rem 0; }
+  .component-list .part-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .component-list .partial { color: var(--warning); }
   .component-list .covered { color: var(--success); }
   .component-list .missing { color: var(--electron-danger); }
   footer { margin-block-start: .6rem; }
