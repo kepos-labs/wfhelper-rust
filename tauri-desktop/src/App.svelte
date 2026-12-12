@@ -743,7 +743,7 @@
       {/await}
     {:else if view === 'Analyse des échanges'}
       {#await import('./History.svelte') then { default: History }}
-        <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource />
+        <History mode="trades" bind:data={tradeHistory} bind:localTrades={localTradeHistory} bind:tradeSource onSources={showItemSources} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}

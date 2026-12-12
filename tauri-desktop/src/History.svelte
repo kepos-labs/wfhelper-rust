@@ -6,6 +6,8 @@
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import TradeFlowChart from './TradeFlowChart.svelte';
+  import TradePartners from './TradePartners.svelte';
+  import TradeYearCompare from './TradeYearCompare.svelte';
   import TradeCategories from './TradeCategories.svelte';
   import StatsResourcePicker from './StatsResourcePicker.svelte';
   import HistoryChart from './HistoryChart.svelte';
@@ -22,7 +24,7 @@
   import relicIcon from '../../assets/world-icons/relic-lith.png?no-inline';
   import tradeIcon from '../../assets/icons/misc/trade.png?no-inline';
 
-  let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger') } = $props();
+  let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger'), onSources } = $props();
   const trading = $derived(mode === 'trades');
   const statsViewKey = 'wfhelper-rust:stats-view';
   const statsChartsKey = 'wfhelper-rust:stats-chart-resources';
@@ -201,14 +203,6 @@
   const bestSold = $derived(rankItems('sold'));
   const bestBought = $derived(rankItems('bought'));
   const topMoved = $derived(rankItems('moved'));
-  const tradePartners = $derived.by(() => {
-    const totals = new Map();
-    for (const { partner } of rows) {
-      if (partner?.trim()) totals.set(partner, (totals.get(partner) ?? 0) + 1);
-    }
-    return [...totals].sort(([first, a], [second, b]) => b - a || first.localeCompare(second, 'fr')).slice(0, 8);
-  });
-
   function rankItems(kind) {
     const quantity = item => kind === 'moved' ? item.sold + item.bought + item.swappedIn + item.swappedOut : item[kind];
     return (tradeItems?.items ?? []).map(item => ({ ...item, quantity: quantity(item) }))
@@ -805,45 +799,6 @@
       {/if}
     </details>
   {/if}
-  {#if yearComparison}
-    {@const { current, previous, balanceChange, volumeChange } = yearComparison}
-    <details class="trade-flow">
-      <summary id="trade-years-summary">Comparatif annuel</summary>
-      <p>Transactions importées du 1er janvier au même jour de chaque année, indépendamment des filtres du journal.</p>
-      {#if !current.transactions || !previous.transactions}
-        <p>Aucune transaction importée pour
-          {#if !current.transactions && !previous.transactions}les deux périodes.
-          {:else}{(!current.transactions ? current : previous).to.slice(0, 4)} sur cette période.{/if}
-        </p>
-      {/if}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable table needs a keyboard focus target.) -->
-      <div class="inventory-table trade-years-table" role="region" aria-labelledby="trade-years-summary" tabindex="0">
-        <table>
-          <thead><tr>
-            <th scope="col">Mesure</th>
-            <th scope="col">Au {tradeDay.format(new Date(current.to + 'T00:00:00Z'))}</th>
-            <th scope="col">Au {tradeDay.format(new Date(previous.to + 'T00:00:00Z'))}</th>
-            <th scope="col">Écart</th>
-          </tr></thead>
-          <tbody>
-            {#each [
-              ['received', 'Platine reçu', null], ['spent', 'Platine dépensé', null],
-              ['balance', 'Solde', balanceChange], ['volume', 'Volume', volumeChange],
-              ['transactions', 'Transactions', null],
-            ] as [key, label, variation] (key)}
-              {@const formatter = key === 'balance' ? signed : count}
-              <tr>
-                <th scope="row">{label}</th>
-                <td>{current.transactions ? display(current[key], formatter) : '—'}</td>
-                <td>{previous.transactions ? display(previous[key], formatter) : '—'}</td>
-                <td>{displayVariation(variation)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  {/if}
   {#if trading && visibleFlows.length}
     <details class="trade-flow">
       <summary>Flux de platine par période</summary>
@@ -1043,19 +998,11 @@
     {@render rankedItems('Objets les plus achetés', bestBought)}
   </div>
   <div class="history-pair">
-    <TradeCategories {rows} />
+    <TradeCategories {rows} {onSources} />
   </div>
-  <div class="history-pair">
-    {#if usingLedger && tradePartners.length}
-      <section class="history-panel" aria-label="Partenaires les plus fréquents">
-        <h2>Partenaires les plus fréquents</h2>
-        <ul class="trade-ranking">
-          {#each tradePartners as [name, transactions] (name)}
-            <li><span>{name}</span><strong>{count.format(transactions)}</strong></li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
+  <div class="history-pair comparison-panels">
+    <TradePartners {rows} />
+    {#if yearComparison}<TradeYearCompare comparison={yearComparison} {display} {displayVariation} />{/if}
   </div>
 {/snippet}
 
@@ -1221,6 +1168,7 @@
   .history-charts, .history-pair { display: grid; gap: .75rem; margin-block: .75rem; }
   .history-charts { grid-template-columns: minmax(0, 1fr); }
   .history-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); }
+  .comparison-panels { align-items: start; }
   @container history-charts (inline-size >= 42rem) {
     .history-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }

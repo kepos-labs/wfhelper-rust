@@ -456,6 +456,8 @@ fn inventory_estimates(
 pub(crate) struct InventoryEstimates {
     items: BTreeMap<String, InventoryEstimate>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    references: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     art: BTreeMap<String, RewardArt>,
     warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -483,17 +485,27 @@ struct InventoryMarketStock {
     quantity: String,
 }
 
+fn cached_references(slugs: Vec<String>, catalog: Option<&MarketCatalog>) -> BTreeMap<String, String> {
+    let Some(catalog) = catalog else { return BTreeMap::new() };
+    slugs.into_iter().filter_map(|slug| {
+        let id = catalog.by_slug(&slug)?.game_ref.as_ref()?;
+        (id.starts_with("/Lotus/") && catalog.by_game_ref(id).is_some())
+            .then(|| (slug, id.clone()))
+    }).collect()
+}
+
 #[tauri::command]
 pub(crate) async fn inventory_market_values(
     app: tauri::AppHandle,
     refresh: bool,
     include_stock: Option<bool>,
     item_ids: Option<Vec<String>>,
+    item_slugs: Option<Vec<String>>,
 ) -> Result<InventoryEstimates, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // Historical mission loot may already have been traded. Targeted requests
         // use the shared cache without reading or fabricating an inventory stack.
-        let targeted = item_ids.is_some();
+        let targeted = item_ids.is_some() || item_slugs.is_some();
         let (stock, inventory_warning) = if targeted {
             if refresh || include_stock == Some(true) {
                 return Err("La consultation ciblée utilise uniquement le cache.".to_owned());
@@ -514,12 +526,21 @@ pub(crate) async fn inventory_market_values(
                 .collect::<Vec<_>>();
             (stock, warning)
         };
-        let ids = if let Some(requested) = item_ids {
-            if requested.len() > 1000 {
+        let state = app.state::<Mutex<CatalogCache>>();
+        let mut references = BTreeMap::new();
+        let ids = if targeted {
+            let requested = item_ids.unwrap_or_default();
+            let slugs = item_slugs.unwrap_or_default();
+            if requested.len() + slugs.len() > 1000 {
                 return Err("Trop de récompenses demandées.".to_owned());
             }
+            if !slugs.is_empty() {
+                let catalog = state.lock().ok().and_then(|state| state.0.clone());
+                references = cached_references(slugs, catalog.as_deref());
+            }
             requested.into_iter().filter(|id| id.starts_with("/Lotus/")
-                && id.len() <= 500 && !id.chars().any(char::is_control)).collect::<BTreeSet<_>>()
+                && id.len() <= 500 && !id.chars().any(char::is_control))
+                .chain(references.values().cloned()).collect::<BTreeSet<_>>()
         } else {
             stock.iter().map(|(id, _)| id.clone()).collect()
         };
@@ -541,7 +562,6 @@ pub(crate) async fn inventory_market_values(
             None
         };
         let (quotes, warning) = roadmap_prices(&app);
-        let state = app.state::<Mutex<CatalogCache>>();
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
         let art = if targeted { reward_art(&ids) } else { BTreeMap::new() };
         let items = inventory_estimates(ids, &quotes, catalog.as_deref());
@@ -549,7 +569,7 @@ pub(crate) async fn inventory_market_values(
             .filter(|(id, _)| items.contains_key(id))
             .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
             .collect());
-        Ok(InventoryEstimates { items, stocks, art, warning: inventory_warning.or(catalog_warning).or(warning) })
+        Ok(InventoryEstimates { items, stocks, art, references, warning: inventory_warning.or(catalog_warning).or(warning) })
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -787,6 +807,18 @@ mod tests {
         let offline = relic_snapshot_quotes(vec![part.to_owned()], None, &snapshot, None);
         assert_eq!(offline.prices[part], Some(17.5));
         assert!(!offline.ducats.contains_key(part));
+    }
+
+    #[test]
+    fn archived_trade_slugs_only_resolve_unique_cached_references() {
+        let catalog = MarketCatalog::parse(br#"{"data":[
+            {"slug":"prime_a","gameRef":"/Lotus/A"},
+            {"slug":"shared","gameRef":"/Lotus/B"},
+            {"slug":"shared_variant","gameRef":"/Lotus/B"}
+        ]}"#).unwrap();
+        let keys = vec!["prime_a".into(), "shared".into(), "prime".into()];
+        assert!(cached_references(keys.clone(), None).is_empty());
+        assert_eq!(cached_references(keys, Some(&catalog)), BTreeMap::from([("prime_a".into(), "/Lotus/A".into())]));
     }
 
     #[test]

@@ -1,12 +1,17 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
+  import WorldItemDialog from './WorldItemDialog.svelte';
+  import { tradeLinks } from './tradeLinks.js';
   import {
     TRADE_ITEM_KINDS, UNCATEGORIZED, categoryNames, clearCategoryOverride, distinctItemCategories,
-    formatPlat, loadCategoryOverrides, saveCategoryOverrides, tradeItemKind, tradeItemLabel, typeRollup, withCategoryOverrides, worthToday,
+    formatPlat, itemKey, loadCategoryOverrides, saveCategoryOverrides, tradeItemKind, tradeItemLabel, typeRollup, withCategoryOverrides, worthToday,
   } from '../../src/lib/stats/tradeAnalytics.ts';
   import { STAT_RESOURCES } from '../../config/shared/statsTypes.ts';
 
-  let { rows } = $props();
+  let { rows, onSources } = $props();
+  let detail = $state.raw(null);
+  let references = $state.raw({});
+  let art = $state.raw({});
   const labels = new Map([
     ['riven', 'Rivens'], ['prime', 'Prime'], ['set', 'Ensembles'], ['mod', 'Mods'],
     ['arcane', 'Arcanes'], ['relic', 'Reliques'], ['resource', 'Ressources'], ['other', 'Autres'],
@@ -40,9 +45,13 @@
   const resolve = $derived(withCategoryOverrides(item => tradeItemKind(item,
     value => resourceIds.has(value.internalName) ? 'resource' : ''), overrides));
   const items = $derived(distinctItemCategories(events, resolve, overrides));
-  const soldIds = $derived([...new Set(priced.flatMap(event => event.type === 'sale'
-    ? event.items.filter(item => item.direction === 'given' && item.internalName.startsWith('/Lotus/')
-      && tradeItemLabel(item).rank == null).map(item => item.internalName) : []))]);
+  const sold = $derived(priced.flatMap(event => event.type === 'sale'
+    ? event.items.filter(item => item.direction === 'given') : []));
+  const soldIds = $derived([...new Set(sold.flatMap(item => [
+    ...(item.internalName.startsWith('/Lotus/') ? [item.internalName] : []),
+    ...(item.wfmSlug && /^[a-z0-9_]+$/.test(item.wfmSlug) ? [item.wfmSlug] : []),
+  ]))]);
+  const links = $derived(tradeLinks(sold, references, itemKey));
   let quotes = $state.raw({});
   let warning = $state('');
   $effect(() => {
@@ -50,17 +59,25 @@
     let active = true;
     let timer;
     quotes = {};
+    references = {};
+    art = {};
     warning = '';
     async function read() {
       try {
         const prices = {};
+        const refs = {};
+        const images = {};
         let expiry = Infinity;
         for (let i = 0; i < ids.length; i += 1000) {
           const started = performance.now();
+          const batch = ids.slice(i, i + 1000);
           const report = await invoke('inventory_market_values', {
-            itemIds: ids.slice(i, i + 1000), refresh: false, includeStock: false,
+            itemIds: batch.filter(key => key.startsWith('/Lotus/')),
+            itemSlugs: batch.filter(key => !key.startsWith('/Lotus/')), refresh: false, includeStock: false,
           });
           if (!active) return;
+          Object.assign(refs, report?.references);
+          Object.assign(images, report?.art);
           for (const [id, value] of Object.entries(report?.items ?? {})) {
             const until = started + value.ttl_ms;
             if (Number.isFinite(value.platinum) && until > performance.now()) {
@@ -71,6 +88,8 @@
         }
         if (active) {
           quotes = prices;
+          references = refs;
+          art = images;
           warning = '';
           timer = setTimeout(() => { quotes = {}; void read(); }, Math.max(100, Math.min(30000, expiry - performance.now())));
         }
@@ -86,7 +105,7 @@
     return () => { active = false; clearTimeout(timer); };
   });
   const worth = $derived(worthToday(priced, item => tradeItemLabel(item).rank == null
-    ? quotes[item.internalName] ?? null : null));
+    ? quotes[links.get(itemKey(item))] ?? null : null));
   const visible = $derived(items.filter(item => item.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 300));
   const suggestions = $derived([...new Set([...TRADE_ITEM_KINDS, ...categoryNames(items)].map(label))]);
   const table = $derived.by(() => {
@@ -182,13 +201,24 @@
   {#if worth.unpricedUnits}<span>{worth.unpricedUnits} unité(s) sans cotation · estimation partielle</span>{/if}
   <div class="worth-rows">
     {#each worth.rows as row (row.key)}
-      <div>
+      {@const id = links.get(row.key)}
+      {#snippet content()}
         <span>{row.name} {row.secondary ?? ''} {row.rank == null ? '' : '· Rang ' + row.rank}</span>
         <span>×{row.units}</span><strong>{row.worth == null ? '—' : formatPlat(row.worth, 'fr-FR') + ' p'}</strong>
-      </div>
+      {/snippet}
+      {#if id}
+        <button type="button" aria-haspopup="dialog" aria-label={'Détail de ' + row.name}
+          onclick={() => { detail = { id, name: row.name, image: art[id]?.image, fallbackImage: art[id]?.fallback_image }; }}>
+          {@render content()}
+        </button>
+      {:else}<div>{@render content()}</div>{/if}
     {:else}<p>Aucun objet vendu sur cette période.</p>{/each}
   </div>
 </section>
+
+{#if detail}
+  <WorldItemDialog item={detail} {onSources} onClose={() => { detail = null; }} />
+{/if}
 
 <dialog bind:this={dialog} aria-label="Modifier les catégories" onclick={event => {
   if (event.target === dialog) dialog.close();
@@ -232,7 +262,9 @@
   .worth-summary b { font: 700 1.5rem/1 var(--electron-display, system-ui); color: var(--text); }
   .worth-summary strong { font-size: 1rem; }
   .worth-rows { max-height: 16rem; overflow: auto; }
-  .worth-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem; padding: .2rem; overflow-wrap: anywhere; }
+  .worth-rows > :is(div, button) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem; padding: .2rem; overflow-wrap: anywhere; }
+  .worth-rows button { width: 100%; text-align: start; border: 0; background: transparent; color: inherit; }
+  .worth-rows button:hover { background: var(--control); }
   .donut { width: 10rem; }
   svg { display: block; width: 7rem; margin: .5rem auto; }
   i { display: inline-block; border-radius: 50%; width: .5rem; height: .5rem; margin-right: .4rem; flex: none; }
