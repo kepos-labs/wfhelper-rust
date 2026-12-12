@@ -28,7 +28,24 @@ pub struct Recipe {
     ready: Option<bool>,
     buildable_set: Option<bool>,
     materials: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ingredients: Option<Vec<Ingredient>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_ingredient: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owned: Option<String>,
     reusable: bool,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Ingredient {
+    id: String,
+    name: String,
+    needed: String,
+    available: Option<String>,
+    blueprint_held: Option<bool>,
     image: Option<String>,
     fallback_image: Option<String>,
 }
@@ -233,11 +250,7 @@ fn ready_for_direct_build(
         })
 }
 
-fn buildable_sets<'a>(
-    book: &'a recipes::RecipeBook,
-    stock: &recipes::Counts,
-    pending: &recipes::Counts,
-) -> HashSet<&'a str> {
+fn is_component(id: &str) -> bool {
     // The pinned item relationships distinguish loose components from full items.
     // A material used by an unrelated recipe does not make that item a loose part.
     static COMPONENTS: LazyLock<HashSet<String>> = LazyLock::new(|| {
@@ -248,10 +261,50 @@ fn buildable_sets<'a>(
             .flat_map(|(_, parts)| parts.into_iter().map(|(id, _)| id))
             .collect()
     });
+    COMPONENTS.contains(id)
+}
+
+struct CardIndex<'a> {
+    used: HashSet<&'a str>,
+    held: HashSet<&'a str>,
+}
+
+impl<'a> CardIndex<'a> {
+    fn new(book: &'a recipes::RecipeBook, stock: &recipes::Counts, pending: &recipes::Counts) -> Self {
+        Self {
+            used: book.values().flat_map(|r| r.ingredients.keys().map(String::as_str)).collect(),
+            held: book.iter().filter(|(id, _)| available_copies(book, stock, pending, id) > 0)
+                .map(|(_, r)| r.product.as_str()).collect(),
+        }
+    }
+
+    fn ingredients(&self, book: &recipes::RecipeBook, id: &str, stock: &recipes::Counts,
+        pending: &recipes::Counts, known: bool) -> Vec<Ingredient> {
+        book[id].ingredients.iter().map(|(item, needed)| {
+            let metadata = item_catalog::presentation(item);
+            Ingredient {
+                id: item.clone(),
+                name: metadata.name.into(),
+                needed: needed.to_string(),
+                available: known.then(|| available_copies(book, stock, pending, item)
+                    .saturating_sub(u64::from(item == id)).to_string()),
+                blueprint_held: known.then(|| self.held.contains(item.as_str())),
+                image: metadata.image,
+                fallback_image: metadata.fallback_image,
+            }
+        }).collect()
+    }
+}
+
+fn buildable_sets<'a>(
+    book: &'a recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+) -> HashSet<&'a str> {
     book.iter()
         .filter(|(id, recipe)| {
             available_copies(book, stock, pending, id) > 0
-                && !COMPONENTS.contains(&recipe.product)
+                && !is_component(&recipe.product)
         })
         .filter(|(id, recipe)| {
             ready_for_direct_build(book, stock, pending, id, recipe)
@@ -412,6 +465,15 @@ mod tests {
         assert!(!ready_for_direct_build(&book, &stock, &clean, parent, &book[parent]));
         assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
         let reserved = recipes::Counts::from([(part.into(), 1)]);
+        let chassis = |pending: &recipes::Counts, known| {
+            CardIndex::new(&book, &stock, pending)
+                .ingredients(&book, parent, &stock, pending, known)
+                .into_iter().find(|row| row.id == book[part].product).unwrap()
+        };
+        assert_eq!(chassis(&clean, true).available.as_deref(), Some("0"));
+        assert_eq!(chassis(&clean, true).blueprint_held, Some(true));
+        assert_eq!(chassis(&reserved, true).blueprint_held, Some(false));
+        assert_eq!(chassis(&clean, false).available, None);
         assert!(buildable_sets(&book, &stock, &reserved).is_empty());
         stock.remove(part);
         assert!(buildable_sets(&book, &stock, &clean).is_empty());
@@ -734,6 +796,7 @@ async fn with_library<T: Send + 'static>(
 pub async fn foundry_snapshot(
     app: tauri::AppHandle,
     include_buildable_sets: Option<bool>,
+    include_ingredients: Option<bool>,
 ) -> Result<Snapshot, String> {
     with_library(app, move |library| {
         let mut warnings = Vec::new();
@@ -802,6 +865,8 @@ pub async fn foundry_snapshot(
             .as_ref()
             .filter(|_| known_stock && include_buildable_sets == Some(true))
             .map(|book| buildable_sets(book, &stock, &pending));
+        let cards = library.recipes.as_ref().filter(|_| include_ingredients == Some(true))
+            .map(|book| CardIndex::new(book, &stock, &pending));
         let recipes = library
             .recipes
             .as_ref()
@@ -827,6 +892,9 @@ pub async fn foundry_snapshot(
                         .then(|| ready_for_direct_build(book, &stock, &pending, id, recipe)),
                     buildable_set: sets.as_ref().map(|ids| ids.contains(id.as_str())),
                     materials,
+                    ingredients: cards.as_ref().map(|index| index.ingredients(book, id, &stock, &pending, known_stock)),
+                    owned: (cards.is_some() && known_stock).then(|| available_copies(book, &stock, &pending, &recipe.product).to_string()),
+                    is_ingredient: cards.as_ref().map(|index| index.used.contains(recipe.product.as_str()) && !is_component(&recipe.product)),
                     reusable: recipe.reusable,
                     image: metadata.image,
                     fallback_image: metadata.fallback_image,
