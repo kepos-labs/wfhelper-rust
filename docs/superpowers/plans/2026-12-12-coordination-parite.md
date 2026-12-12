@@ -33,7 +33,7 @@ Traiter dès maintenant les anomalies transversales découvertes. Les validation
 | E · Suivi | Analyse de partie, Missions, Réglages, assistant complet | Journaux synthétiques, historique, préférences, langues et sources de collecte | Import, redémarrage, cas d’échec et reconnexion vérifiés par plateforme |
 | F · Fenêtres | Détachements, notifications, aide, overlays de sélection, récompenses, Rivens et Arbitrages | Raccourcis, géométrie, événements, OCR FR/EN de une à quatre cartes | Rejeu multi-échelles et cas ambigus, annulation et réouverture, puis preuve en jeu distincte |
 
-## Jalon proposé pour la préversion 0.1.6 — Fiabilité des données et des choix
+## Jalon de la préversion 0.1.6 — Fiabilité des données et des choix
 
 Base publique de comparaison : `rust-v0.1.5`. Ce jalon regroupe les lots A et B en un candidat unique. Il évalue si une première installation, une mise à niveau et une session avec données partielles permettent de prendre les bonnes décisions. Le numéro reste indicatif. Ce jalon ne vaut ni autorisation de publier ni clôture du projet de parité complète.
 

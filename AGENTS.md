@@ -20,6 +20,8 @@ Ces instructions s’appliquent à l’ensemble du dépôt, y compris aux sous-a
 
 ## Vérifier et livrer
 
+Regrouper les changements en préversions thématiques substantielles. Réserver la 1.0 à une application suffisamment complète et stable pour une diffusion large. Les candidats de test restent distincts des publications.
+
 - Choisir les tests selon le risque. Une modification de mise en page exige une comparaison du rendu. Une modification du calcul de stock exige une assertion sur les quantités. Une modification d’un sélecteur de recette doit toujours vérifier le résultat visible qu’il protégeait.
 - Depuis `tauri-desktop/`, `npm run build` construit le frontend et `node --test src/worldLayout.test.js` illustre une vérification métier ciblée. Les commandes de test Rust et de fabrication des paquets font référence aux [recettes Windows](.github/workflows/tauri-windows.yml) et [Linux](.github/workflows/tauri-linux.yml). Pour Electron, suivre [VERIFICATION.md](VERIFICATION.md).
 - Vérifier le build réellement lancé, par le chemin de son exécutable et par un élément visible propre à la modification. Tester dans un profil de recette isolé lorsque l’action change des objectifs, des préférences ou un inventaire. Une demande de démonstration appelle une seule fenêtre du compagnon. Préserver le jeu et les autres tâches en cours.
