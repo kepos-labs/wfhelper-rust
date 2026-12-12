@@ -388,7 +388,7 @@
   }
 
   function showItemSources(item) {
-    wikiQuery = { name: item.name, id: item.id ?? null, mode: item.mode, refinement: item.refinement, bounty: item.bounty };
+    wikiQuery = { name: item.name, id: item.id ?? null, mode: item.mode, exact: item.exact, refinement: item.refinement, bounty: item.bounty };
     navigate('Wiki');
   }
 

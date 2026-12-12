@@ -43,7 +43,7 @@
     if (initialQuery) {
       query = initialQuery.name;
       mode = initialQuery.mode === 'place' ? 'place' : 'item';
-      void search({ query, mode, exact: true, itemId: initialQuery.id, bounty: initialQuery.bounty }, 0, false, true, initialQuery.refinement);
+      void search({ query, mode, exact: initialQuery.exact ?? true, itemId: initialQuery.id, bounty: initialQuery.bounty }, 0, false, true, initialQuery.refinement);
     }
     return () => {
       clearTimeout(pendingSearch);

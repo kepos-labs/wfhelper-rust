@@ -1,6 +1,9 @@
 <script>
   import { onMount, untrack } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
+  import RelicSummary from './RelicSummary.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
   import { ducatsPerPlat, rewardChance, rewardValueBreakdown } from './relicMath.js';
   import { sortRelicRewards } from './relicSort.js';
 
@@ -12,7 +15,34 @@
   let players = $state(untrack(() => initialSquad));
   const options = $derived(grades.flatMap((name, index) => relic.variants[index] ? [{ name, index }] : []));
   const grade = $derived(relic.variants[selectedGrade] ? selectedGrade : options[0]?.index);
-  const drops = $derived(sortRelicRewards((relic.unrefined ?? relic.variants[grade])?.rewards));
+  const variant = $derived(relic.unrefined ?? relic.variants[grade]);
+  const drops = $derived(sortRelicRewards(variant?.rewards));
+  const hasRewards = $derived(relic.unrefined?.rewards?.length > 0
+    || relic.variants.some(entry => entry?.rewards?.length > 0));
+  const projection = $derived(variant?.id ?? (!hasRewards ? relic.id : null));
+  const itemId = $derived(projection?.startsWith('/Lotus/') ? projection : null);
+  let wikiError = $state('');
+  const viewKey = 'wf_relic_view';
+  let preference = $state(readPreference());
+  const simple = $derived(Boolean(itemId) && (!hasRewards || preference === 'simple'));
+
+  function readPreference() {
+    try { return localStorage.getItem(viewKey); }
+    catch { return null; }
+  }
+
+  function chooseView(view) {
+    preference = view;
+    try { localStorage.setItem(viewKey, view); } catch {}
+  }
+
+  async function openWiki() {
+    wikiError = '';
+    const page = / Relic$/i.test(relic.name) ? relic.name : relic.name + ' Relic';
+    try { await invoke('wiki_open_page', { page, relic: true }); }
+    catch { wikiError = 'Impossible d’ouvrir le Wiki.'; }
+  }
+
   const quote = $derived(quoteFor(relic, drops));
   const ducats = $derived(rewardValueBreakdown(drops, players, (reward) => reward.ducats ?? quote?.ducats[reward.item_id]));
   const platinum = $derived(rewardValueBreakdown(drops, players, (reward) => quote?.prices[reward.item_id]));
@@ -29,15 +59,35 @@
   }
 </script>
 
-<dialog aria-labelledby="relic-detail-title" bind:this={dialog} onclose={onClose}>
+<svelte:window onstorage={(event) => {
+  if (event.key === viewKey || event.key === null) preference = readPreference();
+}} />
+
+<dialog aria-labelledby="relic-detail-title" class:simple bind:this={dialog} onclose={onClose}>
   <header>
+    <div class="art"><RelicImage image={relic.image} size={simple ? 108 : 48} /></div>
     <div>
       <h1 id="relic-detail-title">{relic.name}</h1>
-      <p>{relic.vaulted === true ? 'Archivée' : relic.vaulted === false ? 'Non archivée' : 'Disponibilité inconnue'}</p>
+      <p class="availability" class:archived={relic.vaulted === true} class:active={relic.vaulted === false}>
+        {relic.vaulted === true ? 'Archivée' : relic.vaulted === false ? 'Non archivée' : 'Disponibilité inconnue'}
+      </p>
     </div>
-    <form method="dialog"><button>Fermer</button></form>
+    <div class="actions">
+      {#if itemId && hasRewards}
+        <SegmentedControl label="Vue de la relique" value={simple ? 'simple' : 'detailed'}
+          options={ [['simple', 'Simple'], ['detailed', 'Détaillée']] } onChange={chooseView} />
+      {/if}
+      <button type="button" onclick={openWiki}>Wiki</button>
+      <form method="dialog"><button aria-label="Fermer">×</button></form>
+    </div>
   </header>
+  {#if wikiError}<p role="status">{wikiError}</p>{/if}
 
+  {#if simple}
+    {#key itemId}
+      <RelicSummary id={itemId} refinement={relic.unrefined ? 'Sans raffinement' : grades[grade]} />
+    {/key}
+  {:else}
   {#if relic.unrefined || options.length}
     <div class="detail-controls">
       {#if relic.unrefined}
@@ -143,6 +193,7 @@
   {:else}
     <p>Table de récompenses indisponible.</p>
   {/if}
+  {/if}
 </dialog>
 
 <style>
@@ -150,7 +201,24 @@
   dialog:modal { overscroll-behavior: contain; }
   dialog::backdrop { background: rgb(0 0 0 / 55%); overflow: hidden; overscroll-behavior: contain; }
   header, .detail-controls, .detail-quotes { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
-  header { align-items: start; justify-content: space-between; margin-block-end: 1rem; }
+  header { align-items: start; margin-block-end: 1rem; }
+  dialog.simple { inline-size: min(620px, calc(100% - 2rem)); padding: 1rem; }
+  .simple header { margin-block-end: 0; }
+  .simple h1 { font-size: 1.4rem; }
+  .art { inline-size: 48px; block-size: 48px; border-radius: .4rem; overflow: hidden; background: var(--control); }
+  .simple .art { inline-size: 108px; block-size: 108px; border-radius: .65rem; }
+  @media (min-width: 650px) {
+    .simple { position: fixed; }
+    .simple header { padding-inline-start: 120px; }
+    .simple .art { position: absolute; inset-inline-start: 1rem; inset-block-start: 1rem; }
+  }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-inline-start: auto; }
+  .actions :global(.eras) { margin: 0; gap: 0; }
+  .actions :global(button) { font-size: .75rem; padding: .25rem .5rem; }
+  .actions :global(.eras button[aria-pressed=true]) { background: var(--accent); color: light-dark(white, #0a0e17); }
+  .availability { font: 700 .7rem var(--electron-display); text-transform: uppercase; margin: .35rem 0 0; }
+  .availability.archived { color: var(--electron-danger, var(--archived)); }
+  .availability.active { color: var(--success); }
   h1 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
   label { display: grid; gap: .25rem; color: var(--muted); }
   .estimates { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }

@@ -269,6 +269,16 @@ fn source_query<'a>(table: &DropTable, display_name: &'a str, id: &str) -> &'a s
         .unwrap_or_default()
 }
 
+// Match EnemyDetailModal before pagination so variants cannot displace the named enemy.
+fn order_codex_drops(rows: &mut [&DropRow], query: &str) {
+    let name = query.trim();
+    rows.sort_by(|a, b| {
+        let exact = |row: &DropRow| row.place.trim().eq_ignore_ascii_case(name);
+        exact(b).cmp(&exact(a))
+            .then_with(|| b.chance.unwrap_or_default().total_cmp(&a.chance.unwrap_or_default()))
+    });
+}
+
 #[tauri::command]
 pub(crate) async fn wiki_search(
     app: tauri::AppHandle,
@@ -279,6 +289,7 @@ pub(crate) async fn wiki_search(
     exact: Option<bool>,
     item_id: Option<String>,
     owned_relic_sources: Option<Vec<String>>,
+    codex_order: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     // This relation is bundled metadata. Return it before taking the drop
     // catalogue lock or fetching the public tables.
@@ -322,6 +333,9 @@ pub(crate) async fn wiki_search(
             if let Some(owned) = owned_relic_sources.as_deref() {
                 prioritize_owned_relic_sources(&mut result.rows, owned);
             }
+        }
+        if mode == SearchMode::Place && codex_order == Some(true) {
+            order_codex_drops(&mut result.rows, query);
         }
         let enemy = (mode == SearchMode::Enemy)
             .then(|| codex::enemy(query))
@@ -539,6 +553,17 @@ mod tests {
             wiki_destination("Helminth Archon Shard Segment Blueprint", Some("Veilbreaker"), false, Some(catalyst)),
             Ok(VEILBREAKER_SOURCE.into()),
         );
+    }
+
+    #[test]
+    fn codex_orders_exact_enemy_drops_ahead_of_more_common_variants() {
+        let table = drops::parse(&json!({"enemyModTables":[
+            {"enemyName":"Butcher Eximus","mods":[{"modName":"Gamma","chance":33}]},
+            {"enemyName":"Butcher","mods":[{"modName":"Beta","chance":0.2},{"modName":"Alpha","chance":2.5}]}
+        ]})).unwrap();
+        let mut rows = table.search("butcher", SearchMode::Place, usize::MAX).rows;
+        order_codex_drops(&mut rows, "butcher");
+        assert_eq!(rows.iter().map(|row| row.item.as_str()).collect::<Vec<_>>(), ["Alpha", "Beta", "Gamma"]);
     }
 
     #[test]

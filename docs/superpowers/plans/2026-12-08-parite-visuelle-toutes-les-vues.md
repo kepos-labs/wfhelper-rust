@@ -218,6 +218,14 @@ La comparaison avec le NSIS Windows publié en 0.1.4, construit par les mêmes r
 - **Monde → Ondes nocturnes.** Le catalogue affiche les offres dès le choix d’une catégorie ou la saisie d’une recherche. Sur les mêmes trois catégories à 1 200 et 650 px utiles, les deux interfaces montrent le résultat Cedo et ouvrent sa fiche avec Entrée, sans volet intermédiaire ni débordement horizontal. Paires dans `D:/Temp/wfhelper-nightwave-{tauri-before,tauri-after,electron-after}-*`. Le style des cartes et le bouton distinct Sources restent propres à Rust.
 - **Syndicats → Plafonds quotidiens.** La jauge accompagne maintenant le libellé de solde disponible. Elle indique 0, 2 000 puis 26 000 points sur un plafond synthétique de 26 000. En l’absence du plafond ou du solde, le texte garde les informations connues et la jauge est omise. Les cartes Electron servent de référence pour le sens du solde. Rust garde son panneau supplémentaire. Paires dans `D:/Temp/wfhelper-syndicates-pair-2BuZ32`. La sémantique du contrôle a été vérifiée dans Edge.
 
+## Comparaisons du 12 décembre
+
+Les [recettes Windows](https://github.com/kepos-labs/wfhelper-rust/actions/runs/48007893567) et [Linux](https://github.com/kepos-labs/wfhelper-rust/actions/runs/48007893558) ont validé les paquets du même commit `6c92e132`. Les changements suivants ont été comparés sur données synthétiques. Graphify indexait `f0956692`. Les composants Electron comparés ont été vérifiés à la référence `06fa6897`.
+
+- **Maîtrise → Codex.** Le classement de `EnemyDetailModal.svelte` place les noms exacts avant les variantes, puis trie par probabilité. Rust applique cette règle avant la pagination du Wiki. La fiche de Butcher montre trois résultats et conserve les scans et lieux sur liste vide ou erreur. La réouverture relance la recherche et le bouton Wiki continue la recherche par lieu. À environ 1 076 et 506 px utiles, les fiches mesurent 620 × 450,59 px dans Electron et 619,94 × 455,91 px dans Rust. Captures dans `D:/Temp/wfhelper-codex-drops-pair-3kVZB0`.
+- **Monde → Circuit → Rhino.** Le panneau de composant suit `ComponentPanel.svelte` et `DropsList.svelte`. Les Neurodes passent de cinq à six sources à 1 200 et 650 px utiles. Sur une fenêtre de 490 px les panneaux s’empilent. La priorité aux reliques possédées et les aperçus imbriqués restent ouverts. Captures `D:/Temp/wfhelper-world-drops-*`.
+- **Reliques.** La bascule de `RelicViewSwitch.svelte` conserve le choix entre les ouvertures. La fiche simple consulte le raffinement sélectionné et gère une relique de vendeur sans récompenses. Scénarios Rust à 1 440, 620 et 460 px, captures `D:/Temp/wfhelper-relic-*-1212.png`. La fiche détaillée conserve une grille distincte. La comparaison Electron à toutes les largeurs et la recette native de ces nouveaux parcours restent ouvertes.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |

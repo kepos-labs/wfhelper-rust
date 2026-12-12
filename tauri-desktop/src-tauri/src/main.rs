@@ -166,6 +166,7 @@ fn reward_goal_missing(missing: &wfhelper_rust::recipes::Counts, id: &str) -> Op
 
 #[derive(Serialize)]
 struct Variant {
+    id: String,
     rewards: Vec<Reward>,
 }
 
@@ -388,6 +389,14 @@ fn refresh(library: &mut Library, force: bool, seen: Option<String>, detail_id: 
         .collect::<std::collections::BTreeMap<_, _>>();
     // Include the public catalogue in the planner while retaining unrecognised inventory rows.
     let mut rows = library.inventory.rows.clone();
+    // A vendor can offer a known relic before WFCD publishes its rewards.
+    // This row only identifies the requested group. Counts still come from stock.
+    let fallback = detail_id.filter(|id| {
+        catalog.and_then(|items| items.get(id)).is_none() && item_catalog::contains(id)
+    });
+    if let Some(id) = fallback.filter(|id| !stock.contains_key(id)) {
+        rows.push(("LevelKeys".into(), id.into(), 1));
+    }
     if let Some(catalog) = catalog {
         rows.extend(
             catalog
@@ -419,8 +428,12 @@ fn refresh(library: &mut Library, force: bool, seen: Option<String>, detail_id: 
                     .unwrap_or_default()
             });
             let project_variant = |variant: &str| {
-                let entry = catalog?.get(variant)?;
+                let Some(entry) = catalog.and_then(|catalog| catalog.get(variant)) else {
+                    return (fallback == Some(variant))
+                        .then(|| Variant { id: variant.to_owned(), rewards: Vec::new() });
+                };
                 Some(Variant {
+                    id: variant.to_owned(),
                     rewards: entry
                         .rewards
                         .iter()
@@ -492,9 +505,11 @@ fn refresh(library: &mut Library, force: bool, seen: Option<String>, detail_id: 
                             .flatten()
                             .find_map(|id| icons.relics.get(id))
                     })
-                    .map(str::to_owned),
+                    .map(str::to_owned)
+                    .or_else(|| fallback.and_then(|id| item_catalog::presentation(id).image)),
                 id,
-                name: group.name,
+                name: fallback.and_then(item_catalog::canonical_name)
+                    .map(str::to_owned).unwrap_or(group.name),
                 era: group.era,
                 counts,
                 other,
@@ -517,6 +532,22 @@ fn refresh(library: &mut Library, force: bool, seen: Option<String>, detail_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vendor_relic_without_rewards_has_a_simple_fiche_and_no_artificial_stock() {
+        let id = "/Lotus/Types/Game/Projections/T1VoidProjectionYBronze";
+        let mut library = Library { inventory_disabled: true, ..Default::default() };
+        let snapshot = refresh(&mut library, false, Some("unseen".into()), Some(id))
+            .unwrap().unwrap();
+        assert_eq!(snapshot.relics.len(), 1);
+        let relic = &snapshot.relics[0];
+        assert_eq!(relic.name, "Lith B1 Intact");
+        assert_eq!(relic.counts, [0; 4]);
+        let variant = relic.variants[0].as_ref().unwrap();
+        assert_eq!(variant.id, id);
+        assert!(variant.rewards.is_empty());
+        assert!(library.inventory.rows.is_empty());
+    }
 
     #[test]
     #[ignore = "requires live Browse.wf public exports"]
@@ -736,6 +767,11 @@ async fn relic_snapshot(app: tauri::AppHandle, force: bool, seen: Option<String>
 }
 
 #[tauri::command]
+fn relic_description(id: String) -> Option<&'static str> {
+    item_catalog::description(&id)
+}
+
+#[tauri::command]
 async fn world_relic_detail(app: tauri::AppHandle, id: String) -> Result<Option<Relic>, String> {
     if id.len() > 500 || !id.starts_with("/Lotus/") || id.chars().any(char::is_control) {
         return Err("Identifiant de relique Warframe invalide.".into());
@@ -891,6 +927,7 @@ fn main() {
             notification_history::notification_history,
             arbitration_reminders::arbitration_reminders,
             world_view::baro_catalog,
+            relic_description,
             world_relic_detail,
             world_view::syndicate_snapshot
         ]))

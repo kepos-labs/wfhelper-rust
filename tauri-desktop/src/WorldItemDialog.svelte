@@ -18,6 +18,9 @@
   let selectedMaterial = $state.raw(null);
   let componentQuote = $state.raw(null);
   let componentStatus = $state('');
+  let componentSources = $state.raw(null);
+  let sourceError = $state(false);
+  let showAllSources = $state(false);
   let componentTrigger;
   let tree = $state.raw(null);
   let treeOpen = $state(false);
@@ -91,6 +94,13 @@
     const material = selectedMaterial;
     if (!hasGameRef(material?.id)) return;
     let active = true;
+    void invoke('wiki_search', {
+      query: material.name, itemId: material.id, mode: 'item', exact: true, page: 0, reload: false,
+    }).then(result => {
+      if (active && selectedMaterial === material) componentSources = result;
+    }).catch(() => {
+      if (active && selectedMaterial === material) sourceError = true;
+    });
     void invoke('world_market_price', { gameRef: material.id }).then(quote => {
       if (!active || selectedMaterial !== material) return;
       componentQuote = quote;
@@ -107,6 +117,9 @@
       return;
     }
     componentTrigger = event.currentTarget;
+    componentSources = null;
+    sourceError = false;
+    showAllSources = false;
     componentQuote = null;
     componentStatus = hasGameRef(material.id) ? 'Recherche d’une cotation…' : 'Cotation indisponible.';
     selectedMaterial = material;
@@ -199,7 +212,8 @@
     onLoadQuotes={loadRelicQuotes} onMarket={openRewardMarket}
     {onSources} onClose={close} />
 {:else}
-<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog} aria-labelledby="world-item-title">
+<dialog bind:this={dialog} onclose={close} oncancel={cancelDialog} aria-labelledby="world-item-title" class:with-component={selectedMaterial != null}>
+  <div class="equipment-panel">
   <header>
     <RelicImage image={item.image ?? equipment?.image}
       fallback={item.fallbackImage ?? equipment?.fallback_image} size={112} />
@@ -269,23 +283,6 @@
         {:else}<div><dt>Aucun composant renseigné</dt></div>{/each}
       </dl>
     {/each}
-    {#if selectedMaterial}
-      <section id="world-component-details" class="component-detail" aria-labelledby="world-component-title">
-        <div class="component-heading">
-          <h4 id="world-component-title">{selectedMaterial.name}</h4>
-          <button type="button" aria-label="Fermer le détail du composant" onclick={closeMaterial}>×</button>
-        </div>
-        <p>En stock · {quantity(selectedMaterial.available)} · Nécessaire · {quantity(selectedMaterial.needed)}</p>
-        {#if componentStatus}<p role="status">{componentStatus}</p>{/if}
-        {#if componentQuote?.average != null}
-          <p>≈ {format.format(componentQuote.average)} platines · moyenne des ventes sur 48 h</p>
-        {/if}
-        <div class="component-actions">
-          {#if onSources}<button type="button" onclick={() => navigate(onSources, selectedMaterial)}>Wiki</button>{/if}
-          {#if componentQuote?.slug}<button type="button" onclick={openComponentMarket}>Ouvrir sur warframe.market</button>{/if}
-        </div>
-      </section>
-    {/if}
   </section>
   {#if item.bounty}
     {@const drop = item.bounty}
@@ -306,6 +303,55 @@
     {#if market?.slug}<button type="button" onclick={openMarket}>Ouvrir sur warframe.market</button>{/if}
   </section>
   {/if}
+  </div>
+    {#if selectedMaterial}
+      <section id="world-component-details" class="component-detail" aria-labelledby="world-component-title">
+        <div class="component-heading">
+          <h4 id="world-component-title">{selectedMaterial.name}</h4>
+          <div class="item-actions">
+            {#if onSources}<button type="button" onclick={() => navigate(onSources, selectedMaterial)}>Wiki</button>{/if}
+            <button type="button" aria-label="Fermer le détail du composant" onclick={closeMaterial}>×</button>
+          </div>
+        </div>
+        <p class="item-meta">{item.name}</p>
+        <p>En stock · {quantity(selectedMaterial.available)} · Nécessaire · {quantity(selectedMaterial.needed)}</p>
+        {#if hasGameRef(selectedMaterial.id)}
+          {#if sourceError}
+            <p role="status">Sources indisponibles pour le moment.</p>
+          {:else if !componentSources}
+            <p>Recherche des sources de butin…</p>
+          {:else if componentSources.rows.length}
+            <h4>Sources de butin</h4>
+            <ul class="component-drops">
+              {#each showAllSources ? componentSources.rows : componentSources.rows.slice(0, 5) as source}
+                <li>
+                  <span>{source.place}</span>
+                  {#if source.chance != null}<strong>{format.format(source.chance)} %</strong>{/if}
+                  {#if source.rarity}<span>({rarityNames[source.rarity] ?? source.rarity})</span>{/if}
+                </li>
+              {/each}
+            </ul>
+            {#if componentSources.rows.length > 5}
+              <button type="button" class="component-toggle" aria-expanded={showAllSources}
+                onclick={() => { showAllSources = !showAllSources; }}>
+                {showAllSources ? 'Afficher moins' : 'Afficher les ' + componentSources.rows.length + ' sources'}
+              </button>
+            {/if}
+            {#if onSources && componentSources.total > componentSources.rows.length}
+              <button type="button" onclick={() => navigate(onSources, selectedMaterial)}>Toutes les sources dans le Wiki</button>
+            {/if}
+          {/if}
+        {/if}
+        <h4>warframe.market</h4>
+        {#if componentStatus}<p role="status">{componentStatus}</p>{/if}
+        {#if componentQuote?.average != null}
+          <p>≈ {format.format(componentQuote.average)} platines · moyenne des ventes sur 48 h</p>
+        {/if}
+        <div class="component-actions">
+          {#if componentQuote?.slug}<button type="button" onclick={openComponentMarket}>Ouvrir sur warframe.market</button>{/if}
+        </div>
+      </section>
+    {/if}
 </dialog>
 {/if}
 
@@ -334,8 +380,23 @@
   dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .component-toggle { padding: .2rem .35rem; background: none; text-align: start; }
   .component-toggle[aria-expanded="true"] { color: var(--accent); border-color: currentColor; }
-  .component-detail { padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .5rem; }
+  .component-detail { margin: 0; border-block-start: 1px solid var(--border); }
+  .component-heading h4 { font-size: 1.35rem; margin: 0; }
+  .component-detail > h4 { margin-block-start: 1.4rem; }
+  .with-component { padding: 0; inline-size: min(1020px, 90vw); max-block-size: 85dvh; }
+  .with-component > * { min-inline-size: 0; overflow-wrap: anywhere; padding: 1rem; }
+  @media (min-width: 760px) {
+    /* Electron DetailModalBase uses a 620px equipment panel and 400px component panel. */
+    .with-component[open] { display: grid; grid-template-columns: minmax(0, 620fr) minmax(0, 400fr); overflow: hidden; }
+    .with-component > * { overflow: auto; max-block-size: calc(85dvh - 2px); }
+    .component-detail { border-block-start: 0; border-inline-start: 1px solid var(--border); }
+  }
   .component-heading, .component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .component-heading { justify-content: space-between; }
+  .component-drops { padding: 0; margin: 0; list-style: none; }
+  .component-drops li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding-block: .375rem; overflow-wrap: anywhere; }
+  .component-drops li + li { border-block-start: 1px dashed var(--border); }
+  .component-drops strong { color: var(--accent); font-size: .75rem; white-space: nowrap; }
+  .component-drops span + span, .component-drops strong + span { color: var(--muted); }
   .recipe-tree { padding-inline-start: 1.2rem; }
 </style>

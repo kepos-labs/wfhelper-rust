@@ -154,6 +154,11 @@
   const factionLabel = (id) => codexFactions[id] ?? id ?? 'Inconnue';
   const codexAvailable = $derived(mergeProfileScans(data?.codex?.rows ?? [], onlineCodex?.scans ?? codexProfile?.scans));
   const selectedCodex = $derived(codexAvailable.find(row => row.id === codexDetailId));
+  const enemyQuery = $derived(selectedCodex && !['lore', 'objects'].includes(selectedCodex.faction)
+    ? selectedCodex.name : null);
+  let enemyDrops = $state.raw(null);
+  const dropChance = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+  const dropRarities = { Common: 'Commun', Uncommon: 'Peu commun', Rare: 'Rare', Legendary: 'Légendaire' };
   const codexGroups = $derived.by(() => {
     const present = new Set(codexAvailable.map(row => row.faction ?? 'unknown'));
     return Object.keys(codexFactions).filter(faction => present.has(faction));
@@ -419,6 +424,9 @@
     codexDetailTrigger = event.currentTarget;
     linkError = '';
     codexDetailId = id;
+    enemyDrops = enemyQuery ? invoke('wiki_search', {
+      query: enemyQuery, mode: 'place', exact: false, page: 0, reload: false, codexOrder: true,
+    }) : null;
     await tick();
     codexDetailHeading?.focus();
     await refresh();
@@ -1921,25 +1929,62 @@
       oncancel={(event) => { event.preventDefault(); closeCodexDetail(); }} onclose={restoreCodexFocus}>
     {#if selectedCodex}
       {@const detail = data?.codex_detail?.id === selectedCodex.id ? data.codex_detail : null}
-      <header class="mastery-dialog-header">
+      <header class="mastery-dialog-header codex-header">
         <div class="dialog-art">{@render itemArt(selectedCodex)}</div>
-        <h2 id="codex-entry-heading" tabindex="-1" bind:this={codexDetailHeading}>{selectedCodex.name}</h2>
+        <div class="codex-identity">
+          <h2 id="codex-entry-heading" tabindex="-1" bind:this={codexDetailHeading}>{selectedCodex.name}</h2>
+          <div class="codex-tags">
+            <span>{factionLabel(selectedCodex.faction)}</span>
+            {#if detail?.class}<span>{detail.class}</span>{/if}
+            {#if detail?.base_level != null}<span>Niveau de base {count.format(detail.base_level)}</span>{/if}
+          </div>
+          {#if detail?.description}<p>{detail.description}</p>{/if}
+          <p>{selectedCodex.scans == null ? 'Scans inconnus' : count.format(selectedCodex.scans) + ' scans'}
+            {#if selectedCodex.required != null} / {count.format(selectedCodex.required)} requis{/if}</p>
+        </div>
+        {#if detail?.wiki_page || selectedCodex.wiki_page}
+          <button type="button" aria-label="Ouvrir sur le Wiki" onclick={() => openWiki(detail?.wiki_page ?? selectedCodex.wiki_page)}>↗ Wiki</button>
+        {/if}
         <button type="button" aria-label="Fermer la fiche" onclick={closeCodexDetail}>×</button>
       </header>
-      <div class="mastery-dialog-body">
-        <p>{factionLabel(selectedCodex.faction)} · {selectedCodex.scans == null ? 'Scans inconnus' : count.format(selectedCodex.scans) + ' scans'}
-          {#if selectedCodex.required != null} / {count.format(selectedCodex.required)} requis{/if}</p>
+      <div class="mastery-dialog-body enemy-body">
         {#if busy}<p role="status">Chargement de la fiche du Codex…</p>
         {:else if detail}
-          {#if detail.class}<p>Classe · {detail.class}</p>{/if}
-          {#if detail.base_level != null}<p>Niveau de base · {count.format(detail.base_level)}</p>{/if}
-          {#if detail.description}<p>{detail.description}</p>{/if}
           {#if detail.tiles.length}<p>Environnements · {detail.tiles.join(', ')}</p>{/if}
           {#if detail.missions.length}<p>Missions · {detail.missions.join(', ')}</p>{/if}
         {/if}
-        {#if selectedCodex.planets.length}<p>Planètes · {selectedCodex.planets.join(', ')}</p>{/if}
-        {#if detail?.wiki_page || selectedCodex.wiki_page}
-          <button type="button" onclick={() => openWiki(detail?.wiki_page ?? selectedCodex.wiki_page)}>Ouvrir sur le Wiki</button>
+        {#if selectedCodex.planets.length}
+          <h3>Zones d’apparition</h3>
+          <p class="planet-label">Planètes de la faction</p>
+          <ul class="codex-planets">{#each selectedCodex.planets as planet}<li>{planet}</li>{/each}</ul>
+        {/if}
+        {#if enemyDrops}
+          <section class="codex-drops">
+            <h3>Butin</h3>
+            {#await enemyDrops}
+              <p role="status">Chargement du butin…</p>
+            {:then result}
+              {#if result.rows.length}
+                <table>
+                  <thead><tr><th>Objet</th><th>Source</th><th>Rareté et chance</th></tr></thead>
+                  <tbody>
+                    {#each result.rows.slice(0, 40) as row}
+                      <tr><td>{row.item}</td><td>{row.place}</td>
+                        <td data-rarity={row.rarity}>{dropRarities[row.rarity] ?? row.rarity ?? ''}
+                          {#if row.chance != null}<strong>{dropChance.format(row.chance)} %</strong>{/if}
+                        </td></tr>
+                    {/each}
+                  </tbody>
+                </table>
+                <footer>
+                  {#if result.total > 40}<span>40 sur {count.format(result.total)}</span>{/if}
+                  <button type="button" onclick={() => onSources({ name: enemyQuery, mode: 'place', exact: false })}>Tout rechercher dans le Wiki</button>
+                </footer>
+              {:else}<p role="status">Aucune table de butin pour cette source.</p>{/if}
+            {:catch}
+              <p role="status">Données de butin indisponibles pour le moment.</p>
+            {/await}
+          </section>
         {/if}
       </div>
     {/if}
@@ -2420,6 +2465,37 @@
   .mastery-dialog-header span { color: var(--muted); }
   .dialog-art { flex: 0 0 auto; display: grid; place-items: center; inline-size: 108px; block-size: 108px; background: var(--control); border: 1px solid var(--border); border-radius: .42rem; }
   .mastery-dialog-body { padding: 1rem; }
+  .mastery-dialog-header.codex-header { align-items: flex-start; gap: .75rem; border: 0; padding-block-end: 0; }
+  .codex-header .codex-identity { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  .codex-header h2 { margin: 0; font-size: 1.45rem; }
+  .codex-header h2:focus { outline: none; }
+  .codex-header p { margin: .25rem 0 0; line-height: 1.3; font-size: .88rem; }
+  .codex-header > button { padding: .2rem; background: transparent; border: 0; font-size: .85rem; white-space: nowrap; color: var(--muted); }
+  .codex-header > button:hover { color: var(--accent); }
+  .codex-tags, .codex-planets { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: .35rem 0 0; list-style: none; }
+  .codex-tags span { padding: .15rem .4rem; border-radius: .25rem; font: 700 .7rem var(--mastery-display); text-transform: uppercase; background: var(--control); color: var(--accent); }
+  .codex-tags span:first-child { color: var(--success); }
+  .codex-planets li { border: 1px solid var(--border); border-radius: .35rem; padding: .1rem .375rem; color: var(--muted); font-size: .83rem; }
+  .enemy-body { padding-block-start: .55rem; }
+  .enemy-body .planet-label { margin: .25rem 0; text-transform: uppercase; font-size: .75rem; letter-spacing: .05em; }
+  .enemy-body h3 { font-size: 1rem; }
+  @media (max-width: 520px) {
+    .codex-header .dialog-art { display: none; }
+  }
+  .mastery-dialog[aria-labelledby="codex-entry-heading"] { inline-size: min(41.33rem, calc(100vw - 2rem)); }
+  .codex-drops table { inline-size: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: .6rem; overflow: hidden; font-size: .875rem; overflow-wrap: anywhere; }
+  .codex-drops tr:last-child td { border-block-end: 0; }
+  .codex-drops :is(th, td) { padding: .25rem .6rem; text-align: start; border-block-end: 1px solid var(--border); }
+  .codex-drops td:nth-child(2) { color: var(--muted); }
+  .codex-drops td:last-child { color: var(--muted); font-weight: 600; }
+  .codex-drops td:is([data-rarity=Rare], [data-rarity=Legendary]) { color: var(--accent); }
+  .codex-drops td[data-rarity=Common] { color: #be965e; }
+  .codex-drops footer button { font-size: .8rem; padding: .4rem .65rem; }
+  .codex-drops th { color: var(--muted); background: var(--control); font-size: .75rem; text-transform: uppercase; }
+  .codex-drops :is(th, td):last-child { text-align: end; }
+  .codex-drops strong { color: var(--accent); margin-inline-start: .35rem; white-space: nowrap; }
+  .codex-drops footer { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-block-start: .5rem; }
+  .codex-drops button { margin-inline-start: auto; }
   .mastery-dialog-body h3 { margin-block: .9rem .35rem; font-family: var(--mastery-display); }
   .mastery-dialog-body details { margin-block: .75rem; }
   .mastery-dialog-body summary { cursor: pointer; }
