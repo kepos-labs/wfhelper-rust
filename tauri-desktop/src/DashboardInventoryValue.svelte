@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { inventoryValue } from './inventoryValue.js';
 
+  let { showSettings, children } = $props();
   const scopeKey = 'wfhelper-dashboard-inventory-value-scope';
   const number = new Intl.NumberFormat('fr-FR');
   let scope = $state('prime');
@@ -59,11 +60,13 @@
 </script>
 
 <article class="inventory-value-widget">
-  <label for="dashboard-stock-value-scope">Périmètre de la valeur du stock</label>
-  <select id="dashboard-stock-value-scope" value={scope} onchange={chooseScope}>
-    <option value="prime">Pièces Prime</option>
-    <option value="tradable">Objets répertoriés au Marché</option>
-  </select>
+  {#if showSettings}
+    <label for="dashboard-stock-value-scope">Périmètre de la valeur du stock</label>
+    <select id="dashboard-stock-value-scope" value={scope} onchange={chooseScope}>
+      <option value="prime">Pièces Prime</option>
+      <option value="tradable">Objets répertoriés au Marché</option>
+    </select>
+  {/if}
   {#if warning}<p class="notice" role="status">{warning}</p>{/if}
   {#if totals?.counted}
     <dl>
@@ -81,7 +84,7 @@
   {:else if busy}
     <p>Lecture du stock et des cotations…</p>
   {:else}
-    <p>Aucune estimation disponible. Tu peux charger les cotations dans l’Inventaire.</p>
+    {@render children()}
   {/if}
 </article>
 

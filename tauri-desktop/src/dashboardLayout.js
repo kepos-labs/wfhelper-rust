@@ -1,21 +1,21 @@
 export const DASHBOARD_WIDGETS = {
   cycles: 'Cycles',
   fissures: 'Fissures',
-  baro: 'Baro Ki’Teer',
   foundry: 'Fabrications prêtes',
-  goals: 'Objectifs de fabrication',
-  masteryGoals: 'Objectifs de Maîtrise',
-  inventoryValue: 'Valeur du stock',
   marketAlerts: 'Alertes du Marché',
+  masteryGoals: 'Objectifs de Maîtrise',
+  baro: 'Baro Ki’Teer',
+  inventoryValue: 'Valeur du stock',
   trades: 'Résumé des échanges',
   mission: 'Dernière mission',
   arbitration: 'Arbitrages récents',
+  goals: 'Objectifs de fabrication',
 };
 
 const ids = Object.keys(DASHBOARD_WIDGETS);
 const history = ['trades', 'mission', 'arbitration'];
 export const DASHBOARD_PRESETS = [
-  { id: 'daily', label: 'Quotidien', order: ids, hidden: [] },
+  { id: 'daily', label: 'Quotidien', order: ids, hidden: ['goals'] },
   {
     id: 'relics', label: 'Reliques', order: ['fissures'],
     hidden: ['foundry', 'goals', 'masteryGoals', 'inventoryValue', 'marketAlerts', ...history],
@@ -33,7 +33,7 @@ function knownIds(value) {
 }
 
 function normalizeDashboardLayout(layout) {
-  const hidden = knownIds(layout?.hidden);
+  const hidden = layout == null ? ['goals'] : knownIds(layout.hidden);
   const spans = Object.fromEntries(ids.map(id => {
     const span = layout?.spans?.[id];
     return [id, dashboardSpans(id).includes(span) ? span : id === 'arbitration' ? 'full' : 1];

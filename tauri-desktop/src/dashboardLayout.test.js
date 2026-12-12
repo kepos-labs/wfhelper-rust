@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, planDashboardColumns, updateDashboardLayout } from './dashboardLayout.js';
 
+test('new dashboards follow the ten Electron widgets while existing foundry goals stay visible', () => {
+  const fresh = normalizeDashboardLayouts(null).wide;
+  assert.deepEqual(fresh.order.filter(id => !fresh.hidden.includes(id)), [
+    'cycles', 'fissures', 'foundry', 'marketAlerts', 'masteryGoals', 'baro', 'inventoryValue', 'trades', 'mission', 'arbitration',
+  ]);
+  const saved = normalizeDashboardLayouts({ order: ['goals', 'cycles'], hidden: [] });
+  assert.equal(saved.wide.order[0], 'goals');
+  assert(!saved.wide.hidden.includes('goals'));
+});
+
 test('legacy saved layouts migrate order and hidden widgets while keeping two independent size profiles', () => {
   const layouts = normalizeDashboardLayouts({ order: ['fissures', 'old', 'fissures'], hidden: ['cycles', 'old'] });
   assert.equal(layouts.narrow.order[0], 'fissures');

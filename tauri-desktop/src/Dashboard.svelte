@@ -6,7 +6,7 @@
   import DashboardInventoryValue from './DashboardInventoryValue.svelte';
   import { DASHBOARD_PRESETS, DASHBOARD_WIDGETS as labels, dashboardLayoutForPreset, dashboardSpans, normalizeDashboardLayouts, planDashboardColumns, updateDashboardLayout } from './dashboardLayout.js';
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
-  import { worldDate, remaining } from './worldDisplay.js';
+  import { worldDate, remaining, secondsRemaining } from './worldDisplay.js';
   import { arbitrationOutcome, latestHistoryRows } from './dashboardHistory.js';
   import { cycleDisplay } from './worldCycles.js';
   import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, readFissureMode } from './worldFissures.js';
@@ -43,6 +43,37 @@
     return normalizeDashboardLayouts(null);
   }
 
+  let editing = $state(false);
+  let settingsFor = $state(null);
+  let previousLayouts = $state.raw(null);
+  const limitKeys = {
+    foundry: 'wfhelper-dashboard-foundry-limit',
+    marketAlerts: 'wfhelper-dashboard-market-alert-limit',
+    masteryGoals: 'wfhelper-dashboard-mastery-goal-limit',
+    arbitration: 'wfhelper-dashboard-arbitration-limit',
+  };
+  function readLimit(key) {
+    try {
+      const saved = Number(localStorage.getItem(key));
+      if (Number.isInteger(saved) && saved >= 1 && saved <= 20) return saved;
+    } catch {}
+    return 5;
+  }
+  let limits = $state(Object.fromEntries(Object.entries(limitKeys).map(([id, key]) => [id, readLimit(key)])));
+  function changeLimit(section, input) {
+    if (!input.validity.valid || !Number.isInteger(input.valueAsNumber)) {
+      input.value = section === 'fissures' ? fissureOptions.limit : limits[section];
+      return;
+    }
+    if (section === 'fissures') {
+      saveFissureOptions({ ...fissureOptions, limit: input.valueAsNumber });
+      return;
+    }
+    limits[section] = input.valueAsNumber;
+    try { localStorage.setItem(limitKeys[section], input.value); }
+    catch { layoutError = 'Nombre de lignes conservé pour cette session.'; }
+  }
+
   let layouts = $state.raw(loadLayouts());
   let fissureOptions = $state.raw(loadFissureOptions());
   let fissureMode = $state(readFissureMode());
@@ -76,7 +107,7 @@
   const monthlyTrades = $derived(tradeHistory && summarizeTradeMonth(tradeHistory.rows ?? [], tradeMonth));
   const latestTrades = $derived(latestHistoryRows(tradeHistory, 3));
   const lastMission = $derived(latestHistoryRows(activityHistory.missions)[0]);
-  const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, 5));
+  const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, limits.arbitration));
   const duration = (seconds) => Number.isFinite(seconds) && seconds >= 0
     ? `${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s` : null;
 
@@ -97,7 +128,12 @@
   }
 
   function saveLayout(next) {
-    layouts = { ...layouts, [breakpoint]: next };
+    previousLayouts = layouts;
+    persistLayouts({ ...layouts, [breakpoint]: next });
+  }
+
+  function persistLayouts(next) {
+    layouts = next;
     try {
       localStorage.setItem(preference, JSON.stringify(layouts));
       layoutError = '';
@@ -185,8 +221,18 @@
 
 <div class="dashboard-width">
 <header class="dashboard-heading">
-  <div><h1>Tableau de bord</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}</p></div>
-  <button type="button" onclick={refreshDashboard} disabled={busy || foundryBusy}>Actualiser</button>
+  <h1>Tableau de bord</h1>
+  <div class="layout-actions">
+    <button type="button" onclick={refreshDashboard} disabled={busy || foundryBusy}
+      title={data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + worldDate.format(data.source) : 'État du monde · PC'}>Actualiser</button>
+    <button type="button" aria-pressed={editing} onclick={() => { editing = !editing; settingsFor = null; }}>
+      {editing ? 'Terminer' : 'Modifier la disposition'}
+    </button>
+    {#if editing}
+      <button type="button" disabled={!previousLayouts} onclick={() => { persistLayouts(previousLayouts); previousLayouts = null; }}>Annuler la modification</button>
+      <button type="button" onclick={() => saveLayout(dashboardLayoutForPreset('daily'))}>Réinitialiser la vue</button>
+    {/if}
+  </div>
 </header>
 
 {#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
@@ -199,8 +245,14 @@
   {/each}
 {/if}
 
+{#if editing}
+  <div class="restore-widgets">
+    {#each layout.hidden as id (id)}
+      <button type="button" onclick={() => editLayout(id, 'toggle')}>{labels[id]} · Restaurer</button>
+    {/each}
+  </div>
 <details class="layout-options">
-  <summary>Disposition</summary>
+  <summary>Ordre, colonnes et préréglages</summary>
   <div class="presets" role="group" aria-label="Préréglages de disposition">
     {#each DASHBOARD_PRESETS as preset (preset.id)}
       <button type="button" onclick={() => saveLayout(dashboardLayoutForPreset(preset.id))}>{preset.label}</button>
@@ -232,26 +284,9 @@
       </div>
     {/each}
   </fieldset>
-  {#if sections.includes('fissures')}
-    <fieldset class="fissure-options">
-      <legend>Carte Fissures</legend>
-      <label>Nombre de fissures affichées <input type="number" min="1" max="20" value={fissureOptions.limit}
-        onchange={(event) => {
-          const number = event.currentTarget.valueAsNumber;
-          if (Number.isInteger(number) && number >= 1 && number <= 20) saveFissureOptions({ ...fissureOptions, limit: number });
-          else event.currentTarget.value = fissureOptions.limit;
-        }}></label>
-      <div role="group" aria-label="Ères affichées">
-        {#each fissureEras as era (era)}
-          <label><input type="checkbox" checked={!fissureOptions.hidden.includes(era)}
-            onchange={(event) => saveFissureOptions({ ...fissureOptions,
-              hidden: event.currentTarget.checked ? fissureOptions.hidden.filter(item => item !== era) : [...fissureOptions.hidden, era] })}>{era}</label>
-        {/each}
-      </div>
-    </fieldset>
-  {/if}
-  {#if layoutError}<p role="status">{layoutError}</p>{/if}
 </details>
+{/if}
+{#if layoutError}<p role="status">{layoutError}</p>{/if}
 
 <div class="dashboard-grid" bind:this={grid}>
 {#if breakpoint === 'wide'}
@@ -283,13 +318,28 @@
   </button>
 {/snippet}
 
+{#snippet emptyWidget(message, label, action)}
+  <div class="empty-widget">
+    <p>{message}</p>
+    <button type="button" onclick={action}>{label}</button>
+  </div>
+{/snippet}
+
 {#snippet dashboardWidget(section)}
   <section class="dashboard-block" data-span={layout.spans[section]} aria-label={labels[section]}>
     <header>
       <img src={NAV_ICON_URLS[widgetIcons[section]]} alt="" width="17" height="17" />
-      {#if section === 'fissures'}
-        <div class="widget-title"><h2>{labels[section]}</h2><p>{FISSURE_MODES[fissureMode]}</p></div>
-      {:else}<h2>{labels[section]}</h2>{/if}
+      <h2>{labels[section]}</h2>
+      {#if editing}
+        <div class="widget-tools">
+          {#if section in limitKeys || section === 'fissures' || section === 'inventoryValue'}
+            <button type="button" aria-label={'Réglages · ' + labels[section]} aria-expanded={settingsFor === section}
+              onclick={() => { settingsFor = settingsFor === section ? null : section; }}>⚙</button>
+          {/if}
+          <button type="button" disabled={sections.length === 1} aria-label={'Masquer · ' + labels[section]}
+            onclick={() => { settingsFor = null; editLayout(section, 'toggle'); }}>×</button>
+        </div>
+      {/if}
       {#if section === 'cycles'}
         {@render widgetAction('Voir les cycles', () => openWorld('Cycles'))}
       {:else if section === 'fissures'}
@@ -310,6 +360,24 @@
         {@render widgetAction(destinations[section][1], () => openHistory(destinations[section][0]))}
       {/if}
     </header>
+    {#if section === 'fissures'}<p class="widget-subtitle">{FISSURE_MODES[fissureMode]}</p>{/if}
+    {#if editing && settingsFor === section && section !== 'inventoryValue'}
+      <fieldset class="widget-settings" class:fissure-options={section === 'fissures'}>
+        <legend>{labels[section]}</legend>
+        <label>Nombre de lignes <input type="number" min="1" max="20" required
+          value={section === 'fissures' ? fissureOptions.limit : limits[section]}
+          onchange={(event) => changeLimit(section, event.currentTarget)}></label>
+        {#if section === 'fissures'}
+          <div role="group" aria-label="Ères affichées">
+            {#each fissureEras as era (era)}
+              <label><input type="checkbox" checked={!fissureOptions.hidden.includes(era)}
+                onchange={(event) => saveFissureOptions({ ...fissureOptions,
+                  hidden: event.currentTarget.checked ? fissureOptions.hidden.filter(item => item !== era) : [...fissureOptions.hidden, era] })}>{era}</label>
+            {/each}
+          </div>
+        {/if}
+      </fieldset>
+    {/if}
     {#if section === 'arbitration' && arbitrationWarning}
       <p class="notice" role="status">{activityHistory.arbitrations ? 'Dernier historique valide conservé · ' : ''}{arbitrationWarning}</p>
     {/if}
@@ -324,14 +392,14 @@
             {/each}
           </ul>
         {:else}
-          <p>{data ? 'Aucun cycle renseigné.' : 'Relevé des cycles indisponible.'}</p>
+          {@render emptyWidget(data ? 'Aucun cycle renseigné.' : 'Relevé des cycles indisponible.', 'Ouvrir Monde', () => openWorld('Cycles'))}
         {/if}
       {:else if section === 'fissures'}
         {#if fissures.length}
           <ul class="widget-rows">
             {#each fissures.slice(0, fissureOptions.limit) as row}
-              <li><strong class="era-badge">{row.tier}</strong><span>{row.mission} · {row.node}</span>
-                <time>{remaining(row.end, now)}</time></li>
+              <li><strong class="era-badge" data-era={row.tier}>{row.tier}</strong><span>{row.mission} · {row.node}</span>
+                <time>{secondsRemaining(row.end, now)}</time></li>
             {/each}
           </ul>
           {#if fissures.length > fissureOptions.limit}
@@ -339,7 +407,7 @@
             <button type="button" class="widget-more" onclick={() => openWorld('Fissures')}>+ {overflow} {overflow === 1 ? 'autre fissure' : 'autres fissures'}</button>
           {/if}
         {:else}
-          <p>{data ? 'Aucune fissure active dans ce relevé.' : 'Relevé des fissures indisponible.'}</p>
+          {@render emptyWidget(data ? 'Aucune fissure pour ces filtres.' : 'Relevé des fissures indisponible.', 'Ouvrir Monde', () => openWorld('Fissures'))}
         {/if}
       {:else if section === 'baro'}
         {#if visit}
@@ -348,17 +416,17 @@
             <p>{now < visit.start ? 'Arrivée dans ' + remaining(visit.start, now)
               : baroPresent ? 'Départ dans ' + remaining(visit.end, now) : 'Visite terminée'}</p>
           </article>
-        {:else}<p>Visite indisponible dans ce relevé.</p>{/if}
+        {:else}{@render emptyWidget('Visite indisponible dans ce relevé.', 'Ouvrir Monde', () => openWorld('Baro'))}{/if}
       {:else if section === 'foundry'}
         {#if foundryBusy && !foundry}<p role="status">Chargement de la fonderie…</p>
-        {:else if foundry?.source == null}<p>Instantané d’inventaire indisponible.</p>
+        {:else if foundry?.source == null}{@render emptyWidget('Instantané d’inventaire indisponible.', 'Ouvrir la Fonderie', () => openFoundry('En cours'))}
         {:else}
-          {#each ready.slice(0, 5) as order}
+          {#each ready.slice(0, limits.foundry) as order}
             <article><h3>{order.name}</h3><p>Prête depuis le {worldDate.format(order.deadline)}</p></article>
           {:else}
-            <p>Aucune fabrication prête dans l’instantané du {worldDate.format(foundry.source * 1000)}.</p>
+            {@render emptyWidget('Aucune fabrication prête dans l’instantané du ' + worldDate.format(foundry.source * 1000) + '.', 'Ouvrir la Fonderie', () => openFoundry('En cours'))}
           {/each}
-          {#if ready.length > 5}<p>{number.format(ready.length)} fabrications prêtes au total.</p>{/if}
+          {#if ready.length > limits.foundry}<p>{number.format(ready.length)} fabrications prêtes au total.</p>{/if}
         {/if}
       {:else if section === 'goals'}
         {#if foundryBusy && !foundry}<p role="status">Chargement des objectifs…</p>
@@ -372,11 +440,17 @@
           {#if foundry.goals.length > 5}<p>{number.format(foundry.goals.length)} objectifs enregistrés au total.</p>{/if}
         {/if}
       {:else if section === 'masteryGoals'}
-        <DashboardMasteryGoals bind:this={goalsWidget} />
+        <DashboardMasteryGoals limit={limits.masteryGoals} bind:this={goalsWidget}>
+          {@render emptyWidget('Aucun objectif de Maîtrise épinglé.', 'Ouvrir Maîtrise', openMasteryGoals)}
+        </DashboardMasteryGoals>
       {:else if section === 'inventoryValue'}
-        <DashboardInventoryValue bind:this={valueWidget} />
+        <DashboardInventoryValue showSettings={editing && settingsFor === section} bind:this={valueWidget}>
+          {@render emptyWidget('Aucune estimation disponible. Charge les cotations dans l’Inventaire.', 'Ouvrir l’Inventaire', () => openHistory('Inventaire'))}
+        </DashboardInventoryValue>
       {:else if section === 'marketAlerts'}
-        <DashboardMarketAlerts observed={marketObservations} {now} {openMarket} />
+        <DashboardMarketAlerts limit={limits.marketAlerts} observed={marketObservations} {now} {openMarket}>
+          {@render emptyWidget('Aucune alerte configurée dans les favoris du Marché.', 'Ouvrir le Marché', () => openMarket(null))}
+        </DashboardMarketAlerts>
       {:else if section === 'trades'}
         <article class="trade-summary">
           <h3>Ce mois-ci · {monthLabel}</h3>
@@ -388,7 +462,7 @@
             </dl>
             <p>{number.format(monthlyTrades.sales)} vente(s) · {number.format(monthlyTrades.purchases)} achat(s){monthlyTrades.swaps ? ' · ' + number.format(monthlyTrades.swaps) + ' troc(s)' : ''}</p>
           {:else}
-            <p>{tradeHistory ? 'Aucun échange enregistré ce mois-ci.' : 'Aucun historique d’échanges chargé.'}</p>
+            {@render emptyWidget(tradeHistory ? 'Aucun échange enregistré ce mois-ci.' : 'Aucun historique d’échanges chargé.', 'Ouvrir les échanges', () => openHistory('Analyse des échanges'))}
           {/if}
           {#if latestTrades.length}
             <details>
@@ -415,7 +489,7 @@
             <p>{worldDate.format(lastMission.date)}{BigInt(lastMission.count) > 1n ? ' · ' + number.format(BigInt(lastMission.count)) + ' missions groupées' : ''}</p>
             <p>{number.format(BigInt(lastMission.credits))} crédits · {number.format(BigInt(lastMission.endo))} Endo</p>
           </article>
-        {:else}<p>{activityHistory.missions ? 'Aucune mission dans cet historique.' : 'Aucun historique de missions chargé.'}</p>{/if}
+        {:else}{@render emptyWidget(activityHistory.missions ? 'Aucune mission dans cet historique.' : 'Aucun historique de missions chargé.', 'Ouvrir Missions', () => openHistory('Missions'))}{/if}
       {:else if section === 'arbitration'}
         {#each recentRuns as run (run.id)}
           <article>
@@ -423,7 +497,7 @@
             <p>{[worldDate.format(run.date), duration(run.duration), arbitrationOutcome(run)].filter(Boolean).join(' · ')}</p>
             <p>{number.format(run.rotations)} rotations{run.vitus == null ? '' : ' · ' + number.format(run.vitus) + ' Essence Vitus'}</p>
           </article>
-        {:else}<p>{activityHistory.arbitrations ? 'Aucun arbitrage dans cet historique.' : 'Aucun historique d’arbitrages chargé.'}</p>{/each}
+        {:else}{@render emptyWidget(activityHistory.arbitrations ? 'Aucun arbitrage dans cet historique.' : 'Aucun historique d’arbitrages chargé.', 'Ouvrir Analyse de partie', () => openHistory('Analyse de partie'))}{/each}
       {/if}
     </div>
   </section>
@@ -434,9 +508,16 @@
   .layout-options summary { width: fit-content; color: var(--accent); cursor: pointer; }
   .presets { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
   .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; min-inline-size: 0; border: 1px solid var(--border); }
-  .fissure-options { margin-block-start: .55rem; }
+  .layout-actions, .restore-widgets, .widget-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .layout-actions button, .restore-widgets button { font-size: .82rem; padding: .35rem .65rem; }
+  .restore-widgets:not(:empty) { margin-block-start: .65rem; }
+  .widget-tools { margin-inline-start: auto; }
+  .widget-tools button { padding: .18rem .42rem; }
+  .widget-tools + .widget-open { margin-inline-start: 0; }
+  .widget-settings { min-inline-size: 0; padding: .5rem; border: 1px solid var(--accent); border-radius: .4rem; font-size: .82rem; }
+  .widget-settings label { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+  .widget-settings input[type=number] { inline-size: 4.5rem; }
   .fissure-options > div { display: flex; flex-wrap: wrap; gap: .3rem .6rem; }
-  .fissure-options input[type="number"] { inline-size: 4.5rem; }
   .module-option { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(2, auto); align-items: center; gap: .45rem; }
   .module-option:has(select) { grid-template-columns: auto minmax(0, 1fr) repeat(3, auto); }
   .module-option:has(select + select) { grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); }
@@ -444,9 +525,10 @@
   .module-option label { padding-block: .35rem; }
   .module-option button { min-inline-size: 2rem; }
   .dashboard-width { container: dashboard / inline-size; max-inline-size: 1280px; margin-inline: auto; }
-  .dashboard-heading { align-items: end; }
+  .dashboard-heading { align-items: center; flex-wrap: wrap; }
+  .dashboard-heading h1 { margin: 0; }
   .dashboard-grid { --dashboard-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-block-start: 1rem; }
-  .dashboard-block { min-inline-size: 0; min-block-size: 160px; padding: .75rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
+  .dashboard-block { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 160px; padding: .75rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   /* Match LAYOUT_NARROW_MAX_PX in the Electron layout registry. */
   @container dashboard (inline-size > 1100px) {
     .dashboard-grid { --dashboard-layout-mode: wide; }
@@ -457,17 +539,27 @@
   .dashboard-block header img { object-fit: contain; filter: var(--app-icon-filter, none); opacity: .8; }
   .dashboard-block h2 { min-inline-size: 0; margin: 0; font: 650 1.05rem var(--electron-display, system-ui); }
   .widget-open { display: grid; place-items: center; min-inline-size: 1.75rem; min-block-size: 1.75rem; margin-inline-start: auto; padding: .2rem; }
-  .dashboard-cards { display: grid; gap: .35rem; margin-block-start: .5rem; }
+  .dashboard-cards { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .35rem; margin-block-start: .5rem; }
+  .dashboard-cards:has(.empty-widget) { align-content: center; }
+  .empty-widget { text-align: center; font-size: .8rem; }
+  .empty-widget p { margin: 0; }
+  .empty-widget button { padding: .25rem; border: 0; background: transparent; color: var(--accent); }
   .dashboard-cards article { padding: .3rem 0; border-block-end: 1px solid var(--border); }
   .dashboard-cards article:last-child { border-block-end: 0; }
   .widget-rows { list-style: none; margin: 0; padding: 0; }
-  .widget-title p { margin: 0; color: var(--muted); font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; }
+  .widget-subtitle { margin: .35rem 0 0; color: var(--muted); font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; }
   .widget-rows li { display: flex; align-items: baseline; gap: .45rem; padding-block: .3rem; border-block-end: 1px solid var(--border); }
   .widget-rows li:last-child { border-block-end: 0; }
   .widget-rows li span { flex: 1; min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; }
   .widget-rows time { flex-shrink: 0; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
   .widget-rows .urgent { color: var(--warning); }
-  .widget-rows .era-badge { min-inline-size: 3.3rem; text-align: center; background: var(--control); border-radius: .25rem; color: var(--accent); }
+  .widget-rows .era-badge { min-inline-size: 3rem; text-align: center; border-radius: .25rem; color: var(--accent); background: color-mix(in srgb, currentColor 12%, transparent); font-size: .8rem; }
+  .era-badge[data-era=Lith] { color: var(--success); }
+  .era-badge[data-era=Meso] { color: var(--muted); }
+  .era-badge[data-era=Neo] { color: inherit; }
+  .era-badge[data-era=Requiem] { color: var(--danger); }
+  .era-badge[data-era=Omnia] { color: #2dd4bf; }
+  .dashboard-block[aria-label=Fissures] li { font-size: .875rem; border: 0; padding-block: .25rem; }
   .widget-more { justify-self: end; padding: .15rem .3rem; border: 0; background: transparent; color: var(--accent); }
   .trade-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .6rem; }
   .trade-summary dd { margin: .2rem 0 0; font-size: 1.15rem; font-weight: 650; overflow-wrap: anywhere; }

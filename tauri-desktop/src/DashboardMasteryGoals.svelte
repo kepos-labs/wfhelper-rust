@@ -5,13 +5,11 @@
   import { masteryGoalSummary, masteryObjectiveRows } from './masteryPlanner.js';
   import { watchMasteryInventory } from './masteryInventoryWatch.js';
 
-  const limitKey = 'wfhelper-dashboard-mastery-goal-limit';
-  const limits = [3, 5, 10, 20];
+  let { limit, children } = $props();
   const count = new Intl.NumberFormat('fr-FR');
   let saved = $state.raw({ ids: [], keep: [] });
   let snapshot = $state.raw(null);
   let busy = $state(false);
-  let limit = $state(5);
   let warning = $state('');
   let closed = false;
   const trusted = $derived(snapshot?.source != null && !snapshot?.warning);
@@ -24,11 +22,6 @@
       saved = decodeMasteryPins(localStorage.getItem(masteryPinKey));
       warning = '';
     } catch { warning = 'Les objectifs épinglés ne peuvent pas être lus.'; }
-  }
-
-  function chooseLimit(event) {
-    limit = Number(event.currentTarget.value);
-    try { localStorage.setItem(limitKey, String(limit)); } catch {}
   }
 
   export async function refresh() {
@@ -55,10 +48,6 @@
 
   onMount(() => {
     readPins();
-    try {
-      const savedLimit = Number(localStorage.getItem(limitKey));
-      if (limits.includes(savedLimit)) limit = savedLimit;
-    } catch {}
     function sync(event) {
       if (event.key === null || event.key === masteryPinKey) {
         readPins();
@@ -93,10 +82,6 @@
   {:else if summary.rows.length}
     <p>{count.format(summary.rows.length)} objectif(s) épinglé(s) ·
       {summary.ready == null ? 'Fabrication à confirmer' : count.format(summary.ready) + ' prêt(s) à fabriquer'}</p>
-    <label for="dashboard-mastery-goal-limit">Nombre de lignes</label>
-    <select id="dashboard-mastery-goal-limit" value={limit} onchange={chooseLimit}>
-      {#each limits as option}<option value={option}>{option}</option>{/each}
-    </select>
     <ul>
       {#each summary.rows.slice(0, limit) as item (item.id)}
         <li>
@@ -107,15 +92,16 @@
       {/each}
     </ul>
   {:else if !warning}
-    <p>Aucun objectif de Maîtrise épinglé.</p>
+    {#if !saved.ids.length}<small>0 épinglé · 0 prêt à fabriquer</small>{/if}
+    {@render children()}
   {/if}
 </article>
 
 <style>
+  .mastery-goals-widget small { display: block; color: var(--muted); text-transform: uppercase; margin-bottom: 1rem; }
   .mastery-goals-widget ul { margin: .55rem 0 0; padding: 0; list-style: none; }
   .mastery-goals-widget li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .25rem;
     padding: .5rem 0; border-top: 1px solid var(--border); }
   .mastery-goals-widget li span { font-size: .88rem; color: var(--muted); }
   .mastery-goals-widget li strong { overflow-wrap: anywhere; }
-  .mastery-goals-widget select { margin-inline-start: .45rem; }
 </style>
