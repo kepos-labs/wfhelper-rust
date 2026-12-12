@@ -1,4 +1,3 @@
-use crate::fetch_bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -10,7 +9,9 @@ use wfhelper_rust::drops::{self, DropKind, DropRow, DropTable, SearchMode};
 #[path = "wiki_codex.rs"]
 mod codex;
 
-const DROP_TABLES: &str = "https://drops.warframestat.us/data/all.json";
+#[path = "wiki_cache.rs"]
+mod cache;
+pub(crate) use cache::WikiCatalog;
 const PAGE_SIZE: usize = 60;
 const VEILBREAKER_SOURCE: &str = "https://www.warframe.com/en/patch-notes/pc/35-0-0";
 static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
@@ -132,9 +133,6 @@ fn item_links(app: &tauri::AppHandle, query: &str) -> Option<ItemLinks<'static>>
     (inventory.is_some() || mastery.is_some()).then_some(ItemLinks { inventory, mastery })
 }
 
-#[derive(Default)]
-pub(crate) struct WikiCatalog(Option<(DropTable, RelicTables)>);
-
 type RelicTables = BTreeMap<String, BTreeMap<Refinement, Vec<RelicReward>>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -216,6 +214,8 @@ struct Row<'a> {
 
 #[derive(Serialize)]
 struct Page<'a> {
+    stale: bool,
+    checked_at: Option<u64>,
     rows: Vec<Row<'a>>,
     total: usize,
     page: usize,
@@ -328,14 +328,9 @@ pub(crate) async fn wiki_search(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<WikiCatalog>>();
         let mut state = state.lock().map_err(|error| error.to_string())?;
-        if reload || state.0.is_none() {
-            let bytes = fetch_bytes(DROP_TABLES, 32 * 1024 * 1024)?;
-            let json = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            let mut catalog = drops::parse(&json)?;
-            drops::add_bundled_sources(&mut catalog)?;
-            state.0 = Some((catalog, relic_tables(&json)));
-        }
-        let (table, relics) = state.0.as_ref().ok_or("Catalogue indisponible.")?;
+        let directory = app.path().app_cache_dir().ok();
+        let cached = state.get(directory.as_deref(), reload)?;
+        let (table, relics) = (&cached.table, &cached.relics);
         let query = if mode == SearchMode::Item && exact == Some(true) {
             item_id
                 .as_deref()
@@ -374,6 +369,8 @@ pub(crate) async fn wiki_search(
             .map(|row| row_detail(row, relics))
             .collect();
         serde_json::to_value(Page {
+            stale: cached.stale,
+            checked_at: cached.checked_at,
             rows,
             total: result.total,
             page,

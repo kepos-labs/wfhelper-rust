@@ -182,6 +182,9 @@
   <button disabled={busy || !submitted} onclick={() => search(submitted, data.page, true)}>Actualiser les tables</button>
 </header>
 
+{#if data?.stale}
+  <p role="status">{data.checked_at ? 'Actualisation indisponible · dernières tables de butin vérifiées.' : 'Tables de butin partielles · certaines sources peuvent manquer.'}</p>
+{/if}
 <search aria-label="Recherche dans les tables de butin">
   <form class="wiki-search" onsubmit={(event) => {
     event.preventDefault();
