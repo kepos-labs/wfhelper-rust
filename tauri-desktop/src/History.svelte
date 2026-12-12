@@ -6,6 +6,7 @@
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import TradeFlowChart from './TradeFlowChart.svelte';
+  import TradeCategories from './TradeCategories.svelte';
   import StatsResourcePicker from './StatsResourcePicker.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import { DEFAULT_STAT_RESOURCE_IDS, STAT_RESOURCES } from '../../config/shared/statsTypes.ts';
@@ -1042,14 +1043,9 @@
     {@render rankedItems('Objets les plus achetés', bestBought)}
   </div>
   <div class="history-pair">
-    <section class="history-panel" aria-label="Ventilation des transactions">
-      <h2>Transactions par type</h2>
-      <ul class="trade-ranking">
-        <li><span>Ventes</span><strong>{display(tradeTotals.sales)}</strong></li>
-        <li><span>Achats</span><strong>{display(tradeTotals.purchases)}</strong></li>
-        <li><span>Trocs</span><strong>{display(tradeTotals.swaps)}</strong></li>
-      </ul>
-    </section>
+    <TradeCategories {rows} />
+  </div>
+  <div class="history-pair">
     {#if usingLedger && tradePartners.length}
       <section class="history-panel" aria-label="Partenaires les plus fréquents">
         <h2>Partenaires les plus fréquents</h2>

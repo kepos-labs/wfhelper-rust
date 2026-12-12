@@ -1024,6 +1024,17 @@ async function exerciseUpgradedTradeLedger() {
         JSON.stringify(['2', '1', '40,00 p', '20,00 p'])
     `));
     console.log('Installed Windows upgrade retained the ledger and recalculated its FIFO totals.');
+    await click('.trade-range-presets button', 'Tout');
+    await waitFor('category revenue and expenses from the upgraded ledger', () => evaluate(`
+      JSON.stringify([...document.querySelectorAll('[data-analysis-type="other"] td')]
+        .map(cell => cell.textContent.trim()).slice(0, 3)) === JSON.stringify(['90', '40', '50']) &&
+      document.querySelector('[data-analysis-worth] strong')?.textContent.trim() === '90'
+    `));
+    await click('[data-analysis-types] button', 'Modifier les catégories');
+    await waitFor('the two purchases and sale share one category key', () => evaluate(`
+      document.querySelectorAll('dialog[open] input[list="analysis-category-options"]').length === 1
+    `));
+    await click('dialog[open] button', 'Fermer');
   } finally {
     await closeInstalledApp();
   }
