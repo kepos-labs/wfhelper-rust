@@ -743,6 +743,7 @@
     {:else if view === 'Monde'}
       {#await import('./World.svelte') then { default: World }}
         <World data={world} busy={worldBusy} error={worldError} refresh={refreshWorld} bind:tab={worldTab} {lookupLoadedRelic}
+          detailRevision={inventoryFileChanges + ':' + (catalogRevision ?? '')}
           onEquipment={(item) => showWikiItem('Maîtrise', item)} onSources={showItemSources} />
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>

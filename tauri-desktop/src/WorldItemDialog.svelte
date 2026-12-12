@@ -8,7 +8,7 @@
   import RelicDetail from './RelicDetail.svelte';
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
 
-  let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic } = $props();
+  let { item: original, onEquipment, onSources, onClose, lookupLoadedRelic, detailRevision } = $props();
   let path = $state.raw([]);
   const item = $derived(path.at(-1)?.parent ?? original);
   const parent = $derived(equipment?.parent && equipment.parent.id !== original.id &&
@@ -85,6 +85,9 @@
   let recipes = $state.raw([]);
   let market = $state.raw(null);
   let relic = $state.raw(null);
+  function unknownStock(previous) {
+    return previous && { ...previous, stock_known: false, counts: [0, 0, 0, 0], other: 0 };
+  }
   let relicLoading = $state(false);
   let relicQuote = $state.raw({});
   let quoteClock = $state(Date.now());
@@ -135,11 +138,13 @@
   $effect(() => {
     let active = true;
     if (relicId) {
+      // Re-read stock in place. Keeping the dialog mounted preserves grade and focus.
+      void detailRevision;
       relicLoading = true;
       void invoke('world_relic_detail', { id: item.id }).then(value => {
-        if (active) relic = value;
+        if (active) relic = value ?? unknownStock(relic);
       }).catch(() => {
-        if (active) relic = null;
+        if (active) relic = unknownStock(relic);
       }).finally(() => { if (active) relicLoading = false; });
       return () => { active = false; };
     }

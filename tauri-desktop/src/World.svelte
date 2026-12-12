@@ -35,7 +35,7 @@
   import axiIcon from '../../assets/world-icons/relic-axi.png?no-inline';
   import requiemIcon from '../../assets/world-icons/relic-requiem.png?no-inline';
 
-  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources, lookupLoadedRelic } = $props();
+  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources, lookupLoadedRelic, detailRevision } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
   const disclosuresKey = 'wfhelper-rust:world-overview-disclosures';
@@ -495,7 +495,7 @@
 {/if}
 
 {#if selectedItem}
-  <WorldItemDialog item={selectedItem} {onEquipment} {onSources} {lookupLoadedRelic} onClose={() => { selectedItem = null; }} />
+  <WorldItemDialog item={selectedItem} {onEquipment} {onSources} {lookupLoadedRelic} {detailRevision} onClose={() => { selectedItem = null; }} />
 {/if}
 
 {#snippet overviewPanel(id)}
