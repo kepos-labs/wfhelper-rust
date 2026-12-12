@@ -430,7 +430,7 @@
     if (name === 'Codex') pollCodexProfile().then(restoreOnlineCodex);
     if (name === 'Incarnon') refresh(true);
     if (name === 'Feuille de route') refresh().then(refreshRoadmapPrices);
-    if (name === 'Objectifs' && pins.length) refresh(false, true);
+    if (name === 'Objectifs') refreshObjectives();
     if (name === 'Collection' && family === setCategory && data?.incomplete_sets == null) refresh();
   }
 
@@ -796,7 +796,14 @@
   function togglePin(id) {
     const next = toggleMasteryPin(savedPins, id, collectionById.get(id)?.mastered === true);
     if (!next) { pinError = 'La liste peut contenir jusqu’à 200 objectifs.'; return; }
-    if (savePins(next) && tab === 'Objectifs' && pins.length) refresh(false, true);
+    if (savePins(next)) refreshObjectives();
+  }
+
+  let objectivesPending = false;
+  function refreshObjectives() {
+    if (tab !== 'Objectifs' || !pins.length || disposed) return;
+    if (busy) objectivesPending = true;
+    else void refresh(false, true);
   }
 
   function savePins(next) {
@@ -826,6 +833,7 @@
     if (!savePins(next)) return;
     completedPins = completedPins.filter(row => !next.ids.includes(row.id));
     if (completedPins.length) pinError = 'La liste est pleine. Retire un objectif pour restaurer les autres.';
+    refreshObjectives();
   }
 
   function mergeRoadmapPrices(snapshot, requestTime) {
@@ -922,6 +930,10 @@
       return false;
     } finally {
       busy = false;
+      if (objectivesPending) {
+        objectivesPending = false;
+        refreshObjectives();
+      }
     }
   }
 
