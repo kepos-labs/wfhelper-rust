@@ -63,6 +63,21 @@ Les autres écarts visuels, les fonctionnalités encore absentes des lots C à F
 | 6 | Lith A1 reste exceptionnelle à quatre joueurs. Le rang 10 sans ventes reste sélectionné sur 48 heures. Chez Baro, les quatre raffinements distinguent une quantité absente et un zéro observé. Preuves D:/Temp/wfh-integration-rank-1212 et D:/Temp/wfh-baro-1797075621770. Cache VPS à confirmer sur les paquets. |
 | 7 | Numéro de candidat 0.1.6. Migration depuis les paquets publics 0.1.5 ajoutée aux recettes historiques, empreintes vérifiées contre GitHub. Les résultats du candidat précédent et du ZIP local ne valent pas validation du nouveau SHA. |
 
+### Comparaison Windows du 12 décembre
+
+Exécutables optimisés construits localement avec la même chaîne GNU, référence 0.1.5 `e33ba70f` et candidat 0.1.6 `59544e1d`. Deux séries de 3 puis 5 lancements alternés par version, nouveau profil WebView2 et même petit inventaire synthétique. Médianes des huit passages, avant le correctif de relance sans inventaire. Le temps de démarrage inclut la connexion de l’outil de mesure à WebView2. Les séries donnent des tendances opposées, donc la différence de démarrage ne prouve pas une régression reproductible.
+
+| Mesure | 0.1.5 | 0.1.6 |
+| --- | ---: | ---: |
+| Exécutable Windows en octets, hors DLL | 48 173 568 | 48 613 376 |
+| Navigation disponible en ms | 619,6 | 660,8 |
+| Ouverture Maîtrise en ms | 43,8 | 45,4 |
+| Mémoire privée de l’arbre au démarrage en Mio | 257,3 | 263,9 |
+| Après Maîtrise en Mio | 293,5 | 296,3 |
+| Après Inventaire en Mio | 302,8 | 306,0 |
+
+Au démarrage, le processus graphique WebView2 passe de 145,0 à 152,8 Mio privés et Rust de 15,2 à 15,4 Mio. Ce chiffre ne mesure pas la VRAM. Preuves locales sous D:/Temp/wfh-candidate-59544e1d, comparison.json et comparison-2.json. Le même binaire avec deux objectifs au rang 2, un Forma et 5 000 crédits affiche 1/2, 95 000 manquants et réputation inconnue. Vérification du zéro explicite et du rang connu dans forma.log. Le test installé Windows vérifie désormais ces deux informations séparément. La migration depuis les paquets publics reste à confirmer sur le dernier SHA.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.

@@ -554,7 +554,7 @@ async function exerciseSharedSyndicateSacrifice() {
   // WFHelper 06fa6897 (e2e/syndicates.spec.ts) supplies the rank-one Arbiters case.
   // Suda needs the same rank-two sacrifice, so one Forma must count only once.
   await click('main button', 'Effacer les objectifs');
-  await writeSnapshot(JSON.stringify({
+  const inventory = {
     PlayerLevel: 20,
     RegularCredits: 5000,
     DailyAffiliation: 2000,
@@ -568,7 +568,8 @@ async function exerciseSharedSyndicateSacrifice() {
     ],
     MiscItems: [{ ItemType: '/Lotus/Types/Items/MiscItems/Forma', ItemCount: 1 }],
     Suits: [],
-  }));
+  };
+  await writeSnapshot(JSON.stringify(inventory));
   for (const name of ['Arbiters of Hexis', 'Cephalon Suda']) {
     await waitFor(`the rank-two goal for ${name}`, () => evaluate(`
       (() => {
@@ -597,7 +598,10 @@ async function exerciseSharedSyndicateSacrifice() {
       const zero = document.querySelector('[data-syndicate-card="NewLokaSyndicate"]');
       return missing?.querySelector('.rank-progress')?.textContent.includes('Réputation inconnue')
         && missing.querySelector('.standing-unknown[aria-hidden="true"]')
-        && !missing.querySelector('[role="progressbar"],[data-syndicate-goal]')
+        && !missing.querySelector('[role="progressbar"]')
+        && missing.querySelector('.syndicate-rank')?.textContent.includes('Rang 1')
+        && missing.querySelector('[data-syndicate-goal="2"]')
+        && !missing.querySelector('[data-syndicate-goal="1"]')
         && zero?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext') === '0 points';
     })()
   `));
@@ -622,6 +626,9 @@ async function exerciseSharedSyndicateSacrifice() {
   `));
   const savedGoals = JSON.stringify({ ArbitersSyndicate: '2', CephalonSudaSyndicate: { $numberInt: '2' } });
   await clickView('Inventaire');
+  // Keep the rank and lose only the standing. Neither sacrifice is optional.
+  delete inventory.Affiliations[0].Standing;
+  await writeSnapshot(JSON.stringify(inventory));
   await evaluate(`localStorage.setItem('wfhelper-rust:syndicate-goals', ${text(savedGoals)})`);
   await clickView('Syndicats');
   await waitFor('encoded rank-two goals recover the planned stock without rewriting the saved preferences',
@@ -631,6 +638,8 @@ async function exerciseSharedSyndicateSacrifice() {
           ?.getAttribute('aria-pressed') === 'true';
         const forma = document.querySelector('.syndicate-plan [data-syndicate-total-item="/Lotus/Types/Items/MiscItems/Forma"]');
         return selected('ArbitersSyndicate') && selected('CephalonSudaSyndicate')
+          && document.querySelector('[data-syndicate-card="ArbitersSyndicate"] .standing-unknown')
+          && document.querySelector('.syndicate-plan .plan-pool')?.textContent.includes('Réputation inconnue')
           && forma?.querySelector('.shortage')?.textContent.trim() === '1 / 2'
           && localStorage.getItem('wfhelper-rust:syndicate-goals') === ${text(savedGoals)};
       })()
