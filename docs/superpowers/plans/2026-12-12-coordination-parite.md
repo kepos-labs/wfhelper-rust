@@ -103,6 +103,19 @@ Référence 06fa6897. Graphify f0956692, sources contrôlées dans RivensView, R
 
 Suite locale de développement Windows, 313 tests Tauri réussis et 9 ignorés, 106 tests du cœur réussis. Build Vite et 224 tests JavaScript réussis après le lot Missions. Aucun résultat de paquet antérieur ne couvre ces changements.
 
+## Analyse de partie et contre-vérifications du 12 décembre
+
+Référence 06fa6897. Graphify f0956692, arbiCompare.ts vérifié. Réemploi direct des calculs arbiChartData, arbiCadence, arbiDroneCadence et arbiMath de la référence. Preuves locales sous D:/Temp/wfh-30fa-analysis.
+
+| Parcours | Contrôle effectué | Limite |
+| --- | --- | --- |
+| Profit-Taker 6b64c898 | Edge, 650 et 1 020 px utiles, 1:59.999 et 2:00.001 séparés de −0,002 s. | Historique synthétique, largeur utile plafonnée à 1 020 px. |
+| Arbitrages 6b64c898 | Comparaison de 13 mesures aux deux largeurs. Exécutable Windows de développement, noms Alpha et Beta, chronologie, filtre par étiquette, Vitus zéro et estimation distingués. | Scénarios de Vitus consultables, édition de la quantité réelle non intégrée. |
+| Missions et archives 6b64c898 et 82b85c79 | full.mjs vérifie les libellés de Forma et Forma Umbra et la vente de 2023 à 25 p dans l’archive, sans écriture dans le registre. Projection de 1 082 correspondances de schémas issue du générateur versionné. | Tests avec fichiers synthétiques sur Windows. |
+| Rivens b0c26e89 | Edge 650 et 1 200 px, recherche Ignicron puis Voilés, accès à la 21e offre, aucune annonce conservée après erreur. | Contrat marché simulé. |
+
+Build Vite, 227 tests JavaScript, 315 tests Tauri réussis et 9 ignorés. Les contrôles natifs des historiques précèdent le dernier durcissement des bornes des séries, couvert par la suite Rust. La validation des installateurs est distincte.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
