@@ -48,7 +48,21 @@ pub(crate) struct State {
 // joining their translated strings to the canonical IDs.
 pub(crate) struct Names {
     ids: Vec<String>,
-    labels: BTreeMap<String, Vec<String>>,
+    labels: BTreeMap<String, Labels>,
+}
+
+// Keep one UTF-8 buffer per language instead of a heap allocation per name.
+#[derive(Default)]
+struct Labels {
+    text: String,
+    ends: Vec<usize>,
+}
+
+impl Labels {
+    fn get(&self, index: usize) -> &str {
+        let start = if index == 0 { 0 } else { self.ends[index - 1] };
+        &self.text[start..self.ends[index]]
+    }
 }
 
 impl Names {
@@ -81,14 +95,18 @@ impl Names {
                 }
                 text.to_owned()
             };
-            let rows = ids.iter().map(|id| &items[id])
-                .map(
-                    |item| match item["product"].as_str().and_then(|id| items.get(id)) {
-                        Some(product) => pattern.replacen("|ITEM|", &translated(product), 1),
-                        None => translated(item),
-                    },
-                )
-                .collect();
+            let mut rows = Labels::default();
+            for id in &ids {
+                let item = &items[id];
+                let title = match item["product"].as_str().and_then(|id| items.get(id)) {
+                    Some(product) => pattern.replacen("|ITEM|", &translated(product), 1),
+                    None => translated(item),
+                };
+                rows.text.push_str(&title);
+                rows.ends.push(rows.text.len());
+            }
+            rows.text.shrink_to_fit();
+            rows.ends.shrink_to_fit();
             labels.insert(code.clone(), rows);
         }
         Ok(Self {
@@ -99,13 +117,13 @@ impl Names {
 
     fn extend(&self, language: &str, output: &mut BTreeMap<String, String>) {
         if let Some(labels) = self.labels.get(language).or_else(|| self.labels.get("en")) {
-            output.extend(self.ids.iter().cloned().zip(labels.iter().cloned()));
+            output.extend(self.ids.iter().enumerate().map(|(i,id)| (id.clone(), labels.get(i).to_owned())));
         }
     }
 
     pub(crate) fn french(&self, id: &str) -> Option<&str> {
         let index = self.ids.binary_search_by(|key| key.as_str().cmp(id)).ok()?;
-        self.labels.get("fr")?.get(index).map(String::as_str)
+        Some(self.labels.get("fr")?.get(index))
     }
 }
 
