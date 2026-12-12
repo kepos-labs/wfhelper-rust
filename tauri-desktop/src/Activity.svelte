@@ -5,7 +5,8 @@
   import { missionHistoryOverview, missionRewardSource, missionPeriodStart, rewardSummary, withReward } from './missionRewardSummary.js';
   import { matchesArbitrationRuns, eligibleArbitrationRun } from './arbitrationRunFilters.js';
   import { arbitrationAveragePool, arbitrationComparison, vitusRate } from './arbitrationComparison.js';
-  import { scenarioTable } from '../../config/shared/arbiMath.ts';
+  import ArbitrationVitus from './ArbitrationVitus.svelte';
+  import { readVitus, saveVitus, vitusKey } from './arbitrationVitus.js';
   import ArbitrationTimeline from './ArbitrationTimeline.svelte';
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
@@ -29,7 +30,34 @@
   let { missionMode = false, histories = $bindable({}), onRewardSources = null } = $props();
   let runKind = $state('arbitrations');
   const kind = $derived(missionMode ? 'missions' : runKind);
-  const source = $derived(histories[kind]);
+  const original = $derived(histories[kind]);
+  let vitusOverrides = $state.raw(new Map());
+  let vitusWarning = $state('');
+  const source = $derived(kind === 'arbitrations' && original ? {
+    ...original, rows: original.rows.map(row => {
+      const key = vitusKey(row);
+      return vitusOverrides.has(key) ? { ...row, vitus: vitusOverrides.get(key), localVitus: true } : row;
+    }),
+  } : original);
+  $effect(() => {
+    if (kind !== 'arbitrations') return;
+    const overrides = new Map();
+    vitusWarning = '';
+    for (const row of original?.rows ?? []) {
+      try {
+        const saved = readVitus(row);
+        if (saved.localVitus) overrides.set(vitusKey(row), saved.vitus);
+      } catch { vitusWarning = 'Certaines quantités locales sont illisibles. Valeurs de la source affichées.'; }
+    }
+    vitusOverrides = overrides;
+  });
+  function updateVitus(row, text) {
+    saveVitus(row, text);
+    const next = new Map(vitusOverrides);
+    if (text === undefined) next.delete(vitusKey(row));
+    else next.set(vitusKey(row), text === '' ? null : Number(text));
+    vitusOverrides = next;
+  }
   let day = $state(new Date());
   const missionOverview = $derived(missionMode && source ? missionHistoryOverview(source.rows, dayKey(day)) : null);
   const fileNames = { missions: 'mission-history.json', arbitrations: 'arbi-runs.json', 'profit-taker': 'pt-runs.json' };
@@ -717,6 +745,7 @@
 
   {#if !missionMode}<h2 class="activity-history-title">Historique des parties</h2>{/if}
   {#if !visible.length}<p>Aucun résultat pour les filtres choisis.</p>{/if}
+  {#if kind === 'arbitrations' && vitusWarning}<p role="status">{vitusWarning}</p>{/if}
   <div class="activity-entries" bind:this={entries}>
     {#each visible as row (row.id)}
       {@const noteKey = activityNoteKey(kind, row)}
@@ -777,27 +806,16 @@
             {:else if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
               <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min</p>
             {/if}
-            {#if row.stats && openRuns.includes(row.id)}
-              <ArbitrationTimeline stats={row.stats} missionType={row.type}>
-                {#snippet vitus()}
-                  <section class="vitus-panel">
-                    <h3>Essence de Vitus</h3>
-                    <p>Quantité mesurée · {row.vitus ?? '—'}</p>
-                    {#if row.stats.expectedVitusMean != null && row.stats.expectedVitusStd != null}
-                      <table aria-label="Estimations de Vitus">
-                        <thead><tr><th>Probabilité</th><th>Vitus estimé</th><th>Scénario</th></tr></thead>
-                        <tbody>
-                          {#each scenarioTable({ mean: row.stats.expectedVitusMean, std: row.stats.expectedVitusStd }) as scenario}
-                            <tr><td>{scenario.prob}</td><td>{scenario.total}</td>
-                              <td>{{ worstCase: 'Minimum', unlucky: 'Défavorable', belowAvg: 'Sous la moyenne', average: 'Moyenne', aboveAvg: 'Au-dessus de la moyenne', highRoll: 'Favorable', godRoll: 'Exceptionnel' }[scenario.key]}</td>
-                            </tr>
-                          {/each}
-                        </tbody>
-                      </table>
-                    {/if}
-                  </section>
-                {/snippet}
-              </ArbitrationTimeline>
+            {#if openRuns.includes(row.id)}
+              {#key row.id + ':' + row.date}
+                {#if row.stats}
+                  <ArbitrationTimeline stats={row.stats} missionType={row.type}>
+                    {#snippet vitus()}<ArbitrationVitus run={row} onSave={updateVitus} />{/snippet}
+                  </ArbitrationTimeline>
+                {:else}
+                  <ArbitrationVitus run={row} onSave={updateVitus} />
+                {/if}
+              {/key}
             {/if}
           {:else}
             <p>{row.phase_count} phases · {row.timings?.exclusion ?? 'Terminée'}{row.timings?.exclusion ? ' · hors des statistiques' : ''}</p>
@@ -861,10 +879,7 @@
 {/if}
 
 <style>
-  .vitus-panel { min-width: 0; overflow-x: auto; padding: 1.25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; }
-  .vitus-panel table { min-width: 0; font-size: .85rem; }
-  .vitus-panel h3 { margin-top: 0; }
-  .activity-page { max-inline-size: 68rem; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
+  .activity-page { max-inline-size: 1280px; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
   .activity-heading p { margin-block: .2rem; }
   .activity-tools { border: 1px solid var(--border); border-radius: 8px; margin-block: .65rem; background: var(--panel); }
   .activity-tools > summary { padding: .55rem .85rem; font-weight: 650; }
@@ -877,7 +892,6 @@
   .activity-tabs button[aria-pressed="true"] { border-block-end-color: var(--accent); color: var(--accent); }
   .activity-filters { border: 1px solid var(--border); padding: .75rem; border-radius: 8px; background: var(--panel); }
   .activity-filters input[type="checkbox"] { width: auto; justify-self: start; }
-  .activity-page.missions { max-inline-size: none; }
   .latest-mission, .mission-period { padding: 1rem; border: 1px solid var(--border); background: var(--panel); border-radius: .6rem; }
   .latest-mission h2 { margin: 0; font-size: 1rem; }
   .latest-mission-heading { margin-bottom: .75rem; }

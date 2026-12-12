@@ -9,6 +9,7 @@
   import { summarizeTradeMonth, tradePeriod } from './tradeSummary.js';
   import { worldDate, remaining, secondsRemaining } from './worldDisplay.js';
   import { arbitrationOutcome, dashboardTrades, latestHistoryRows } from './dashboardHistory.js';
+  import { readVitus } from './arbitrationVitus.js';
   import { cycleDisplay } from './worldCycles.js';
   import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, readFissureMode } from './worldFissures.js';
   import { NAV_ICON_URLS } from '../../src/lib/navIconUrls.js';
@@ -109,7 +110,9 @@
   const monthlyTrades = $derived(trades && summarizeTradeMonth(trades.rows, tradeMonth));
   const latestTrades = $derived(latestHistoryRows(trades, 3));
   const lastMission = $derived(latestHistoryRows(activityHistory.missions)[0]);
-  const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, limits.arbitration));
+  const recentRuns = $derived(latestHistoryRows(activityHistory.arbitrations, limits.arbitration).map(run => {
+    try { return readVitus(run); } catch { return run; }
+  }));
   const duration = (seconds) => Number.isFinite(seconds) && seconds >= 0
     ? `${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s` : null;
 
