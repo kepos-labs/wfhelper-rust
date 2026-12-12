@@ -4,17 +4,35 @@ function ratio(numerator, divisor) {
   return Number.isFinite(numerator) && divisor > 0 ? numerator / divisor : null;
 }
 
+export function vitusRate(run) {
+  return ratio(run.vitus, run.duration / 60) ?? run.stats?.vitusPerMin ?? null;
+}
+
+function saturation(run) {
+  const buckets = run.stats?.saturationBuckets;
+  if (!buckets?.length) return null;
+  let total = 0, above = 0;
+  for (const { minCount, seconds } of buckets) {
+    total += seconds;
+    if (minCount >= 15) above += seconds;
+  }
+  return total > 0 ? 100 * above / total : null;
+}
+
 const metrics = [
   ['Durée', 'duration', (run) => run.duration],
   ['Rotations', 'count', (run) => run.rotations],
   ['Drones', 'count', (run) => run.drones],
   ['Ennemis', 'count', (run) => run.enemies],
-  ['Essence de Vitus', 'count', (run) => run.vitus],
+  ['Ennemis par drone', 'rate', (run) => ratio(run.enemies, run.drones), 'min'],
+  ['Intervalle moyen entre drones', 'seconds', (run) => run.stats?.avgDroneIntervalSec, 'min'],
   ['Drones par minute', 'rate', (run) => ratio(run.drones, run.duration / 60)],
   ['Ennemis par minute', 'rate', (run) => ratio(run.enemies, run.duration / 60)],
-  ['Vitus par minute', 'rate', (run) => ratio(run.vitus, run.duration / 60)],
   ['Drones par rotation', 'rate', (run) => ratio(run.drones, run.rotations)],
-  ['Ennemis par drone', 'rate', (run) => ratio(run.enemies, run.drones), 'min'],
+  ['Vitus attendu', 'count', (run) => run.stats?.expectedVitusMean],
+  ['Essence de Vitus', 'count', (run) => run.vitus],
+  ['Vitus par minute', 'rate', vitusRate],
+  ['Temps à 15 ennemis ou plus', 'percent', saturation],
 ];
 
 export function arbitrationAveragePool(selected, filtered, history, scope) {
@@ -42,8 +60,10 @@ export function arbitrationComparison(runs, averagePool = runs) {
     return {
       label,
       format,
+      estimatedMean: measure === vitusRate && usablePool.some(run => run.vitus == null && Number.isFinite(vitusRate(run))),
       mean: averageValues.length ? averageValues.reduce((sum, value) => sum + value, 0) / averageValues.length : null,
-      cells: cells.map((cell) => ({
+      cells: cells.map((cell, index) => ({
+        ...(measure === vitusRate && runs[index].vitus == null && cell.value !== null ? { estimated: true } : {}),
         value: cell.value,
         best: cell.complete && cell.value !== null && cell.value === best,
       })),

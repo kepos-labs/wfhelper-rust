@@ -1,3 +1,11 @@
+export function profitTakerTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const ms = Math.round(seconds * 1000);
+  const minutes = Math.floor(ms / 60000);
+  const remainder = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+  return `${minutes}:${remainder}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
 export const profitTakerMetrics = [
   ['duration', 'Total'], ['flight', 'Trajet'], ['shield', 'Boucliers'],
   ['leg', 'Pattes'], ['body', 'Corps'], ['pylon', 'Pylônes'],

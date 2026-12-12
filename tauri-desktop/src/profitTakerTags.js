@@ -17,8 +17,8 @@ export function cleanProfitTakerTags(raw) {
   return [...tags.values()];
 }
 
-export function profitTakerTagStorageKey(row) {
-  return activityNoteKey('profit-taker', row)?.replace('activity-note', 'activity-tags') ?? null;
+export function profitTakerTagStorageKey(row, kind = 'profit-taker') {
+  return activityNoteKey(kind, row)?.replace('activity-note', 'activity-tags') ?? null;
 }
 
 export function readProfitTakerTags(key, browser = window) {

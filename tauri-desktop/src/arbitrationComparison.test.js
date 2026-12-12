@@ -2,6 +2,20 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
 
+test('la comparaison distingue zéro, estimation et mesure absente', () => {
+  const rows = arbitrationComparison([
+    { duration: 180, vitus: 0, stats: { vitusPerMin: 2, saturationBuckets: [{ minCount: 0, seconds: 135 }, { minCount: 15, seconds: 45 }] } },
+    { duration: 120, vitus: null, stats: { vitusPerMin: 1 } },
+    { duration: 180, vitus: null },
+  ]);
+  const rate = rows.find(row => row.label === 'Vitus par minute');
+  assert.deepEqual(rate.cells.map(cell => cell.value), [0, 1, null]);
+  assert.equal(rate.cells[1].estimated, true);
+  assert.equal(rate.mean, 0.5);
+  assert.equal(rate.estimatedMean, true);
+  assert.deepEqual(rows.find(row => row.format === 'percent').cells.map(cell => cell.value), [25, null, null]);
+});
+
 test('truncated logs cannot win or distort averages; unknown Vitus is distinct from a recorded zero', () => {
   const rows = arbitrationComparison([
     { duration: 120, drones: 4, enemies: 40, rotations: 2, vitus: null },

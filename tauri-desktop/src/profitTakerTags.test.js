@@ -4,6 +4,12 @@ import { cleanProfitTakerTags, matchesProfitTakerTag, profitTakerTagStorageKey, 
 
 const row = { id: '2026-03-01_23-00-00', date: 1_772_400_000_000 };
 
+test('les étiquettes des deux modes restent séparées à identifiant égal', () => {
+  const key = profitTakerTagStorageKey(row, 'arbitrations');
+  assert.ok(key);
+  assert.notEqual(key, profitTakerTagStorageKey(row));
+});
+
 test('same persisted identity survives reimport while separate dates and notes stay isolated', () => {
   const slots = new Map();
   const browser = { localStorage: {

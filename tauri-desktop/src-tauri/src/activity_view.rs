@@ -15,6 +15,19 @@ fn timestamp(value: &Value) -> Option<u64> {
         .filter(|ms| *ms > 0 && *ms < 253_402_300_800_000)
 }
 
+fn reward_name(id: &str) -> String {
+    let name = item_name(id);
+    if name != "Blueprint" { return name.to_owned(); }
+    static PRODUCTS: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
+        include_str!("item_catalog/blueprint-products.tsv").lines()
+            .filter_map(|line| line.split_once('\t')).collect()
+    });
+    match PRODUCTS.binary_search_by_key(&id, |(key, _)| *key) {
+        Ok(index) => format!("Schéma · {}", item_name(PRODUCTS[index].1)),
+        Err(_) => format!("Schéma · {}", id.rsplit('/').next().unwrap_or(id)),
+    }
+}
+
 fn mission(row: &Value, names: &[Value]) -> Option<Value> {
     let id = row["id"]
         .as_str()
@@ -38,7 +51,7 @@ fn mission(row: &Value, names: &[Value]) -> Option<Value> {
         *total = total.checked_add(quantity)?;
     }
     let items: Vec<_> = rewards.into_iter().map(|(key, quantity)|
-        json!({"key": key, "name": item_name(key), "quantity": quantity.to_string()})).collect();
+        json!({"key": key, "name": reward_name(key), "quantity": quantity.to_string()})).collect();
     Some(json!({
         "id": id, "date": ended, "count": count.to_string(),
         "node": row["node"].as_str().filter(|node| node.len() <= 64),
@@ -56,6 +69,59 @@ fn run_tags(row: &Value) -> Vec<String> {
         (!tag.is_empty() && !tag.chars().any(char::is_control) && seen.insert(tag.to_lowercase()))
             .then_some(tag)
     }).take(12).collect()
+}
+
+// Only project the numeric series used by the arbitration panels. In particular,
+// never forward arbitrary source fields, player names or world coordinates.
+fn arbitration_stats(raw: &Value) -> Option<Value> {
+    let mut stats = serde_json::Map::new();
+    let valid = |v: &Value| v.as_f64().is_some_and(|n| (0.0..=1.0e12).contains(&n));
+    for key in ["avgDroneIntervalSec", "expectedVitusMean", "expectedVitusStd",
+        "vitusPerMin", "preciseStartSec", "lastActivitySec", "wavesPerRotation"] {
+        if valid(&raw[key]) {
+            stats.insert(key.into(), raw[key].clone());
+        }
+    }
+    for key in ["droneTimestamps", "rewardTimestamps", "rotationSaturationPct"] {
+        let Some(series) = raw[key].as_array() else { continue };
+        let limit = if key == "droneTimestamps" { 100_000 } else { 10_000 };
+        if series.len() > limit || !series.iter().all(valid) { continue; }
+        let valid_series = if key == "rotationSaturationPct" {
+            series.iter().all(|n| n.as_f64().is_some_and(|p| p <= 100.0))
+        } else {
+            series.windows(2).all(|pair| pair[0].as_f64() <= pair[1].as_f64())
+        };
+        if valid_series {
+            stats.insert(key.into(), raw[key].clone());
+        }
+    }
+    for (key, fields) in [
+        ("waves", &["index", "durationSec"][..]),
+        ("saturationBuckets", &["minCount", "seconds"][..]),
+        ("pauseIntervals", &["start", "end"][..]),
+        ("idleIntervals", &["start", "end"][..]),
+    ] {
+        let Some(rows) = raw[key].as_array() else { continue };
+        if rows.len() > 10_000 { continue; }
+        let projected: Option<Vec<_>> = rows.iter().map(|row| {
+            let mut item = json!({});
+            for &field in fields {
+                if !valid(&row[field]) { return None; }
+                item[field] = row[field].clone();
+            }
+            if key == "saturationBuckets" {
+                row["minCount"].as_u64()?;
+                if row["pct"].as_f64().is_some_and(|pct| (0.0..=100.0).contains(&pct)) { item["pct"] = row["pct"].clone(); }
+            } else if key == "waves" {
+                if row["saturationPct"].as_f64().is_some_and(|pct| (0.0..=100.0).contains(&pct)) { item["saturationPct"] = row["saturationPct"].clone(); }
+            } else if row["end"].as_f64()? < row["start"].as_f64()? {
+                return None;
+            }
+            Some(item)
+        }).collect();
+        if let Some(items) = projected { stats.insert(key.into(), Value::Array(items)); }
+    }
+    (!stats.is_empty()).then_some(Value::Object(stats))
 }
 
 fn run(row: &Value, kind: &str) -> Option<Value> {
@@ -102,9 +168,10 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         "aborted": row["aborted"].as_bool(), "bugged": row["bugged"].as_bool(),
         "phase_count": row["phases"].as_array().map(Vec::len),
         "timings": detail, "enemies": row["totalEnemies"].as_u64(), "squad_size": squad_size,
+        "stats": if arb { arbitration_stats(&row["stats"]) } else { None },
         "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate,
         "source": row["source"].as_str().filter(|source| matches!(*source, "live" | "imported")),
-        "tags": if arb { Vec::new() } else { run_tags(row) }
+        "tags": run_tags(row)
     }))
 }
 
@@ -287,6 +354,39 @@ mod tests {
         assert!(parse_profit_taker(arbitration).is_err());
         assert!(parse_arbitrations(pt).is_err());
         assert!(activity_source("unexpected").is_err());
+    }
+
+    #[test]
+    fn mission_blueprints_identify_the_product_while_preserving_the_filter_key() {
+        let names = json!(["/Lotus/Types/Recipes/Components/FormaBlueprint",
+            "/Lotus/Types/Recipes/Components/UmbraFormaBlueprint"]);
+        let row = mission(&json!({"id":"forma","endedAt":1767390000000u64,"missionCount":1,
+            "credits":0,"endo":0,"items":[0,1,1,1]}), names.as_array().unwrap()).unwrap();
+        let items = &row["items"];
+        assert_eq!(items[0]["key"], names[0]);
+        assert_eq!(items[1]["key"], names[1]);
+        assert_eq!(items[0]["name"], "Schéma · Forma");
+        assert!(items[1]["name"].as_str().unwrap().contains("Umbra"));
+    }
+
+    #[test]
+    fn arbitration_series_preserve_zero_and_known_empty_without_forwarding_private_fields() {
+        let stats = arbitration_stats(&json!({
+            "expectedVitusMean": 0, "pauseIntervals": [], "droneTimestamps": [1,2,3],
+            "idleIntervals": [{"start":4,"end":2}], "players":["private"],
+            "rotationSaturationPct":[110], "rewardTimestamps":[10,5],
+            "waves":[{"index":1,"durationSec":7,"notes":"private","saturationPct":0}],
+            "saturationBuckets":[{"minCount":15,"seconds":5,"label":"private"}]
+        })).unwrap();
+        assert_eq!(stats["expectedVitusMean"], 0);
+        assert_eq!(stats["pauseIntervals"], json!([]));
+        assert!(stats.get("idleIntervals").is_none());
+        assert!(stats.get("rewardTimestamps").is_none());
+        assert!(stats.get("rotationSaturationPct").is_none());
+        assert_eq!(stats["waves"][0]["saturationPct"], 0);
+        assert_eq!(stats["saturationBuckets"][0]["seconds"], 5);
+        assert!(!stats.to_string().contains("private"));
+        assert!(arbitration_stats(&Value::Null).is_none());
     }
 
     #[test]

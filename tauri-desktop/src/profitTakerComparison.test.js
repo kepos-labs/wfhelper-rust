@@ -1,6 +1,13 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { profitTakerBaselines, profitTakerComparison, profitTakerPersonalBest, profitTakerPhaseRows } from './profitTakerComparison.js';
+import { profitTakerBaselines, profitTakerComparison, profitTakerPersonalBest, profitTakerPhaseRows, profitTakerTime } from './profitTakerComparison.js';
+
+test('les chronos de part et d’autre de la minute restent distincts', () => {
+  assert.equal(profitTakerTime(119.999), '1:59.999');
+  assert.equal(profitTakerTime(120.001), '2:00.001');
+  assert.equal(profitTakerTime(119.9999), '2:00.000');
+  assert.equal(profitTakerTime(null), '—');
+});
 
 const run = (id, squad_size, exclusion = null) => ({
   id, squad_size, duration: 40,

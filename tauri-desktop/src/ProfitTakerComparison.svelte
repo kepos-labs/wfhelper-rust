@@ -4,7 +4,7 @@
   let { run, rows, duration } = $props();
   const id = $props.id();
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' });
-  const difference = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero', maximumFractionDigits: 2 });
+  const difference = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero', minimumFractionDigits: 3, maximumFractionDigits: 3 });
   const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 });
   let baselineId = $state('');
   const ranks = $derived(profitTakerPersonalBest(rows, run).filter(rank => rank.poolSize > 1));

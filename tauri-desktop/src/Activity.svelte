@@ -4,14 +4,16 @@
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { missionHistoryOverview, missionRewardSource, missionPeriodStart, rewardSummary, withReward } from './missionRewardSummary.js';
   import { matchesArbitrationRuns, eligibleArbitrationRun } from './arbitrationRunFilters.js';
-  import { arbitrationAveragePool, arbitrationComparison } from './arbitrationComparison.js';
+  import { arbitrationAveragePool, arbitrationComparison, vitusRate } from './arbitrationComparison.js';
+  import { scenarioTable } from '../../config/shared/arbiMath.ts';
+  import ArbitrationTimeline from './ArbitrationTimeline.svelte';
   import { activityNoteKey } from './activityNotes.js';
   import ActivityNote from './ActivityNote.svelte';
   import ProfitTakerComparison from './ProfitTakerComparison.svelte';
   import ProfitTakerTags from './ProfitTakerTags.svelte';
   import { matchesProfitTakerTag, profitTakerTagStorageKey, readProfitTakerTags, tagKey, writeProfitTakerTags } from './profitTakerTags.js';
   import ProfitTakerTrend from './ProfitTakerTrend.svelte';
-  import { profitTakerMetrics, profitTakerPhaseRows } from './profitTakerComparison.js';
+  import { profitTakerMetrics, profitTakerPhaseRows, profitTakerTime } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
   import MissionReplay from './MissionReplay.svelte';
   import { inventoryValue } from './inventoryValue.js';
@@ -123,7 +125,7 @@
   let tagOverrides = $state.raw(new Map());
   let tagStorageWarning = $state('');
   const profitTakerTags = $derived.by(() => {
-    if (kind !== 'profit-taker') return [];
+    if (missionMode) return [];
     const unique = new Map();
     for (const row of source?.rows ?? []) for (const tag of tagsFor(row)) unique.set(tagKey(tag), tag);
     return [...unique.entries()].sort(([, a], [, b]) => a.localeCompare(b, 'fr'));
@@ -143,7 +145,7 @@
   let arbitrationFilters = $state({ vitus: undefined, rotations: undefined, minutes: undefined, source: 'all', showDuplicates: false });
   const arbitrationSources = { live: 'Suivi direct', imported: 'Journal importé' };
   let arbitrationAverageScope = $state('selection');
-  let openProfitTaker = $state([]);
+  let openRuns = $state([]);
   let entries = $state(null);
   let followReports = $state({});
   const followedFile = $derived(followReports[kind]?.filename ?? '');
@@ -165,13 +167,16 @@
     return (source?.rows ?? []).filter(row =>
       (missionMode ? since === null || row.date >= since : dayInRange(dayKey(new Date(row.date)), from, to))
       && (!missionType || row.type === missionType)
-      && (kind !== 'arbitrations' || matchesArbitrationRuns(row, arbitrationFilters))
+      && (kind !== 'arbitrations' || (matchesArbitrationRuns(row, arbitrationFilters) && matchesProfitTakerTag(tagsFor(row), selectedTag)))
       && (kind !== 'profit-taker' || (matchesProfitTakerFilters(row, profitTakerSquad, profitTakerStatus, showProfitTakerDuplicates)
         && matchesProfitTakerTag(tagsFor(row), selectedTag)))
       && (!text || [row.node, row.label, typeName(row.type)].some(value => value?.toLocaleLowerCase('fr').includes(text))
         || row.items?.some(item => item.name.toLocaleLowerCase('fr').includes(text) || item.key.toLocaleLowerCase('fr').includes(text))));
   });
   const rewards = $derived(missionMode ? rewardSummary(filtered) : []);
+  $effect(() => {
+    if (missionMode && rewardKey && !selectedReward) rewardKey = '';
+  });
   const selectedReward = $derived(rewards.find(reward => reward.key === rewardKey));
   const rows = $derived(missionMode ? withReward(filtered, selectedReward?.key) : filtered);
   const periodRewards = $derived(selectedReward ? rewardSummary(rows) : rewards);
@@ -188,8 +193,8 @@
     kind === 'arbitrations' ? Math.max(time, row.duration) : Math.min(time, row.duration),
   kind === 'arbitrations' ? 0 : Infinity) : null);
   const average = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) => time + row.duration, 0) / eligibleRuns.length : null);
-  const duration = (seconds) => seconds == null ? '—' :
-    `${Math.floor(seconds / 60)} min ${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(seconds % 60)} s`;
+  const duration = (seconds) => kind === 'profit-taker' ? profitTakerTime(seconds) : seconds == null ? '—' :
+    `${Math.floor(Math.round(seconds) / 60)} min ${Math.round(seconds) % 60} s`;
   const pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
   const currentPage = $derived(Math.min(page, pages - 1));
   const visible = $derived(rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
@@ -208,7 +213,10 @@
   const arbitrationRows = $derived(arbitrationRuns.length >= 2 ? arbitrationComparison(arbitrationRuns, arbitrationPool) : []);
 
   function formatArbitration(value, format) {
-    if (value === null) return '—';
+    if (value == null) return '—';
+    if (format === 'count') return number.format(Math.round(value));
+    if (format === 'seconds') return decimal.format(value) + ' s';
+    if (format === 'percent') return decimal.format(value) + ' %';
     return format === 'duration' ? duration(value) : decimal.format(value);
   }
 
@@ -218,20 +226,21 @@
   }
 
   function chooseRunKind(value) {
+    profitTakerTag = '';
     runKind = value;
     if (value !== 'profit-taker' && period === 'custom') period = 'all';
-    openProfitTaker = [];
+    openRuns = [];
     search = missionType = error = '';
     page = 0;
     void pollActivity();
   }
 
-  function rememberOpenProfitTaker(event, row) {
-    if (kind !== 'profit-taker') return;
+  function rememberOpenRun(event, row) {
+    if (missionMode) return;
     if (event.currentTarget.open) {
-      if (!openProfitTaker.includes(row.id)) openProfitTaker = [...openProfitTaker, row.id];
+      if (!openRuns.includes(row.id)) openRuns = [...openRuns, row.id];
     } else {
-      openProfitTaker = openProfitTaker.filter(id => id !== row.id);
+      openRuns = openRuns.filter(id => id !== row.id);
     }
   }
 
@@ -247,15 +256,15 @@
   }
 
   function tagsFor(row) {
-    return tagOverrides.get(profitTakerTagStorageKey(row)) ?? row.tags ?? [];
+    return tagOverrides.get(profitTakerTagStorageKey(row, kind)) ?? row.tags ?? [];
   }
 
   $effect(() => {
-    if (kind !== 'profit-taker') return;
+    if (missionMode) return;
     const overrides = new Map();
     let failed = false;
     for (const row of source?.rows ?? []) {
-      const key = profitTakerTagStorageKey(row);
+      const key = profitTakerTagStorageKey(row, kind);
       if (!key) continue;
       try {
         const tags = readProfitTakerTags(key);
@@ -267,7 +276,7 @@
   });
 
   function saveTags(row, tags) {
-    const key = profitTakerTagStorageKey(row);
+    const key = profitTakerTagStorageKey(row, kind);
     writeProfitTakerTags(key, tags);
     const overrides = new Map(tagOverrides);
     if (tags === null) overrides.delete(key);
@@ -283,7 +292,7 @@
 
   function selectReward(key) {
     rewardKey = key;
-    page = 0;
+    resetResults();
     requestAnimationFrame(() => resultStatus?.focus());
   }
 
@@ -585,6 +594,11 @@
           <option value="incomplete">Incomplète ou abandonnée</option>
         </select>
       </div>
+      {#if source.rows.some(row => row.duplicate)}
+        <label><input type="checkbox" bind:checked={showProfitTakerDuplicates} onchange={resetResults} /> Afficher les doublons</label>
+      {/if}
+    {/if}
+    {#if !missionMode}
       {#if profitTakerTags.length}
         <div class="filter-field">
           <label for="profit-taker-tag">Étiquette</label>
@@ -595,9 +609,6 @@
         </div>
       {/if}
       {#if tagStorageWarning}<p role="status">{tagStorageWarning}</p>{/if}
-      {#if source.rows.some(row => row.duplicate)}
-        <label><input type="checkbox" bind:checked={showProfitTakerDuplicates} onchange={resetResults} /> Afficher les doublons</label>
-      {/if}
     {/if}
   </search>
   {#if selectedReward}
@@ -664,7 +675,7 @@
             <table>
               <thead><tr><th scope="col">Mesure</th>
                 {#each arbitrationRuns as run (run.id)}
-                  <th scope="col">{run.node ?? typeName(run.type)}
+                  <th scope="col">{run.node ?? run.label ?? typeName(run.type)}
                     <small>{date.format(run.date)}{run.truncated ? ' · Journal tronqué' : ''}</small>
                   </th>
                 {/each}
@@ -674,9 +685,9 @@
                 <tr><th scope="row">{row.label}</th>
                   {#each row.cells as cell}
                     <td>{#if cell.best}<strong class="arbitration-best">{formatArbitration(cell.value, row.format)} <span class="sr-only">(meilleure valeur)</span></strong>
-                      {:else}{formatArbitration(cell.value, row.format)}{/if}</td>
+                      {:else}{formatArbitration(cell.value, row.format)}{/if}{#if cell.estimated} <small>estimé</small>{/if}</td>
                   {/each}
-                  <td>{formatArbitration(row.mean, row.format)}</td>
+                  <td>{formatArbitration(row.mean, row.format)}{#if row.estimatedMean}<small>avec estimation</small>{/if}</td>
                 </tr>
               {/each}</tbody>
             </table>
@@ -709,7 +720,7 @@
   <div class="activity-entries" bind:this={entries}>
     {#each visible as row (row.id)}
       {@const noteKey = activityNoteKey(kind, row)}
-      <details data-run-id={row.id} ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
+      <details data-run-id={row.id} ontoggle={(event) => rememberOpenRun(event, row)}>
         <summary>
           {#if missionMode}
             {@const estimate = values(row.items)}
@@ -728,6 +739,10 @@
           {:else}
           <span class="activity-row-heading">
             <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
+            {#if kind === 'arbitrations'}
+              <span>{row.rotations} rotations · {row.drones ?? '—'} drones · {row.vitus ?? '—'} Vitus</span>
+              {#if row.truncated}<strong>Journal tronqué</strong>{/if}
+            {/if}
             <span class="activity-row-type">{#if kind !== 'profit-taker' && (row.node || row.label)}{typeName(row.type)}{/if}</span>
             <span class="activity-row-date">{date.format(row.date)}</span>
             <span class="activity-row-count">
@@ -744,26 +759,50 @@
             {#if source.rows.length >= 2 && !row.duplicate}
               <button type="button" aria-pressed={selectedRuns.includes(row.id)}
                 disabled={selectedRuns.length === maxSelectedRuns && !selectedRuns.includes(row.id)}
-                aria-label={`Comparer cette partie · ${row.node ?? typeName(row.type)} · ${date.format(row.date)}`}
+                aria-label={`Comparer cette partie · ${row.node ?? row.label ?? typeName(row.type)} · ${date.format(row.date)}`}
                 onclick={() => toggleRun(row.id)}>Comparer cette partie</button>
             {/if}
             <dl class="arbitration-summary-grid" aria-label="Bilan de l’arbitrage">
               <div><dt>Drones</dt><dd>{row.drones == null ? '—' : number.format(row.drones)}</dd></div>
               <div><dt>Ennemis</dt><dd>{row.enemies == null ? '—' : number.format(row.enemies)}</dd></div>
-              <div><dt>Durée</dt><dd>{duration(row.duration)}</dd></div>
-              <div><dt>Rotations</dt><dd>{number.format(row.rotations)}</dd></div>
-              <div><dt>Essence de Vitus</dt><dd>{row.vitus == null ? '—' : number.format(row.vitus)}</dd></div>
-              <div><dt>Vitus/min</dt><dd>{row.duplicate || row.truncated ? '—' : perMinute(row.vitus, row.duration)}</dd></div>
+              <div><dt>Durée</dt><dd>{duration(row.duration)} <small>· {number.format(row.rotations)} rotations</small></dd></div>
+              <div><dt>Ennemis par drone</dt><dd>{row.enemies != null && row.drones > 0 ? decimal.format(row.enemies / row.drones) : '—'}</dd></div>
+              <div><dt>Intervalle moyen</dt><dd>{formatArbitration(row.stats?.avgDroneIntervalSec, 'seconds')}</dd></div>
+              <div><dt>Vitus/min</dt><dd>{row.duplicate || row.truncated ? '—' : formatArbitration(vitusRate(row), 'rate')}
+                {#if !row.duplicate && !row.truncated && row.vitus == null && vitusRate(row) != null}<small>estimé</small>{/if}
+              </dd></div>
             </dl>
             <p>{arbitrationSources[row.source] ?? 'Provenance inconnue'}</p>
             {#if row.duplicate}<p>Doublon · hors des statistiques</p>
             {:else if row.truncated}<p>Journal tronqué · hors des statistiques</p>{:else}
               <p>{perMinute(row.drones, row.duration)} drones/min · {perMinute(row.enemies, row.duration)} ennemis/min</p>
             {/if}
+            {#if row.stats && openRuns.includes(row.id)}
+              <ArbitrationTimeline stats={row.stats} missionType={row.type}>
+                {#snippet vitus()}
+                  <section class="vitus-panel">
+                    <h3>Essence de Vitus</h3>
+                    <p>Quantité mesurée · {row.vitus ?? '—'}</p>
+                    {#if row.stats.expectedVitusMean != null && row.stats.expectedVitusStd != null}
+                      <table aria-label="Estimations de Vitus">
+                        <thead><tr><th>Probabilité</th><th>Vitus estimé</th><th>Scénario</th></tr></thead>
+                        <tbody>
+                          {#each scenarioTable({ mean: row.stats.expectedVitusMean, std: row.stats.expectedVitusStd }) as scenario}
+                            <tr><td>{scenario.prob}</td><td>{scenario.total}</td>
+                              <td>{{ worstCase: 'Minimum', unlucky: 'Défavorable', belowAvg: 'Sous la moyenne', average: 'Moyenne', aboveAvg: 'Au-dessus de la moyenne', highRoll: 'Favorable', godRoll: 'Exceptionnel' }[scenario.key]}</td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    {/if}
+                  </section>
+                {/snippet}
+              </ArbitrationTimeline>
+            {/if}
           {:else}
             <p>{row.phase_count} phases · {row.timings?.exclusion ?? 'Terminée'}{row.timings?.exclusion ? ' · hors des statistiques' : ''}</p>
             <p>{row.squad_size == null ? 'Nombre de joueurs inconnu' : row.squad_size === 1 ? '1 joueur relevé' : `${row.squad_size} joueurs relevés`}</p>
-            {#if openProfitTaker.includes(row.id)}
+            {#if openRuns.includes(row.id)}
               <ProfitTakerComparison run={row} rows={source.rows} {duration} />
             {/if}
             {#if row.timings?.flight != null}<p>Trajet · {duration(row.timings.flight)}</p>{/if}
@@ -790,8 +829,8 @@
               </details>
             {/if}
           {/if}
-          {#if kind === 'profit-taker' && openProfitTaker.includes(row.id)}
-            {@const tagStorageKey = profitTakerTagStorageKey(row)}
+          {#if !missionMode && openRuns.includes(row.id)}
+            {@const tagStorageKey = profitTakerTagStorageKey(row, kind)}
             {#if tagStorageKey}
               <ProfitTakerTags tags={tagsFor(row)} override={tagOverrides.has(tagStorageKey)} onSave={tags => saveTags(row, tags)} />
             {:else if row.tags?.length}
@@ -822,6 +861,9 @@
 {/if}
 
 <style>
+  .vitus-panel { min-width: 0; overflow-x: auto; padding: 1.25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; }
+  .vitus-panel table { min-width: 0; font-size: .85rem; }
+  .vitus-panel h3 { margin-top: 0; }
   .activity-page { max-inline-size: 68rem; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
   .activity-heading p { margin-block: .2rem; }
   .activity-tools { border: 1px solid var(--border); border-radius: 8px; margin-block: .65rem; background: var(--panel); }
@@ -918,6 +960,7 @@
   }
   .activity-comparison { margin-block: .7rem; }
   .activity-comparison th small { display: block; color: var(--muted); font-weight: normal; }
+  .activity-comparison td small, .arbitration-summary-grid dd small { display: block; color: var(--muted); }
   .arbitration-best { color: var(--accent); }
   .arbitration-average { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; margin-block: .55rem; }
   .arbitration-average select { max-inline-size: 100%; }

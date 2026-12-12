@@ -56,16 +56,22 @@ for (const category of pepCategories) {
   }
 }
 
+const genericBlueprints = [];
 for (const [id, recipe] of Object.entries(json(pepRoot, 'ExportRecipes.json'))) {
   if (!validId(id)) continue;
   const previous = entries.get(id) ?? { name: '', texture: '', image: '' };
   const product = entries.get(recipe.resultType);
+  if (previous.name === 'Blueprint' && product?.name && product.name !== 'Blueprint') {
+    genericBlueprints.push([id, recipe.resultType].join('\t'));
+  }
   entries.set(id, {
     name: previous.name || (product?.name ? `Schéma · ${product.name}` : ''),
     texture: browseTexture(recipe.icon) || previous.texture || product?.texture || '',
     image: previous.image || product?.image || '',
   });
 }
+
+writeFileSync(new URL('./blueprint-products.tsv', import.meta.url), genericBlueprints.sort().join('\n') + '\n');
 
 const projected = [...entries]
   .filter(([, item]) => item.name || item.texture || item.image)
