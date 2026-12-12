@@ -49,13 +49,7 @@
   const platinum = $derived(rewardValueBreakdown(drops, players, (reward) => quote?.prices[reward.item_id]));
   const ratio = $derived(ducatsPerPlat(ducats.total, platinum.total));
   const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-  const tierImages = {
-    Lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
-    Meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
-    Neo: new URL('../../assets/world-icons/relic-neo.png', import.meta.url).href,
-    Axi: new URL('../../assets/world-icons/relic-axi.png', import.meta.url).href,
-    Requiem: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
-  };
+  import { relicIcons as tierImages } from './relicIcons.js';
   const average = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const squadOptions = [[1, 'Solo'], [2, '2J'], [3, '3J'], [4, '4J']];
   const rarities = { Common: 'Commune', Uncommon: 'Peu commune', Rare: 'Rare' };

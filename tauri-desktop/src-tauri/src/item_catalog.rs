@@ -70,6 +70,26 @@ pub(crate) fn contains(id: &str) -> bool {
     row(id).is_some()
 }
 
+/// A drop location identifies a relic family, not a particular inventory stack.
+/// Only accept an unambiguous canonical intact projection.
+pub(crate) fn relic_source_id(location: &str) -> Option<&'static str> {
+    let family = location.trim().strip_suffix(" Relic")?;
+    let mut matches = INDEX.iter().filter(|row| {
+        row.name.strip_suffix(" Intact")
+            .is_some_and(|name| name.strip_suffix(" Relic").unwrap_or(name) == family)
+            && (row.id.starts_with("/Lotus/Types/Game/Projections/") || row.id.starts_with("/Lotus/Relics/"))
+    });
+    let id = matches.next()?.id;
+    matches.next().is_none().then_some(id)
+}
+
+#[test]
+fn relic_source_requires_the_complete_location_and_preserves_the_code() {
+    assert_eq!(relic_source_id("Lith S1 Relic"), Some("/Lotus/Types/Game/Projections/T1VoidProjectionABronze"));
+    assert_eq!(relic_source_id("Lith S Relic"), None);
+    assert_eq!(relic_source_id("Lith S1 Radiant Relic"), None);
+}
+
 pub(crate) fn canonical_name(id: &str) -> Option<&'static str> {
     row(id).map(|entry| entry.name).filter(|name| !name.is_empty())
 }

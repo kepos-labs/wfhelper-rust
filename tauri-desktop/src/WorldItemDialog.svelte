@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { sourceRelic } from './relicSource.js';
+  import { relicIcons } from './relicIcons.js';
   import { sortRelicRewards } from './relicSort.js';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
@@ -12,32 +13,64 @@
   let previewError = $state('');
   let detailButton = $state.raw(null);
   let sourceButton;
+  let metadata = $state.raw({});
+  let request = 0;
+  let quoteRequest = 0;
+  let pendingPreview = null;
 
   async function toggleSource(row, counts, planner, button) {
+    const current = ++request;
     if (expanded === row) {
       expanded = null;
       return;
     }
     expanded = row;
     sourceButton = button;
+    pendingPreview = null;
     preview = null;
     previewError = '';
+    // Display the wiki immediately. Fetch the exact projection only on expansion.
+    const lookup = planner?.vaulted != null && planner.variants?.some(v => v?.rewards?.length)
+      ? Promise.resolve(planner)
+      : invoke('world_relic_detail', { id: row.place_query }).catch(() => null);
+    let tables;
+    function present(info) {
+      if (current !== request || expanded !== row) return;
+      const result = sourceRelic(row.place_query, tables ?? {}, counts, info);
+      if (!result.variants.some(Boolean)) return;
+      // Do not change the selected reward or grade underneath an open dialog.
+      if (detailButton) pendingPreview = result;
+      else preview = result;
+      previewError = '';
+    }
+    let info = planner;
+    void lookup.then(value => {
+      if (!value || current !== request || expanded !== row) return;
+      info = value;
+      metadata = { ...metadata, [row.place_query]: value };
+      present(value);
+    });
     try {
-      const { relic: tables } = await invoke('wiki_search', {
+      const result = await invoke('wiki_search', {
         query: row.place_query, mode: 'place', exact: true, page: 0, reload: false,
       });
-      if (expanded !== row) return;
-      const result = sourceRelic(row.place_query, tables ?? {}, counts, planner);
-      if (result.variants.some(Boolean)) preview = result;
-      else previewError = 'Aucune récompense connue pour cette relique.';
+      tables = result?.relic;
+      present(info);
+      if (!preview) await lookup;
+      if (current === request && expanded === row && !preview) previewError = 'Aucune récompense connue pour cette relique.';
     } catch {
-      if (expanded === row) previewError = 'Récompenses indisponibles. Ferme et rouvre la source pour réessayer.';
+      await lookup;
+      if (current === request && expanded === row && !preview) previewError = 'Récompenses indisponibles. Ferme et rouvre la source pour réessayer.';
     }
   }
 
   async function closeDetail() {
     const button = detailButton;
+    quoteRequest++;
+    relicQuoteBusy = false;
     detailButton = null;
+    if (pendingPreview) preview = pendingPreview;
+    pendingPreview = null;
     await tick();
     button?.focus({ preventScroll: true });
   }
@@ -69,6 +102,7 @@
   const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   const canonical = $derived(hasGameRef(item.id));
   const grades = ['Intacte', 'Exceptionnelle', 'Impeccable', 'Éclatante'];
+  const gradeShort = ['Int', 'Exc', 'Imp', 'Écl'];
   const ownedRelicSources = $derived(Object.entries(equipment?.relic_stock ?? {})
     .filter(([, counts]) => counts.some(count => count > 0))
     .map(([name]) => name));
@@ -223,27 +257,37 @@
 
   async function loadRelicQuotes(drops) {
     if (relicQuoteBusy) return;
-    const owner = detailButton;
+    const owner = ++quoteRequest;
     const ids = [...new Set(drops.map(reward => reward.item_id).filter(Boolean))];
     relicQuoteBusy = true;
     relicQuoteIssue = '';
     try {
       const quote = await invoke('relic_quotes', { ids });
-      if (owner !== detailButton) return;
+      if (owner !== quoteRequest) return;
       relicQuote = {
         ...quote, complete: ids.every(id => quote.prices?.[id] != null || quote.ducats?.[id] != null),
         sourceLabel: quote.from_snapshot ? 'Moyenne des ventes clôturées sur 48 h' : 'Offres de vente à l’unité',
         observed: new Date().toLocaleTimeString('fr-FR'),
       };
       relicQuoteIssue = quote.warning ?? '';
-    } catch { if (owner === detailButton) relicQuoteIssue = 'Cotation indisponible.'; }
-    finally { relicQuoteBusy = false; }
+    } catch { if (owner === quoteRequest) relicQuoteIssue = 'Cotation indisponible.'; }
+    finally { if (owner === quoteRequest) relicQuoteBusy = false; }
   }
 
   function openRewardMarket(reward) {
     void invoke('market_open_item', { gameRef: reward.id }).catch(() => {});
   }
 </script>
+
+{#snippet stockBadges(counts)}
+  {#each grades as grade, index}
+    {#if counts?.[index] > 0}
+      <small class="relic-stock" title={grade} aria-label={grade + ' × ' + format.format(counts[index])}>
+        {gradeShort[index]} {format.format(counts[index])}
+      </small>
+    {/if}
+  {/each}
+{/snippet}
 
 {#snippet recipeBranch(node)}
   <li>
@@ -377,18 +421,14 @@
                 <li>
                   {#if source.kind === 'Relique' && source.place_query}
                     {@const counts = equipment?.relic_stock?.[source.place_query.trim().toLowerCase()]}
-                    {@const planner = lookupLoadedRelic?.(source.place_query)?.relic}
+                    {@const planner = metadata[source.place_query] ?? lookupLoadedRelic?.(source.place_query)?.relic}
                     <button class="source-row" type="button" aria-expanded={expanded === source}
                       onclick={event => toggleSource(source, counts, planner, event.currentTarget)}>
                     <span>{source.place}</span>
                     {#if planner?.vaulted != null}
-                      <small class:retired={planner.vaulted}>{planner.vaulted ? 'Retirée' : 'Disponible'}</small>
+                      <small class="vault" class:retired={planner.vaulted} title={planner.vaulted ? 'Archivée' : 'Non archivée'}>{planner.vaulted ? 'A' : 'N'}</small>
                     {/if}
-                    {#each grades as grade, index}
-                      {#if counts?.[index] > 0}
-                        <small class="relic-stock" title={grade}>{grade} × {format.format(counts[index])}</small>
-                      {/if}
-                    {/each}
+                    {@render stockBadges(counts)}
                     <span class="source-chance">{source.chance == null ? '' : format.format(source.chance) + ' %'}</span>
                     {#if source.rarity}<span>({rarityNames[source.rarity] ?? source.rarity})</span>{/if}
                     <span aria-hidden="true">{expanded === source ? '⌄' : '›'}</span>
@@ -397,15 +437,34 @@
                       <div class="source-preview">
                         {#if preview}
                           {@const first = preview.variants.findIndex(Boolean)}
-                          <b>{preview.name}</b> · {grades[first]}
+                          <div class="source-heading">
+                            <RelicImage image={preview.image} fallback={relicIcons[preview.era]} size={32} />
+                            <div><b>{preview.name.replace(/ Relic$/i, '')}</b>
+                              <div class="source-stock">
+                              {#if preview.vaulted != null}
+                                <small class="vault" class:retired={preview.vaulted}>{preview.vaulted ? 'Archivée' : 'Non archivée'}</small>
+                              {/if}
+                              {@render stockBadges(counts)}
+                              </div>
+                            </div>
+                            <button type="button" class="source-close" aria-label="Replier la relique"
+                              onclick={() => { expanded = null; sourceButton?.focus({ preventScroll: true }); }}>×</button>
+                          </div>
                           <div class="source-actions">
                             <button type="button" onclick={event => { relicQuote = null; relicQuoteIssue = ''; detailButton = event.currentTarget; }}>Détail</button>
                             <button type="button" onclick={() => invoke('wiki_open_page', { page: preview.name, relic: true })
                               .catch(() => { if (expanded === source) previewError = 'Wiki indisponible.'; })}>Wiki</button>
                           </div>
-                          {#each sortRelicRewards(preview.variants[first].rewards) as drop}
-                            <div class="source-drop"><span>{drop.name}</span><strong>{format.format(drop.chance)} %</strong></div>
-                          {/each}
+                          <div class="source-rewards">
+                            {#each sortRelicRewards(preview.variants[first].rewards) as drop}
+                              <div class="source-drop">
+                                <RelicImage image={drop.image} fallback={drop.fallback_image} size={22} />
+                                <span>{drop.name}</span>
+                                {#if drop.rarity}<small data-rarity={drop.rarity}>{rarityNames[drop.rarity] ?? drop.rarity}</small>{/if}
+                                {#if !drop.rarity}<strong>{format.format(drop.chance)} %</strong>{/if}
+                              </div>
+                            {/each}
+                          </div>
                         {/if}
                         {#if previewError || !preview}<p role="status">{previewError || 'Lecture des récompenses…'}</p>{/if}
                       </div>
@@ -450,11 +509,23 @@
 <style>
   .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; text-align: start; width: 100%; background: transparent; padding: .3rem; border: 0; }
   .source-row:hover, .source-row[aria-expanded=true] { background: var(--border); }
-  .source-row .retired { color: var(--danger); }
+  .source-row .vault, .source-stock .vault { color: #63b2ff; background: #63b2ff20; border-radius: .25rem; padding: .1rem .3rem; }
+  .vault.retired { color: #ff8080; background: #ff808020; }
+  .source-heading { display: flex; align-items: center; gap: .4rem; padding-bottom: .45rem; border-bottom: 1px solid var(--border); font-size: .9rem; line-height: 1.2; }
+  .source-stock { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .2rem; }
+  .source-heading .source-close { align-self: flex-start; margin-left: auto; padding: 0 .25rem; min-height: 0; background: transparent; border: 0; color: var(--muted); }
+  .source-rewards { max-height: 240px; overflow: auto; }
+  .source-drop { align-items: center; font-size: .82rem; }
+  .source-drop + .source-drop { border-top: 1px dashed var(--border); }
+  .source-drop span { flex: 1; min-width: 0; }
+  .source-drop small[data-rarity="Rare"] { color: var(--accent); }
+  .source-drop small[data-rarity="Common"] { color: #d69a72; }
   .source-chance { margin-inline-start: auto; color: var(--accent); }
-  .source-preview { width: 100%; min-width: 0; padding: .65rem; border-radius: .5rem; border: 1px solid var(--border); background: var(--panel); }
+  .source-preview { width: 100%; min-width: 0; padding: .65rem .8rem; border-radius: .5rem; border: 1px solid var(--border); background: var(--reward-card); }
   .source-actions, .source-drop { display: flex; gap: .6rem; justify-content: space-between; padding-block: .25rem; }
-  .source-actions button { flex: 1; }
+  .source-actions { padding-block: .5rem; }
+  .source-actions button { flex: 1; padding: .15rem .5rem; min-height: 1.6rem; font-size: .8rem; color: var(--muted); }
+  .source-actions button:first-child { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
   dialog { inline-size: min(44rem, calc(100% - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; padding: 1.15rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
   dialog::backdrop { background: rgb(0 0 0 / .55); }
   header { display: flex; gap: .9rem; align-items: flex-start; }

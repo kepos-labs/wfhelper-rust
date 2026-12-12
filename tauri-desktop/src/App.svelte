@@ -118,13 +118,7 @@
   const visibleNav = $derived(visibleSidebarViews(sidebar, view));
   const electronAppearance = $derived(['Tableau de bord', 'Inventaire', 'Fonderie', 'Monde', 'Syndicats',
     'Maîtrise', 'Reliques', 'Wiki', 'Statistiques', 'Analyse des échanges', 'Marché', 'Rivens', 'Analyse de partie', 'Missions', 'Réglages'].includes(view));
-  const relicIcons = {
-    Lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
-    Meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
-    Neo: new URL('../../assets/world-icons/relic-neo.png', import.meta.url).href,
-    Axi: new URL('../../assets/world-icons/relic-axi.png', import.meta.url).href,
-    Requiem: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
-  };
+  import { relicIcons } from './relicIcons.js';
   const platinumIcon = new URL('../../assets/Platinum.png', import.meta.url).href;
   const ducatIcon = new URL('../../assets/icons/misc/ducats.png?no-inline', import.meta.url).href;
   let resizePreview = $state.raw(null);

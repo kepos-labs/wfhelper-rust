@@ -772,9 +772,13 @@ fn relic_description(id: String) -> Option<&'static str> {
 }
 
 #[tauri::command]
-async fn world_relic_detail(app: tauri::AppHandle, id: String) -> Result<Option<Relic>, String> {
-    if id.len() > 500 || !id.starts_with("/Lotus/") || id.chars().any(char::is_control) {
+async fn world_relic_detail(app: tauri::AppHandle, mut id: String) -> Result<Option<Relic>, String> {
+    if id.len() > 500 || id.chars().any(char::is_control) {
         return Err("Identifiant de relique Warframe invalide.".into());
+    }
+    if !id.starts_with("/Lotus/") {
+        let Some(projection) = item_catalog::relic_source_id(&id) else { return Ok(None) };
+        id = projection.to_owned();
     }
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;

@@ -237,6 +237,11 @@ Les [recettes Windows](https://github.com/kepos-labs/wfhelper-rust/actions/runs/
 
 Graphify f0956692 et référence 06fa6897 identiques sur DropsList et ComponentPanel. Le clic déplie une seule source à la fois. La fiche de détail réutilise la conversion des tables Wiki de Syndicats sans importer de quantités depuis un inventaire de révision inconnue. Le statut de retrait dépend du catalogue chargé et reste absent si inconnu. Simulation Edge sur le frontend de production à 1 200 et 650 px utiles, ouverture du détail, retour du focus par Échap, source vide et fermeture progressive vérifiés. Captures D:/Temp/wfh-preview-{1200,650}.png, scénario D:/Temp/wfh-preview.mjs. Le lancement du navigateur externe et la comparaison de la vignette avec Electron restent à vérifier.
 
+### Comparaison du panneau de relique déplié
+
+- Référence Electron 06fa6897, fonction getPopoverRewards de DropsList vérifiée depuis Graphify f0956692. Même source synthétique Lith S1 avec huit intactes et deux éclatantes. À 1 200 et 650 px utiles, Electron mesure respectivement 369 et 325,8 px de large pour 130,6 px de haut. Le frontend Rust dans Edge mesure 368,2 et 320,4 px pour 130,4 px de haut. Captures locales D:/Temp/wfhelper-world-lith-popup-electron-{1200,650}.png et D:/Temp/wfh-popup-rust-{1200,650}.png. Les libellés restent traduits et le focus clavier est visible.
+- Profil isolé, données simulées, scénario D:/Temp/wfh-popup-rust.mjs. Image distante en erreur, icône locale, repli par bouton et clavier, détail rouvert et prix tardif ignoré. Une cotation simulée à 999 ne remplace pas celle à 45 de la nouvelle ouverture. Le Wiki conserve la priorité sur la probabilité. Les doublons sont distingués par chance exacte, jamais par position. Une source sans correspondance garde un statut inconnu.
+
 ## Collecte d’inventaire
 
 | Parcours | Electron `06fa6897` | Rust/Tauri |
