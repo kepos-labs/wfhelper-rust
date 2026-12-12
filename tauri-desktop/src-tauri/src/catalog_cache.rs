@@ -1,5 +1,4 @@
-//! Public catalogue only. One atomic file holds the quoted ETag, a newline and
-//! the original decompressed JSON. Re-serializing it would change its digest.
+//! Signed cache stores the quoted ETag, manifest and original JSON atomically.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -20,6 +19,9 @@ const PATTERN: &str = "/Lotus/Language/Items/BlueprintAndItem";
 
 pub(crate) struct Catalog {
     pub(crate) data: Value,
+    pub(crate) recipes: wfhelper_rust::recipes::RecipeBook,
+    pub(crate) relics: relics::Catalog,
+    pub(crate) equipment: Option<crate::equipment_catalog::Equipment>,
     /// Includes the quotes required by If-None-Match.
     pub(crate) etag: String,
 }
@@ -70,7 +72,7 @@ fn named(row: &Value) -> bool {
 
 // Match backend/catalog-vps/catalog.py. The regular relic parser tolerates
 // incomplete source rows, so also check that it accepted every published row.
-fn validate(data: &Value) -> Option<Revision> {
+fn validate(data: Value, tag: &str) -> Option<(Catalog, Revision)> {
     let items = data["items"].as_object()?;
     let recipes = data["recipes"].as_object()?;
     let relics = data["relics"].as_array()?;
@@ -168,8 +170,8 @@ fn validate(data: &Value) -> Option<Revision> {
             return None;
         }
     }
-    if revision.generator >= 3 || data.get("equipment").is_some() {
-        let graph = crate::equipment_catalog::parse(data)?;
+    let equipment = if revision.generator >= 3 || data.get("equipment").is_some() {
+        let graph = crate::equipment_catalog::parse(&data)?;
         revision.counts[4 + LANGUAGES.len()..].copy_from_slice(&[
             graph.masterable.len(),
             graph.categories.len(),
@@ -180,10 +182,25 @@ fn validate(data: &Value) -> Option<Revision> {
             graph.varzia.as_object()?.len(),
             graph.names.len(),
         ]);
-    }
-    parse_recipe_export(&data["recipes"]).ok()?;
+        Some(graph)
+    } else {
+        None
+    };
+    let recipes = parse_recipe_export(&data["recipes"]).ok()?;
     let parsed = relics::Catalog::parse(&data["relics"]).ok()?;
-    (parsed.len() == relics.len()).then_some(revision)
+    if parsed.len() != relics.len() {
+        return None;
+    }
+    Some((
+        Catalog {
+            data,
+            recipes,
+            relics: parsed,
+            equipment,
+            etag: tag.to_owned(),
+        },
+        revision,
+    ))
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -201,15 +218,7 @@ fn decode(bytes: &[u8], tag: &str) -> Option<(Catalog, Revision)> {
     if tag.len() != TAG_LEN || digest(bytes) != tag {
         return None;
     }
-    let data = serde_json::from_slice(bytes).ok()?;
-    let revision = validate(&data)?;
-    Some((
-        Catalog {
-            data,
-            etag: tag.to_owned(),
-        },
-        revision,
-    ))
+    validate(serde_json::from_slice(bytes).ok()?, tag)
 }
 
 fn bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
@@ -236,7 +245,7 @@ fn read_generation(path: &Path) -> io::Result<Option<(Catalog, Revision)>> {
     };
     let mut header = [0; TAG_LEN + 1];
     let size = file.metadata()?.len();
-    if size <= header.len() as u64 || size > LIMIT + header.len() as u64 {
+    if size <= header.len() as u64 || size > LIMIT + header.len() as u64 + 320 {
         return Ok(None);
     }
     file.read_exact(&mut header)?;
@@ -246,7 +255,20 @@ fn read_generation(path: &Path) -> io::Result<Option<(Catalog, Revision)>> {
     if header[TAG_LEN] != b'\n' {
         return Ok(None);
     }
-    Ok(decode(&bounded(file, LIMIT)?, tag))
+    let payload = bounded(file, LIMIT + 320)?;
+    let Some(end) = payload.iter().take(320).position(|b| *b == b'\n') else {
+        return Ok(None);
+    };
+    let Ok(line) = std::str::from_utf8(&payload[..end]) else {
+        return Ok(None);
+    };
+    let bytes = &payload[end + 1..];
+    if bytes.len() as u64 > LIMIT {
+        return Ok(None);
+    }
+    Ok(decode(bytes, tag).filter(|(_, r)| {
+        crate::catalog_signature::verify(line, tag, r.generated_at, r.generator).is_some()
+    }))
 }
 
 /// Disk only. Try the last verified generation before falling back to bundled data.
@@ -258,10 +280,11 @@ pub(crate) fn load(dir: &Path) -> Option<Catalog> {
         .map(|(catalog, _)| catalog)
 }
 
-fn store(dir: &Path, tag: &str, bytes: &[u8]) -> io::Result<()> {
+fn store(dir: &Path, tag: &str, manifest: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     writeln!(temp, "{tag}")?;
+    writeln!(temp, "{manifest}")?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
     temp.persist(dir.join(CACHE))?;
@@ -322,10 +345,19 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
         status => return Err(format!("Réponse du catalogue refusée (HTTP {status}).")),
     }
     let tag = header.ok_or("ETag du catalogue absent.")?.to_owned();
+    let manifest = response
+        .headers()
+        .get("X-WFHelper-Manifest")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| s.len() < 320)
+        .ok_or("Manifeste du catalogue absent.")?
+        .to_owned();
     // ureq's gzip reader yields the original JSON. Limit it after decompression.
     let bytes = bounded(response.body_mut().as_reader(), LIMIT)
         .map_err(|_| "Catalogue illisible ou supérieur à 80 Mio.")?;
     let (_, next) = decode(&bytes, &tag).ok_or("Catalogue invalide ou empreinte incorrecte.")?;
+    crate::catalog_signature::verify(&manifest, &tag, next.generated_at, next.generator)
+        .ok_or("Signature du catalogue refusée.")?;
     if let Some((old_tag, previous)) = current {
         if old_tag == tag {
             return Ok(false);
@@ -337,7 +369,7 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
         let preserve = || -> io::Result<()> {
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             io::copy(
-                &mut File::open(dir.join(CACHE))?.take(LIMIT + TAG_LEN as u64 + 2),
+                &mut File::open(dir.join(CACHE))?.take(LIMIT + TAG_LEN as u64 + 322),
                 &mut tmp,
             )?;
             tmp.as_file().sync_all()?;
@@ -355,7 +387,8 @@ fn refresh_from(dir: &Path, agent: &ureq::Agent, url: &str) -> Result<bool, Stri
             return Err("Catalogue antérieur à la copie de secours.".into());
         }
     }
-    store(dir, &tag, &bytes).map_err(|_| "Écriture du cache du catalogue impossible.")?;
+    store(dir, &tag, &manifest, &bytes)
+        .map_err(|_| "Écriture du cache du catalogue impossible.")?;
     Ok(true)
 }
 
@@ -422,6 +455,16 @@ mod tests {
             )
             .unwrap();
             if status == 200 {
+                if let Ok(data) =
+                    serde_json::from_reader::<_, Value>(flate2::read::GzDecoder::new(gzip))
+                {
+                    let signature = crate::catalog_signature::fixture(
+                        tag,
+                        data["generated_at"].as_u64().unwrap(),
+                        1,
+                    );
+                    write!(socket, "X-WFHelper-Manifest: {signature}\r\n").unwrap();
+                }
                 write!(
                     socket,
                     "Content-Encoding: gzip\r\nContent-Length: {}\r\n",
@@ -532,7 +575,7 @@ mod tests {
     #[test]
     fn rejects_partial_or_malformed_tables_even_when_other_rows_are_usable() {
         let mut data = fixture();
-        assert!(validate(&data).is_some());
+        assert!(validate(data.clone(), "").is_some());
         for (pointer, invalid) in [
             ("/schema", json!(2)),
             ("/generated_at", json!(1_800_000_000_000_u64)),
@@ -552,7 +595,7 @@ mod tests {
         ] {
             let previous = data.pointer_mut(pointer).unwrap().take();
             *data.pointer_mut(pointer).unwrap() = invalid;
-            assert!(validate(&data).is_none(), "{pointer}");
+            assert!(validate(data.clone(), "").is_none(), "{pointer}");
             *data.pointer_mut(pointer).unwrap() = previous;
         }
     }

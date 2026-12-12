@@ -348,9 +348,39 @@ fn integer(value: &Value) -> Option<i64> {
         })
 }
 
+static ACTIVE: std::sync::OnceLock<Vec<Meta>> = std::sync::OnceLock::new();
+
+fn verified_ranks(value: &Value) -> Result<Vec<Meta>, String> {
+    let defaults = CATALOG.as_ref().map_err(Clone::clone)?;
+    let rows = value.as_object().ok_or("Catalogue de rangs invalide")?;
+    if rows.len() != defaults.len() { return Err("Liste des syndicats incomplète".into()); }
+    defaults.iter().map(|base| {
+        let next = Meta::parse(&value[&base.tag])?;
+        if next.tag != base.tag || next.daily_bin != base.daily_bin ||
+           next.daily_field != base.daily_field || next.kind != base.kind ||
+           !base.titles.keys().all(|rank|next.titles.contains_key(rank)) {
+            return Err("Correspondance de syndicat invalide".into());
+        }
+        Ok(next)
+    }).collect()
+}
+
+pub fn validate_ranks(value: &Value) -> Result<(), String> {
+    verified_ranks(value).map(drop)
+}
+
+pub fn activate_ranks(value: &Value) -> Result<(), String> {
+    let _ = ACTIVE.set(verified_ranks(value)?);
+    Ok(())
+}
+
+fn current() -> Result<&'static Vec<Meta>, String> {
+    ACTIVE.get().map(Ok).unwrap_or_else(|| CATALOG.as_ref().map_err(Clone::clone))
+}
+
 /// The public export's English search title for an exact rank or initiation sacrifice.
 pub fn sacrifice_name(id: &str) -> Option<&'static str> {
-    let catalogue = CATALOG.as_ref().ok()?;
+    let catalogue = current().ok()?;
     let mut names = catalogue
         .iter()
         .flat_map(|meta| {
@@ -369,7 +399,7 @@ pub fn sacrifice_name(id: &str) -> Option<&'static str> {
 
 /// Join the catalog with a previously acquired local inventory snapshot.
 pub fn report(inventory: &Value) -> Result<SyndicateReport, String> {
-    let catalog = CATALOG.as_ref().map_err(Clone::clone)?;
+    let catalog = current()?;
     let mut affiliations = BTreeMap::new();
     let entries = inventory["Affiliations"].as_array();
     if let Some(entries) = entries {

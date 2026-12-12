@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
-use wfhelper_rust::{goal_file, recipes, relics};
+use wfhelper_rust::{goal_file, recipes};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
@@ -211,11 +211,8 @@ pub(crate) fn notify(app: &AppHandle) {
 }
 
 fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), String> {
-    let catalog_cache::Catalog { data, etag } = catalog;
-    let recipes = recipes::parse_recipe_export(&data["recipes"])?;
-    let relics = relics::Catalog::parse(&data["relics"])?;
+    let catalog_cache::Catalog { data, etag, recipes, relics, equipment } = catalog;
     let names = Arc::new(Names::new(&data)?);
-    let equipment = crate::equipment_catalog::parse(&data);
     let components: BTreeMap<_, _> = data["components"]
         .as_array()
         .ok_or("Composants absents")?
@@ -246,6 +243,9 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
     }
     status.refreshing = previous.refreshing;
     if let Some(graph) = equipment {
+        if crate::equipment_catalog::active().is_none() && !graph.syndicates.is_null() {
+            wfhelper_rust::syndicates::activate_ranks(&graph.syndicates)?;
+        }
         status.equipment_pending = crate::equipment_catalog::activate(status.etag.as_deref().unwrap(), graph);
     }
     // Respect an import made while the worker was downloading or projecting.

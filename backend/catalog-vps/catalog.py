@@ -1,6 +1,9 @@
 """Read-only public catalog. Never unpack or execute npm package code."""
 import gzip
 import audit
+import bounties
+import signing
+import syndicates
 import equipment
 import rotations
 import hashlib
@@ -20,7 +23,7 @@ ROOT = Path(os.environ.get("CATALOG_STATE", "state"))
 LANGS = "en fr de es it ja ko pl pt ru tc th tr uk zh".split()
 CATEGORIES = "Warframes Weapons Sentinels Resources Keys Gear Arcanes Upgrades Relics RailjackWeapons FusionBundles Drones".split()
 LIMIT = 80 * 1024**2
-GENERATOR = 3
+GENERATOR = 4
 REGISTRY = "https://registry.npmjs.org/"
 PACKAGES = ["warframe-public-export-plus", "@wfcd/items"]
 
@@ -66,15 +69,16 @@ def keep(row, keys):
     return {key: row[key] for key in keys.split() if key in row}
 
 
-def generate(pep, wfcd):
+def generate(pep, wfcd, stages):
     items, languages = {}, {}
     extra = {}
     recipes = {}
     extra_files = {"ExportCustoms.json", "ExportAbilities.json", "ExportVirtuals.json"}
     wanted = ["Export" + name + ".json" for name in CATEGORIES + ["Recipes"]] + sorted(extra_files)
     exports = {}
-    for name, rows in read_files(pep, set(wanted + equipment.PEP_FILES + rotations.PEP_FILES)):
-        if name in equipment.PEP_FILES or name in rotations.PEP_FILES:
+    required = equipment.PEP_FILES + rotations.PEP_FILES + bounties.PEP_FILES + syndicates.PEP_FILES
+    for name, rows in read_files(pep, set(wanted + required)):
+        if name in required:
             exports[name] = rows
         if name not in wanted:
             continue
@@ -100,7 +104,11 @@ def generate(pep, wfcd):
         items[uid] = dict(key="", name="", product=recipe["resultType"])
     pattern = "/Lotus/Language/Items/BlueprintAndItem"
     keys = {item["key"] for item in items.values() if item["key"]} | {pattern}
-    for name, dictionary in read_files(pep, ["dict." + lang + ".json" for lang in LANGS]):
+    def dictionaries():
+        for key in ("dict.fr.json", "dict.en.json"):
+            yield key, exports[key]
+        yield from read_files(pep, ["dict." + lang + ".json" for lang in LANGS if lang not in ("fr", "en")])
+    for name, dictionary in dictionaries():
         languages[name.split(".")[1]] = {k: v.strip() for k, v in dictionary.items()
                                         if k in keys and isinstance(v, str) and v.strip()}
     en = languages["en"]
@@ -122,7 +130,10 @@ def generate(pep, wfcd):
                             for r in row.get("rewards", [])]
         relics.append(relic)
     components = [keep(r, "uniqueName name imageName ducats") for r in raw["data/json/Components.json"]]
+    tasks = bounties.generate(exports)
+    tasks["stages"].update(stages)
     return dict(schema=1, generator=GENERATOR, generated_at=int(time.time()), pep=pep["version"], wfcd=wfcd["version"],
+                bounties=tasks, syndicates=syndicates.generate(exports, items),
                 items=items, languages=languages, recipes=recipes, components=components, relics=relics,
                 equipment=equipment.generate(raw, exports, recipes), varzia=rotations.generate(exports))
 
@@ -167,6 +178,13 @@ def publish(data, previous=None):
     if len(body) > LIMIT:
         raise ValueError("catalog too large")
     etag = hashlib.sha256(body).hexdigest()
+    if data.get("generator", 0) >= 4:
+        manifest = signing.sign(data, etag, os.environ["CATALOG_KEY"], os.environ["CATALOG_KEY_ID"])
+        with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as signed:
+            signed.write(manifest.encode("ascii"))
+            signed.flush()
+            os.fsync(signed.fileno())
+        os.replace(signed.name, ROOT / (etag + ".sig"))
     with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as tmp:
         tmp.write(gzip.compress(body, compresslevel=6, mtime=0))
         tmp.flush()
@@ -180,6 +198,7 @@ def publish(data, previous=None):
     for old in sorted(ROOT.glob("*.gz"), key=lambda file: file.stat().st_mtime, reverse=True)[3:]:
         if re.fullmatch("[a-f0-9]{64}", old.stem) and old != target:
             old.unlink()
+            old.with_suffix(".sig").unlink(missing_ok=True)
 
 
 def refresh():
@@ -192,10 +211,25 @@ def refresh():
         if hashlib.sha256(body).hexdigest() != etag:
             raise ValueError("invalid previous digest")
         previous = json.loads(body)
-        if (previous.get("generator"), previous["pep"], previous["wfcd"]) == (GENERATOR, pep["version"], wfcd["version"]):
+    old_tables = (previous or {}).get("bounties", {}).get("stages", {})
+    old_stages = {k:v for k,v in old_tables.items() if k != "oracleNodes"}
+    try:
+        stages = bounties.stages(bounties.fetch_drops())
+        if len(stages) < max(75, .95 * len(old_stages)):
+            raise ValueError("incomplete bounty stages")
+    except (OSError, ValueError, TypeError, KeyError):
+        if not old_stages:
+            raise
+        print("bounty source unavailable, preserving previous tables")
+        stages = old_stages
+    if previous and (previous.get("generator"), previous["pep"], previous["wfcd"]) == (GENERATOR, pep["version"], wfcd["version"]):
+        if stages == old_stages and (ROOT / (etag + ".sig")).is_file():
             print("unchanged", etag)
             return
-    data = generate(pep, wfcd)
+        data = dict(previous, generated_at=int(time.time()), bounties=dict(previous["bounties"],
+                    stages=dict(stages, oracleNodes=old_tables["oracleNodes"])))
+    else:
+        data = generate(pep, wfcd, stages)
     validate(data, previous)
     report = audit.compare(previous, data)
     print(json.dumps({key: report[key] for key in ("changes", "warnings", "errors")}))
@@ -203,6 +237,8 @@ def refresh():
         raise ValueError("catalog audit failed")
     if len(data["varzia"]) < max(110, .95 * len((previous or {}).get("varzia", {}))):
         raise ValueError("missing Prime Resurgence bundles")
+    if len(data["syndicates"]) != len(syndicates.POOLS) or len(data["bounties"]["objectives"]) < 130:
+        raise ValueError("incomplete syndicates or objectives")
     print("counts", {k: len(data[k]) for k in ("recipes","relics","components","items","languages")})
     publish(data, previous)
 
@@ -224,7 +260,13 @@ class Handler(BaseHTTPRequestHandler):
                 raw = gzip.decompress(compressed)
                 if hashlib.sha256(raw).hexdigest() != digest:
                     raise ValueError()
-                cls.snapshot = digest, raw, compressed
+                signature = ROOT / (digest + ".sig")
+                manifest = signature.read_text("ascii") if signature.exists() else None
+                if not manifest and json.loads(raw).get("generator", 1) >= 4:
+                    raise ValueError("missing signature")
+                if manifest and (len(manifest) > 320 or not re.fullmatch("[a-z0-9_:-]+", manifest)):
+                    raise ValueError()
+                cls.snapshot = digest, raw, compressed, manifest
             return cls.snapshot
 
     def log_message(self, *_):
@@ -234,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/catalog":
             return self.send_error(404)
         try:
-            digest, raw, compressed = self.representations()
+            digest, raw, compressed, manifest = self.representations()
             tag = '"' + digest + '"'
             cached = self.headers.get("If-None-Match") == tag
             zipped = any(token.strip().lower() == "gzip" for token in self.headers.get("Accept-Encoding", "").split(","))
@@ -243,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(503)
         self.send_response(304 if cached else 200)
         self.send_header("ETag", tag)
+        if manifest:
+            self.send_header("X-WFHelper-Manifest", manifest)
         self.send_header("Vary", "Accept-Encoding")
         self.send_header("Cache-Control", "public, max-age=3600")
         if not cached:

@@ -12,6 +12,10 @@ static OBJECTIVES: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("bounty-objectives.json")).expect("bundled bounty objectives")
 });
 
+fn tables() -> &'static Value {
+    crate::equipment_catalog::active().and_then(|graph| graph.bounties.get("stages")).unwrap_or(&TABLES)
+}
+
 const ORACLE: &str = "https://oracle.browse.wf/bounty-cycle";
 const BOUNTY_PERIOD: i64 = 9_000_000;
 
@@ -84,9 +88,11 @@ fn oracle_objective(tag: &str, row: &Value) -> Option<String> {
     {
         return None;
     }
-    let objective = OBJECTIVES.get(challenge)?;
+    let objective = crate::equipment_catalog::active()
+        .and_then(|graph| graph.bounties["objectives"][challenge].as_str())
+        .or_else(|| OBJECTIVES.get(challenge).map(String::as_str))?;
     if !objective.contains("|ALLY|") {
-        return Some(objective.clone());
+        return Some(objective.to_owned());
     }
     let ally = row["ally"]
         .as_str()
@@ -150,7 +156,7 @@ pub(super) fn oracle_groups(value: &Value, existing: &[Value], now: i64) -> Vec<
             .zip(levels)
             .filter_map(|(row, &(min, max))| {
                 let node = row["node"].as_str()?;
-                let entry = &TABLES["oracleNodes"][node];
+                let entry = &tables()["oracleNodes"][node];
                 if entry[0] != tag {
                     return None;
                 }
@@ -159,11 +165,11 @@ pub(super) fn oracle_groups(value: &Value, existing: &[Value], now: i64) -> Vec<
                 // rot field. 'C' is the mirror slot for their sole final table.
                 if ["A", "B"]
                     .into_iter()
-                    .any(|rot| TABLES.get(format!("{family}:{min}:{max}:{rot}")).is_some())
+                    .any(|rot| tables().get(format!("{family}:{min}:{max}:{rot}")).is_some())
                 {
                     return None;
                 }
-                let table = TABLES[format!("{family}:{min}:{max}:C")].as_array()?;
+                let table = tables()[format!("{family}:{min}:{max}:C")].as_array()?;
                 if table.is_empty()
                     || table.iter().any(|row| {
                         !row[0]
@@ -243,7 +249,7 @@ pub(super) fn reward_catalogue(pool: &[&str]) -> BTreeMap<String, Value> {
 
 pub(super) fn verified_stages(job: &Value, pool: &[&str]) -> Option<Value> {
     let key = table_key(job)?;
-    let table = TABLES.get(&key)?.as_array()?;
+    let table = tables().get(&key)?.as_array()?;
     // The mirror and live view update independently. A correct-looking reward
     // table name is insufficient when the rewards have changed.
     let live: BTreeSet<_> = pool.iter().map(|item| name(item)).collect();

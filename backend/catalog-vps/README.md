@@ -6,7 +6,11 @@ Le générateur vérifie les versions, les empreintes SHA-512 du registre npm et
 
 ## Exploitation
 
-Avec Python 3.12, installer ensemble catalog.py, audit.py, equipment.py et rotations.py dans ~/catalog-v1 et les trois unités dans ~/.config/systemd/user du compte de service. Le gestionnaire utilisateur doit rester actif après déconnexion.
+Avec Python 3.12 et OpenSSL 3, installer ensemble catalog.py, audit.py, equipment.py, rotations.py, bounties.py, syndicates.py et signing.py dans ~/catalog-v1 et les trois unités dans ~/.config/systemd/user du compte de service. Le gestionnaire utilisateur doit rester actif après déconnexion.
+
+La génération 4 requiert CATALOG_KEY et CATALOG_KEY_ID dans le processus de génération. Le serveur lit uniquement les fichiers .gz et .sig associés au même condensat. Transmettre X-WFHelper-Manifest au client sans modification. Ne jamais copier la clé privée dans le dépôt. Une clé de remplacement nécessite de distribuer d’abord son identifiant et sa clé publique dans les clients. Une révocation nécessite de retirer la clé compromise du client. Ne jamais réutiliser un identifiant pour une clé différente.
+
+Les clients avec vérification Ed25519 refusent les caches non signés, y compris ceux des versions antérieures. Le premier lancement de cette version nécessite donc une connexion pour bénéficier des données en ligne. En cas de panne ultérieure, la copie précédente signée reste utilisable. Les paquets plus anciens ignorent le nouvel en-tête.
 
 ```sh
 cd ~/catalog-v1

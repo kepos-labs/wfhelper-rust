@@ -4,6 +4,7 @@ Description=Rebuild WFHelper catalog on upstream version changes
 [Service]
 Type=oneshot
 WorkingDirectory=%h/catalog-v1
+Environment=CATALOG_KEY=keys/catalog-01.pem CATALOG_KEY_ID=catalog-01
 ExecStart=/usr/bin/python3 -B catalog.py refresh
 TimeoutStartSec=10min
 NoNewPrivileges=yes

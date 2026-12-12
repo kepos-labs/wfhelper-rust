@@ -7,6 +7,12 @@ def _tables(data):
         tables[kind] = {row["uniqueName"]: row for row in data[kind]}
     for code, labels in data["languages"].items():
         tables["language." + code] = labels
+    for kind in ("syndicates", "varzia"):
+        if kind in data:
+            tables[kind] = data[kind]
+    if "bounties" in data:
+        for kind in ("stages", "objectives"):
+            tables["bounties." + kind] = data["bounties"][kind]
     if "equipment" in data:
         equipment = data["equipment"]
         tables["masterable"] = dict.fromkeys(equipment["masterable"])

@@ -31,6 +31,10 @@ pub(crate) struct Equipment {
     #[serde(skip)]
     pub varzia: Value,
     #[serde(skip)]
+    pub bounties: Value,
+    #[serde(skip)]
+    pub syndicates: Value,
+    #[serde(skip)]
     pub version: String,
 }
 static ACTIVE: OnceLock<(String, Equipment)> = OnceLock::new();
@@ -148,6 +152,18 @@ pub(crate) fn parse(data: &Value) -> Option<Equipment> {
         }
     }
     graph.varzia = data["varzia"].clone();
+    if data["generator"].as_u64()? >= 4 {
+        let tasks = &data["bounties"];
+        if tasks["stages"].as_object()?.len() < 76
+            || tasks["objectives"].as_object()?.len() < 130
+            || tasks["stages"]["oracleNodes"].as_object()?.len() < 20
+        {
+            return None;
+        }
+        graph.bounties = tasks.clone();
+        wfhelper_rust::syndicates::validate_ranks(&data["syndicates"]).ok()?;
+        graph.syndicates = data["syndicates"].clone();
+    }
     // catalog_cache validates the upstream version before calling parse.
     graph.version = data["wfcd"].as_str()?.to_owned();
     for (id, item) in data["items"].as_object()? {
