@@ -51,6 +51,10 @@
     return [{ row, target, steps: row.steps.filter((step) => step.level <= target) }];
   }));
   const plansByTag = $derived(new Map(plans.map((plan) => [plan.row.tag, plan])));
+  const unresolvedTargets = $derived(Object.keys(targets).filter(tag => {
+    const row = data?.rows.find(candidate => candidate.tag === tag);
+    return !plansByTag.has(tag) && (row?.level == null || row.level < targets[tag]);
+  }));
   const totals = $derived.by(() => {
     let credits = 0;
     const items = new Map();
@@ -61,7 +65,7 @@
       pool.names.push(row.name);
       for (const step of steps) {
         credits += step.credits;
-        pool.standing += step.standing;
+        pool.standing = pool.standing == null || step.standing == null ? null : pool.standing + step.standing;
         for (const item of step.items) {
           const previous = items.get(item.id);
           items.set(item.id, { ...item, count: item.count + (previous?.count ?? 0) });
@@ -252,7 +256,7 @@
     <header class="syndicate-heading">
       <h3>{row.name}</h3>
       <span class="syndicate-rank">
-        {#if !standingKnown}Rang inconnu
+        {#if row.level == null}Rang inconnu
         {:else if row.title}Rang {row.level} · {row.title}
         {:else}Aucun rang
         {/if}
@@ -305,7 +309,8 @@
       <div class="syndicate-step" data-syndicate-step={step.level}>
         <div class="step-heading">
           <strong>Rang {step.level}{step.title ? ' · ' + step.title : step.level === 0 ? ' · Neutre' : ''}</strong>
-          <span title={count.format(step.standing) + ' points'}>{compact(step.standing)} points</span>
+          {#if step.standing == null}<span>Réputation inconnue</span>
+          {:else}<span title={count.format(step.standing) + ' points'}>{compact(step.standing)} points</span>{/if}
           {#if step.initiation}<span class="warning">Adhésion comprise</span>{/if}
         </div>
         {#if step.credits || step.items.length}
@@ -338,6 +343,9 @@
 {#snippet goalsSummary()}
   <aside class="syndicate-plan" aria-labelledby="syndicate-plan-title" data-syndicates-totals>
     <h2 id="syndicate-plan-title">Coûts des rangs visés</h2>
+    {#if unresolvedTargets.length}
+      <p class="warning" role="status">Total incomplet · Rang non confirmé pour {unresolvedTargets.map(tag => data.rows.find(row => row.tag === tag)?.name ?? tag).join(', ')}.</p>
+    {/if}
     {#if plans.length}
       {#each totals.conflicts as [first, second] (first + second)}
         <p class="warning" data-syndicate-conflict>{first} et {second} se font mutuellement perdre des points de réputation.</p>
@@ -362,7 +370,7 @@
                 {@render itemImage(item, 16)}
                 <span class="plan-label">{item.name}</span>
               </button>
-              <span class={missing(item) > 0 ? 'shortage' : 'available'} title={stockLabel(item)}>{stockCount(item)}</span>
+              <span class={missing(item) > 0 ? 'shortage' : unresolvedTargets.length ? 'plan-muted' : 'available'} title={stockLabel(item)}>{stockCount(item)}</span>
             </li>
           {/each}
         </ul>
@@ -370,17 +378,24 @@
       <div class="plan-pools">
         {#each totals.pools as pool (pool.id)}
           {@const remaining = poolsById.get(pool.id)?.remaining ?? null}
-          {@const days = estimate(pool.standing, remaining)}
           {@const name = pool.names.join(', ')}
+          {#if pool.standing == null}
+            <div class="plan-row plan-pool" data-syndicate-pool={pool.id}>
+              <span class="plan-label" title={name}>{name}</span>
+              <span class="plan-muted">Réputation inconnue</span>
+            </div>
+          {:else}
+          {@const days = estimate(pool.standing, remaining)}
           <div class="plan-row plan-pool" role="group" data-syndicate-pool={pool.id}
             aria-label={count.format(pool.standing) + ' points · ' + name + ' · ' + days.detail + (remaining === null ? ' · Solde quotidien inconnu' : '')}>
             <span class="plan-label" title={name}>{name}</span>
             <span class="plan-muted" title={count.format(pool.standing) + ' points'}>{compact(pool.standing)}</span>
             <span class="plan-muted" title={days.detail + (remaining === null ? ' · Solde quotidien inconnu' : '')}>{days.text}</span>
           </div>
+          {/if}
         {/each}
       </div>
-    {:else}
+    {:else if !unresolvedTargets.length}
       <p class="plan-muted">Aucun objectif de rang sélectionné.</p>
     {/if}
   </aside>

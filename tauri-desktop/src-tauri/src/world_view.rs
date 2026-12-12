@@ -657,7 +657,8 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
                 syndicates::SyndicateKind::Other => "Autres",
             };
             let steps: Vec<_> = row.steps.iter().map(|step| json!({
-                "level": step.level, "title": step.title, "standing": step.standing_needed,
+                "level": step.level, "title": step.title,
+                "standing": row.standing_known.then_some(step.standing_needed),
                 "credits": step.credits, "initiation": step.initiation,
                 "items": step.items.iter().map(|item| {
                     let metadata = item_catalog::presentation(&item.item_type);
@@ -671,7 +672,7 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
             })).collect();
             json!({
                 "tag": row.tag, "name": row.name, "wikiPage": row.wiki_page,
-                "kind": kind, "level": row.level, "title": row.title,
+                "kind": kind, "level": row.level_known.then_some(row.level), "title": row.title,
                 "standing": row.standing_known.then_some(row.standing),
                 "next": row.next_level, "remaining": row.standing_to_next,
                 "daily": row.daily_remaining, "progress": row.progress_percent(),

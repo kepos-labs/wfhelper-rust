@@ -27,6 +27,7 @@ pub struct SyndicateStatus {
     pub kind: SyndicateKind,
     pub daily_bin: String,
     pub standing_known: bool,
+    pub level_known: bool,
     pub level: i64,
     pub title: Option<String>,
     pub standing: i64,
@@ -212,7 +213,8 @@ impl Meta {
             || (level == Some(0)).then_some(0),
             integer,
         );
-        let standing_known = affiliations_present && level.is_some() && standing.is_some();
+        let level_known = affiliations_present && level.is_some();
+        let standing_known = level_known && standing.is_some();
         let level = level.unwrap_or(0);
         let standing = standing.unwrap_or(0);
         let title = self.titles.get(&level);
@@ -231,6 +233,7 @@ impl Meta {
             kind: self.kind,
             daily_bin: self.daily_bin.clone(),
             standing_known,
+            level_known,
             level,
             title: title.map(|title| title.name.clone()),
             standing,
@@ -243,7 +246,8 @@ impl Meta {
             initiated,
             daily_remaining: integer(&inventory[&self.daily_field])
                 .and_then(|value| u64::try_from(value).ok()),
-            steps: if standing_known {
+            // Sacrifices depend on rank and initiation, not current standing.
+            steps: if level_known {
                 self.steps(level, standing, initiated, top)
             } else {
                 Vec::new()
@@ -554,8 +558,8 @@ mod tests {
         let observed = report(&json!({
             "PlayerLevel": {"$numberInt":"0"},
             "Affiliations": [
-                {"Tag":"ArbitersSyndicate","Standing":{},"Title":2},
-                {"Tag":"CephalonSudaSyndicate","Title":2},
+                {"Tag":"ArbitersSyndicate","Standing":{},"Title":1},
+                {"Tag":"CephalonSudaSyndicate","Title":1},
                 {"Tag":"RedVeilSyndicate","Standing":0,"Title":0},
             ]
         }))
@@ -563,7 +567,13 @@ mod tests {
         assert_eq!(observed.daily_cap, Some(16000));
         let row = |tag: &str| observed.rows.iter().find(|row| row.tag == tag).unwrap();
         assert!(!row("ArbitersSyndicate").standing_known);
-        assert!(row("ArbitersSyndicate").steps.is_empty());
+        assert!(row("ArbitersSyndicate").level_known);
+        for tag in ["ArbitersSyndicate", "CephalonSudaSyndicate"] {
+            let step = &row(tag).steps[0];
+            assert_eq!(step.level, 2);
+            assert_eq!(row(tag).steps.iter().take(2).map(|s| s.credits).sum::<u64>(), 150_000);
+            assert!(step.items.iter().any(|item| item.name == "Forma" && item.count == 1));
+        }
         assert!(!row("CephalonSudaSyndicate").standing_known);
         assert!(row("RedVeilSyndicate").standing_known);
         assert_eq!(row("RedVeilSyndicate").standing, 0);
