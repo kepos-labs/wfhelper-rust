@@ -33,6 +33,24 @@ Traiter dès maintenant les anomalies transversales découvertes. Les validation
 | E · Suivi | Analyse de partie, Missions, Réglages, assistant complet | Journaux synthétiques, historique, préférences, langues et sources de collecte | Import, redémarrage, cas d’échec et reconnexion vérifiés par plateforme |
 | F · Fenêtres | Détachements, notifications, aide, overlays de sélection, récompenses, Rivens et Arbitrages | Raccourcis, géométrie, événements, OCR FR/EN de une à quatre cartes | Rejeu multi-échelles et cas ambigus, annulation et réouverture, puis preuve en jeu distincte |
 
+## Jalon proposé pour la préversion 0.1.6 — Fiabilité des données et des choix
+
+Base publique de comparaison : `rust-v0.1.5`. Ce jalon regroupe les lots A et B en un candidat unique. Il évalue si une première installation, une mise à niveau et une session avec données partielles permettent de prendre les bonnes décisions. Le numéro reste indicatif. Ce jalon ne vaut ni autorisation de publier ni clôture du projet de parité complète.
+
+| Critère bloquant | Preuve attendue sur le candidat | État au cadrage |
+| --- | --- | --- |
+| 1. Premier lancement | Avec le helper installé sans export, rester en attente, réessayer, choisir un JSON ou confirmer explicitement le suivi. Tester aussi le mode sans inventaire puis la reconnexion, et le maintien du dernier stock valide après un fichier tronqué. | Assistant vérifié sur profils synthétiques, recette Windows adaptée à rejouer |
+| 2. Inventaire et Fonderie | Même stock avant et après regroupement des mods. Distinguer rang 0, rang inconnu et plafond, dédupliquer les copies miroir et vérifier les piles. Yareli doit passer de fabricable à non fabricable puis revenir après restitution du schéma, avec et sans filtre. | Rangs intégrés en local, écart ItemCount en traitement |
+| 3. Monde | Vérifier les quatre sous-vues à deux largeurs, horaires et alertes, repli des sections, Circuit séparé des cycles, persistance des tâches, ouverture et fermeture des fiches de récompenses et de Baro. | Comparaison B en cours |
+| 4. Syndicats | Deux objectifs nécessitant deux Forma avec un seul en stock doivent indiquer un manque. Si la réputation manque, conserver les coûts déterminables et signaler tout total incomplet. Vérifier après redémarrage. | Écart sur réputation absente à traiter |
+| 5. Maîtrise | Comparer les cinq sous-vues et justifier chaque écart de dénominateur par identifiant sur un même instantané. Vérifier XP, objectifs, éclats, Codex et Incarnon, y compris les données absentes. | Audit B en cours |
+| 6. Planificateur et Marché | Pas de zéro fictif sans inventaire. Garder le raffinement en changeant la taille de l’escouade. Garder le rang en passant de 90 jours à 48 heures sans ventes. Vérifier prix unitaire des lots, cache VPS et repli hors ligne. | Correctifs locaux, contre-vérifications partielles |
+| 7. Distribution | Même SHA pour Windows NSIS, Linux DEB et AppImage. Installation neuve, migration depuis 0.1.5, conservation des préférences, redémarrage, tests ciblés, comparaison du poids, de la mémoire et des temps d’ouverture. | En attente du candidat consolidé |
+
+La coordination inscrit pour chaque ligne le SHA testé, les résultats et les limites. Le candidat est prêt à proposer quand les sept lignes sont vérifiées et que les défauts bloquants sont corrigés. Tout risque de perte de données, de stock ou prix erroné, de blocage au démarrage ou de régression empêchant un parcours du jalon empêche le feu vert.
+
+Les autres écarts visuels, les fonctionnalités encore absentes des lots C à F et la validation en jeu des overlays restent suivis dans le projet global. Une régression connue introduite par le candidat reste à examiner. Préparer un bilan des changements cumulés depuis 0.1.5, des limites, des preuves et des points à tester. Attendre une autorisation distincte pour publier et mettre à jour le README de main lors de la publication.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
