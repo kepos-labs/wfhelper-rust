@@ -1,4 +1,5 @@
 <script>
+  import FissureTier from './FissureTier.svelte';
   import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import DashboardMasteryGoals from './DashboardMasteryGoals.svelte';
@@ -398,7 +399,7 @@
         {#if fissures.length}
           <ul class="widget-rows">
             {#each fissures.slice(0, fissureOptions.limit) as row}
-              <li><strong class="era-badge" data-era={row.tier}>{row.tier}</strong><span>{row.mission} · {row.node}</span>
+              <li><FissureTier compact tier={row.tier} /><span title={row.mission + ' · ' + row.node}>{row.mission} · {row.node}</span>
                 <time>{secondsRemaining(row.end, now)}</time></li>
             {/each}
           </ul>
@@ -553,13 +554,9 @@
   .widget-rows li span { flex: 1; min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; }
   .widget-rows time { flex-shrink: 0; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
   .widget-rows .urgent { color: var(--warning); }
-  .widget-rows .era-badge { min-inline-size: 3rem; text-align: center; border-radius: .25rem; color: var(--accent); background: color-mix(in srgb, currentColor 12%, transparent); font-size: .8rem; }
-  .era-badge[data-era=Lith] { color: var(--success); }
-  .era-badge[data-era=Meso] { color: var(--muted); }
-  .era-badge[data-era=Neo] { color: inherit; }
-  .era-badge[data-era=Requiem] { color: var(--danger); }
-  .era-badge[data-era=Omnia] { color: #2dd4bf; }
   .dashboard-block[aria-label=Fissures] li { font-size: .875rem; border: 0; padding-block: .25rem; }
+  .dashboard-block[aria-label=Fissures] li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dashboard-block[aria-label=Fissures] time { font-family: var(--electron-display); }
   .widget-more { justify-self: end; padding: .15rem .3rem; border: 0; background: transparent; color: var(--accent); }
   .trade-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .6rem; }
   .trade-summary dd { margin: .2rem 0 0; font-size: 1.15rem; font-weight: 650; overflow-wrap: anywhere; }

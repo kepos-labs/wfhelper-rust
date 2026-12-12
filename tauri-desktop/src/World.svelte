@@ -1,4 +1,5 @@
 <script>
+  import FissureTier from './FissureTier.svelte';
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import Arbitrations from './Arbitrations.svelte';
@@ -520,7 +521,7 @@
       </div>
       <div id="world-overview-fissures" class="world-panel-content" hidden={!openPanels.fissures}>
         {#if openPanels.fissures}
-          {#if !detached}<div class="world-actions panel-heading">
+          {#if !detached && layoutEditorOpen}<div class="world-actions panel-heading">
             <button type="button" disabled={windowBusy} aria-label="Ouvrir en fenêtre · Fissures"
               onclick={() => openWindow('fissures')}>Ouvrir en fenêtre</button>
           </div>{/if}
@@ -533,7 +534,7 @@
         <summary>{WORLD_MODULES[id]}</summary>
         {#if openPanels[id]}
         <div class="world-panel-content">
-          {#if !detached && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
+          {#if !detached && layoutEditorOpen && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
             <div class="world-actions panel-heading">
               <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
                 onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
@@ -648,10 +649,11 @@
         {#each shown as fissure}
           {@const icon = fissureIcons[fissure.tier?.toLowerCase()]}
           <li>
-            <span class="fissure-tier" data-tier={fissure.tier?.toLowerCase()}>{#if icon}<img src={icon} width="20" height="20" alt="">{/if}{fissure.tier}</span>
+            <FissureTier tier={fissure.tier} {icon} />
             <span class="fissure-location">
-              <strong>{fissure.mission}</strong> <span class="fissure-node">{fissure.node}</span>
-              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}<span class="fissure-steel">Route de l’Acier</span>{/if}
+              <strong>{fissure.mission || 'Mission'}</strong>
+              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}<span class="fissure-steel" title="Route de l’Acier">SP</span>{/if}
+              <span class="fissure-node">{fissure.node || 'Inconnu'}</span>
             </span>
             <time role="timer">{secondsRemaining(fissure.end, now)}</time>
           </li>
@@ -757,23 +759,22 @@
   .fissure-modes label { display: flex; align-items: center; gap: .3rem; padding: .28rem .5rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
   .fissure-modes label:has(input:checked) { border-color: var(--accent); background: var(--selected); color: var(--selected-text); }
   .fissure-modes input { accent-color: var(--accent); margin: 0; }
-  .fissure-modes.compact { gap: 0; padding: .125rem; border: 1px solid var(--border); border-radius: .4rem; }
-  .fissure-modes.compact label { position: relative; border-color: transparent; padding: .18rem .45rem; color: var(--muted); font-size: .75rem; }
-  .fissure-modes.compact label:has(input:checked) { color: var(--selected-text); background: var(--selected); }
+  .fissure-modes.compact { gap: 0; border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; background: var(--panel); }
+  .fissure-modes.compact label { position: relative; border: 0; border-radius: 0; padding: .25rem .5rem; color: var(--muted); font-size: .75rem; line-height: 1rem; }
+  .fissure-modes.compact label + label { border-inline-start: 1px solid var(--border); }
+  .fissure-modes.compact label:has(input:checked) { color: light-dark(white, #0a0e17); background: var(--accent); font-weight: 600; }
   .fissure-modes.compact input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; }
-  .fissure-modes.compact label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .fissure-modes.compact label:has(input:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
   .fissure-era { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
   .fissure-era select { padding: .3rem .5rem; color: inherit; max-inline-size: 100%; }
   .fissure-list, .cycle-list { list-style: none; padding: 0; margin-block: 0; }
-  .fissure-list li { display: grid; align-items: center; grid-template-columns: minmax(0, min(6.4rem, 27%)) minmax(0, 1fr) max-content; gap: .5rem; padding-block: .48rem; border-block-end: 1px dashed var(--border); }
+  .fissure-list li { display: flex; align-items: center; gap: .55rem; padding-block: .35rem; border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent); font-size: .875rem; line-height: 1.25rem; }
   .fissure-list li:last-child { border-block-end: 0; }
-  .fissure-tier, .fissure-steel { color: var(--selected-text); background: var(--nav-selected); border-radius: .3rem; padding: .12rem .38rem; font-size: .8rem; font-weight: 650; }
-  .fissure-tier { display: inline-flex; align-items: center; justify-self: start; gap: .28rem; max-inline-size: 100%; overflow-wrap: anywhere; }
-  .fissure-tier img { flex: 0 0 .95rem; inline-size: .95rem; block-size: .95rem; object-fit: contain; }
-  .fissure-tier:is([data-tier='axi'],[data-tier='requiem']), .fissure-steel { color: var(--warning); background: var(--panel); border: 1px solid var(--border); }
-  .fissure-location { overflow-wrap: anywhere; }
-  .fissure-node { color: var(--muted); font-size: .88rem; }
-  .fissure-list time, .cycle-timing time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 640; }
+  .fissure-steel { margin-inline-start: .375rem; color: var(--warning); background: color-mix(in srgb, currentColor 20%, transparent); font-size: .625rem; line-height: 1rem; font-weight: 700; border-radius: .25rem; padding: .125rem .25rem; }
+  .fissure-location { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  .fissure-node { margin-inline-start: .375rem; color: var(--muted); font-size: .75rem; line-height: 1rem; opacity: .75; }
+  .fissure-list time { white-space: nowrap; font-family: var(--electron-display); letter-spacing: .02em; }
+  .cycle-timing time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 640; }
   .cycle-width { container: world-cycles / inline-size; }
   .cycle-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1.25rem; }
   @container world-cycles (inline-size >= 29rem) {
