@@ -455,9 +455,26 @@ fn inventory_estimates(
 #[derive(Serialize, Default)]
 pub(crate) struct InventoryEstimates {
     items: BTreeMap<String, InventoryEstimate>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    art: BTreeMap<String, RewardArt>,
     warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stocks: Option<Vec<InventoryMarketStock>>,
+}
+
+#[derive(Serialize)]
+struct RewardArt {
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+fn reward_art(ids: &BTreeSet<String>) -> BTreeMap<String, RewardArt> {
+    ids.iter().filter_map(|id| {
+        let item = crate::item_catalog::presentation(id);
+        (item.image.is_some() || item.fallback_image.is_some()).then(|| {
+            (id.clone(), RewardArt { image: item.image, fallback_image: item.fallback_image })
+        })
+    }).collect()
 }
 
 #[derive(Serialize)]
@@ -471,9 +488,18 @@ pub(crate) async fn inventory_market_values(
     app: tauri::AppHandle,
     refresh: bool,
     include_stock: Option<bool>,
+    item_ids: Option<Vec<String>>,
 ) -> Result<InventoryEstimates, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (stock, inventory_warning) = {
+        // Historical mission loot may already have been traded. Targeted requests
+        // use the shared cache without reading or fabricating an inventory stack.
+        let targeted = item_ids.is_some();
+        let (stock, inventory_warning) = if targeted {
+            if refresh || include_stock == Some(true) {
+                return Err("La consultation ciblée utilise uniquement le cache.".to_owned());
+            }
+            (Vec::new(), None)
+        } else {
             let state = app.state::<Mutex<crate::Library>>();
             let mut library = state.lock().map_err(|error| error.to_string())?;
             let warning = if include_stock == Some(true) {
@@ -488,7 +514,16 @@ pub(crate) async fn inventory_market_values(
                 .collect::<Vec<_>>();
             (stock, warning)
         };
-        if stock.is_empty() {
+        let ids = if let Some(requested) = item_ids {
+            if requested.len() > 1000 {
+                return Err("Trop de récompenses demandées.".to_owned());
+            }
+            requested.into_iter().filter(|id| id.starts_with("/Lotus/")
+                && id.len() <= 500 && !id.chars().any(char::is_control)).collect::<BTreeSet<_>>()
+        } else {
+            stock.iter().map(|(id, _)| id.clone()).collect()
+        };
+        if ids.is_empty() {
             return Ok(InventoryEstimates {
                 stocks: include_stock.filter(|enabled| *enabled).map(|_| Vec::new()),
                 warning: inventory_warning,
@@ -508,13 +543,13 @@ pub(crate) async fn inventory_market_values(
         let (quotes, warning) = roadmap_prices(&app);
         let state = app.state::<Mutex<CatalogCache>>();
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
-        let ids = stock.iter().map(|(id, _)| id.clone()).collect::<BTreeSet<_>>();
+        let art = if targeted { reward_art(&ids) } else { BTreeMap::new() };
         let items = inventory_estimates(ids, &quotes, catalog.as_deref());
         let stocks = (include_stock == Some(true)).then(|| stock.into_iter()
             .filter(|(id, _)| items.contains_key(id))
             .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
             .collect());
-        Ok(InventoryEstimates { items, stocks, warning: inventory_warning.or(catalog_warning).or(warning) })
+        Ok(InventoryEstimates { items, stocks, art, warning: inventory_warning.or(catalog_warning).or(warning) })
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -752,6 +787,16 @@ mod tests {
         let offline = relic_snapshot_quotes(vec![part.to_owned()], None, &snapshot, None);
         assert_eq!(offline.prices[part], Some(17.5));
         assert!(!offline.ducats.contains_key(part));
+    }
+
+    #[test]
+    fn archived_loot_can_have_art_without_a_price_or_inventory() {
+        let id = "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint";
+        let ids = BTreeSet::from([id.to_owned(), "/Lotus/UnknownFixture".to_owned()]);
+        let art = reward_art(&ids);
+        assert_eq!(art.len(), 1);
+        assert!(art[id].fallback_image.as_deref().is_some_and(|url| url.ends_with("GenericWarframePrimeHelmet.png")));
+        assert!(inventory_estimates(ids, &BTreeMap::new(), None).is_empty());
     }
 
     #[test]

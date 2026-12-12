@@ -14,6 +14,12 @@
   import { profitTakerMetrics, profitTakerPhaseRows } from './profitTakerComparison.js';
   import { matchesProfitTakerFilters } from './profitTakerFilters.js';
   import MissionReplay from './MissionReplay.svelte';
+  import { inventoryValue } from './inventoryValue.js';
+  import RelicImage from './RelicImage.svelte';
+  import creditsIcon from '../../assets/Bounties/Credits.png?no-inline';
+  import endoIcon from '../../assets/Bounties/Endo.png?no-inline';
+  import platIcon from '../../assets/Platinum.png?no-inline';
+  import ducatsIcon from '../../assets/icons/misc/ducats.png?no-inline';
   import ProfitTakerReplay from './ProfitTakerReplay.svelte';
   import ArbitrationReplay from './ArbitrationReplay.svelte';
 
@@ -28,6 +34,67 @@
   const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
   const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
   const periods = [['all', 'Tout'], [1, 'Aujourd’hui'], [7, '7 jours'], [30, '30 jours']];
+  const missionDate = new Intl.DateTimeFormat('fr-FR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  let estimates = $state.raw({});
+  let artwork = $state.raw({});
+  let received = $state(0);
+  let measured = $state(0);
+  $effect(() => {
+    estimates = {};
+    artwork = {};
+    if (!missionMode || !source?.rows?.length) return;
+    const ids = new Set();
+    collect: for (const row of source.rows) {
+      for (const item of row.items) {
+        const id = missionRewardSource(item)?.id;
+        if (id) ids.add(id);
+        if (ids.size >= 1000) break collect;
+      }
+    }
+    if (!ids.size) return;
+    const itemIds = [...ids];
+    let active = true;
+    let timer;
+    let expiry;
+    function expirePrices() {
+      measured = performance.now();
+      const next = Object.values(estimates).reduce((min, quote) => {
+        const deadline = received + quote.ttl_ms;
+        return deadline > measured ? Math.min(min, deadline) : min;
+      }, Infinity);
+      if (Number.isFinite(next)) expiry = setTimeout(expirePrices, Math.max(1, next - measured));
+    }
+    async function readCache() {
+      const start = performance.now();
+      try {
+        const report = await invoke('inventory_market_values', { refresh: false, includeStock: false, itemIds });
+        if (!active) return;
+        estimates = report?.items ?? {};
+        artwork = report?.art ?? {};
+        received = start;
+      } catch {
+        if (active) estimates = {};
+      }
+      if (active) {
+        clearTimeout(expiry);
+        expirePrices();
+        timer = setTimeout(readCache, 30000);
+      }
+    }
+    void readCache();
+    return () => { active = false; clearTimeout(timer); clearTimeout(expiry); };
+  });
+
+  function values(items) {
+    const stock = items.map(item => ({ id: item.key, quantity: BigInt(item.quantity) }));
+    const totals = inventoryValue(stock, estimates, 'tradable', 0, received, measured);
+    const missing = items.length - totals.counted;
+    const amount = (value, unknown) => unknown ? (value ? '≥ ' + number.format(value) : '—') : number.format(value);
+    return {
+      plat: amount(totals.platinum, missing + totals.platinumUnknown),
+      ducats: amount(totals.ducats, missing + totals.ducatsUnknown),
+    };
+  }
   const perMinute = (count, seconds) => count == null || seconds <= 0 ? '—' :
     new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(count / (seconds / 60));
   const types = {
@@ -105,6 +172,7 @@
   const totalMissions = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.count), 0n) : 0n);
   const totalCredits = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.credits), 0n) : 0n);
   const totalEndo = $derived(missionMode ? rows.reduce((sum, row) => sum + BigInt(row.endo), 0n) : 0n);
+  const filteredValues = $derived(missionMode ? values(selectedReward ? rewardSummary(rows) : rewards) : null);
   const eligibleRuns = $derived(kind === 'profit-taker' ? rows.filter(row => !row.duplicate && row.timings?.exclusion === null) :
     rows.filter(row => eligibleArbitrationRun(row) && row.duration > 0));
   const best = $derived(eligibleRuns.length ? eligibleRuns.reduce((time, row) =>
@@ -312,19 +380,36 @@
 {/snippet}
 
 {#snippet missionItems(items)}
+  <div class="reward-head" aria-hidden="true"><span>Platine</span><span>Ducats</span></div>
   <ul class="activity-rewards">{#each items as item (item.key)}
+    {@const estimate = values([item])}
     <li>
-      <span>{item.name} <strong>×{number.format(BigInt(item.quantity))}</strong></span>
-      {@render rewardSources(item)}
+      <span class="mission-image"><RelicImage image={artwork[item.key]?.image} fallback={artwork[item.key]?.fallback_image} size={30} /></span>
+      {#if onRewardSources && missionRewardSource(item)}
+        <button type="button" class="mission-item" aria-label={'Voir les sources de ' + item.name}
+          onclick={() => onRewardSources(missionRewardSource(item))}>{item.name}</button>
+      {:else}<span class="mission-item">{item.name}</span>{/if}
+      <span>×{number.format(BigInt(item.quantity))}</span>
+      <span>{estimate.plat}</span><span>{estimate.ducats}</span>
     </li>
   {/each}</ul>
 {/snippet}
 
-<section class="activity-page">
+{#snippet missionTotals(estimate, credits, endo, count = null)}
+  <dl class="mission-totals" class:period-total={count != null} aria-label={count == null ? 'Récompenses du dernier relevé' : 'Bilan des missions filtrées'}>
+    {#if count != null}<div><dt>Missions</dt><dd>{number.format(count)}</dd></div>{/if}
+    <div title="Cotations locales disponibles · — si inconnue, ≥ si partielle"><dt>Valeur en platine</dt><dd>{estimate.plat}</dd></div>
+    <div title="Valeur connue des pièces Prime · — si inconnue, ≥ si partielle"><dt>Valeur en ducats</dt><dd>{estimate.ducats}</dd></div>
+    <div><dt>Crédits</dt><dd>{number.format(BigInt(credits))}</dd></div>
+    <div><dt>Endo</dt><dd>{number.format(BigInt(endo))}</dd></div>
+  </dl>
+{/snippet}
+
+<section class="activity-page" class:missions={missionMode}>
 <header class="activity-heading">
   <div>
     <h1>{missionMode ? 'Missions' : 'Analyse de partie'}</h1>
-    <p>{source ? source.filename : 'Historique local de WFHelper'}</p>
+    {#if !missionMode || !source}<p>{source ? source.filename : 'Historique local de WFHelper'}</p>{/if}
     {#if missionOverview}
       <p>{number.format(missionOverview.today)} {missionOverview.today > 1n ? 'missions' : 'mission'} aujourd’hui ·
         {number.format(missionOverview.records)} {missionOverview.records > 1 ? 'relevés enregistrés' : 'relevé enregistré'}</p>
@@ -340,7 +425,7 @@
 {/if}
 
 <details class="activity-tools" open={!source}>
-  <summary>Importer et rejouer un historique</summary>
+  <summary>Importer et rejouer un historique{missionMode && source ? ' · ' + source.filename : ''}</summary>
   <div class="activity-tool-body">
     <div class="activity-import">
       <label for="activity-file">Importer {fileNames[kind]}</label>
@@ -375,24 +460,20 @@
 
 {#if missionOverview}
   {@const latest = missionOverview.latest}
-  <section class="inventory-detail latest-mission" aria-labelledby="latest-mission-title">
-    <h2 id="latest-mission-title">Dernier relevé de mission</h2>
+  <section class="latest-mission" aria-labelledby="latest-mission-title">
+    <div class="latest-mission-heading">
+      <h2 id="latest-mission-title">Dernier relevé de mission</h2>
+      {#if latest}
+        <span title={date.format(latest.date)}>{missionDate.format(latest.date)}</span>
+        <span>{latest.node ? latest.node + ' · ' : ''}{typeName(latest.type)}</span>
+      {/if}
+    </div>
     {#if latest}
-      <div class="latest-mission-heading">
-        <strong>{latest.node ?? typeName(latest.type)}</strong>
-        <span>{latest.node ? `${typeName(latest.type)} · ` : ''}{date.format(latest.date)}</span>
-      </div>
       {#if BigInt(latest.count) > 1n}<p>Relevé groupé · {number.format(BigInt(latest.count))} missions</p>{/if}
       {#if latest.items.length || latest.credits !== '0' || latest.endo !== '0'}
-        <dl class="activity-totals" aria-label="Récompenses du dernier relevé">
-          <div><dt>Crédits</dt><dd>{number.format(BigInt(latest.credits))}</dd></div>
-          <div><dt>Endo</dt><dd>{number.format(BigInt(latest.endo))}</dd></div>
-        </dl>
+        {@render missionTotals(values(latest.items), latest.credits, latest.endo)}
         {#if latest.items.length}
-          <details class="latest-mission-rewards" open>
-            <summary>{number.format(latest.items.length)} {latest.items.length === 1 ? 'type de récompense' : 'types de récompenses'}</summary>
-            {@render missionItems(latest.items)}
-          </details>
+          {@render missionItems(latest.items)}
         {/if}
       {:else}
         <p>Aucune récompense enregistrée dans ce relevé.</p>
@@ -405,7 +486,7 @@
 
 {#if source}
   <div class="eras activity-tabs" role="group" aria-label="Période">
-    {#each periods as [value, label] (value)}
+    {#each missionMode ? [...periods.slice(1), periods[0]] : periods as [value, label] (value)}
       <button aria-pressed={period === value} onclick={() => { period = value; resetResults(); }}>{label}</button>
     {/each}
     {#if kind === 'profit-taker'}
@@ -512,11 +593,8 @@
   {#if source.skipped}<p>{number.format(source.skipped)} entrées en double ou invalides écartées.</p>{/if}
 
   {#if missionMode}
-    <dl class="activity-totals" aria-label="Bilan des missions filtrées">
-      <div><dt>Missions</dt><dd>{number.format(totalMissions)}</dd></div>
-      <div><dt>Crédits</dt><dd>{number.format(totalCredits)}</dd></div>
-      <div><dt>Endo</dt><dd>{number.format(totalEndo)}</dd></div>
-    </dl>
+    <section class="mission-period">
+    {@render missionTotals(filteredValues, totalCredits, totalEndo, totalMissions)}
     {#if visibleRewards.length}
       <details class="activity-comparison">
         <summary>Récompenses de la période · {number.format(rewards.length)} objets</summary>
@@ -542,6 +620,7 @@
         {/if}
       </details>
     {/if}
+    </section>
   {:else}
     <dl class="activity-totals" aria-label="Durées des parties filtrées">
       <div><dt>{kind === 'arbitrations' ? 'Plus longue partie' : 'Meilleur temps'}</dt><dd>{duration(best)}</dd></div>
@@ -619,29 +698,41 @@
     {/if}
   {/if}
 
-  <h2 class="activity-history-title">{missionMode ? 'Historique des missions' : 'Historique des parties'}</h2>
+  {#if !missionMode}<h2 class="activity-history-title">Historique des parties</h2>{/if}
   {#if !visible.length}<p>Aucun résultat pour les filtres choisis.</p>{/if}
   <div class="activity-entries" bind:this={entries}>
     {#each visible as row (row.id)}
       {@const noteKey = activityNoteKey(kind, row)}
       <details data-run-id={row.id} ontoggle={(event) => rememberOpenProfitTaker(event, row)}>
         <summary>
+          {#if missionMode}
+            {@const estimate = values(row.items)}
+            <span class="mission-row">
+              <span title={date.format(row.date)}>{missionDate.format(row.date)}</span>
+              <span class="mission-name">{row.node ?? row.label ?? typeName(row.type)}
+                {#if row.node || row.label}<small>{typeName(row.type)}</small>{/if}
+                {#if BigInt(row.count) > 1n} ×{number.format(BigInt(row.count))}{/if}
+              </span>
+              <span>{row.items.length} {row.items.length === 1 ? 'objet' : 'objets'}</span>
+              <span>{estimate.plat}<img src={platIcon} alt="platine" /></span>
+              <span>{estimate.ducats}<img src={ducatsIcon} alt="ducats" /></span>
+              <span>{number.format(BigInt(row.credits))}<img src={creditsIcon} alt="crédits" /></span>
+              <span>{number.format(BigInt(row.endo))}<img src={endoIcon} alt="endo" /></span>
+            </span>
+          {:else}
           <span class="activity-row-heading">
             <strong>{row.node ?? row.label ?? typeName(row.type)}</strong>
             <span class="activity-row-type">{#if kind !== 'profit-taker' && (row.node || row.label)}{typeName(row.type)}{/if}</span>
             <span class="activity-row-date">{date.format(row.date)}</span>
             <span class="activity-row-count">
-              {#if missionMode}
-                {number.format(BigInt(row.count))} {row.count === '1' ? 'mission' : 'missions'}
-              {:else}
-                {duration(row.duration)}
-              {/if}
+              {duration(row.duration)}
             </span>
           </span>
+          {/if}
         </summary>
         <div class="activity-entry-body">
           {#if missionMode}
-            <p>{typeName(row.type)} · {number.format(BigInt(row.credits))} crédits · {number.format(BigInt(row.endo))} endo</p>
+            {#if BigInt(row.count) > 1n}<p>Relevé groupé · {number.format(BigInt(row.count))} missions</p>{/if}
             {#if row.items.length}{@render missionItems(row.items)}{/if}
           {:else if kind === 'arbitrations'}
             {#if source.rows.length >= 2 && !row.duplicate}
@@ -734,14 +825,47 @@
   .activity-tabs button[aria-pressed="true"] { border-block-end-color: var(--accent); color: var(--accent); }
   .activity-filters { border: 1px solid var(--border); padding: .75rem; border-radius: 8px; background: var(--panel); }
   .activity-filters input[type="checkbox"] { width: auto; justify-self: start; }
-  .latest-mission { display: block; box-shadow: inset 3px 0 var(--accent); }
-  .latest-mission h2 { margin-block: 0 .45rem; }
+  .activity-page.missions { max-inline-size: none; }
+  .latest-mission, .mission-period { padding: 1rem; border: 1px solid var(--border); background: var(--panel); border-radius: .6rem; }
+  .latest-mission h2 { margin: 0; font-size: 1rem; }
+  .latest-mission-heading { margin-bottom: .75rem; }
+  .latest-mission-heading span { font-size: .78rem; }
+  .latest-mission-heading span:last-child { text-transform: uppercase; }
+  .mission-period .activity-comparison { margin: .75rem 0 0; font-size: .8rem; color: var(--accent); }
+  .mission-totals { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .5rem; margin: 0; }
+  .mission-totals.period-total { grid-template-columns: repeat(5, minmax(0,1fr)); }
+  .mission-totals dt, .reward-head { color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; }
+  .mission-totals dd { font: 1.15rem/1.45 var(--electron-display, system-ui); font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
+  .missions .activity-tabs button { padding: .8rem 1rem; color: var(--muted); }
+  .missions .activity-tabs button[aria-pressed=true] { border-color: currentColor; color: inherit; }
+  .missions .activity-filters { display: flex; flex-wrap: wrap; align-items: end; padding: .5rem .75rem; font-size: .8rem; }
+  .missions .activity-filters .filter-field:first-child { flex: 1 1 14rem; }
+  .missions .activity-filters .filter-field:last-child { order: -1; }
+  .missions .activity-entries { display: grid; gap: .5rem; background: none; border: 0; margin-top: 1rem; }
+  .missions .activity-entries > details { border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
+  .missions .activity-entries > details > summary { padding: .5rem .75rem; color: var(--muted); font-size: .9rem; }
+  .mission-row { display: inline-grid; width: calc(100% - 1.4rem); vertical-align: middle; grid-template-columns: 7rem 1fr auto 5rem 4rem 6rem 4rem; align-items: center; gap: .75rem; font-variant-numeric: tabular-nums; }
+  .mission-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .mission-row > span:nth-child(n+4) { text-align: end; }
+  .mission-row img { width: .8rem; height: .8rem; object-fit: contain; margin-left: .3rem; vertical-align: middle; }
+  .mission-name { color: var(--text); }
+  .mission-name small { color: var(--muted); }
+  @container (max-width: 40rem) {
+    .mission-row { grid-template-columns: repeat(4, minmax(0,1fr)); gap: .25rem; }
+    .mission-name { grid-column: span 2; }
+    .mission-totals, .mission-totals.period-total { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  }
   .latest-mission-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; }
   .latest-mission-heading span, .activity-row-type, .activity-row-date { color: var(--muted); }
-  .latest-mission-rewards { margin-block-start: .55rem; }
-  .activity-rewards { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .45rem; }
-  .activity-rewards li { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; padding: .25rem .5rem; border: 1px solid var(--border); border-radius: .45rem; }
-  .activity-rewards strong { white-space: nowrap; color: var(--accent); }
+  .reward-head, .activity-rewards li { display: grid; align-items: center; grid-template-columns: 2rem minmax(0,1fr) auto 4rem 3.5rem; gap: .5rem; text-align: end; }
+  .reward-head { margin: .85rem 0 .75rem; }
+  .reward-head span:first-child { grid-column: 4; }
+  .activity-rewards { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; }
+  .activity-rewards li { min-height: 2.5rem; font-size: .9rem; overflow-wrap: anywhere; }
+  .activity-rewards li + li { border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
+  .mission-image { display: grid; place-items: center; }
+  .mission-item { min-width: 0; text-align: start; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
+  button.mission-item:hover { color: var(--accent); }
   .activity-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
   .activity-totals > div { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
   .activity-totals dt, .arbitration-summary-grid dt { color: var(--muted); font-size: .85rem; }
