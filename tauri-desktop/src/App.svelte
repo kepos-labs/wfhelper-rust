@@ -116,6 +116,7 @@
   const initialSidebar = readSidebar(localStorage);
   let sidebar = $state.raw(initialSidebar);
   let view = $state(initialSidebar.hidden.includes('Tableau de bord') ? 'Inventaire' : 'Tableau de bord');
+  let navigated = false;
   const visibleNav = $derived(visibleSidebarViews(sidebar, view));
   const electronAppearance = $derived(['Tableau de bord', 'Inventaire', 'Fonderie', 'Monde', 'Syndicats',
     'Maîtrise', 'Reliques', 'Wiki', 'Statistiques', 'Analyse des échanges', 'Marché', 'Rivens', 'Analyse de partie', 'Missions', 'Réglages'].includes(view));
@@ -330,6 +331,7 @@
   }
 
   function navigate(name) {
+    navigated = true;
     if (view === 'Reliques' && name !== view) {
       if (previewBusy) return;
       detailedRelic = null;
@@ -610,7 +612,9 @@
     window.addEventListener('focus', refreshVisibleData);
     refreshVisibleWorld();
     updateInventoryStatus().then((source) => {
+      if (disposed) return;
       if (source && !source.configured) inventorySetup = 'first';
+      else if (source?.disabled && !navigated && !sidebar.hidden.includes('Monde')) navigate('Monde');
     });
     const timer = setInterval(() => {
       if (view === 'Reliques') {
