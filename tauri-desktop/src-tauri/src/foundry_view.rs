@@ -264,6 +264,62 @@ fn is_component(id: &str) -> bool {
     COMPONENTS.contains(id)
 }
 
+type RecipesByProduct<'a> = BTreeMap<&'a str, Option<(&'a str, &'a recipes::Recipe)>>;
+
+fn recipes_by_product(book: &recipes::RecipeBook) -> RecipesByProduct<'_> {
+    let mut by_product = BTreeMap::new();
+    for (blueprint, recipe) in book {
+        by_product.entry(recipe.product.as_str())
+            .and_modify(|previous| *previous = None)
+            .or_insert(Some((blueprint.as_str(), recipe)));
+    }
+    by_product
+}
+
+const MISC_ITEMS: &str = "/Lotus/Types/Items/MiscItems/";
+
+fn ingredient_recipe<'a>(
+    by_product: &RecipesByProduct<'a>,
+    id: &str,
+) -> Option<(&'a str, &'a recipes::Recipe)> {
+    if id.starts_with(MISC_ITEMS) || id.starts_with("/Lotus/Types/Items/Research/") {
+        return None;
+    }
+    by_product.get(id).copied().flatten()
+}
+
+// Search keywords only, following Electron 06fa6897 collectRecipeMaterialNames.
+// Neither the current stock nor the selected card layout limits the search.
+fn material_names<'a>(recipe: &'a recipes::Recipe, by_product: &RecipesByProduct<'a>) -> Vec<String> {
+    fn visit<'a>(
+        recipe: &'a recipes::Recipe,
+        by_product: &RecipesByProduct<'a>,
+        depth: usize,
+        visited: &mut HashSet<&'a str>,
+        names: &mut Vec<&'a str>,
+    ) {
+        if depth > 4 || !visited.insert(&recipe.product) {
+            return;
+        }
+        for id in recipe.ingredients.keys() {
+            names.push(item_catalog::name(id));
+            // The local catalogue displays "Tellure". Keep the canonical
+            // resource key searchable too, e.g. "Tellurium".
+            if let Some(key) = id.strip_prefix(MISC_ITEMS).filter(|key| !key.contains('/')) {
+                names.push(key);
+            }
+            if let Some((_, child)) = ingredient_recipe(by_product, id) {
+                visit(child, by_product, depth + 1, visited, names);
+            }
+        }
+    }
+
+    let mut names = Vec::new();
+    visit(recipe, by_product, 0, &mut HashSet::new(), &mut names);
+    let mut seen = HashSet::new();
+    names.into_iter().filter(|name| seen.insert(*name)).map(str::to_owned).collect()
+}
+
 struct CardIndex<'a> {
     used: HashSet<&'a str>,
     held: HashSet<&'a str>,
@@ -479,6 +535,57 @@ mod tests {
         assert!(buildable_sets(&book, &stock, &clean).is_empty());
         stock.insert(book[part].product.clone(), 1);
         assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
+    }
+
+    #[test]
+    fn yareli_material_search_matches_the_chassis_and_the_buildable_parent() {
+        let fixture = serde_json::from_str(include_str!("fixtures/yareli-foundry-recipes.json")).unwrap();
+        let book = recipes::parse_recipe_export(&fixture).unwrap();
+        let parent = "/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint";
+        let chassis = "/Lotus/Types/Recipes/WarframeRecipes/YareliChassisBlueprint";
+        let tellurium = "/Lotus/Types/Items/MiscItems/Tellurium";
+        let index = recipes_by_product(&book);
+        let goals = recipes::Counts::from([(parent.into(), 1)]);
+        let empty = recipes::Counts::new();
+        let plan = recipes::plan_craft_chain(&book, &empty, &empty, &goals).unwrap();
+        let mut stock: recipes::Counts = plan.requirements.ingredients.iter()
+            .map(|(id, amount)| (id.clone(), amount.needed)).collect();
+        stock.extend(book.keys().map(|id| (id.clone(), 1)));
+        let sets = buildable_sets(&book, &stock, &empty);
+        for query in ["Tellurium", "Tellure"] {
+            let matches: Vec<_> = book.iter().filter(|(_, recipe)| {
+                material_names(recipe, &index).iter().any(|name| name == query)
+            }).map(|(id, _)| id.as_str()).collect();
+            assert_eq!(matches, [parent, chassis], "{query}");
+            assert_eq!(matches.into_iter().filter(|id| sets.contains(id)).collect::<Vec<_>>(), [parent]);
+        }
+        assert_eq!(book[parent].credits, 25_000);
+        assert_eq!(plan.requirements.credits, 70_000);
+        assert_eq!(plan.requirements.ingredients[tellurium].needed, 2);
+        assert!(!book[parent].ingredients.contains_key(tellurium));
+    }
+
+    #[test]
+    fn material_search_limits_depth_and_skips_cycles_leaf_recipes_and_ambiguous_products() {
+        let book = recipes::parse_recipe_export(&json!({
+            "RootBp":{"resultType":"Root","ingredients":[{"ItemType":"Part"},{"ItemType":"Shared"},
+                {"ItemType":"/Lotus/Types/Items/MiscItems/Ore"},{"ItemType":"/Lotus/Types/Items/Research/Sample"},
+                {"ItemType":"Ambiguous"}]},
+            "PartBp":{"resultType":"Part","ingredients":[{"ItemType":"Shared"},{"ItemType":"Root"},{"ItemType":"B"}]},
+            "BBp":{"resultType":"B","ingredients":[{"ItemType":"C"}]},
+            "CBp":{"resultType":"C","ingredients":[{"ItemType":"D"}]},
+            "DBp":{"resultType":"D","ingredients":[{"ItemType":"LastVisible"}]},
+            "EBp":{"resultType":"LastVisible","ingredients":[{"ItemType":"TooDeep"}]},
+            "OreBp":{"resultType":"/Lotus/Types/Items/MiscItems/Ore","ingredients":[{"ItemType":"OreChild"}]},
+            "SampleBp":{"resultType":"/Lotus/Types/Items/Research/Sample","ingredients":[{"ItemType":"SampleChild"}]},
+            "Choice1":{"resultType":"Ambiguous","ingredients":[{"ItemType":"FirstChoice"}]},
+            "Choice2":{"resultType":"Ambiguous","ingredients":[{"ItemType":"SecondChoice"}]}
+        })).unwrap();
+        let names = material_names(&book["RootBp"], &recipes_by_product(&book));
+        assert_eq!(names.iter().filter(|name| *name == "Shared").count(), 1);
+        assert!(names.iter().any(|name| name == "LastVisible"));
+        assert!(!names.iter().any(|name| matches!(name.as_str(),
+            "TooDeep" | "OreChild" | "SampleChild" | "FirstChoice" | "SecondChoice")));
     }
 
     #[test]
@@ -867,6 +974,7 @@ pub async fn foundry_snapshot(
             .map(|book| buildable_sets(book, &stock, &pending));
         let cards = library.recipes.as_ref().filter(|_| include_ingredients == Some(true))
             .map(|book| CardIndex::new(book, &stock, &pending));
+        let by_product = library.recipes.as_ref().map(recipes_by_product).unwrap_or_default();
         let recipes = library
             .recipes
             .as_ref()
@@ -874,11 +982,7 @@ pub async fn foundry_snapshot(
             .flat_map(|book| book.iter().map(move |(id, recipe)| (book, id, recipe)))
             .map(|(book, id, recipe)| {
                 let held = available_copies(book, &stock, &pending, id);
-                let materials = recipe
-                    .ingredients
-                    .keys()
-                    .map(|id| item_catalog::name(id).to_owned())
-                    .collect();
+                let materials = material_names(recipe, &by_product);
                 let metadata = item_catalog::presentation(&recipe.product);
                 Recipe {
                     id: id.clone(),
@@ -1011,7 +1115,7 @@ const RECIPE_TREE_NODES: usize = 512;
 
 struct RecipeTreeBuilder<'a> {
     book: &'a recipes::RecipeBook,
-    by_product: BTreeMap<&'a str, Option<(&'a str, &'a recipes::Recipe)>>,
+    by_product: RecipesByProduct<'a>,
     stock: &'a recipes::Counts,
     pending: &'a recipes::Counts,
     remaining: usize,
@@ -1024,12 +1128,7 @@ fn contextual_recipe_tree(
     id: &str,
     quantity: u64,
 ) -> Result<Option<ItemRecipeTree>, String> {
-    let mut by_product = BTreeMap::new();
-    for (blueprint, recipe) in book {
-        by_product.entry(recipe.product.as_str())
-            .and_modify(|previous| *previous = None)
-            .or_insert(Some((blueprint.as_str(), recipe)));
-    }
+    let by_product = recipes_by_product(book);
     let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
     let Some(recipe) = tree.resolve_exact(id) else {
         return Ok(None);
@@ -1094,10 +1193,7 @@ impl<'a> RecipeTreeBuilder<'a> {
             )?);
         }
         for (ingredient, &quantity) in &recipe.ingredients {
-            let subrecipe = (!ingredient.starts_with("/Lotus/Types/Items/MiscItems/")
-                && !ingredient.starts_with("/Lotus/Types/Items/Research/"))
-                .then(|| self.by_product.get(ingredient.as_str()).copied().flatten())
-                .flatten();
+            let subrecipe = ingredient_recipe(&self.by_product, ingredient);
             let count = quantity.checked_mul(builds).ok_or("Quantité de composants trop élevée.")?;
             node.children.push(self.node(ingredient, count, subrecipe, false, ancestors)?);
         }
