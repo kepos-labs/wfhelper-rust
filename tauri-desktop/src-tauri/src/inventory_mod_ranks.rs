@@ -6,10 +6,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wfhelper_rust::{inventory_stack_quantity, is_inventory_mod};
 
-pub(super) type ById = BTreeMap<String, ModRanks>;
+pub(super) type ByCategory = BTreeMap<&'static str, BTreeMap<String, ModRanks>>;
 
 #[derive(Serialize)]
 pub(super) struct ModRanks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_rank: Option<u8>,
     ranks: Vec<RankCount>,
     unranked: String,
     unknown: String,
@@ -23,7 +25,6 @@ struct RankCount {
 
 #[derive(Default)]
 struct Counts {
-    // Two separately validated u64 collections can exceed u64 when combined.
     total: u128,
     ranks: BTreeMap<u8, u128>,
     unranked: u128,
@@ -40,6 +41,7 @@ impl Counts {
             self.unknown = self.total;
         }
         ModRanks {
+            max_rank: None,
             ranks: self
                 .ranks
                 .into_iter()
@@ -54,19 +56,21 @@ impl Counts {
     }
 }
 
-pub(super) fn project(inventory: &Inventory) -> Option<ById> {
+pub(super) fn project(inventory: &Inventory) -> Option<ByCategory> {
     let snapshot = inventory.snapshot();
     snapshot.as_object()?;
-    let mut mods = HashMap::<&str, Counts>::new();
-    for (category, id, quantity) in &inventory.rows {
-        if matches!(category.as_str(), "Upgrades" | "RawUpgrades") && is_inventory_mod(id) {
-            mods.entry(id).or_default().total += u128::from(*quantity);
-        }
-    }
+    let mut result = ByCategory::new();
     // Keep the core collection order: the first occurrence of an ItemId wins.
     let mut seen = HashSet::new();
+    let mut caps = HashMap::<&str, Option<u8>>::new();
     for category in ["Upgrades", "RawUpgrades"] {
         let raw = category == "RawUpgrades";
+        let mut mods = HashMap::<&str, Counts>::new();
+        for (source, id, quantity) in &inventory.rows {
+            if source == category && is_inventory_mod(id) {
+                mods.entry(id).or_default().total += u128::from(*quantity);
+            }
+        }
         for entry in snapshot[category].as_array().into_iter().flatten() {
             let Some(id) = entry["ItemType"].as_str() else {
                 continue;
@@ -85,19 +89,33 @@ pub(super) fn project(inventory: &Inventory) -> Option<ById> {
             if count == 0 {
                 continue;
             }
-            let bucket = match read_rank(entry) {
+            let cap = rank_field(entry, 3, MAX_KEYS).and_then(number).filter(|n| *n > 0);
+            if let Some(max) = cap {
+                caps.entry(id).and_modify(|known| {
+                    if *known != Some(max) {
+                        *known = None;
+                    }
+                }).or_insert(Some(max));
+            }
+            let bucket = match read_rank(entry, cap) {
                 Rank::Known(rank) => counts.ranks.entry(rank).or_default(),
                 Rank::Missing if raw => &mut counts.unranked,
                 _ => &mut counts.unknown,
             };
             *bucket += u128::from(count);
         }
+        if !mods.is_empty() {
+            result.insert(category, mods.into_iter()
+                .map(|(id, counts)| (id.to_owned(), counts.finish()))
+                .collect());
+        }
     }
-    Some(
-        mods.into_iter()
-            .map(|(id, counts)| (id.to_owned(), counts.finish()))
-            .collect(),
-    )
+    for collection in result.values_mut() {
+        for (id, counts) in collection {
+            counts.max_rank = caps.get(id.as_str()).copied().flatten();
+        }
+    }
+    Some(result)
 }
 
 enum Rank {
@@ -188,13 +206,10 @@ fn rank_field<'a>(data: &'a Value, depth: u8, keys: &[&str]) -> Option<&'a Value
     None
 }
 
-fn read_rank(entry: &Value) -> Rank {
+fn read_rank(entry: &Value, cap: Option<u8>) -> Rank {
     let checked = |value: &Value| {
-        let max = rank_field(entry, 3, MAX_KEYS)
-            .and_then(number)
-            .unwrap_or(10);
         number(value)
-            .filter(|rank| *rank <= max)
+            .filter(|rank| *rank <= cap.unwrap_or(10))
             .map_or(Rank::Invalid, Rank::Known)
     };
     let explicit = rank_field(entry, 3, RANK_KEYS);
@@ -265,9 +280,14 @@ mod tests {
         assert_eq!(
             result["mod_ranks"],
             json!({
-                (a):{"ranks":[{"rank":0,"quantity":"3"},{"rank":5,"quantity":"10"}],
-                     "unranked":"4","unknown":"1"},
-                (b):{"ranks":[{"rank":1,"quantity":"1"}],"unranked":"0","unknown":"0"}
+                "Upgrades":{
+                    (a):{"ranks":[{"rank":0,"quantity":"1"},{"rank":5,"quantity":"10"}],
+                         "unranked":"0","unknown":"1"},
+                    (b):{"ranks":[{"rank":1,"quantity":"1"}],"unranked":"0","unknown":"0"}
+                },
+                "RawUpgrades":{
+                    (a):{"ranks":[{"rank":0,"quantity":"2"}],"unranked":"4","unknown":"0"}
+                }
             })
         );
         assert_eq!(result["rows"].as_array().unwrap().len(), 3);
@@ -290,10 +310,10 @@ mod tests {
         assert_eq!(result["rows"].as_array().unwrap().len(), 1);
         assert_eq!(result["rows"][0]["quantity"], "8");
         assert_eq!(
-            result["mod_ranks"][id],
+            result["mod_ranks"]["Upgrades"][id],
             json!({
                 "ranks":[{"rank":0,"quantity":"1"},{"rank":3,"quantity":"2"}],
-                "unranked":"0","unknown":"5"
+                "unranked":"0","unknown":"5","max_rank":3
             })
         );
     }
@@ -317,12 +337,14 @@ mod tests {
             ]
         }));
         assert_eq!(
-            result["mod_ranks"][id],
+            result["mod_ranks"]["Upgrades"][id],
             json!({
                 "ranks":[{"rank":2,"quantity":"1"},{"rank":3,"quantity":"1"}],
-                "unranked":"9007199254740993","unknown":"7"
+                "unranked":"0","unknown":"5","max_rank":10
             })
         );
+        assert_eq!(result["mod_ranks"]["RawUpgrades"][id],
+            json!({"ranks":[],"unranked":"9007199254740993","unknown":"2","max_rank":10}));
     }
 
     #[test]
@@ -337,10 +359,10 @@ mod tests {
             ]
         }));
         assert_eq!(
-            result["mod_ranks"][id],
+            result["mod_ranks"]["Upgrades"][id],
             json!({
                 "ranks":[{"rank":0,"quantity":"1"},{"rank":2,"quantity":"1"}],
-                "unranked":"0","unknown":"2"
+                "unranked":"0","unknown":"2","max_rank":3
             })
         );
     }

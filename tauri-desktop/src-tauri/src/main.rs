@@ -237,7 +237,7 @@ struct InventoryRow {
 #[derive(Serialize)]
 struct InventorySnapshot {
     rows: Vec<InventoryRow>,
-    mod_ranks: Option<inventory_mod_ranks::ById>,
+    mod_ranks: Option<inventory_mod_ranks::ByCategory>,
     sets: Vec<inventory_sets::PrimeSet>,
     pet_genetics: Vec<pet_genetics::Animal>,
     source: Option<u64>,

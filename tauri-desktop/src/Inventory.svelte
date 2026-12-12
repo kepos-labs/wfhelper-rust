@@ -38,7 +38,7 @@
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
   let modRanks = $state.raw(null);
-  const displayRows = $derived(category ? rows : rankedRows(rows, modRanks, valuation.items));
+  const displayRows = $derived(rankedRows(category ? rows.filter(row => row.category === category) : rows, modRanks, valuation.items));
   let sets = $state.raw([]);
   let animals = $state.raw([]);
   let source = $state(null);
@@ -339,7 +339,7 @@
         revision = snapshot.revision;
         warning = snapshot.warning ?? '';
         void readValuation();
-        if (category && !grouped.some((row) => row.category === category)) category = '';
+        if (category && !categories.includes(category)) category = '';
       } else {
         warning = '';
       }
@@ -427,7 +427,7 @@
     <option value="name">Nom croissant</option><option value="name-desc">Nom décroissant</option>
   </select></label>
   {:else}
-  <label>Catégorie<select bind:value={category}><option value="">Toutes</option>
+  <label>Catégorie<select bind:value={category} onchange={() => { selected = null; page = 0; }}><option value="">Toutes</option>
     {#each categories as code}<option value={code}>{categoryName(code)}{code === 'RawUpgrades' ? ' bruts' : ''}</option>{/each}
   </select></label>
   <label>Tri<select value={sort} onchange={(event) => chooseSort(event.currentTarget.value)}>
@@ -497,7 +497,7 @@
         {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
         {@const platinum = estimate && valuationClock < valuation.received + estimate.ttl_ms && estimate.platinum > 0 ? estimate.platinum : null}
         {@const ducats = estimate?.ducats > 0 ? estimate.ducats : null}
-        {@const rankCap = row.group === 'mods' && estimate?.max_rank > 1 ? estimate.max_rank : null}
+        {@const rankCap = row.group === 'mods' && row.maxRank > 0 ? row.maxRank : null}
         <button class="item-card" aria-pressed={selected === row.key} onclick={(event) => openCard(row, event.currentTarget)}>
           <span class="item-img-wrap">
             <RelicImage image={row.image} fallback={row.fallback_image} size={96} />
@@ -522,7 +522,7 @@
                 <span class:known={ducats && platinum}><img src={ducatIcon} alt="Ducats" />/<img src={platinumIcon} alt="Platine" />{ducats && platinum ? Number((ducats / platinum).toFixed(2)) : '-'}</span>
               {/if}
             </span>
-            {#if rankCap !== null}
+            {#if rankCap !== null && estimate?.max_rank === rankCap}
               <!-- The shared estimate has no buy/sell orders by rank. -->
               <span class="rank-orders" title="Offres par rang indisponibles">
                 {#each [rankCap, 0] as rank}

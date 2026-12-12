@@ -1,31 +1,39 @@
 // The backend counts each canonical mod once across RawUpgrades and Upgrades.
 // Split only the display rows. Reservations still refer to the original stock.
-export function rankedRows(rows, byId, estimates) {
-  if (!byId) return rows;
-  const totals = new Map();
+export function rankedRows(rows, byCategory, estimates) {
+  if (!byCategory) return rows;
+  const groups = new Map();
   for (const row of rows) {
-    if (row.group === 'mods' && Object.hasOwn(byId, row.id)) {
-      totals.set(row.id, (totals.get(row.id) ?? 0n) + row.quantity);
+    if (row.group !== 'mods' || groups.get(row.id) === null) continue;
+    const stock = byCategory[row.category]?.[row.id];
+    const counts = groups.get(row.id) ?? new Map();
+    groups.set(row.id, counts);
+    if (!stock) {
+      groups.set(row.id, null);
+      continue;
     }
+    const cap = stock.max_rank ?? estimates[row.id]?.max_rank;
+    const add = (rank, n) => counts.set(rank, (counts.get(rank) ?? 0n) + BigInt(n));
+    add(0, stock.unranked);
+    add(null, stock.unknown);
+    let total = BigInt(stock.unranked) + BigInt(stock.unknown);
+    for (const { rank, quantity } of stock.ranks) {
+      add(cap != null && rank > cap ? null : rank, quantity);
+      total += BigInt(quantity);
+    }
+    if (total !== row.quantity) groups.set(row.id, null);
   }
   const emitted = new Set();
   return rows.flatMap(row => {
-    if (row.group !== 'mods' || !totals.has(row.id)) return [row];
+    const counts = groups.get(row.id);
+    if (row.group !== 'mods' || !counts) return [row];
     if (emitted.has(row.id)) return [];
-    const { ranks, unranked, unknown } = byId[row.id];
-    const cap = estimates[row.id]?.max_rank;
-    const counts = new Map([[0, BigInt(unranked)]]);
-    let unresolved = BigInt(unknown);
-    for (const { rank, quantity } of ranks) {
-      if (cap != null && rank > cap) unresolved += BigInt(quantity);
-      else counts.set(rank, (counts.get(rank) ?? 0n) + BigInt(quantity));
-    }
-    const total = totals.get(row.id);
-    if ([...counts.values()].reduce((sum, n) => sum + n, unresolved) !== total) return [row];
     emitted.add(row.id);
-    const entries = [...counts, [null, unresolved]].filter(([, n]) => n > 0n);
+    const entries = [...counts].filter(([, n]) => n > 0n)
+      .sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity));
     return entries.map(([rank, quantity]) => ({
       ...row, key: JSON.stringify(['mod', row.id, rank]), rank, quantity,
+      maxRank: byCategory[row.category][row.id].max_rank ?? estimates[row.id]?.max_rank,
       search: row.search + (rank == null ? ' rang inconnu' : ' rang ' + rank + ' r' + rank),
     }));
   });
