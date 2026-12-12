@@ -202,6 +202,7 @@ struct PlatinumPart {
     id: &'static str,
     name: &'static str,
     missing: u64,
+    outside_set: bool,
 }
 
 fn platinum_routes(
@@ -233,6 +234,7 @@ fn platinum_routes(
     crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes, &extra_sets)
         .filter_map(|(id, group, mut parts)| {
             let mut resources = Vec::new();
+            let set_parts = parts.len();
             for (key, required) in card_parts::prerequisites(id) {
                 if parts.iter().any(|(part, _)| *part == key) { continue; }
                 let mut missing = required.saturating_sub(stock.get(key).copied().unwrap_or_default());
@@ -243,11 +245,14 @@ fn platinum_routes(
                     }
                     if missing > 0 { parts.push((key, missing)); }
                 } else {
-                    resources.push(PlatinumPart { id: key, name: item_name(key), missing });
+                    resources.push(PlatinumPart { id: key, name: item_name(key), missing, outside_set: true });
                 }
             }
             if parts.is_empty() { return None; }
             let mut route = platinum_route(id, group, parts, targets[id]);
+            for prerequisite in &mut route.parts[set_parts..] {
+                prerequisite.outside_set = true;
+            }
             route.resources = resources;
             Some(route)
         })
@@ -287,7 +292,9 @@ fn platinum_route(
         fallback_image: metadata.fallback_image,
         direct: parts.is_empty(),
         resources: Vec::new(),
-        parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
+        parts: parts.into_iter().map(|(id, missing)| PlatinumPart {
+            id, name: item_name(id), missing, outside_set: false,
+        }).collect(),
     }
 }
 
@@ -1559,6 +1566,7 @@ mod tests {
                 assert_eq!(rows.len(), 1);
                 assert_eq!(rows[0].parts.len(), 1);
                 assert_eq!(rows[0].parts[0].id, pistol);
+                assert!(rows[0].parts[0].outside_set);
                 assert_eq!(rows[0].parts[0].missing, 2 - held as u64);
             }
         }

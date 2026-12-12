@@ -1612,7 +1612,8 @@
           {@render roadmapTile(item, details)}
           {#snippet details()}
             {#if item.estimate}
-              <p>{item.category} · {item.direct ? 'Équipement complet' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}</p>
+              <p>{item.category} · {item.direct ? 'Équipement complet' : item.parts.some(part => part.outside_set)
+                ? 'Achats avec prérequis' : item.estimate.purchase === 'set' ? 'Ensemble complet' : 'Pièces manquantes'}</p>
             {:else if item.resources?.length}<p>{item.category} · Ressources manquantes</p>
             {:else if item.direct}<p>{item.category} · {platinumQuotes.has(item.id) ? 'Sans cotation' : 'À coter'}</p>
             {:else}<p>{item.category} · Estimation indisponible</p>{/if}
@@ -2316,6 +2317,10 @@
 {/snippet}
 
 {#snippet roadmapQuote(item)}
+  {@const requiresWeapons = item.parts.some(part => part.outside_set)}
+  {#if requiresWeapons}
+    <p>Les armes requises sont vendues en ensembles séparés. Leurs ressources de fabrication restent à vérifier.</p>
+  {/if}
   {#if item.resources?.length}
     <p>À récolter · {item.resources.map(part => part.name + ' × ' + count.format(part.missing)).join(' · ')}</p>
   {/if}
@@ -2325,10 +2330,12 @@
       <summary>Prix des pièces</summary>
       <ul>{#each item.parts as part (part.id)}
         <li>{part.name} · ×{count.format(part.missing)} · {platinumQuotes.get(part.id) != null
-          ? platinumNumber.format(platinumQuotes.get(part.id)) + (part.id.startsWith('/Lotus/Weapons/') ? ' platines par ensemble prérequis' : ' platines par pièce')
+          ? platinumNumber.format(platinumQuotes.get(part.id)) + (part.outside_set ? ' platines par ensemble prérequis' : ' platines par pièce')
           : platinumQuotes.has(part.id) ? 'Sans cotation' : 'À coter'}</li>
       {/each}</ul>
-      {#if platinumQuotes.get(item.id) != null}<p>Ensemble complet · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>{/if}
+      {#if platinumQuotes.get(item.id) != null && item.parts.some(part => !part.outside_set)}
+        <p>{requiresWeapons ? 'Ensemble hors prérequis' : 'Ensemble complet'} · {platinumNumber.format(platinumQuotes.get(item.id))} platines</p>
+      {/if}
     </details>
   {/if}
   <button type="button" class="roadmap-quote" aria-disabled={platinumBusy} onclick={() => quotePlatinum(selectMasteryQuoteIds([item], new Map()))}>Coter <span class="visually-hidden">{item.name}</span></button>
