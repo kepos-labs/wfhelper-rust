@@ -1,3 +1,10 @@
+const number = new Intl.NumberFormat('fr-FR');
+
+export function reservationLabel(reserved = 0n, missing = 0n) {
+  const label = number.format(reserved) + (reserved === 1n ? ' réservé' : ' réservés');
+  return missing > 0n ? label + ' · ' + number.format(missing) + (missing === 1n ? ' manquant' : ' manquants') : label;
+}
+
 export function foundryReservations(lines) {
   const result = new Map();
   for (const line of lines) {

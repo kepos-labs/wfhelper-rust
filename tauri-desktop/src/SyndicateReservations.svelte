@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { sacrificeProtection, sacrificeReservation } from './syndicateReservations.js';
+  import { reservationLabel } from './inventoryReservations.js';
 
   let { item, inventoryRevision, stockFresh, recipeProtection } = $props();
   const number = new Intl.NumberFormat('fr-FR');
@@ -54,7 +55,7 @@
 {#snippet objective(label, claim)}
   <li>{label} ·
     {#if claim}
-      {number.format(claim.reserved)} réservés{claim.missing > 0n ? ' · ' + number.format(claim.missing) + ' manquants' : ''}.
+      {reservationLabel(claim.reserved, claim.missing)}.
     {:else}
       Réservations indisponibles pour cet instantané.
     {/if}

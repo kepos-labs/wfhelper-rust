@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { GROUPS, inventoryGroup } from './inventoryGroups.js';
-  import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
+  import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, reservationLabel, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
   import { inventoryValue } from './inventoryValue.js';
@@ -629,7 +629,7 @@
         {#if stockEstimate}
           <p>Disponibles pour la revente · {stockEstimate.free === null ? 'Inconnu' : number.format(stockEstimate.free)}.</p>
           {#if stockEstimate.reasons.length}
-            <p>{number.format(stockEstimate.reserved)} réservés · {stockEstimate.reasons.map(reason => stockReason[reason]).join(', ')}.</p>
+            <p>{reservationLabel(stockEstimate.reserved)} · {stockEstimate.reasons.map(reason => stockReason[reason]).join(', ')}.</p>
           {/if}
           {#if stockEstimate.free === null && stockEstimate.unknown.length}
             <p>Données à confirmer · {stockEstimate.unknown.map(reason => stockReason[reason]).join(', ')}.</p>
@@ -640,7 +640,7 @@
           {:else if foundrySet}
             {@render setNeeds('Fonderie', foundrySet)}
           {:else if foundryReport}
-            <p>Fonderie · {number.format(foundryObject?.reserved ?? 0n)} réservés{foundryObject?.missing > 0n ? ' · ' + number.format(foundryObject.missing) + ' manquants' : ''}.
+            <p>Fonderie · {reservationLabel(foundryObject?.reserved, foundryObject?.missing)}.
               {#if exactStack && details.quantity >= (foundryObject?.reserved ?? 0n)}
                 {number.format(details.quantity - (foundryObject?.reserved ?? 0n))} hors besoins de fonderie.
               {/if}
@@ -653,7 +653,7 @@
             {:else if masterySet}
               {@render setNeeds('Maîtrise', masterySet)}
             {:else if masteryReport && !details.parts}
-              <p>Maîtrise · {number.format(masteryObject?.reserved ?? 0n)} réservés{masteryObject?.missing > 0n ? ' · ' + number.format(masteryObject.missing) + ' manquants' : ''}.</p>
+              <p>Maîtrise · {reservationLabel(masteryObject?.reserved, masteryObject?.missing)}.</p>
             {/if}
           {/if}
           {#if (reservations.foundry && !foundryReport) || (reservations.mastery && !masteryReport)}
@@ -702,7 +702,7 @@
 {#snippet setNeeds(label, plan)}
   {#if plan.possible !== null}<p>{label} · {number.format(plan.possible)} {setLabel(plan.possible)} après réservation.</p>{/if}
   {#each plan.components.filter((part) => part.reserved > 0n) as part (part.id)}
-    <p>{part.name} · {number.format(part.reserved)} réservés.</p>
+    <p>{part.name} · {reservationLabel(part.reserved)}.</p>
   {/each}
 {/snippet}
 

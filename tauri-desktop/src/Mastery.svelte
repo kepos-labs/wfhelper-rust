@@ -887,6 +887,14 @@
       snapshot.incomplete_sets = localizeEquipment(snapshot.incomplete_sets, names);
       snapshot.roadmap = localizeRows(snapshot.roadmap, names);
       snapshot.acquisitions = localizeRows(snapshot.acquisitions, names);
+      const plan = snapshot.objective_materials;
+      if (plan) {
+        plan.requirements = localizeRows(plan.requirements, names);
+        for (const goal of plan.goals) {
+          goal.parts = localizeRows(goal.parts, names);
+          goal.requirements = localizeRows(goal.requirements, names);
+        }
+      }
       if (disposed) return false;
       data = !loadCompletion && previousCompletionError && !snapshot.completion?.nodes
         ? { ...snapshot, completion_error: previousCompletionError } : snapshot;
@@ -1107,7 +1115,7 @@
   {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
   {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
   {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
-  {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} types de pièces fabriqués ou détenus</span>{/if}
+  {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} {Number(row.parts_owned) === 1 ? 'type de pièce fabriqué ou détenu' : 'types de pièces fabriqués ou détenus'}</span>{/if}
   {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
   {#if sort === 'platinum'}{@render collectionPrice(row.id)}{/if}
   {#if data?.archon_shards?.copies[row.id]?.length}<span class="mastery-upgrade">Éclats installés</span>{/if}
@@ -1384,7 +1392,7 @@
             {:else if !known}
               <span class="collection-rank-text">{state === 'Manquant' ? 'Non possédé' : 'Progression inconnue'}</span>
             {/if}
-            {#if sort === 'parts' && row.parts_owned != null}<span class="collection-rank-text">{count.format(row.parts_owned)} types de pièces réunis</span>{/if}
+            {#if sort === 'parts' && row.parts_owned != null}<span class="collection-rank-text">{count.format(row.parts_owned)} {Number(row.parts_owned) === 1 ? 'type de pièce réuni' : 'types de pièces réunis'}</span>{/if}
             {#if row.components?.length}
               <div class="component-dots">
                 {#each row.components as part (part.id)}
