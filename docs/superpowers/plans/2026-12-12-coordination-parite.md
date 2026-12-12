@@ -122,6 +122,12 @@ Build Vite, 227 tests JavaScript, 315 tests Tauri réussis et 9 ignorés. Les co
 - 473a575a ouvre Général sur profil neuf et conserve la dernière rubrique. Le délai des rappels neuf est de cinq minutes. Un contrôle a retrouvé dix minutes sur un profil existant et s’est arrêté avant écriture. Le binaire de recette avec identifiant Tauri distinct a conservé douze minutes après navigation. Distinguer profil WebView2 et dossier natif Windows. Rediriger APPDATA seul ne suffit pas pour isoler le second.
 - Preuves locales D:/Temp/wfh-55f7-vitus, isolated-test.log, arbi-650.json, arbi-1200.json, settings.log. 228 tests JavaScript, 316 tests Tauri réussis et 9 ignorés. La recette Linux sélectionne maintenant explicitement la rubrique Inventaire dans les réglages avant de vérifier AlecaFrame. Syntaxe Python vérifiée, passage installé à confirmer.
 
+## Langue des noms d’objets
+
+Sur 6d48c45a, le générateur associe 7 011 identifiants à une clé directe. Les 15 dictionnaires Electron de la référence et la liste de gameLanguage.ts ont été vérifiés. Les données JSON occupent 7 810 022 octets et les flux zlib produits à la compilation 1 454 759 octets, hors index et exécutable. Une seule table traduite reste en cache dans la fenêtre. La traduction ne change ni les clés de marché ni les stocks.
+
+Preuves locales sous D:/Temp/wfh-f2d-language. Profil Windows Tauri distinct, douze unités de Tellure retrouvées par le nom français en automatique, anglais, français et allemand, avec repli anglais. Rendu des rubriques de réglages à 650 et 1 200 px utiles. 230 tests JavaScript et 320 tests Tauri réussis, 9 ignorés. Les tests du résolveur couvrent les 15 langues. La vérification des noms dans chaque vue reste partielle, notamment pour Fonderie et Maîtrise. Noms composés, interface et OCR restent des parcours distincts.
+
 ## Registre et clôture
 
 Pour chaque vue et sous-vue, consigner le statut (à vérifier, reproduit, corrigé localement, vérifié sur paquet, écart accepté), le SHA, la plateforme, la source des données, les états, les largeurs, les interactions et le chemin local des preuves. Reprendre les preuves datées du plan initial uniquement pour les parcours inchangés. Une différence de thème ou de langue limite la comparaison. Tout pourcentage doit préciser son dénominateur et les états manquants.
