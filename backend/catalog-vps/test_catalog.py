@@ -1,6 +1,8 @@
 import gzip
 import hashlib
 import json
+import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -51,6 +53,36 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual((status, headers["ETag"], body), (304, tag, b""))
         for path in ("/v1/snapshot", "/v1/catalog?x=1", "/state/current"):
             self.assertEqual(request(path)[0], 404)
+
+    @patch.object(catalog, "validate")
+    @patch.object(catalog.audit, "compare", return_value=dict(changes=[], warnings=[], errors=[]))
+    @patch.object(catalog, "metadata", return_value={"version": "1.0.0"})
+    @patch.object(catalog.bounties, "fetch_drops", side_effect=OSError)
+    @patch.dict(os.environ)
+    def test_rotation_changes_etag_even_when_sources_are_unchanged(self, *_):
+        def select_key(name):
+            path = catalog.ROOT / name
+            subprocess.run([catalog.signing.openssl(), "genpkey", "-algorithm", "Ed25519",
+                            "-out", path], check=True)
+            os.environ.update(CATALOG_KEY=str(path), CATALOG_KEY_ID=name)
+
+        select_key("qa-old")
+        catalog.publish(dict(generator=catalog.GENERATOR, generated_at=1800000000,
+                             pep="1.0.0", wfcd="1.0.0", varzia=list(range(110)),
+                             syndicates=list(catalog.syndicates.POOLS),
+                             bounties=dict(stages=dict(a=[], oracleNodes=[]), objectives=list(range(130))),
+                             recipes=[], relics=[], components=[], items=[], languages={}))
+        pointer = catalog.ROOT / "current"
+        old = pointer.read_text()
+        catalog.refresh()
+        self.assertEqual(pointer.read_text(), old)
+        select_key("qa-next")
+        with patch.object(catalog.time, "time", return_value=1800000000):
+            catalog.refresh()
+        new = pointer.read_text()
+        self.assertNotEqual(new, old)
+        header = (catalog.ROOT / (new + ".sig")).read_text()
+        self.assertTrue(header.startswith(f"wfhelper-catalog-v1:qa-next:1800000001:{catalog.GENERATOR}:{new}:"))
 
     def test_regression_in_one_dictionary_stops_publication(self):
         data = dict(schema=1, languages={code: dict.fromkeys(range(3000), "name")

@@ -406,6 +406,17 @@ mod tests {
         gzip: &[u8],
         expected: Option<&str>,
     ) -> Result<bool, String> {
+        signed_request(dir, status, tag, gzip, expected, ("fixture", 19))
+    }
+
+    fn signed_request(
+        dir: &Path,
+        status: u16,
+        tag: &str,
+        gzip: &[u8],
+        expected: Option<&str>,
+        signer: (&str, u8),
+    ) -> Result<bool, String> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/catalog", listener.local_addr().unwrap());
         let config = ureq::Agent::config_builder()
@@ -462,6 +473,8 @@ mod tests {
                         tag,
                         data["generated_at"].as_u64().unwrap(),
                         1,
+                        signer.0,
+                        signer.1,
                     );
                     write!(socket, "X-WFHelper-Manifest: {signature}\r\n").unwrap();
                 }
@@ -578,6 +591,35 @@ mod tests {
         assert!(request(dir, 200, &digest(&older), &gzip(&older), None).is_err());
         assert_eq!(load(dir).unwrap().etag, tag);
         assert_eq!(request(dir, 200, &next, &gzip(&newer), None), Ok(true));
+    }
+
+    #[test]
+    fn key_rotation_requires_a_trusted_signer_and_preserves_offline_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let mut data = fixture();
+        let first = serde_json::to_vec(&data).unwrap();
+        let old = digest(&first);
+        assert_eq!(request(dir, 200, &old, &gzip(&first), None), Ok(true));
+
+        data["generated_at"] = json!(1_800_000_001);
+        let bytes = serde_json::to_vec(&data).unwrap();
+        let next = digest(&bytes);
+        let wire = gzip(&bytes);
+        let rotate = |key| signed_request(dir, 200, &next, &wire, Some(&old), key);
+        for key in [("retired", 19), ("unknown", 21), ("fixture-next", 19)] {
+            assert_eq!(rotate(key).unwrap_err(), "Signature du catalogue refusée.");
+            assert_eq!(load(dir).unwrap().etag, old);
+        }
+        assert_eq!(rotate(("fixture-next", 20)), Ok(true));
+        assert_eq!(load(dir).unwrap().etag, next);
+
+        // Simulate reopening an installation whose signing key was removed.
+        let retired = crate::catalog_signature::fixture(&next, 1_800_000_001, 1, "retired", 19);
+        store(dir, &next, &retired, &bytes).unwrap();
+        assert_eq!(load(dir).unwrap().etag, old);
+        fs::copy(dir.join(CACHE), dir.join(PREVIOUS)).unwrap();
+        assert!(load(dir).is_none());
     }
 
     #[test]

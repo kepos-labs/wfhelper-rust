@@ -223,10 +223,14 @@ def refresh():
         print("bounty source unavailable, preserving previous tables")
         stages = old_stages
     if previous and (previous.get("generator"), previous["pep"], previous["wfcd"]) == (GENERATOR, pep["version"], wfcd["version"]):
-        if stages == old_stages and (ROOT / (etag + ".sig")).is_file():
+        signature = ROOT / (etag + ".sig")
+        prefix = f"wfhelper-catalog-v1:{os.environ['CATALOG_KEY_ID']}:"
+        if stages == old_stages and signature.is_file() and signature.read_bytes().startswith(prefix.encode()):
             print("unchanged", etag)
             return
-        data = dict(previous, generated_at=int(time.time()), bounties=dict(previous["bounties"],
+        # A new signing key must also invalidate conditional GETs, even within one second.
+        stamp = max(int(time.time()), previous["generated_at"] + 1)
+        data = dict(previous, generated_at=stamp, bounties=dict(previous["bounties"],
                     stages=dict(stages, oracleNodes=old_tables["oracleNodes"])))
     else:
         data = generate(pep, wfcd, stages)

@@ -10,6 +10,8 @@ Avec Python 3.12 et OpenSSL 3, installer ensemble catalog.py, audit.py, equipmen
 
 La génération 4 requiert CATALOG_KEY et CATALOG_KEY_ID dans le processus de génération. Le serveur lit uniquement les fichiers .gz et .sig associés au même condensat. Transmettre X-WFHelper-Manifest au client sans modification. Ne jamais copier la clé privée dans le dépôt. Une clé de remplacement nécessite de distribuer d’abord son identifiant et sa clé publique dans les clients. Une révocation nécessite de retirer la clé compromise du client. Ne jamais réutiliser un identifiant pour une clé différente.
 
+Lors d’une rotation planifiée, changer ensemble CATALOG_KEY et CATALOG_KEY_ID après distribution du client qui accepte les deux clés. Lancer `catalog.py refresh` avec Python. Vérifier que le précédent ETag reçoit HTTP 200 avec le nouvel identifiant de signature, puis que le nouvel ETag reçoit HTTP 304. Le générateur renouvelle la date et l’ETag même à données constantes.
+
 Les clients avec vérification Ed25519 refusent les caches non signés, y compris ceux des versions antérieures. Le premier lancement de cette version nécessite donc une connexion pour bénéficier des données en ligne. En cas de panne ultérieure, la copie précédente signée reste utilisable. Les paquets plus anciens ignorent le nouvel en-tête.
 
 ```sh

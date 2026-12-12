@@ -23,6 +23,8 @@ fn key(id: &str) -> Option<VerifyingKey> {
         "qa-1" => hex("d85c58ef25c0b28906a3ea7b14872a16428c84b8072e60321c9b09763a5b524e")?,
         #[cfg(test)]
         "fixture" => return Some(ed25519_dalek::SigningKey::from_bytes(&[19; 32]).verifying_key()),
+        #[cfg(test)]
+        "fixture-next" => return Some(ed25519_dalek::SigningKey::from_bytes(&[20; 32]).verifying_key()),
         _ => return None,
     };
     VerifyingKey::from_bytes(&public).ok()
@@ -44,13 +46,13 @@ pub(crate) fn verify(header: &str, tag: &str, stamp: u64, generator: u64) -> Opt
 }
 
 #[cfg(test)]
-pub(crate) fn fixture(tag: &str, stamp: u64, generator: u64) -> String {
+pub(crate) fn fixture(tag: &str, stamp: u64, generator: u64, id: &str, seed: u8) -> String {
     use ed25519_dalek::{Signer, SigningKey};
     let text = format!(
-        "wfhelper-catalog-v1:fixture:{stamp}:{generator}:{}",
+        "wfhelper-catalog-v1:{id}:{stamp}:{generator}:{}",
         tag.trim_matches('"')
     );
-    let signature = SigningKey::from_bytes(&[19; 32]).sign(text.as_bytes());
+    let signature = SigningKey::from_bytes(&[seed; 32]).sign(text.as_bytes());
     format!(
         "{text}:{}",
         signature
