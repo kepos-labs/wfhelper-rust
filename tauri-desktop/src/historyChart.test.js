@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { balanceTrace, chartScale, chartWindow, fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
+import { balanceTrace, chartScale, chartWindow, fillTradeChartMonths, projectHistoryChart, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter, visibleChart } from './historyChart.js';
 
 const row = (date, balance) => ({ date, resources: [{ id: 'plat', balance }] });
+
+test('hiding activity retains its calendar without leaving stale bars or tooltip samples', () => {
+  const rows = chartWindow([{ date: '2026-03-04', trades: '5' }], '2026-03-01', '2026-03-31');
+  const hidden = visibleChart(rows, null, 'trades', true, false, false);
+  assert.equal(hidden.span, 30);
+  assert.deepEqual(hidden.bars, []);
+  assert.deepEqual(hidden.line, []);
+  assert.deepEqual(chartScale(hidden, false).ticks, [1n, 0n]);
+  assert.equal(visibleChart(rows, null, 'trades', false, true, false).bars[0].value, 5n);
+  const zero = [row('2026-03-04', '0')];
+  assert.equal(visibleChart(zero, 'plat', null, true, true, false), null);
+  assert.deepEqual(visibleChart(zero, 'plat', null, true, true, true).line, []);
+});
 
 test('a prior balance seeds the trace but only consecutive readings can explain a zero delta', () => {
   const rows = chartWindow([row('2026-03-04', '30'), row('2026-03-03', '45')], '2026-03-01', '2026-03-04');

@@ -1,22 +1,22 @@
 <script>
   import { labelStep, shortDate } from '../../src/lib/stats/chartData.ts';
-  import { balanceTrace, chartScale, projectHistoryCounter, projectHistoryResources, summarizeHistoryCounter } from './historyChart.js';
+  import { balanceTrace, chartScale, visibleChart } from './historyChart.js';
 
   let { rows, resource = null, counter = null, icon, showBalance = true, showChange = true,
     onExpand, expanded = false, children, priorReading } = $props();
   const id = $props.id();
   let activeDate = $state(null);
 
-  const model = $derived.by(() => {
-    if (!counter) return projectHistoryResources(rows, resource[0], showBalance, showChange, priorReading);
-    if (!showChange) return null;
-    const series = projectHistoryCounter(rows, counter[0]);
-    return series ? { ...series, bars: series.points, line: [], paths: [] } : null;
-  });
+  const model = $derived(visibleChart(rows, resource?.[0], counter?.[0], showBalance, showChange, expanded, priorReading));
   const heading = $derived(counter?.[1] ?? resource[1]);
-  const total = $derived(counter && showChange ? summarizeHistoryCounter(rows, counter[0]) : null);
   const number = new Intl.NumberFormat('fr-FR');
-  const shortNumber = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
+  const decimal = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  function axisLabel(value) {
+    const magnitude = value < 0n ? -value : value;
+    if (magnitude >= 1_000_000n) return decimal.format(Number(value) / 1_000_000) + 'M';
+    if (magnitude >= 1_000n) return decimal.format(Number(value) / 1_000) + 'K';
+    return number.format(value);
+  }
   const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
   const scale = $derived(model && chartScale(model, expanded));
   const trace = $derived(model ? balanceTrace(model) : []);
@@ -43,6 +43,7 @@
   });
 
   function pickSample(event) {
+    if (!samples.length) return;
     const { left, width } = event.currentTarget.getBoundingClientRect();
     const position = (event.clientX - left) * 800 / width;
     let nearest = samples[0];
@@ -65,7 +66,6 @@
 <figure class:expanded aria-labelledby={id + '-title'} data-history-chart={counter?.[0] ?? resource[0]}>
   <figcaption>
     <h2 id={id + '-title'}>{#if icon}<img src={icon} width="18" height="18" alt="">{/if}{heading}</h2>
-    {#if total?.total != null}<span class="chart-total">{number.format(total.total)} au total</span>{/if}
     {@render children?.()}
     {#if onExpand}
       <button class="chart-expand" type="button" aria-label={'Agrandir ' + heading} title="Agrandir le graphique"
@@ -76,7 +76,7 @@
     <div class="plot">
       <div class="axis-values" aria-label="Valeurs de l’axe vertical">
         {#each scale.ticks as tick, index (index)}
-          <span style:top={scale.y(tick) / 1.6 + '%'} title={number.format(tick)}>{shortNumber.format(tick)}</span>
+          <span style:top={scale.y(tick) / 1.6 + '%'} title={number.format(tick)}>{axisLabel(tick)}</span>
         {/each}
       </div>
       <div class="plot-body">
@@ -95,7 +95,7 @@
               <rect class:negative={point.value < 0n} class:measured-zero={point.value === 0n}
                 data-date={point.date} data-value={point.value.toString()}
                 x={x(point.x) - barWidth / 2} y={Math.min(scale.y(point.value), baseline)}
-                width={barWidth} height={Math.max(1, Math.abs(scale.y(point.value) - baseline))} />
+                width={barWidth} height={Math.abs(scale.y(point.value) - baseline)} />
             {/each}
           {/if}
           {#if trace.length > 1}
@@ -120,15 +120,17 @@
             </time>
           {/each}
         </div>
-        <input class="chart-scrubber" type="range" min="0" max={Math.max(1, samples.length - 1)}
-          value={sampleIndex} aria-label={'Lire les relevés · ' + heading}
-          aria-valuetext={sampleLabel(samples[sampleIndex])}
-          onfocus={() => { activeDate = samples[sampleIndex].date; }}
-          oninput={(event) => {
-            const index = Math.min(samples.length - 1, event.currentTarget.valueAsNumber);
-            activeDate = samples[index].date;
-          }}
-          onblur={() => { activeDate = null; }}>
+        {#if samples.length}
+          <input class="chart-scrubber" type="range" min="0" max={Math.max(1, samples.length - 1)}
+            value={sampleIndex} aria-label={'Lire les relevés · ' + heading}
+            aria-valuetext={sampleLabel(samples[sampleIndex])}
+            onfocus={() => { activeDate = samples[sampleIndex].date; }}
+            oninput={(event) => {
+              const index = Math.min(samples.length - 1, event.currentTarget.valueAsNumber);
+              activeDate = samples[index].date;
+            }}
+            onblur={() => { activeDate = null; }}>
+        {/if}
         {#if active}
           <output class="chart-tooltip" style:left={Math.max(15, Math.min(85, active.x)) + '%'}>
             {sampleLabel(active)}
@@ -137,7 +139,7 @@
       </div>
     </div>
   {:else}
-    <p class="chart-empty">{!showChange && (counter || !showBalance) ? 'Aucune série sélectionnée.' : 'Aucune valeur connue pour cette période.'}</p>
+    <p class="chart-empty">Aucune activité sur cette période.</p>
   {/if}
 </figure>
 
@@ -152,7 +154,6 @@
   figcaption { display: flex; align-items: center; gap: .45rem; min-block-size: 1.65rem; }
   figcaption h2 { display: flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; margin: 0; color: var(--muted); font-size: .92rem; font-weight: 600; }
   figcaption img { flex: 0 0 18px; object-fit: contain; }
-  .chart-total { color: var(--muted); font-size: .76rem; margin-inline-start: auto; }
   .chart-expand { flex-shrink: 0; margin-inline-start: auto; border: 0; background: transparent; padding: .12rem .35rem; color: var(--muted); font-size: 1.1rem; line-height: 1; }
   .chart-expand:hover, .chart-expand:focus-visible { color: var(--accent); background: var(--control); }
   .chart-empty { display: grid; flex: 1; place-items: center; text-align: center; margin: 0; color: var(--muted); font-size: .84rem; }

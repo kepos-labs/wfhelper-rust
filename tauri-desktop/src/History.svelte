@@ -2,11 +2,13 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
-  import { chartWindow, fillTradeChartMonths } from './historyChart.js';
+  import { chartWindow, fillTradeChartMonths, summarizeHistoryCounter } from './historyChart.js';
   import { localSession } from './historySession.js';
   import { compareTradeYears, groupTradeFlows, recentTradeDays, summarizeTrades, tradePeriod } from './tradeSummary.js';
   import TradeFlowChart from './TradeFlowChart.svelte';
+  import StatsResourcePicker from './StatsResourcePicker.svelte';
   import HistoryChart from './HistoryChart.svelte';
+  import { DEFAULT_STAT_RESOURCE_IDS, STAT_RESOURCES } from '../../config/shared/statsTypes.ts';
   import PersonalLoadouts from './PersonalLoadouts.svelte';
   import { averagePrice, fifoCostBasis, summarizeTradeItems } from './tradeItems.js';
   import platinumIcon from '../../assets/Platinum.png?no-inline';
@@ -23,10 +25,15 @@
   const trading = $derived(mode === 'trades');
   const statsViewKey = 'wfhelper-rust:stats-view';
   const statsChartsKey = 'wfhelper-rust:stats-chart-resources';
-  const defaultChartResources = [
-    ['plat', 'Platine'], ['ducats', 'Ducats'], ['aya', 'Aya'], ['credits', 'Crédits'],
-    ['endo', 'Endo'], ['vitus', 'Essences de Vitus'], ['kuva', 'Kuva'],
-  ];
+  const resourceLabels = {
+    plat: 'Platine', ducats: 'Ducats', aya: 'Aya', credits: 'Crédits', endo: 'Endo',
+    vitus: 'Essence de Vitus', kuva: 'Kuva', regalAya: 'Aya royal', voidTraces: 'Vestiges du Néant',
+    steelEssence: 'Essence d’acier', rivenSliver: 'Fragment de Riven', vosfor: 'Vosfor',
+    nitain: 'Extrait de Nitain', forma: 'Forma', argonCrystal: 'Cristal d’argon', orokinCell: 'Cellule Orokin',
+    tellurium: 'Tellure', somaticFibers: 'Fibres somatiques', hexenon: 'Hexenon',
+    narmerIsoplast: 'Isoplaste Narmer', cetusWisp: 'Feu follet de Cetus', pathosClamp: 'Pince de Pathos',
+  };
+  const catalogResources = STAT_RESOURCES.map(({ id }) => [id, resourceLabels[id] ?? id]);
   const chartIcons = { plat: platinumIcon, ducats: ducatsIcon, aya: ayaIcon, credits: creditsIcon,
     endo: endoIcon, vitus: vitusIcon, kuva: kuvaIcon, relics: relicIcon, trades: tradeIcon };
   let profile = $state(readStatsProfile());
@@ -180,11 +187,13 @@
   const chartRows = $derived(chartWindow(activityRows, start, end));
   const priorReading = $derived(!trading && start ? activeData?.rows.reduce((last, row) =>
     row.date < start && (!last || row.date > last.date) ? row : last, null) : null);
-  const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges'], ['days', 'Jours joués']];
-  const chartResources = $derived([...new Map([...defaultChartResources, ...resources])]);
-  const selectedChartIds = $derived(chartSelection ?? defaultChartResources.map(([id]) => id));
+  const activityCounters = [['relics', 'Reliques ouvertes'], ['trades', 'Échanges quotidiens']];
+  const chartResources = $derived([...new Map([...catalogResources, ...resources])]);
+  const selectedChartIds = $derived(chartSelection ?? DEFAULT_STAT_RESOURCE_IDS);
+  const visibleResources = $derived(chartResources.filter(([id]) => selectedChartIds.includes(id)));
+  const sessionResources = $derived(new Map(session?.resources.map(entry => [entry.id, entry]) ?? []));
   const chartCards = $derived([
-    ...selectedChartIds.flatMap(id => chartResources.filter(([key]) => id === key).map(entry => ({ key: entry[0], resource: entry }))),
+    ...visibleResources.map(entry => ({ key: entry[0], resource: entry })),
     ...activityCounters.map(counter => ({ key: counter[0], counter })),
   ]);
   const expandedChart = $derived(chartCards.find(card => card.key === expandedKey));
@@ -219,9 +228,6 @@
     try { localStorage.setItem(statsChartsKey, JSON.stringify(next)); } catch {}
   }
 
-  function toggleChartResource(id) {
-    chooseChartResources(selectedChartIds.includes(id) ? selectedChartIds.filter(key => key !== id) : [...selectedChartIds, id]);
-  }
 
   async function expandChart(key) {
     expandedKey = key;
@@ -698,14 +704,16 @@
 
 {#snippet historyContent()}
 {#if !trading && !showArchive && localStats}
-  {#if session}
-    <dl class="trade-totals session-strip" aria-label="Résumé du jour">
-      {#each session.resources.filter(entry => selectedChartIds.includes(entry.id)) as entry (entry.id)}
-        <div><dt>{entry.label}</dt><dd class:positive={BigInt(entry.delta ?? '0') > 0n} class:negative={BigInt(entry.delta ?? '0') < 0n}>{display(entry.delta, signed)}</dd>
-          <small>Solde · {display(entry.balance)}</small></div>
+  {#if session && visibleResources.length}
+    <dl class="session-strip" aria-label="Résumé du jour">
+      {#each visibleResources as [id, label] (id)}
+        {@const entry = sessionResources.get(id)}
+        <div data-summary-item={id}>
+          <dt>{#if chartIcons[id]}<img src={chartIcons[id]} alt="" width="30" height="30" />{/if}{label}</dt>
+          <dd title={display(entry?.balance)}>{display(entry?.balance)}</dd>
+          <dd class="variation">{display(entry?.delta, signed)} aujourd’hui</dd>
+        </div>
       {/each}
-      {#if session.relics != null}<div><dt>Reliques ouvertes (estimation)</dt><dd>{display(session.relics)}</dd></div>{/if}
-      {#if session.trades != null}<div><dt>Échanges du registre</dt><dd>{display(session.trades)}</dd></div>{/if}
     </dl>
   {/if}
   <details class="session-summary">
@@ -771,12 +779,16 @@
         {/each}
       </div>
     </div>
-    <p class="history-note">
-      Les compteurs couvrent tous les relevés de la période.
+    <details class="history-note">
+      <summary>Totaux de la période</summary>
+      {#each [...activityCounters, ['days', 'Jours joués']] as [key, label]}
+        {@const reading = summarizeHistoryCounter(activityRows, key)}
+        <p>{label} · {display(reading.total)} ({reading.known} relevés connus)</p>
+      {/each}
       {#if !showArchive && activityRows.some(row => row.relics != null)}
         Les reliques ouvertes sont estimées à partir des baisses du stock entre deux relevés.
       {/if}
-    </p>
+    </details>
   {/if}
   {#if trading && activeData?.rows.length}
     <details class="trade-flow" bind:open={showCostBasis}>
@@ -936,23 +948,7 @@
 {/snippet}
 
 {#if !trading && !profile}
-  <dialog class="history-dialog resource-picker" bind:this={picker} aria-labelledby="history-picker-title">
-    <header>
-      <h2 id="history-picker-title">Ressources affichées</h2>
-      <form method="dialog"><button type="submit">Fermer</button></form>
-    </header>
-    {#if chartResources.length}
-      <div class="history-toolbar">
-        <button type="button" onclick={() => chooseChartResources(chartResources.map(([id]) => id))}>Tout sélectionner</button>
-        <button type="button" onclick={() => chooseChartResources(null)}>Rétablir les ressources par défaut</button>
-      </div>
-      <div class="resource-options">
-        {#each chartResources as [id, label] (id)}
-          <label><input type="checkbox" checked={selectedChartIds.includes(id)} onchange={() => toggleChartResource(id)}> {label}</label>
-        {/each}
-      </div>
-    {:else}<p>Aucune ressource disponible dans les relevés.</p>{/if}
-  </dialog>
+  <StatsResourcePicker bind:this={picker} resources={chartResources} selected={selectedChartIds} onSelect={chooseChartResources} />
   {#if expandedChart}
     <dialog class="history-dialog expanded-chart" bind:this={expanded} aria-label="Graphique agrandi"
       onclose={() => { expandedKey = ''; }}>
@@ -1243,7 +1239,15 @@
   .trade-totals > div { min-inline-size: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; }
   .trade-totals dt { color: var(--muted); font-size: .79rem; }
   .trade-totals dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .primary-totals dd, .session-strip dd { font-family: var(--electron-display, inherit); font-size: 1.4rem; line-height: 1.2; }
+  .primary-totals dd { font-family: var(--electron-display, inherit); font-size: 1.4rem; line-height: 1.2; }
+  .session-strip { display: flex; flex-wrap: wrap; row-gap: .5rem; padding: .75rem 1rem; margin: .75rem 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); }
+  .session-strip > div { position: relative; display: grid; flex: 1 1 auto; grid-template-columns: auto 1fr; align-items: baseline; gap: .25rem .5rem; min-width: 0; max-width: 100%; padding-inline: .875rem; }
+  .session-strip > div + div { border-inline-start: 1px solid var(--border); }
+  .session-strip > div:has(img) { padding-inline-start: 3.5rem; }
+  .session-strip img { position: absolute; inset-inline-start: .875rem; top: 50%; transform: translateY(-50%); object-fit: contain; opacity: .9; }
+  .session-strip dt { font-weight: 600; font-size: .875rem; text-transform: uppercase; letter-spacing: .05em; }
+  .session-strip dd { margin: 0; font-weight: 700; font-size: 1.25rem; line-height: 1; overflow-wrap: anywhere; }
+  .session-strip .variation { grid-column: 1 / -1; color: var(--muted); font-size: .75rem; font-weight: 600; }
   .trade-totals.primary-totals { gap: .25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; padding: .55rem; text-align: center; }
   .primary-totals > div { border: 0; border-inline-end: 1px solid var(--border); border-radius: 0; }
   .primary-totals > div:last-child { border-inline-end: 0; }
@@ -1274,13 +1278,8 @@
   .ledger-items small { color: var(--muted); }
   .history-dialog { max-inline-size: calc(100vw - 2rem); color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .65rem; padding: .85rem; }
   .history-dialog::backdrop { background: rgb(0 0 0 / .55); }
-  .history-dialog header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem; }
-  .history-dialog header h2 { margin: 0; font-size: 1rem; }
-  .resource-picker { inline-size: min(45rem, calc(100vw - 2rem)); max-block-size: min(82dvh, 36rem); overflow: auto; }
   .ledger-dialog { inline-size: min(44rem, calc(100vw - 2rem)); max-block-size: 85dvh; overflow: auto; }
   .ledger-dialog h2 { margin-block: 0 .3rem; font-size: 1.15rem; }
-  .resource-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .4rem; margin-block-start: .7rem; }
-  .resource-options label { padding: .35rem .45rem; background: var(--control); border: 1px solid var(--border); border-radius: .35rem; }
   .expanded-chart { inline-size: 86vw; block-size: 72dvh; }
   .expanded-chart .chart-arrow { position: absolute; z-index: 1; top: 50%; transform: translateY(-50%); width: 2rem; height: 2.6rem; padding: 0; font-size: 1.4rem; color: var(--muted); }
   .chart-arrow.previous { left: .5rem; }

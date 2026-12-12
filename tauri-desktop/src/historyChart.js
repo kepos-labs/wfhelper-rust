@@ -1,5 +1,31 @@
 const DAY = 86_400_000;
 
+// Keep the calendar visible when a series is hidden. No fabricated samples:
+// the empty axis has neither bars nor keyboard/tooltip targets.
+export function visibleChart(rows, resourceId, counterId, showBalance, showChange, expanded, before) {
+  const series = counterId ? projectHistoryCounter(rows, counterId) : null;
+  const full = counterId
+    ? series && { ...series, bars: series.points, line: [] }
+    : projectHistoryResources(rows, resourceId, true, true, before);
+  const empty = !full || (full.high === 0n && full.low === 0n);
+  if (!expanded && empty) return null;
+  if (full && !empty) {
+    if (showChange && (counterId || showBalance)) return full;
+    if (!counterId && (showBalance || showChange)) {
+      const visible = projectHistoryResources(rows, resourceId, showBalance, showChange, before);
+      if (visible) return visible;
+    }
+  }
+  if (!rows.length) return null;
+  let start = rows[0].date;
+  let end = start;
+  for (const { date } of rows) {
+    if (date < start) start = date;
+    if (date > end) end = date;
+  }
+  return { low: 0n, high: 0n, start, end, span: (Date.parse(end) - Date.parse(start)) / DAY, bars: [], line: [] };
+}
+
 // Electron's 1/2/5 tick spacing, keeping the bounds exact for imported u64 values.
 export function chartScale(model, expanded) {
   const low = model.low < 0n ? model.low : 0n;
