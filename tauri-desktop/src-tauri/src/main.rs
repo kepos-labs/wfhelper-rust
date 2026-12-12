@@ -944,6 +944,7 @@ fn main() {
             reward_capture::quote_reward_capture,
             reward_capture::reward_capture_preview,
             reward_live::reward_live_active,
+            reward_ocr::reward_ocr_priority,
             reward_live::reward_live_status,
             reward_live::set_reward_live,
             reward_live::set_relic_picker_players,

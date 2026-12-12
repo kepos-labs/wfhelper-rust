@@ -4,6 +4,24 @@ use std::path::Path;
 
 const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
+#[cfg(windows)]
+static PREFERRED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[tauri::command]
+pub(crate) fn reward_ocr_priority(language: Option<String>) -> Result<(), String> {
+    let preference = match language.as_deref() {
+        None => 0u8,
+        Some("fr-FR") => 1,
+        Some("en-US") => 2,
+        _ => return Err("Langue OCR non prise en charge.".into()),
+    };
+    #[cfg(windows)]
+    PREFERRED.store(preference, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(windows))]
+    let _ = preference;
+    Ok(())
+}
+
 pub(crate) fn validate_image(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("Capture trop volumineuse (maximum 20 Mio).".into());
@@ -109,6 +127,16 @@ fn reads_synthetic_french_and_english_reward_screens() {
             crate::reward_capture::resolve_slot(&index, slot).and_then(|item| item.item_id.as_deref())
         }).collect::<Vec<_>>();
         assert_eq!(auto_ids, ids, "automatic {language}: {auto:?}");
+        let bytes = std::fs::read(directory.path().join(name)).unwrap();
+        native::with_decoder(&bytes, |_, primary, _, _| {
+            let engines = native::prioritized_engines(primary, if language == "fr-FR" { 1 } else { 2 });
+            let tags: Vec<_> = engines.iter().map(|engine| {
+                engine.RecognizerLanguage().unwrap().LanguageTag().unwrap().to_string_lossy()
+            }).collect();
+            assert!(tags[0].to_ascii_lowercase().starts_with(&language[..2]), "{tags:?}");
+            assert!(tags.iter().any(|tag| tag.starts_with(if language == "fr-FR" { "en" } else { "fr" })));
+            Ok(())
+        }).unwrap();
     }
 }
 
@@ -1035,13 +1063,32 @@ mod native {
     }
 
     pub(super) fn automatic_engines(primary: &OcrEngine) -> Vec<OcrEngine> {
+        let preference = super::PREFERRED.load(std::sync::atomic::Ordering::Relaxed);
+        prioritized_engines(primary, preference)
+    }
+
+    pub(super) fn prioritized_engines(primary: &OcrEngine, preference: u8) -> Vec<OcrEngine> {
         let primary_tag = primary
             .RecognizerLanguage()
             .and_then(|language| language.LanguageTag())
             .map(|tag| tag.to_string_lossy());
-        std::iter::once(primary.clone())
+        let mut engines: Vec<_> = std::iter::once(primary.clone())
             .chain(automatic_fallbacks(primary_tag.as_deref().ok()).filter_map(|tag| engine(Some(tag)).ok()))
-            .collect()
+            .collect();
+        let preferred = match preference {
+            1 => "fr",
+            2 => "en",
+            _ => return engines,
+        };
+        // Keep every available fallback when the Windows language pack is absent.
+        if let Some(position) = engines.iter().position(|engine| {
+            engine.RecognizerLanguage().and_then(|language| language.LanguageTag())
+                .is_ok_and(|tag| tag.to_string_lossy().split('-').next()
+                    .is_some_and(|code| code.eq_ignore_ascii_case(preferred)))
+        }) {
+            engines[..=position].rotate_right(1);
+        }
+        engines
     }
 
     pub(super) fn with_decoder<T>(

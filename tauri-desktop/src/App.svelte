@@ -13,7 +13,7 @@
   import InventorySetup from './InventorySetup.svelte';
   import RelicImage from './RelicImage.svelte';
   import RelicDetail from './RelicDetail.svelte';
-  import { itemNames, localizeRelics } from './itemLanguage.js';
+  import { itemNames, localizeRelics, rewardLanguage } from './itemLanguage.js';
   import { mergeQuotes, readQuotes, scheduleExpiry } from './relicPrices.js';
   import { compareRelicRows, matchesRelicRefinement, relicCount, sortRelicRewards } from './relicSort.js';
   import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
@@ -497,8 +497,12 @@
     .slice(0, 3));
 
   let languageRevision = 0;
+  function applyRewardLanguage() {
+    if (nativePreview) void invoke('reward_ocr_priority', { language: rewardLanguage() }).catch(() => {});
+  }
   let reloadRequested = false;
   function invalidateRelicLabels() {
+    applyRewardLanguage();
     languageRevision++;
     searchIndex.clear();
     relics = [];
@@ -577,6 +581,7 @@
 
   onMount(() => {
     if (nativePreview) {
+      applyRewardLanguage();
       try {
         const saved = JSON.parse(localStorage.getItem(pickerFilterKey) ?? 'null');
         if (saved) void applyPickerFilters(saved);

@@ -15,6 +15,11 @@ export function readLanguage() {
   return 'auto';
 }
 
+export function rewardLanguage(choice = readLanguage()) {
+  if (choice === 'auto' || choice === 'fr') return 'fr-FR';
+  return choice === 'en' ? 'en-US' : null;
+}
+
 export function saveLanguage(value) {
   if (value !== 'auto' && !Object.hasOwn(gameLanguages, value)) throw new Error('Langue inconnue.');
   localStorage.setItem(key, value);

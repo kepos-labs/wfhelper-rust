@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localizePlan, localizeRows, itemNames, saveLanguage } from './itemLanguage.js';
+import { localizePlan, localizeRows, itemNames, saveLanguage, rewardLanguage } from './itemLanguage.js';
+
+test('la priorité OCR suit les noms des objets et reste automatique hors français et anglais', () => {
+  assert.equal(rewardLanguage('auto'), 'fr-FR');
+  assert.equal(rewardLanguage('fr'), 'fr-FR');
+  assert.equal(rewardLanguage('en'), 'en-US');
+  assert.equal(rewardLanguage('de'), null);
+});
 
 test('la langue des objets conserve les identifiants de recette et les noms personnalisés', () => {
   const names = { '/product': 'Tellurium', '/other': 'Other' };

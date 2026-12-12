@@ -1,10 +1,12 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
   import { onDestroy, onMount } from 'svelte';
+  import { rewardLanguage } from './itemLanguage.js';
 
   let { onSources } = $props();
   let count = $state(4);
   let language = $state('');
+  const priority = rewardLanguage();
   let slots = $state(null);
   let busy = $state(false);
   let error = $state('');
@@ -47,6 +49,7 @@
     liveBusy = true;
     liveError = '';
     try {
+      if (!live) await invoke('reward_ocr_priority', { language: priority });
       await invoke('set_reward_live', { enabled: !live });
       live = await invoke('reward_live_active');
     } catch (reason) {
@@ -147,7 +150,7 @@
     </select>
     <label for="reward-capture-language">Langue du texte de la capture</label>
     <select id="reward-capture-language" bind:value={language} disabled={busy}>
-      <option value="">Automatique</option>
+      <option value="">{priority ? 'Automatique · priorité ' + (priority === 'fr-FR' ? 'français' : 'anglais') : 'Automatique'}</option>
       <option value="fr-FR">Français</option>
       <option value="en-US">Anglais</option>
     </select>
