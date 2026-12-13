@@ -68,7 +68,7 @@ impl RewardIndex {
             Some(candidate) => candidate,
             None => {
                 let reordered = title.replace(" (schema) assis", " assis (schema)");
-                let reordered = [" (schema", " (schem", " schema"].into_iter()
+                let reordered = [" (schema", " (schem", " schema", " (schema}", " (schema:"].into_iter()
                     .find_map(|suffix| reordered.strip_suffix(suffix))
                     .map_or(reordered.clone(), |base| format!("{base} (schema)"));
                 let corrected = match reordered.as_str() {
@@ -78,8 +78,12 @@ impl RewardIndex {
                         let base = title.strip_suffix(" blueprint")?.strip_suffix(['\'', '\\'])?;
                         format!("{base} blueprint")
                     }
+                    _ if self.names.contains_key(&reordered) => reordered,
                     _ if reordered.ends_with(" (schema)") => {
                         let base = reordered.strip_suffix(" (schema)")?;
+                        // On small frames Windows sometimes moves the final
+                        // letter of Prime after the component on the same line.
+                        let base = base.strip_suffix(" e").filter(|s| s.ends_with(" hassis")).unwrap_or(base);
                         let (name, component) = split_french_prime_component(base)?;
                         format!("{name} prime {component} (schema)")
                     }

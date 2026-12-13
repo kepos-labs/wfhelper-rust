@@ -19,7 +19,8 @@ use windows_sys::Win32::{
     },
 };
 
-const MAX_PIXELS: u64 = 12 * 1024 * 1024;
+// Cap the raw BGRA buffer at 64 MiB, including 7680×2160 dual UHD.
+const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const BMP_HEADER_SIZE: usize = 14 + 40;
 const FOCUS_CHANGED: &str = "Warframe a quitté le premier plan pendant la capture.";
 
@@ -259,6 +260,8 @@ mod tests {
         assert_eq!(pixel_bytes(1920, -1080), None);
         assert_eq!(pixel_bytes(i32::MAX, i32::MAX), None);
         assert_eq!(pixel_bytes(3840, 2160), Some(33_177_600));
+        assert_eq!(pixel_bytes(7680, 2160), Some(66_355_200));
+        assert_eq!(pixel_bytes(7680, 4320), None);
     }
 
     #[test]

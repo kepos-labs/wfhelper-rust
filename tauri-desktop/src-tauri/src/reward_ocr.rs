@@ -266,6 +266,10 @@ fn measures_live_reward_corpus() {
         recovered_columns: Vec<usize>,
         #[serde(default)]
         expected_centers: Vec<i32>,
+        #[serde(default)]
+        frame_size: Option<(i32, i32)>,
+        #[serde(default)]
+        card_bottom: Option<i32>,
     }
     let fixtures: Vec<Fixture> =
         serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
@@ -327,6 +331,14 @@ fn measures_live_reward_corpus() {
         }
         let actual = selected.filter(|&index| layouts[index].iter().any(Option::is_some))
             .map_or(&[][..], |index| &layouts[index]);
+        if let (Some(size), Some(bottom), Some(chosen)) = (fixture.frame_size, fixture.card_bottom, selected) {
+            let (centers, top) = reward_slot_alignment(size, layouts[chosen].len(), borders);
+            assert_eq!(centers.len(), fixture.expected_centers.len(), "{}", file.display());
+            for (center, expected) in centers.iter().zip(&fixture.expected_centers) {
+                assert!(center.abs_diff(*expected) <= (size.1 / 80) as u32, "{}: misplaced overlay", file.display());
+            }
+            assert!(top > bottom && top < bottom + size.1 / 8, "{}: overlay top {top}, bottom {bottom}", file.display());
+        }
         let expected = fixture.expected.iter().map(Option::as_deref).collect::<Vec<_>>();
         let elapsed = started.elapsed().as_millis();
         println!("{}: {elapsed}ms, expected {expected:?}, selected {actual:?}", fixture.file.display());
@@ -1137,6 +1149,11 @@ mod native {
         read(&decoder, &engine, width, height)
     }
 
+    fn title_scale(width: u32, height: u32, reference_width: f64) -> f64 {
+        let canvas = f64::from(width).min(f64::from(height) * 16.0 / 9.0);
+        (reference_width / canvas).clamp(1.0, 3.0)
+    }
+
     pub(super) fn read_layout(
         decoder: &BitmapDecoder,
         engines: &[OcrEngine],
@@ -1151,16 +1168,30 @@ mod native {
         // Crop after scaling, in the coordinates of the transformed image.
         // Different readings allow exact catalog validation downstream without guessing.
         use Preprocess::{Contrast, Gold, Raw};
-        for (reference_width, mode) in [
-            (1920.0, Raw),
-            (4608.0, Raw),
-            (4608.0, Contrast),
-            (4608.0, Gold),
+        for (reference_width, mode, extend) in [
+            (1920.0, Raw, false),
+            (4608.0, Raw, false),
+            (4608.0, Contrast, false),
+            (4608.0, Gold, false),
+            (1920.0, Raw, true),
+            (4608.0, Raw, true),
+            (4608.0, Contrast, true),
+            (4608.0, Gold, true),
         ] {
-            let scale = (reference_width / f64::from(width)).clamp(1.0, 3.0);
+            if extend && (geometry.is_none() || height < 720) { continue; }
+            let scale = if extend {
+                title_scale(width, height, reference_width)
+            } else {
+                (reference_width / f64::from(width)).clamp(1.0, 3.0)
+            };
             let scaled_width = (f64::from(width) * scale).round() as u32;
             let scaled_height = (f64::from(height) * scale).round() as u32;
-            for (index, bounds) in live_title_bounds(width, height, scaled_width, scaled_height, slots, geometry).into_iter().enumerate() {
+            for (index, mut bounds) in live_title_bounds(width, height, scaled_width, scaled_height, slots, geometry).into_iter().enumerate() {
+                // Include descenders without replacing the tighter crop that excludes bright frames.
+                if extend {
+                    let canvas = f64::from(scaled_height).min(f64::from(scaled_width) * 9.0 / 16.0);
+                    bounds.Height += (0.0045 * canvas * geometry.unwrap().scale).round() as u32;
+                }
                 if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                     return Err("Délai de reconnaissance dépassé.".into());
                 }

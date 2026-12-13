@@ -94,6 +94,44 @@ fn resolve_candidates<'a>(index: &'a RewardIndex, candidates: &[String], saved: 
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "exports a local signed catalogue to the synthetic OCR generator"]
+    fn export_ocr_labels() {
+        let source = std::env::var_os("WFHELPER_REPLAY_REWARD_CATALOG").expect("catalogue path");
+        let output = std::env::var_os("WFHELPER_OCR_LABELS").expect("output path");
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
+        let catalog = Catalog::parse(&data).unwrap();
+        let names = crate::catalog_apply::Names::new(&data).unwrap();
+        let index = localized_index(&catalog, Some(&names));
+        let mut rows = std::collections::BTreeMap::new();
+        for relic in catalog.all().filter_map(|id| catalog.get(id)) {
+            for reward in &relic.rewards {
+                let id = reward.item_id.as_deref().expect("missing reward ID");
+                if rows.contains_key(id) { continue; }
+                let en = reward.name.as_str();
+                // Names falls back to English when a dictionary key is missing.
+                // Do not count those fallback strings as French coverage.
+                let item = &data["items"][id];
+                let product = item["product"].as_str().and_then(|key| data["items"].get(key));
+                let fr = product.unwrap_or(item)["key"].as_str()
+                    .and_then(|key| data["languages"]["fr"][key].as_str())
+                    .filter(|value| !value.trim().is_empty())
+                    .and_then(|_| names.french(id))
+                    .map(reward_text)
+                    .map(|label| en.strip_suffix(label).filter(|prefix| prefix.ends_with("X ")).map_or(label, |_| en));
+                for title in [Some(en), fr].into_iter().flatten() {
+                    assert_eq!(index.find(title).and_then(|hit| hit.item_id.as_deref()), Some(id), "{title}");
+                }
+                rows.insert(id, serde_json::json!({ "id": id, "en": en, "fr": fr }));
+            }
+        }
+        assert!(!rows.is_empty());
+        let labels: Vec<_> = rows.into_values().collect();
+        println!("OCR labels: {} EN, {} FR", labels.len(), labels.iter().filter(|row| row["fr"].is_string()).count());
+        std::fs::write(output, serde_json::to_vec(&labels).unwrap()).unwrap();
+    }
+
     #[test]
     fn new_catalogue_reward_matches_its_translated_blueprint_without_an_item_override() {
         let data = serde_json::json!({
@@ -101,7 +139,7 @@ mod tests {
                 "/Lotus/Recipe/New": {"name":"Fixture Blueprint","product":"/Lotus/Product","key":""},
                 "/Lotus/Product": {"name":"Fixture","product":"","key":"name"}
             },
-            "languages":{"fr":{"name":"Ténacité Prime","/Lotus/Language/Items/BlueprintAndItem":"|ITEM| (Schéma)"}},
+            "languages":{"fr":{"name":"<ARCHWING> Ténacité Prime","/Lotus/Language/Items/BlueprintAndItem":"|ITEM| (Schéma)"}},
             "relics":[{"uniqueName":"/Lotus/Test/New","name":"Lith X1 Intact","rewards":[
                 {"chance":10,"item":{"name":"Fixture Blueprint","uniqueName":"/Lotus/Recipe/New"}}
             ]}]
@@ -414,6 +452,14 @@ pub(crate) fn reward_index(catalog: &Catalog) -> RewardIndex {
     localized_index(catalog, None)
 }
 
+// An inline equipment icon is rendered graphically, never as literal angle brackets.
+fn reward_text(label: &str) -> &str {
+    label.strip_prefix('<').and_then(|rest| rest.split_once('>'))
+        .filter(|(icon, text)| !icon.is_empty() && icon.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
+            && !text.trim().is_empty())
+        .map_or(label, |(_, text)| text.trim())
+}
+
 pub(crate) fn localized_index(catalog: &Catalog, names: Option<&crate::catalog_apply::Names>) -> RewardIndex {
     const VERIFIED_FRENCH_REWARDS: &[(&str, &str)] = &[
         (
@@ -423,7 +469,7 @@ pub(crate) fn localized_index(catalog: &Catalog, names: Option<&crate::catalog_a
     ];
     let french_blueprints = french_prime_blueprint_labels(catalog);
     RewardIndex::with_names(catalog, |id| {
-        names.and_then(|labels| labels.french(id)).or_else(|| VERIFIED_FRENCH_REWARDS
+        names.and_then(|labels| labels.french(id)).map(reward_text).or_else(|| VERIFIED_FRENCH_REWARDS
             .iter()
             .find_map(|&(key, label)| (key == id).then_some(label)))
             .or_else(|| french_blueprints.get(id).map(String::as_str))
