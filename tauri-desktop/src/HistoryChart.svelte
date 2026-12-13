@@ -147,24 +147,24 @@
   figure { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 16rem; margin: 0; padding: .45rem .8rem .55rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   figure.expanded { flex: 1; min-block-size: 0; border: 0; padding: .15rem .25rem; }
   .expanded figcaption { flex-wrap: wrap; margin-bottom: .5rem; }
-  .expanded figcaption h2 { margin-right: auto; font-size: .85rem; text-transform: uppercase; }
+  .expanded figcaption h2 { margin-right: auto; font-size: var(--type-small); text-transform: uppercase; }
   .expanded .axis-values { flex-basis: 60px; }
   .expanded .points span { width: 1rem; height: 1rem; border-width: 3px; }
   .expanded polyline { stroke-width: 2.5; opacity: .9; }
   figcaption { display: flex; align-items: center; gap: .45rem; min-block-size: 1.65rem; }
-  figcaption h2 { display: flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; margin: 0; color: var(--muted); font-size: .92rem; font-weight: 600; }
+  figcaption h2 { display: flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; margin: 0; color: var(--muted); font-size: max(12px, .92rem); font-weight: 600; }
   figcaption img { flex: 0 0 18px; object-fit: contain; }
   .chart-expand { flex-shrink: 0; margin-inline-start: auto; border: 0; background: transparent; padding: .12rem .35rem; color: var(--muted); font-size: 1.1rem; line-height: 1; }
   .chart-expand:hover, .chart-expand:focus-visible { color: var(--accent); background: var(--control); }
-  .chart-empty { display: grid; flex: 1; place-items: center; text-align: center; margin: 0; color: var(--muted); font-size: .84rem; }
+  .chart-empty { display: grid; flex: 1; place-items: center; text-align: center; margin: 0; color: var(--muted); font-size: var(--type-small); }
   .plot { display: flex; flex: 1; min-block-size: 0; margin-block-start: .2rem; }
   .plot-body { position: relative; display: flex; flex-direction: column; flex: 1; min-inline-size: 0; min-block-size: 0; }
   svg { display: block; flex: 1; inline-size: 100%; min-block-size: 8rem; }
   .expanded svg { min-block-size: 0; }
-  .axis-values, .date-axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .75rem; }
+  .axis-values, .date-axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--type-small); }
   .axis-values { position: relative; flex: 0 0 55px; margin-bottom: 1.3rem; }
   .axis-values span { position: absolute; right: .25rem; transform: translateY(-50%); }
-  .date-axis { position: relative; height: 1.3rem; font-size: .68rem; }
+  .date-axis { position: relative; height: 1.3rem; font-size: var(--type-caption); }
   .date-axis time { position: absolute; white-space: nowrap; }
   .plot-body { container: graph / inline-size; }
   @container graph (width < 30rem) {
@@ -186,5 +186,5 @@
   polyline { fill: none; stroke: currentColor; opacity: .7; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .chart-scrubber:not(:focus) { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; }
   .chart-scrubber:focus { position: absolute; z-index: 1; inset: auto .75rem .2rem; accent-color: var(--accent); background: var(--panel); }
-  .chart-tooltip { position: absolute; inset-block-start: .25rem; transform: translateX(-50%); max-inline-size: min(90%, 22rem); padding: .25rem .4rem; background: var(--control); border: 1px solid var(--border); border-radius: .3rem; font-size: .76rem; overflow-wrap: anywhere; pointer-events: none; }
+  .chart-tooltip { position: absolute; inset-block-start: .25rem; transform: translateX(-50%); max-inline-size: min(90%, 22rem); padding: .25rem .4rem; background: var(--control); border: 1px solid var(--border); border-radius: .3rem; font-size: var(--type-small); overflow-wrap: anywhere; pointer-events: none; }
 </style>

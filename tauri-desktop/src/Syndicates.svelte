@@ -430,7 +430,7 @@
     font-weight: 600;
     letter-spacing: .03em;
   }
-  .syndicate-page-heading p { margin: 0; color: var(--syndicate-muted); font-size: .75rem; line-height: 1rem; }
+  .syndicate-page-heading p { margin: 0; color: var(--syndicate-muted); font-size: var(--type-small); line-height: 1rem; }
   .syndicate-page-heading button { margin-inline-start: auto; }
   .syndicate-empty {
     min-block-size: min(15rem, 40vh);
@@ -447,7 +447,7 @@
     border-radius: var(--radius-md, .42rem);
     background: var(--bg-surface, var(--panel));
     color: var(--syndicate-secondary);
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
     transition: color .15s, border-color .15s, background-color .15s;
     white-space: nowrap;
@@ -465,7 +465,7 @@
   .syndicate-group { gap: .5rem; }
   .syndicate-group h2 {
     margin: 0;
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
     font-weight: 600;
     letter-spacing: .025em;
@@ -482,7 +482,7 @@
   .syndicate-card, .syndicate-step, .syndicate-plan { display: flex; flex-direction: column; }
   .syndicate-card { gap: .5rem; }
   .syndicate-heading { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: .25rem .5rem; }
-  .syndicate-heading h3, .syndicate-plan h2 { margin: 0; font-size: .875rem; font-weight: 600; line-height: 1.25rem; }
+  .syndicate-heading h3, .syndicate-plan h2 { margin: 0; font-size: max(12px, .875rem); font-weight: 600; line-height: 1.25rem; }
   .syndicate-links, .wiki-button, .rank-progress, .syndicate-targets, .daily-tools {
     display: flex;
     align-items: center;
@@ -493,7 +493,7 @@
   .syndicate-links { margin-inline-start: auto; justify-content: flex-end; }
   .syndicate-rank, .syndicate-links, .rank-progress, .syndicate-targets, .step-heading {
     color: var(--syndicate-muted);
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   .wiki-button {
@@ -504,7 +504,7 @@
     border-radius: var(--radius-md, .42rem);
     background: transparent;
     font-family: var(--electron-display, inherit);
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1.5;
     white-space: nowrap;
   }
@@ -548,7 +548,7 @@
     background: transparent;
     color: var(--syndicate-secondary);
     text-align: center;
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1.25;
     transition: background-color .15s, border-color .15s;
   }
@@ -578,7 +578,7 @@
     align-self: start;
     gap: .75rem;
     border-inline-end: 1px solid var(--syndicate-border);
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   .syndicate-plan h2 { color: var(--text-primary, inherit); }
@@ -603,7 +603,7 @@
   .plan-pool { align-items: baseline; }
   .syndicate-items, .plan-pools { display: flex; flex-direction: column; gap: .25rem; }
   .syndicate-items { margin: 0; padding: 0; list-style: none; }
-  .daily-pools { grid-column: 1 / -1; color: var(--syndicate-secondary); font-size: .75rem; }
+  .daily-pools { grid-column: 1 / -1; color: var(--syndicate-secondary); font-size: var(--type-small); }
   .daily-pools summary { cursor: pointer; }
   .daily-tools { justify-content: space-between; margin-block: .5rem; }
   .daily-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .65rem; }

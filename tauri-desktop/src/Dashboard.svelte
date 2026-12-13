@@ -514,12 +514,12 @@
   .presets { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
   .layout-options fieldset { display: grid; gap: .25rem; max-inline-size: 30rem; min-inline-size: 0; border: 1px solid var(--border); }
   .layout-actions, .restore-widgets, .widget-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-  .layout-actions button, .restore-widgets button { font-size: .82rem; padding: .35rem .65rem; }
+  .layout-actions button, .restore-widgets button { font-size: var(--type-small); padding: .35rem .65rem; }
   .restore-widgets:not(:empty) { margin-block-start: .65rem; }
   .widget-tools { margin-inline-start: auto; }
   .widget-tools button { padding: .18rem .42rem; }
   .widget-tools + .widget-open { margin-inline-start: 0; }
-  .widget-settings { min-inline-size: 0; padding: .5rem; border: 1px solid var(--accent); border-radius: .4rem; font-size: .82rem; }
+  .widget-settings { min-inline-size: 0; padding: .5rem; border: 1px solid var(--accent); border-radius: .4rem; font-size: var(--type-small); }
   .widget-settings label { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
   .widget-settings input[type=number] { inline-size: 4.5rem; }
   .fissure-options > div { display: flex; flex-wrap: wrap; gap: .3rem .6rem; }
@@ -546,19 +546,19 @@
   .widget-open { display: grid; place-items: center; min-inline-size: 1.75rem; min-block-size: 1.75rem; margin-inline-start: auto; padding: .2rem; }
   .dashboard-cards { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .35rem; margin-block-start: .5rem; }
   .dashboard-cards:has(.empty-widget) { align-content: center; }
-  .empty-widget { text-align: center; font-size: .8rem; }
+  .empty-widget { text-align: center; font-size: var(--type-small); }
   .empty-widget p { margin: 0; }
   .empty-widget button { padding: .25rem; border: 0; background: transparent; color: var(--accent); }
   .dashboard-cards article { padding: .3rem 0; border-block-end: 1px solid var(--border); }
   .dashboard-cards article:last-child { border-block-end: 0; }
   .widget-rows { list-style: none; margin: 0; padding: 0; }
-  .widget-subtitle { margin: .35rem 0 0; color: var(--muted); font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; }
+  .widget-subtitle { margin: .35rem 0 0; color: var(--muted); font-size: var(--type-caption); letter-spacing: .06em; text-transform: uppercase; }
   .widget-rows li { display: flex; align-items: baseline; gap: .45rem; padding-block: .3rem; border-block-end: 1px solid var(--border); }
   .widget-rows li:last-child { border-block-end: 0; }
   .widget-rows li span { flex: 1; min-inline-size: 0; color: var(--muted); overflow-wrap: anywhere; }
   .widget-rows time { flex-shrink: 0; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
   .widget-rows .urgent { color: var(--warning); }
-  .dashboard-block[aria-label=Fissures] li { font-size: .875rem; border: 0; padding-block: .25rem; }
+  .dashboard-block[aria-label=Fissures] li { font-size: max(12px, .875rem); border: 0; padding-block: .25rem; }
   .dashboard-block[aria-label=Fissures] li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dashboard-block[aria-label=Fissures] time { font-family: var(--electron-display); }
   .widget-more { justify-self: end; padding: .15rem .3rem; border: 0; background: transparent; color: var(--accent); }

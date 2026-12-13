@@ -722,20 +722,20 @@
 <style>
   .world-header { flex-wrap: wrap; align-items: center; }
   .world-header h1 { margin-block-end: .1rem; }
-  .world-header p { margin: 0; font-size: .88rem; }
+  .world-header p { margin: 0; font-size: max(12px, .88rem); }
   .world-navigation { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0 .8rem; border-block-end: 1px solid var(--border); margin-block: .55rem 1rem; }
   .world-tabs, .world-shortcuts, .world-secondary:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; }
   .world-tabs button { border: 0; border-radius: 0; border-block-end: 3px solid transparent; background: transparent; padding: .53rem 1rem; color: var(--muted); font: 500 1rem/1.5 var(--electron-display); }
   .world-tabs button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
   @media (max-width: 700px) {
     .world-tabs { gap: .05rem .38rem; }
-    .world-tabs button { padding: .45rem .28rem; font-size: .9rem; }
+    .world-tabs button { padding: .45rem .28rem; font-size: max(12px, .9rem); }
   }
   .world-shortcuts { padding-block: .25rem; }
-  .world-current-view { color: var(--accent); font-size: .86rem; }
-  .world-secondary-toggle, .world-secondary button { padding: .3rem .55rem; font-size: .86rem; }
+  .world-current-view { color: var(--accent); font-size: var(--type-small); }
+  .world-secondary-toggle, .world-secondary button { padding: .3rem .55rem; font-size: var(--type-small); }
   .world-secondary { margin-block: 0 .75rem; }
-  .baro-shortcut { padding: .125rem .5rem; color: var(--warning); border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .25rem; background: color-mix(in srgb, currentColor 10%, transparent); font-size: .75rem; font-weight: 600; }
+  .baro-shortcut { padding: .125rem .5rem; color: var(--warning); border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .25rem; background: color-mix(in srgb, currentColor 10%, transparent); font-size: var(--type-small); font-weight: 600; }
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
@@ -747,20 +747,20 @@
   .world-baro-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem .8rem; padding-block: .65rem; }
   .world-baro-summary > span { color: var(--muted); }
   .world-baro-summary > span:last-child { margin-inline-start: auto; }
-  .baro-inactive { padding: .12rem .35rem; background: var(--control); border-radius: .25rem; font-size: .75rem; font-weight: 650; text-transform: uppercase; }
+  .baro-inactive { padding: .12rem .35rem; background: var(--control); border-radius: .25rem; font-size: var(--type-small); font-weight: 650; text-transform: uppercase; }
   .baro-active { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin-block: 0 .65rem; color: var(--muted); }
   .baro-offers { display: flex; flex-wrap: wrap; gap: .65rem; padding: 0; margin: 0; list-style: none; }
   .baro-offers button { display: grid; justify-items: center; gap: .25rem; align-content: start; inline-size: 8rem; min-block-size: 100%; padding: .6rem; text-align: center; background: var(--panel); }
-  .baro-offers button > span { color: var(--muted); font-size: .75rem; }
+  .baro-offers button > span { color: var(--muted); font-size: var(--type-small); }
   .fissure-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem 1rem; padding-block-end: .55rem; border-block-end: 1px solid var(--border); }
   .fissure-modes { display: flex; flex-wrap: wrap; gap: .3rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
-  .fissure-modes legend, .fissure-era { color: var(--muted); font-size: .82rem; }
+  .fissure-modes legend, .fissure-era { color: var(--muted); font-size: var(--type-small); }
   .fissure-modes legend { padding: 0; margin-block-end: .25rem; }
   .fissure-modes label { display: flex; align-items: center; gap: .3rem; padding: .28rem .5rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
   .fissure-modes label:has(input:checked) { border-color: var(--accent); background: var(--selected); color: var(--selected-text); }
   .fissure-modes input { accent-color: var(--accent); margin: 0; }
   .fissure-modes.compact { gap: 0; border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; background: var(--panel); }
-  .fissure-modes.compact label { position: relative; border: 0; border-radius: 0; padding: .25rem .5rem; color: var(--muted); font-size: .75rem; line-height: 1rem; }
+  .fissure-modes.compact label { position: relative; border: 0; border-radius: 0; padding: .25rem .5rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; }
   .fissure-modes.compact label + label { border-inline-start: 1px solid var(--border); }
   .fissure-modes.compact label:has(input:checked) { color: light-dark(white, #0a0e17); background: var(--accent); font-weight: 600; }
   .fissure-modes.compact input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; }
@@ -768,11 +768,11 @@
   .fissure-era { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
   .fissure-era select { padding: .3rem .5rem; color: inherit; max-inline-size: 100%; }
   .fissure-list, .cycle-list { list-style: none; padding: 0; margin-block: 0; }
-  .fissure-list li { display: flex; align-items: center; gap: .55rem; padding-block: .35rem; border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent); font-size: .875rem; line-height: 1.25rem; }
+  .fissure-list li { display: flex; align-items: center; gap: .55rem; padding-block: .35rem; border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent); font-size: max(12px, .875rem); line-height: 1.25rem; }
   .fissure-list li:last-child { border-block-end: 0; }
-  .fissure-steel { margin-inline-start: .375rem; color: var(--warning); background: color-mix(in srgb, currentColor 20%, transparent); font-size: .625rem; line-height: 1rem; font-weight: 700; border-radius: .25rem; padding: .125rem .25rem; }
+  .fissure-steel { margin-inline-start: .375rem; color: var(--warning); background: color-mix(in srgb, currentColor 20%, transparent); font-size: var(--type-caption); line-height: 1rem; font-weight: 700; border-radius: .25rem; padding: .125rem .25rem; }
   .fissure-location { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-  .fissure-node { margin-inline-start: .375rem; color: var(--muted); font-size: .75rem; line-height: 1rem; opacity: .75; }
+  .fissure-node { margin-inline-start: .375rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; opacity: .75; }
   .fissure-list time { white-space: nowrap; font-family: var(--electron-display); letter-spacing: .02em; }
   .cycle-timing time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 640; }
   .cycle-width { container: world-cycles / inline-size; }
@@ -784,10 +784,10 @@
   .cycle-row p { margin: 0; }
   .cycle-name, .cycle-timing, .cycle-status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
   .cycle-name img { flex: none; border-radius: 50%; object-fit: cover; }
-  .cycle-name strong { font-size: .875rem; font-weight: 600; }
-  .cycle-timing { font-size: .86rem; }
-  .cycle-timing > span { color: var(--muted); font-size: .75rem; }
-  .cycle-timing > time { font: 500 .875rem var(--electron-display, sans-serif); letter-spacing: .02em; }
+  .cycle-name strong { font-size: max(12px, .875rem); font-weight: 600; }
+  .cycle-timing { font-size: var(--type-small); }
+  .cycle-timing > span { color: var(--muted); font-size: var(--type-small); }
+  .cycle-timing > time { font: 500 max(12px, .875rem) var(--electron-display, sans-serif); letter-spacing: .02em; }
   .cycle-timing.cycle-urgent > time { color: light-dark(#a52121, #ef4444); }
   .cycle-bell { display: inline-grid; place-items: center; flex: none; inline-size: 1.25rem; block-size: 1.25rem; padding: 0; color: var(--muted); background: transparent; opacity: .65; }
   .cycle-bell:hover, .cycle-bell:focus-visible { opacity: 1; }
@@ -798,7 +798,7 @@
     background: color-mix(in srgb, currentColor 10%, transparent);
     border-radius: .25rem;
     padding: .125rem .375rem;
-    font-size: .75rem;
+    font-size: var(--type-small);
     font-weight: 700;
   }
   .cycle-phase:is([data-phase='day'], [data-phase='joy']) { --phase-color: light-dark(#805713, #fbbf24); }
@@ -831,6 +831,6 @@
   .world-disclosure-button span { color: var(--muted); }
   .world-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
   .panel-heading { justify-content: flex-end; margin-block-end: .5rem; }
-  .panel-heading > button { padding: .28rem .5rem; font-size: .86rem; }
+  .panel-heading > button { padding: .28rem .5rem; font-size: var(--type-small); }
   ul { padding-inline-start: 1.2rem; }
 </style>

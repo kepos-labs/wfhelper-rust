@@ -77,9 +77,9 @@
     border: 1px solid var(--border);
     background: var(--panel);
   }
-  h3 { margin: 0 0 .625rem; font: 600 .95rem/1.45 var(--electron-display); letter-spacing: .03em; }
-  label { display: flex; justify-content: space-between; align-items: center; gap: .75rem; font-size: .875rem; padding-block: .35rem; }
-  small { display: block; color: var(--muted); font-size: .82rem; }
+  h3 { margin: 0 0 .625rem; font: 600 max(12px, .95rem)/1.45 var(--electron-display); letter-spacing: .03em; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: .75rem; font-size: max(12px, .875rem); padding-block: .35rem; }
+  small { display: block; color: var(--muted); font-size: var(--type-small); }
   input[type="checkbox"] { accent-color: var(--accent); }
   input[type="number"] { inline-size: 5rem; }
   .fissures :global(.world-alerts.inline) { margin: 0; display: flex; flex-direction: column; }

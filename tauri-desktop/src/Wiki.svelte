@@ -442,17 +442,17 @@
     --rarity-common: light-dark(#78572a,#c0a06a); --rarity-uncommon: light-dark(#55627a,#b0b8c8);
     --rarity-rare: var(--accent); --text-muted: var(--muted); }
   .wiki-view h1, .wiki-view header p, dialog h2 { margin: 0; }
-  .wiki-view header p { color: var(--muted); font-size: .875rem; margin-block-start: .25rem; }
+  .wiki-view header p { color: var(--muted); font-size: max(12px, .875rem); margin-block-start: .25rem; }
   dialog { width: min(620px, calc(100vw - 2rem)); max-height: 85vh; background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: .75rem; padding: 1rem; }
   dialog::backdrop { background: rgb(0 0 0 / .6); }
   .enemy-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .875rem; }
   .art { background: var(--control); border-radius: .625rem; overflow: hidden; display: flex; }
   .identity { flex: 1 1 12rem; }
-  .identity p { margin: .25rem 0 0; color: var(--muted); font-size: .875rem; }
+  .identity p { margin: .25rem 0 0; color: var(--muted); font-size: max(12px, .875rem); }
   .identity b { display: inline-block; font: bold .7rem var(--electron-display); text-transform: uppercase; margin: .375rem .3rem 0 0; border-radius: .25rem; padding: .2rem .4rem; color: var(--success); background: color-mix(in srgb, currentColor 12%, transparent); }
   .identity .level { color: var(--warning); }
   dialog h3 { font: bold 1rem var(--electron-display); margin: 1.25rem 0 .65rem; }
-  .enemy-title button { border: none; background: transparent; padding: .25rem; color: var(--muted); font-size: .85rem; }
+  .enemy-title button { border: none; background: transparent; padding: .25rem; color: var(--muted); font-size: var(--type-small); }
   dialog .wiki-table { margin-block-start: 0; }
   .chance { color: var(--accent); }
   .wiki-search { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin-block: 1rem .7rem; }
@@ -461,7 +461,7 @@
   .wiki-query input::-webkit-search-cancel-button { display: none; }
   .query-clear { position: absolute; inset-inline-end: .25rem; inset-block-start: 50%; transform: translateY(-50%); border: 0; background: transparent; padding: .2rem .4rem; }
   .wiki-modes { display: flex; max-inline-size: 100%; }
-  .wiki-search :is(input, .wiki-star, .wiki-modes button) { font-size: .875rem; line-height: 1.25rem; padding: .5rem .75rem; }
+  .wiki-search :is(input, .wiki-star, .wiki-modes button) { font-size: max(12px, .875rem); line-height: 1.25rem; padding: .5rem .75rem; }
   .wiki-search .wiki-query input { padding-inline-end: 2rem; }
   .wiki-modes button { border-radius: 0; font-family: var(--electron-display); color: var(--muted); }
   .wiki-modes button[aria-pressed=true] { color: light-dark(white,#0a0e17); background: var(--accent); }
@@ -472,19 +472,19 @@
   .wiki-saved, .wiki-saved ul, .wiki-saved li { display: flex; flex-wrap: wrap; gap: .3rem; align-items: start; }
   .wiki-saved ul { margin: 0; padding: 0; list-style: none; }
   .wiki-saved { align-items: center; }
-  .wiki-saved span { text-transform: uppercase; color: var(--muted); font-size: .75rem; letter-spacing: .05em; }
+  .wiki-saved span { text-transform: uppercase; color: var(--muted); font-size: var(--type-small); letter-spacing: .05em; }
   .wiki-saved li { border-radius: .5rem; border: 1px solid var(--border); padding: .25rem .625rem; background: var(--control); max-width: 100%; }
   .wiki-saved li.active { background: var(--nav-selected); color: var(--accent); border-color: var(--accent); }
-  .wiki-saved button { border: 0; background: transparent; padding: 0; color: inherit; overflow-wrap: anywhere; font-size: .875rem; }
+  .wiki-saved button { border: 0; background: transparent; padding: 0; color: inherit; overflow-wrap: anywhere; font-size: max(12px, .875rem); }
   label { color: var(--muted); }
   input { min-width: 0; inline-size: 100%; }
-  .wiki-table { max-block-size: 55vh; font-size: .875rem; line-height: 1.25rem; }
+  .wiki-table { max-block-size: 55vh; font-size: max(12px, .875rem); line-height: 1.25rem; }
   .wiki-table table { min-inline-size: min(100%, 33rem); }
   .wiki-table th, .wiki-table td { padding: .375rem .75rem; overflow-wrap: anywhere; font-weight: 400; }
   .wiki-table tbody tr { border-block-start: 1px solid var(--border); }
   .wiki-table tbody tr:hover { background: var(--control); }
   .wiki-table tbody td:not(:last-child) { color: var(--muted); }
-  .wiki-table thead th { color: var(--muted); font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; }
+  .wiki-table thead th { color: var(--muted); font-size: var(--type-small); letter-spacing: .04em; text-transform: uppercase; }
   .wiki-placeholder { border: 1px dashed var(--border); border-radius: .55rem; padding: 1.3rem .65rem; background: var(--panel); text-align: center; }
   .wiki-relic-controls { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-block: .6rem; }
   .wiki-relic-controls label { display: grid; gap: .25rem; }
@@ -495,12 +495,12 @@
   .wiki-link { border: 0; background: transparent; padding: 0; color: inherit; text-align: start; text-underline-offset: .15em; }
   .wiki-link:hover { color: var(--accent); text-decoration: underline; }
   .wiki-source { display: block; margin-block-start: .2rem; }
-  .source-kind { display: inline-block; margin-inline-end: .35rem; padding-inline: .25rem; border: 1px solid var(--border); border-radius: .2rem; color: var(--muted); font-size: .72rem; }
+  .source-kind { display: inline-block; margin-inline-end: .35rem; padding-inline: .25rem; border: 1px solid var(--border); border-radius: .2rem; color: var(--muted); font-size: var(--type-caption); }
   .drop-rarity { display: inline-block; margin-inline-end: .35rem; color: var(--accent); }
   .wiki-details { margin-block: 1rem; padding: 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .spawn-panel { padding: .625rem .75rem; }
   .spawn-heading { display: flex; flex-wrap: wrap; justify-content: start; align-items: baseline; gap: .35rem .65rem; }
-  .spawn-heading > span { color: var(--muted); font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; }
-  .spawn-heading button { font: 600 .875rem/1.25rem var(--electron-display); }
+  .spawn-heading > span { color: var(--muted); font-size: var(--type-small); letter-spacing: .05em; text-transform: uppercase; }
+  .spawn-heading button { font: 600 max(12px, .875rem)/1.25rem var(--electron-display); }
   .detail-title, .detail-title > div { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem; }
 </style>

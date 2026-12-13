@@ -244,14 +244,14 @@
 </dialog>
 
 <style>
-  section, dialog { min-width: 0; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: .65rem; font-size: .75rem; }
+  section, dialog { min-width: 0; color: var(--muted); background: var(--panel); border: 1px solid var(--border); border-radius: .65rem; font-size: var(--type-small); }
   section, .editor { display: flex; flex-direction: column; gap: .75rem; padding: .75rem; }
   header, .breakdown { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   header > :first-child { margin-right: auto; }
-  h2, h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; margin: 0; }
-  h3 { font-size: .65rem; }
+  h2, h3 { font-size: var(--type-small); text-transform: uppercase; letter-spacing: .05em; margin: 0; }
+  h3 { font-size: var(--type-caption); }
   button, input { font: inherit; padding: .18rem .5rem; min-width: 0; }
-  thead { text-transform: uppercase; font-size: .64rem; }
+  thead { text-transform: uppercase; font-size: var(--type-caption); }
   .breakdown { gap: 1rem; align-items: start; }
   .worth-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.25rem; }
   .worth-summary b { font: 700 1.5rem/1 var(--electron-display, system-ui); color: var(--text); }
@@ -263,7 +263,7 @@
   .donut { width: 10rem; }
   svg { display: block; width: 7rem; margin: .5rem auto; }
   i { display: inline-block; border-radius: 50%; width: .5rem; height: .5rem; margin-right: .4rem; flex: none; }
-  .legend { display: flex; align-items: center; font-size: .7rem; }
+  .legend { display: flex; align-items: center; font-size: var(--type-caption); }
   .legend span, .entry span, th { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .legend span { margin-right: auto; }
   .table-wrap { flex: 1; min-width: min(100%, 16rem); overflow-x: auto; }
@@ -278,6 +278,6 @@
   .editor { padding: 1rem; max-height: 80vh; }
   .entries { overflow-y: auto; }
   .entry { display: grid; grid-template-columns: minmax(0, 1fr) min(12rem, 39%) auto; gap: .5rem; align-items: center; padding: .35rem .2rem; }
-  .entry span { font-size: .875rem; color: var(--text); }
+  .entry span { font-size: max(12px, .875rem); color: var(--text); }
   .editor input[type=search] { padding-block: .6rem; }
 </style>

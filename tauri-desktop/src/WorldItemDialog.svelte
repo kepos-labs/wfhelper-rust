@@ -616,11 +616,11 @@
   .source-row:hover, .source-row[aria-expanded=true] { background: var(--border); }
   .source-row .vault, .source-stock .vault { color: #63b2ff; background: #63b2ff20; border-radius: .25rem; padding: .1rem .3rem; }
   .vault.retired { color: #ff8080; background: #ff808020; }
-  .source-heading { display: flex; align-items: center; gap: .4rem; padding-bottom: .45rem; border-bottom: 1px solid var(--border); font-size: .9rem; line-height: 1.2; }
+  .source-heading { display: flex; align-items: center; gap: .4rem; padding-bottom: .45rem; border-bottom: 1px solid var(--border); font-size: max(12px, .9rem); line-height: 1.2; }
   .source-stock { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .2rem; }
   .source-heading .source-close { align-self: flex-start; margin-left: auto; padding: 0 .25rem; min-height: 0; background: transparent; border: 0; color: var(--muted); }
   .source-rewards { max-height: 240px; overflow: auto; }
-  .source-drop { align-items: center; font-size: .82rem; }
+  .source-drop { align-items: center; font-size: var(--type-small); }
   .source-drop + .source-drop { border-top: 1px dashed var(--border); }
   .source-drop span { flex: 1; min-width: 0; }
   .source-drop small[data-rarity="Rare"] { color: var(--accent); }
@@ -629,7 +629,7 @@
   .source-preview { width: 100%; min-width: 0; padding: .65rem .8rem; border-radius: .5rem; border: 1px solid var(--border); background: var(--reward-card); }
   .source-actions, .source-drop { display: flex; gap: .6rem; justify-content: space-between; padding-block: .25rem; }
   .source-actions { padding-block: .5rem; }
-  .source-actions button { flex: 1; padding: .15rem .5rem; min-height: 1.6rem; font-size: .8rem; color: var(--muted); }
+  .source-actions button { flex: 1; padding: .15rem .5rem; min-height: 1.6rem; font-size: var(--type-small); color: var(--muted); }
   .source-actions button:first-child { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
   dialog { inline-size: min(620px, 90vw); max-block-size: 85dvh; overflow: auto; padding: 1rem; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; }
   dialog::backdrop { background: rgb(0 0 0 / .55); }
@@ -643,14 +643,14 @@
   .item-title-row, .item-status, .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .item-title-row { justify-content: space-between; }
   .item-actions { margin-inline-start: auto; }
-  .item-actions :global(button), .parent-product { padding: .1rem .42rem; background: none; font-size: .85rem; color: var(--muted); }
+  .item-actions :global(button), .parent-product { padding: .1rem .42rem; background: none; font-size: var(--type-small); color: var(--muted); }
   .item-actions :global(button[aria-pressed=true]) { color: var(--accent); border-color: currentColor; }
   .parent-product { color: var(--muted); }
   .parent-product:hover { color: var(--accent); border-color: var(--accent); }
   .item-status { margin-block: .45rem .2rem; }
-  .item-status span { background: color-mix(in srgb, currentColor 12%, var(--panel)); border-radius: .25rem; padding: .1rem .4rem; font-size: .75rem; font-weight: 700; text-transform: uppercase; }
+  .item-status span { background: color-mix(in srgb, currentColor 12%, var(--panel)); border-radius: .25rem; padding: .1rem .4rem; font-size: var(--type-small); font-weight: 700; text-transform: uppercase; }
   .item-status small, .item-meta { color: var(--muted); }
-  .item-meta { margin-block: .25rem; font-size: .875rem; line-height: 1.35; }
+  .item-meta { margin-block: .25rem; font-size: max(12px, .875rem); line-height: 1.35; }
   .partial { color: var(--warning); }
   .owned { color: var(--success); }
   .prime { color: var(--accent); }
@@ -684,8 +684,8 @@
   .component-drops { padding: 0; margin: 0; list-style: none; }
   .component-drops li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding-block: .375rem; overflow-wrap: anywhere; }
   .component-drops li + li { border-block-start: 1px dashed var(--border); }
-  .component-drops strong { color: var(--accent); font-size: .75rem; white-space: nowrap; }
-  .relic-stock { color: var(--success); border: 1px solid currentColor; border-radius: 999px; padding: 0 .3rem; font-size: .7rem; }
+  .component-drops strong { color: var(--accent); font-size: var(--type-small); white-space: nowrap; }
+  .relic-stock { color: var(--success); border: 1px solid currentColor; border-radius: 999px; padding: 0 .3rem; font-size: var(--type-caption); }
   .component-drops span + span, .component-drops strong + span { color: var(--muted); }
   .recipe-tree { padding-inline-start: 1.2rem; }
 </style>

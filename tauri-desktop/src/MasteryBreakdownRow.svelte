@@ -45,10 +45,10 @@
     align-items: center;
     gap: .375rem .75rem;
   }
-  .category-name, .category-count { font-size: .75rem; line-height: 1rem; color: var(--mastery-secondary); }
+  .category-name, .category-count { font-size: max(13px, .92rem); line-height: 1.4; font-weight: 500; color: var(--mastery-secondary); }
   .category-name { min-inline-size: 0; }
   .category-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .category-count small { color: var(--muted); }
+  .category-count small { margin-inline-start: .25em; font-size: max(12px, .9em); color: var(--muted); }
   .bar { grid-column: 1 / -1; min-inline-size: 0; }
   .bar svg { display: block; inline-size: 100%; block-size: .375rem; border-radius: 999px; background: var(--mastery-track); }
   .success { fill: var(--success); }
@@ -56,7 +56,7 @@
   .accent { fill: var(--accent); }
   .in-progress { fill: var(--warning); opacity: .6; }
   .category-ring { display: flex; flex-direction: column; align-items: center; gap: .375rem; padding-block: .5rem; text-align: center; }
-  .category-ring .category-name { color: inherit; font-size: .875rem; font-weight: 600; }
+  .category-ring .category-name { color: inherit; font-size: max(12px, .875rem); font-weight: 600; }
   .ring { margin-block-end: .25rem; }
   .ring svg { display: block; inline-size: 5rem; block-size: 5rem; }
   .ring text { fill: currentColor; font: 700 12px var(--mastery-display); }

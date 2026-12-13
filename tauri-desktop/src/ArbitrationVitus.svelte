@@ -82,12 +82,12 @@
 
 <style>
   section { min-width: 0; overflow-x: auto; padding: 1.25rem; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; }
-  table { min-width: 0; width: 100%; font-size: .85rem; border-collapse: collapse; }
+  table { min-width: 0; width: 100%; font-size: var(--type-small); border-collapse: collapse; }
   th, td { padding: .375rem .5rem; border-bottom: 1px solid var(--border); text-align: left; }
   th { color: var(--muted); font-weight: 500; }
   td:nth-child(2) { font-weight: 700; }
-  h3 { margin: 0; font-size: .9rem; color: var(--muted); text-transform: uppercase; }
-  p { color: var(--muted); font-size: .8rem; }
+  h3 { margin: 0; font-size: max(12px, .9rem); color: var(--muted); text-transform: uppercase; }
+  p { color: var(--muted); font-size: var(--type-small); }
   .actual { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; background:var(--control); padding:.6rem; margin-bottom:.8rem; border-radius:.4rem; }
   input { width: 6rem; text-align:center; }
   strong { color:var(--accent); }

@@ -110,7 +110,7 @@
     background: color-mix(in oklab, var(--electron-danger, #f87171) 16%, transparent);
     color: var(--electron-danger, #f87171);
   }
-  .link-error { margin: 0; color: var(--warning); font: .75rem/1.35 "Barlow", sans-serif; }
+  .link-error { margin: 0; color: var(--warning); font: var(--type-small)/1.35 "Barlow", sans-serif; }
   :global(.compact-sidebar) .community-row { grid-template-columns: minmax(0, 1fr); }
   :global(.compact-sidebar) .feedback { justify-content: center; padding-inline: .25rem; }
   :global(.compact-sidebar) .feedback > span { display: none; }

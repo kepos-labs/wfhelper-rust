@@ -65,15 +65,15 @@
     border: 1px solid var(--edge);
     border-radius: .62rem;
     background: var(--panel);
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   h2, thead { text-transform: uppercase; letter-spacing: .025em; color: var(--secondary); }
   h2 { font: inherit; font-weight: 600; margin: 0; }
-  p { text-align: center; padding: 1rem 0; color: var(--secondary); font-size: .875rem; line-height: 1.25rem; margin: 0; }
+  p { text-align: center; padding: 1rem 0; color: var(--secondary); font-size: max(12px, .875rem); line-height: 1.25rem; margin: 0; }
   .table-wrap { min-width: 0; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  thead { font-size: .65rem; line-height: calc(13rem / 15); }
+  thead { font-size: var(--type-caption); line-height: calc(13rem / 15); }
   th, td { padding: .25rem .5rem .25rem 0; text-align: right; white-space: nowrap; }
   th:first-child { text-align: left; }
   tr > :last-child { padding-right: 0; font-weight: 600; }

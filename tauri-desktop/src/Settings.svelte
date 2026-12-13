@@ -539,20 +539,20 @@
 <style>
   .general-settings { columns: 3 320px; column-gap: .85rem; max-width: 1320px; }
   .general-settings article { break-inside: avoid; margin-block-end: .85rem; padding: 1rem; border-radius: .75rem; border: 1px solid var(--border); background: var(--panel); }
-  .general-settings h2 { margin: 0 0 .625rem; font: 600 .95rem/1.45 var(--electron-display); letter-spacing: .03em; }
+  .general-settings h2 { margin: 0 0 .625rem; font: 600 max(12px, .95rem)/1.45 var(--electron-display); letter-spacing: .03em; }
   .general-title { display: flex; align-items: center; gap: .375rem; }
   .general-title h2 { margin: 0; }
-  .general-title button { border-radius: 50%; width: 1.15rem; height: 1.15rem; line-height: 1; background: transparent; padding: 0; color: var(--muted); font-size: .75rem; }
+  .general-title button { border-radius: 50%; width: 1.15rem; height: 1.15rem; line-height: 1; background: transparent; padding: 0; color: var(--muted); font-size: var(--type-small); }
   .general-settings p[hidden] { display: none; }
-  .general-settings p, .general-row small { display: block; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+  .general-settings p, .general-row small { display: block; color: var(--muted); font-size: var(--type-small); overflow-wrap: anywhere; }
   .general-settings p { margin: .35rem 0; }
   .general-settings p.notice { color: var(--warning); }
-  .general-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; font-size: .875rem; padding-block: .5rem; color: var(--muted); }
+  .general-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; font-size: max(12px, .875rem); padding-block: .5rem; color: var(--muted); }
   .general-row[data-setting="inventory-source"] { flex-wrap: wrap; row-gap: .2rem; }
   .general-row > div { min-width: 0; }
-  .general-row > button { flex-shrink: 0; font-size: .75rem; }
+  .general-row > button { flex-shrink: 0; font-size: var(--type-small); }
   .source-options { display: flex; flex-wrap: wrap; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; margin-inline-start: auto; }
-  .source-options button { flex-grow: 1; font-size: .75rem; padding: .25rem .5rem; border: 0; border-radius: 0; }
+  .source-options button { flex-grow: 1; font-size: var(--type-small); padding: .25rem .5rem; border: 0; border-radius: 0; }
   .source-options button[aria-pressed=true] { color: light-dark(white, #0a0e17); background: var(--accent); font-weight: 600; }
   .source-options button:focus-visible { outline-offset: -2px; }
   .settings-tabs {

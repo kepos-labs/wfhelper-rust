@@ -1024,7 +1024,7 @@
     border-radius: .42rem;
     background: transparent;
     color: var(--muted);
-    font: .75rem var(--electron-display);
+    font: var(--type-small) var(--electron-display);
   }
   .header-button:hover { background: var(--control); color: inherit; }
   .recipe-button {
@@ -1039,7 +1039,7 @@
   .close-button { font-size: 1.5rem; line-height: 1; }
   .sacrifice-tags, .sacrifice-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem; }
   .sacrifice-tags:not(:empty) { margin-block-start: .3rem; }
-  .sacrifice-tags { font: 600 .64rem/1.5 var(--electron-display); letter-spacing: .03em; }
+  .sacrifice-tags { font: 600 var(--type-caption)/1.5 var(--electron-display); letter-spacing: .03em; }
   .sacrifice-tags span {
     padding: .14rem .4rem;
     border-radius: .28rem;
@@ -1050,19 +1050,19 @@
   .sacrifice-tags .prime { color: var(--accent); }
   .sacrifice-tags .vaulted { color: var(--electron-danger); }
   .sacrifice-tags .mastered, .baro-active { color: var(--success); }
-  .sacrifice-meta { margin-block-start: .45rem; color: var(--muted); font-size: .82rem; }
+  .sacrifice-meta { margin-block-start: .45rem; color: var(--muted); font-size: var(--type-small); }
   .sacrifice-meta :global(summary) { cursor: pointer; }
   .sacrifice-meta:has(:global(details[open])) .baro-summary { display: none; }
-  .sacrifice-description { margin-block: .3rem 0; font-size: .82rem; line-height: 1.35; }
+  .sacrifice-description { margin-block: .3rem 0; font-size: var(--type-small); line-height: 1.35; }
   .sacrifice-body, .wiki-error { padding: .8rem 1rem 1rem; }
   .sacrifice-body h3 {
     margin-block: .7rem .42rem;
-    font: 600 .95rem/1.5 var(--electron-display);
+    font: 600 max(12px, .95rem)/1.5 var(--electron-display);
     letter-spacing: .03em;
   }
-  .sacrifice-quantity { margin: .7rem 0; font-size: .82rem; }
+  .sacrifice-quantity { margin: .7rem 0; font-size: var(--type-small); }
   .sacrifice-quantity dd { font-variant-numeric: tabular-nums; }
-  .components-note { font-size: .82rem; }
+  .components-note { font-size: var(--type-small); }
   .component-list { display: block; margin: 0; }
   .component-list > button {
     width: 100%;
@@ -1104,7 +1104,7 @@
   }
   .part-actions { display: flex; justify-content: flex-end; gap: .35rem; padding: .7rem .75rem 0; }
   .part-panel .sacrifice-header { padding-block-start: .4rem; }
-  .part-panel p { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
+  .part-panel p { margin: .25rem 0 0; color: var(--muted); font-size: var(--type-small); }
   @media (max-width: 720px) {
     dialog[open]:has(> .part-panel) { flex-direction: column; block-size: 85vh; }
     dialog:has(> .part-panel) .main-panel, .part-panel { flex: 1; min-block-size: 0; }
@@ -1147,7 +1147,7 @@
     margin-block-start: .5rem;
     padding-block-start: .45rem;
     border-block-start: 1px solid var(--border);
-    font-size: .75rem;
+    font-size: var(--type-small);
   }
   .recipe-summary h4 { margin: 0 0 .25rem; }
   .recipe-summary h5, .recipe-summary p, .recipe-summary ul, .recipe-summary dl { margin: 0; }
@@ -1182,7 +1182,7 @@
     border-radius: .55rem;
     background: var(--control);
     text-align: center;
-    font-size: .75rem;
+    font-size: var(--type-small);
   }
   .recipe-card.covered { border-color: color-mix(in srgb, var(--success, #4caf74) 55%, var(--border)); }
   .recipe-card-face {
@@ -1225,7 +1225,7 @@
     gap: .4rem;
     align-items: center;
     min-block-size: 1.8rem;
-    font-size: .75rem;
+    font-size: var(--type-small);
     cursor: pointer;
   }
   .recipe-filters input {
@@ -1275,7 +1275,7 @@
     padding: .35rem;
     white-space: normal;
     overflow-wrap: anywhere;
-    font-size: .75rem;
+    font-size: var(--type-small);
   }
   [role="status"]:empty { margin: 0; }
 </style>

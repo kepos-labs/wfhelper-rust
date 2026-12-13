@@ -102,6 +102,6 @@
   .mastery-goals-widget ul { margin: .55rem 0 0; padding: 0; list-style: none; }
   .mastery-goals-widget li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .25rem;
     padding: .5rem 0; border-top: 1px solid var(--border); }
-  .mastery-goals-widget li span { font-size: .88rem; color: var(--muted); }
+  .mastery-goals-widget li span { font-size: max(12px, .88rem); color: var(--muted); }
   .mastery-goals-widget li strong { overflow-wrap: anywhere; }
 </style>

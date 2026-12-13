@@ -80,7 +80,7 @@
   .circuit-current li { display: grid; align-content: start; gap: .25rem; min-inline-size: 7rem; border: 1px solid var(--border); background: var(--panel); padding: .3rem .6rem; border-radius: .4rem; }
   .circuit-current li:has(.circuit-item) { padding: 0; min-inline-size: 0; border: 0; background: transparent; }
   .circuit-item { display: grid; justify-items: center; gap: .2rem; inline-size: 7rem; block-size: 100%; padding: .45rem; }
-  .circuit-item span { font-size: .77rem; color: var(--success); }
+  .circuit-item span { font-size: var(--type-small); color: var(--success); }
   .circuit-mode details { margin-block-start: .65rem; }
   .circuit-mode summary { cursor: pointer; }
   .circuit-mode table { inline-size: 100%; margin-block: .5rem; }

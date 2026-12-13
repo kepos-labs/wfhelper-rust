@@ -884,7 +884,7 @@
   .activity-tools { border: 1px solid var(--border); border-radius: 8px; margin-block: .65rem; background: var(--panel); }
   .activity-tools > summary { padding: .55rem .85rem; font-weight: 650; }
   .activity-tool-body { padding: .6rem .85rem .85rem; border-block-start: 1px solid var(--border); }
-  .activity-import { display: grid; width: fit-content; max-width: 100%; gap: .3rem; margin-block: .25rem .75rem; }
+  .activity-import { display: grid; grid-template-columns: minmax(0, 1fr); width: fit-content; max-width: 100%; gap: .3rem; margin-block: .25rem .75rem; }
   .activity-import input { max-width: 100%; }
   .activity-follow-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
   .activity-tabs { gap: .25rem; margin-block: .75rem .65rem; border-block-end: 1px solid var(--border); }
@@ -895,21 +895,21 @@
   .latest-mission, .mission-period { padding: 1rem; border: 1px solid var(--border); background: var(--panel); border-radius: .6rem; }
   .latest-mission h2 { margin: 0; font-size: 1rem; }
   .latest-mission-heading { margin-bottom: .75rem; }
-  .latest-mission-heading span { font-size: .78rem; }
+  .latest-mission-heading span { font-size: var(--type-small); }
   .latest-mission-heading span:last-child { text-transform: uppercase; }
-  .mission-period .activity-comparison { margin: .75rem 0 0; font-size: .8rem; color: var(--accent); }
+  .mission-period .activity-comparison { margin: .75rem 0 0; font-size: var(--type-small); color: var(--accent); }
   .mission-totals { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .5rem; margin: 0; }
   .mission-totals.period-total { grid-template-columns: repeat(5, minmax(0,1fr)); }
-  .mission-totals dt, .reward-head { color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; }
+  .mission-totals dt, .reward-head { color: var(--muted); font-size: var(--type-caption); text-transform: uppercase; letter-spacing: .06em; }
   .mission-totals dd { font: 1.15rem/1.45 var(--electron-display, system-ui); font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
   .missions .activity-tabs button { padding: .8rem 1rem; color: var(--muted); }
   .missions .activity-tabs button[aria-pressed=true] { border-color: currentColor; color: inherit; }
-  .missions .activity-filters { display: flex; flex-wrap: wrap; align-items: end; padding: .5rem .75rem; font-size: .8rem; }
+  .missions .activity-filters { display: flex; flex-wrap: wrap; align-items: end; padding: .5rem .75rem; font-size: var(--type-small); }
   .missions .activity-filters .filter-field:first-child { flex: 1 1 14rem; }
   .missions .activity-filters .filter-field:last-child { order: -1; }
   .missions .activity-entries { display: grid; gap: .5rem; background: none; border: 0; margin-top: 1rem; }
   .missions .activity-entries > details { border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
-  .missions .activity-entries > details > summary { padding: .5rem .75rem; color: var(--muted); font-size: .9rem; }
+  .missions .activity-entries > details > summary { padding: .5rem .75rem; color: var(--muted); font-size: max(12px, .9rem); }
   .mission-row { display: inline-grid; width: calc(100% - 1.4rem); vertical-align: middle; grid-template-columns: 7rem 1fr auto 5rem 4rem 6rem 4rem; align-items: center; gap: .75rem; font-variant-numeric: tabular-nums; }
   .mission-row > span { min-width: 0; overflow-wrap: anywhere; }
   .mission-row > span:nth-child(n+4) { text-align: end; }
@@ -927,14 +927,14 @@
   .reward-head { margin: .85rem 0 .75rem; }
   .reward-head span:first-child { grid-column: 4; }
   .activity-rewards { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; }
-  .activity-rewards li { min-height: 2.5rem; font-size: .9rem; overflow-wrap: anywhere; }
+  .activity-rewards li { min-height: 2.5rem; font-size: max(12px, .9rem); overflow-wrap: anywhere; }
   .activity-rewards li + li { border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
   .mission-image { display: grid; place-items: center; flex: 0 0 2rem; }
   .mission-item { display: flex; align-items: center; gap: .5rem; min-width: 0; text-align: start; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; }
   .mission-item > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mission-links { display: inline-flex; gap: .3rem; align-items: center; }
-  .mission-links button { color: var(--muted); font-size: .75rem; background: transparent; padding: .1rem .25rem; }
-  .mission-links .mission-wiki { border: 0; font-size: .95rem; }
+  .mission-links button { color: var(--muted); font-size: var(--type-small); background: transparent; padding: .1rem .25rem; }
+  .mission-links .mission-wiki { border: 0; font-size: max(12px, .95rem); }
   button.mission-item:hover, .mission-links button:hover, .mission-links button[aria-pressed="true"] { color: var(--accent); }
   .mission-period .activity-rewards { color: var(--muted); }
   @container (max-width: 32rem) {
@@ -944,7 +944,7 @@
   }
   .activity-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
   .activity-totals > div { border: 1px solid var(--border); background: var(--panel); padding: .6rem .8rem; border-radius: 6px; }
-  .activity-totals dt, .arbitration-summary-grid dt { color: var(--muted); font-size: .85rem; }
+  .activity-totals dt, .arbitration-summary-grid dt { color: var(--muted); font-size: var(--type-small); }
   .activity-totals dd { margin: .2rem 0 0; font-weight: 650; }
   .activity-history-title { margin-block: 1.15rem .55rem; }
   .activity-entries { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }

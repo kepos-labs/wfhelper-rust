@@ -133,7 +133,7 @@
   li[data-kind=trade]::before { background: var(--success); }
   li[data-kind=message]::before { background: var(--electron-blue, var(--accent)); }
   .notification-heading { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: .4rem; }
-  time, li p, .empty { color: var(--muted); font-size: .85rem; }
+  time, li p, .empty { color: var(--muted); font-size: var(--type-small); }
   li p { margin: 0; }
   .notification-text { overflow-wrap: anywhere; }
   .empty { padding: .8rem 0; text-align: center; }

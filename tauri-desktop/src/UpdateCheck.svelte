@@ -55,6 +55,6 @@
 <style>
   .update-check { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
   .compact { flex-wrap: nowrap; position: relative; }
-  .compact button { padding: .07rem .55rem; border-radius: 999px; font-size: .79rem; white-space: nowrap; }
+  .compact button { padding: .07rem .55rem; border-radius: 999px; font-size: var(--type-small); white-space: nowrap; }
   .compact .update-message:not(:empty) { position: absolute; inset: auto 0 calc(100% + .4rem) auto; inline-size: max-content; max-inline-size: min(22rem, 76vw); padding: .45rem .65rem; border-radius: .4rem; border: 1px solid var(--border); background: var(--panel); }
 </style>

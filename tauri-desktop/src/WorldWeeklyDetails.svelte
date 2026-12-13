@@ -48,11 +48,11 @@
 <style>
   details { margin-block-start: .45rem; }
   summary { cursor: pointer; }
-  .calendar-days { color: var(--muted); font-size: .75rem; margin-block: .4rem; }
-  .calendar-days dt { font-size: .67rem; font-weight: 700; margin-block-start: .35rem; letter-spacing: .06em; text-transform: uppercase; }
+  .calendar-days { color: var(--muted); font-size: var(--type-small); margin-block: .4rem; }
+  .calendar-days dt { font-size: var(--type-caption); font-weight: 700; margin-block-start: .35rem; letter-spacing: .06em; text-transform: uppercase; }
   .calendar-days dd { display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; margin: .2rem 0 0; }
   .calendar-days p { margin: 0; }
-  .calendar-description { font-size: .68rem; }
+  .calendar-description { font-size: var(--type-caption); }
   .calendar-reward { display: inline-flex; align-items: center; gap: .4rem; padding: .18rem .4rem; border: 1px solid var(--border); border-radius: .4rem; color: inherit; background: var(--panel); }
   button.calendar-reward:hover { border-color: var(--accent); }
 </style>

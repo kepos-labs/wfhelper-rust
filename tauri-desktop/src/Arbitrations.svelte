@@ -454,7 +454,7 @@
   }
   .arbitration-sidebar, .arbitration-schedule { min-inline-size: 0; }
   .arbitration-sidebar { background: transparent; padding: 0; border: 0; }
-  .nodes-heading { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .75rem; }
+  .nodes-heading { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: var(--type-small); }
   .nodes-heading h3 { margin: 0; font-size: inherit; letter-spacing: .06em; text-transform: uppercase; }
   .arbitration-node-search { margin-block: .5rem; }
   .arbitration-node-search input { inline-size: 100%; }
@@ -472,20 +472,20 @@
   .arbitration-export { margin-block: .65rem .15rem; }
   .copy-slots { margin-inline-start: auto; }
   .arbitration-toolbar :is(button, input, select), .arbitration-node-search input, .node-buttons button,
-  .arbitration-presets :is(input, button, select) { padding: .3rem .55rem; font-size: .82rem; }
-  .arbitration-toolbar > span, .notice-lead, .arbitration-options summary { color: var(--muted); font-size: .78rem; }
+  .arbitration-presets :is(input, button, select) { padding: .3rem .55rem; font-size: var(--type-small); }
+  .arbitration-toolbar > span, .notice-lead, .arbitration-options summary { color: var(--muted); font-size: var(--type-small); }
   .notice-lead { display: inline-flex; align-items: center; white-space: nowrap; gap: .3rem; }
   .notice-lead input { inline-size: 3.4rem; }
-  .arbitration-status { display: block; padding-block-end: .45rem; color: var(--muted); font-size: .84rem; }
+  .arbitration-status { display: block; padding-block-end: .45rem; color: var(--muted); font-size: var(--type-small); }
   .arbitration-status:empty { display: none; }
-  .search-miss { color: var(--warning); font-size: .82rem; margin-block: .3rem; }
+  .search-miss { color: var(--warning); font-size: var(--type-small); margin-block: .3rem; }
   label { display: grid; gap: .25rem; min-inline-size: 0; color: var(--muted); }
   select, input { max-inline-size: 100%; }
   summary { cursor: pointer; }
   .inline { display: flex; align-items: center; gap: .45rem; }
   .node-filters { margin-block: .8rem; }
   .arbitration-panel { margin-block: .8rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; }
-  .arbitration-panel h3 { margin: 0 0 .45rem; font-size: .76rem; letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
+  .arbitration-panel h3 { margin: 0 0 .45rem; font-size: var(--type-small); letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
   .arbitration-panel dialog { color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; max-width: min(26rem, 90vw); overflow-wrap: anywhere; }
   .arbitration-panel dialog::backdrop { background: rgb(0 0 0 / .55); }
   .arbitration-panel dialog p { margin: 0 0 1rem; }
@@ -499,8 +499,8 @@
     .node-list { flex: 1 1 12rem; min-block-size: 0; max-block-size: none; }
   }
   .node-list li { display: flex; align-items: center; gap: .45rem; padding: .3rem .5rem; border-block-end: 1px solid var(--border); }
-  .node-list li .inline { flex: 1 1 auto; min-inline-size: 0; cursor: pointer; color: inherit; font-size: .86rem; }
-  .node-list li .inline small { display: block; color: var(--muted); font-size: .74rem; }
+  .node-list li .inline { flex: 1 1 auto; min-inline-size: 0; cursor: pointer; color: inherit; font-size: var(--type-small); }
+  .node-list li .inline small { display: block; color: var(--muted); font-size: var(--type-small); }
   .node-list li .inline input { flex-shrink: 0; }
   .favorite, .slot-reminder { display: inline-grid; place-items: center; flex: 0 0 auto; padding: .2rem; background: transparent; color: var(--muted); border-color: transparent; }
   .favorite[aria-pressed='true'], .favorite-mark { color: var(--warning); }
@@ -512,15 +512,15 @@
   .faction-column { inline-size: 7rem; }
   .countdown-column { inline-size: 8.5rem; }
   .action-column { inline-size: 2rem; }
-  .arbitration-table thead th { font-size: .75rem; text-transform: uppercase; color: var(--muted); }
+  .arbitration-table thead th { font-size: var(--type-small); text-transform: uppercase; color: var(--muted); }
   .arbitration-table tbody :is(td, th) { padding: .3rem .55rem; }
-  .arbitration-day th { background: var(--control); color: var(--muted); font-size: .75rem; text-transform: uppercase; }
+  .arbitration-day th { background: var(--control); color: var(--muted); font-size: var(--type-small); text-transform: uppercase; }
   .arbitration-table time { font-family: var(--electron-display, inherit); white-space: nowrap; }
   .chosen { background: var(--nav-selected); }
   .slot-time { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .slot-time.current { color: var(--success); }
   .faction-dot { inline-size: .5rem; block-size: .5rem; flex-shrink: 0; border-radius: 50%; background: var(--faction, var(--muted)); }
-  .faction-label { display: inline-block; padding: .14rem .35rem; border-radius: .25rem; background: var(--control); font-size: .82rem; }
+  .faction-label { display: inline-block; padding: .14rem .35rem; border-radius: .25rem; background: var(--control); font-size: var(--type-small); }
   .faction-label[data-faction] { color: var(--faction, inherit); }
   [data-faction*="grineer" i] { --faction: var(--electron-danger); }
   [data-faction*="corpus" i] { --faction: var(--electron-blue); }

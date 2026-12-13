@@ -99,7 +99,7 @@
     background: var(--panel);
     border: 1px solid var(--edge);
     border-radius: .62rem;
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   header, .controls { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; color: var(--secondary); }
@@ -108,7 +108,7 @@
   h2 { font: inherit; margin: 0; }
   h2, strong, button[aria-pressed=true] { font-weight: 600; }
   .controls { align-items: center; }
-  .controls span, .heading, .rank { font-size: .65rem; line-height: 1.5; }
+  .controls span, .heading, .rank { font-size: var(--type-caption); line-height: 1.5; }
   .controls button { height: 1.5rem; border-radius: .42rem; padding: 0 .5rem; background: var(--panel); color: var(--muted); border: 1px solid var(--edge); }
   .controls button:hover, .controls button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
   .controls button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -140,8 +140,8 @@
   svg { opacity: .3; }
   img:not([hidden]) + svg { display: none; }
   .name, strong { color: light-dark(#232937, #e8e4dc); }
-  .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .875rem; line-height: 1.25rem; }
+  .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: max(12px, .875rem); line-height: 1.25rem; }
   button.name { text-align: left; background: transparent; padding: 0; border: none; border-radius: .42rem; }
   button.name:hover { background: var(--control); }
-  p { color: var(--secondary); margin: 0; padding: 1rem 0; text-align: center; font-size: .875rem; line-height: 1.25rem; }
+  p { color: var(--secondary); margin: 0; padding: 1rem 0; text-align: center; font-size: max(12px, .875rem); line-height: 1.25rem; }
 </style>

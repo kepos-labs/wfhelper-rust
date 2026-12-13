@@ -80,7 +80,7 @@
 {/if}
 
 <style>
-  section { min-width: 0; display: flex; flex-direction: column; gap: .5rem; min-height: 20rem; margin-block: .75rem; padding: .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; font-size: .75rem; line-height: 1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  section { min-width: 0; display: flex; flex-direction: column; gap: .5rem; min-height: 20rem; margin-block: .75rem; padding: .75rem; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; font-size: var(--type-small); line-height: 1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   h2, thead, small { text-transform: uppercase; letter-spacing: .025em; }
   h2 { font-size: inherit; margin: 0; }
   .filters { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; padding: 0; border: 0; }
@@ -90,7 +90,7 @@
   .filters span { margin-left: auto; }
   .scroll { overflow: auto; max-height: 32rem; }
   table { width: 100%; border-collapse: collapse; }
-  thead { font-size: .65rem; line-height: .925rem; position: sticky; top: 0; background: var(--panel); }
+  thead { font-size: var(--type-caption); line-height: .925rem; position: sticky; top: 0; background: var(--panel); }
   th, td { padding: .25rem .5rem; text-align: left; white-space: nowrap; }
   td { padding-block: .375rem; border-top: 1px solid var(--border); vertical-align: top; }
   tbody tr:hover { background: var(--control); }

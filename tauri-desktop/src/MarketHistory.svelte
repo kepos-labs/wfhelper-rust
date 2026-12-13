@@ -263,14 +263,14 @@
   .market-history { display: grid; gap: .75rem; min-inline-size: 0; }
   .history-filters, .history-tabs { display: flex; flex-wrap: wrap; align-items: end; gap: .375rem; }
   .history-filters { gap: .5rem 1rem; }
-  .history-filter { display: grid; gap: .25rem; color: var(--market-muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; }
+  .history-filter { display: grid; gap: .25rem; color: var(--market-muted); font-size: var(--type-small); text-transform: uppercase; letter-spacing: .05em; }
   .history-tabs button {
     border: 1px solid transparent;
     border-radius: .42rem;
     padding: .5rem .75rem;
     background: var(--control);
     color: var(--market-muted);
-    font: 500 .75rem/1.5 var(--market-font-display);
+    font: 500 var(--type-small)/1.5 var(--market-font-display);
     letter-spacing: .03em;
   }
   .history-tabs button[aria-pressed=true] {
@@ -279,7 +279,7 @@
     color: var(--accent);
   }
   .history-tabs button:hover { color: var(--accent); }
-  .history-series { display: flex; flex-wrap: wrap; gap: .375rem 1rem; border: 0; margin: 0; padding: 0; font-size: .75rem; color: var(--market-muted); }
+  .history-series { display: flex; flex-wrap: wrap; gap: .375rem 1rem; border: 0; margin: 0; padding: 0; font-size: var(--type-small); color: var(--market-muted); }
   .history-series label { display: inline-flex; align-items: center; gap: .375rem; min-block-size: 24px; cursor: pointer; }
   .history-series input { accent-color: var(--accent); }
   .candle-key { width: .5rem; height: .625rem; background: var(--success); }
@@ -295,7 +295,7 @@
   }
   .history-plot { position: relative; }
   .history-chart svg { display: block; color: var(--market-muted); }
-  .history-chart text { fill: currentColor; font-size: 11px; }
+  .history-chart text { fill: currentColor; font-size: var(--type-small); }
   .history-gridline, .history-axis, .history-hover-guide { stroke: currentColor; stroke-width: 1; }
   .history-gridline { opacity: .14; }
   .history-axis { fill: none; opacity: .45; }
@@ -312,7 +312,7 @@
     border-radius: .42rem;
     background: var(--control);
     color: var(--market-muted);
-    font-size: .75rem;
+    font-size: var(--type-small);
     pointer-events: none;
   }
   .history-tooltip strong { color: inherit; }
@@ -323,10 +323,10 @@
     border-radius: .75rem;
     background: var(--panel);
     color: var(--market-muted);
-    font-size: .875rem;
+    font-size: max(12px, .875rem);
     text-align: center;
   }
   .history-error { margin-block-start: 0; color: var(--market-danger); }
-  .history-observations summary { cursor: pointer; color: var(--market-muted); font-size: .875rem; }
+  .history-observations summary { cursor: pointer; color: var(--market-muted); font-size: max(12px, .875rem); }
   .inventory-table { max-block-size: 19rem; overflow: auto; }
 </style>

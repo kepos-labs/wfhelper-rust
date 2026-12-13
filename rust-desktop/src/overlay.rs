@@ -650,26 +650,10 @@ unsafe extern "system" fn window_proc(
             };
             SetDCBrushColor(dc, 0x00ec_e76e);
             FillRect(dc, &accent, brush);
-            let font = if layout.percent == 100 {
-                null_mut()
-            } else {
-                CreateFontW(
-                    -layout.scale(14),
-                    0,
-                    0,
-                    0,
-                    400,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0,
-                    null(),
-                )
-            };
+            let font = CreateFontW(
+                -layout.scale(14), 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0,
+                rewards::FONT.as_ptr(),
+            );
             let old = SelectObject(
                 dc,
                 if font.is_null() {

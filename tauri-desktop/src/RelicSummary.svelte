@@ -48,7 +48,7 @@
   @media (min-width: 650px) {
     .summary { margin-inline-start: 120px; min-block-size: 4.5rem; }
   }
-  p { color: var(--muted); font-size: .86rem; margin: .35rem 0; overflow-wrap: anywhere; }
+  p { color: var(--muted); font-size: var(--type-small); margin: .35rem 0; overflow-wrap: anywhere; }
   h2 { font: 700 1rem var(--electron-display); margin-block: 1rem .5rem; }
-  button { font-size: .8rem; color: var(--accent); }
+  button { font-size: var(--type-small); color: var(--accent); }
 </style>

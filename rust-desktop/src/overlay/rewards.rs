@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     },
 };
 
-const FONT: &[u16] = &[83, 101, 103, 111, 101, 32, 85, 73, 0]; // Segoe UI
+pub(super) const FONT: &[u16] = &[83, 101, 103, 111, 101, 32, 85, 73, 0]; // Segoe UI
 const PANEL: u32 = rgb(0x111827);
 const BORDER: u32 = rgb(0x544733);
 const CARD: u32 = rgb(0x1b2230);
@@ -352,7 +352,7 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
                 dc,
                 &format!("CARTE {}", index + 1),
                 line(6, 20),
-                px(10),
+                px(12),
                 700,
                 MUTED,
                 single,
@@ -363,7 +363,7 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
                 dc,
                 "MEILLEUR PRIX",
                 line(6, 20),
-                px(10),
+                px(12),
                 700,
                 GOLD,
                 single | DT_RIGHT,
@@ -412,8 +412,8 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
             let mut chip = line(86, 103);
             rounded(dc, chip, px(6), CHIP);
             chip.left += px(5);
-            chip.top += px(2);
-            label(dc, &card.stock_summary(), chip, px(10), 600, MUTED, single);
+            chip.top += px(1);
+            label(dc, &card.stock_summary(), chip, px(12), 600, MUTED, single);
         }
     }
 
@@ -481,7 +481,7 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
         TEXT,
         single,
     );
-    label(dc, subtitle, header(24, 42), px(11), 400, MUTED, single);
+    label(dc, subtitle, header(24, 42), px(12), 400, MUTED, single);
     if cards.is_empty() {
         label(
             dc,
@@ -520,7 +520,7 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
         rounded(
             dc,
             box_at(1, 1, 53),
-            px(11),
+            px(12),
             if best { BEST_CARD } else { CARD },
         );
         let name = format!("{} × {} · {}", card.count, card.name, card.refinement);
@@ -545,7 +545,7 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
             dc,
             &estimated,
             box_at(8, 29, 48),
-            px(11),
+            px(12),
             500,
             if best { BRIGHT_GOLD } else { MUTED },
             single,

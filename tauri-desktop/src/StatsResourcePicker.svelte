@@ -52,7 +52,7 @@
     padding: 0;
     max-width: 90vw;
     font: inherit;
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   dialog::backdrop { background: rgb(0 0 0 / .6); }
@@ -79,7 +79,7 @@
   h2 {
     margin: 0 0 .25rem;
     font-family: inherit;
-    font-size: .875rem;
+    font-size: max(12px, .875rem);
     font-weight: 600;
     line-height: 1.25rem;
     letter-spacing: .025em;

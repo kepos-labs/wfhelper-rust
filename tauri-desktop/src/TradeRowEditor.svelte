@@ -72,18 +72,18 @@
   dialog::backdrop { background: rgb(0 0 0 / .55); }
   form, fieldset, .costs { display: grid; gap: .75rem; min-width: 0; }
   fieldset { margin: 0; padding: 0; border: 0; }
-  header, label { display: flex; flex-direction: column; min-width: 0; gap: .25rem; color: var(--muted); font-size: .75rem; line-height: 1rem; }
-  h2 { margin: 0; font-size: .875rem; line-height: 1.25rem; text-transform: uppercase; letter-spacing: .05em; }
+  header, label { display: flex; flex-direction: column; min-width: 0; gap: .25rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; }
+  h2 { margin: 0; font-size: max(12px, .875rem); line-height: 1.25rem; text-transform: uppercase; letter-spacing: .05em; }
   p { margin: 0; }
   .costs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   input, select { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; border-radius: .4rem; }
   input, select { color: light-dark(#232937, #e8e4dc); }
-  input { height: 2.4rem; padding: .5rem .65rem; background: var(--reward-card); font-size: .95rem; }
-  select { height: 2rem; padding: .2rem .4rem; background: var(--panel); font-size: .8rem; }
-  .error { color: var(--electron-danger); font-size: .75rem; overflow-wrap: anywhere; }
+  input { height: 2.4rem; padding: .5rem .65rem; background: var(--reward-card); font-size: max(12px, .95rem); }
+  select { height: 2rem; padding: .2rem .4rem; background: var(--panel); font-size: var(--type-small); }
+  .error { color: var(--electron-danger); font-size: var(--type-small); overflow-wrap: anywhere; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
   footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
-  button { font-size: .75rem; padding: .25rem .625rem; line-height: 1rem; background: var(--panel); color: var(--muted); }
+  button { font-size: var(--type-small); padding: .25rem .625rem; line-height: 1rem; background: var(--panel); color: var(--muted); }
   button[type=submit] { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); color: var(--accent); font-weight: 600; }
   button:disabled { opacity: .5; }
 </style>

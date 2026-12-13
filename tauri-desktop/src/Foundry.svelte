@@ -436,20 +436,20 @@
   .foundry-card[data-foundry-state="building"] { --state-color: var(--electron-blue, var(--accent)); }
   .foundry-card[data-foundry-state="ready"] { --state-color: var(--success); }
   .foundry-cards .foundry-card[data-foundry-state] { border-color: color-mix(in srgb, var(--state-color, var(--border)) 55%, var(--border)); }
-  .foundry-state { color: var(--state-color, var(--muted)); font: 700 .85rem var(--electron-display, system-ui); letter-spacing: .035em; text-transform: uppercase; }
+  .foundry-state { color: var(--state-color, var(--muted)); font: 700 var(--type-small) var(--electron-display, system-ui); letter-spacing: .035em; text-transform: uppercase; }
   .foundry-card h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
   .recipe-title { padding: 0; border: 0; background: transparent; color: inherit; text-align: start; font: inherit; }
   .inventory-filters { display: flex; flex-wrap: wrap; align-items: end; }
   .inventory-filters label { flex: 1 1 9rem; min-width: 0; }
   .inventory-filters .availability { flex-basis: 15rem; }
   .inventory-filters .search { flex-grow: 2; }
-  .categories :global(.eras > button) { padding: .35rem .5rem; font: 600 .9rem var(--electron-display, system-ui); }
+  .categories :global(.eras > button) { padding: .35rem .5rem; font: 600 max(12px, .9rem) var(--electron-display, system-ui); }
   .resource-card { position: relative; display: grid; gap: .5rem; }
   .resource-card .item-heading { gap: .75rem; min-width: 0; }
   .recipe-icon { flex: 0 0 56px; height: 56px; }
   .recipe-info { display: grid; min-width: 0; gap: .25rem; }
   .recipe-name, .recipe-cost { display: flex; align-items: center; gap: .5rem; min-width: 0; }
-  .recipe-name h2, .recipe-cost { font: 600 .875rem var(--electron-display, system-ui); }
+  .recipe-name h2, .recipe-cost { font: 600 max(12px, .875rem) var(--electron-display, system-ui); }
   .recipe-name h2 { min-width: 0; }
   .recipe-title { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .recipe-title::after { content: ''; position: absolute; inset: 0; }
@@ -459,7 +459,7 @@
   .part-icon { display: flex; align-items: center; min-width: 0; height: 40px; }
   .few .part-icon { height: 56px; }
   .part-icon :global(img) { max-width: 100%; }
-  .part-icon span { font-size: .8rem; }
+  .part-icon span { font-size: var(--type-small); }
   .part-icon:has(:global(img)) span { position: absolute; width: 1px; clip-path: inset(50%); }
   .quantity { flex-shrink: 0; max-width: 55%; }
   .part-icon span, .quantity { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -467,12 +467,12 @@
   .few .ingredient svg { width: 1.25rem; }
   [data-part-state="owned"] svg { color: var(--success); }
   [data-part-state="blueprint"] svg { color: var(--warning); }
-  .resource-card .foundry-state { font-size: .75rem; letter-spacing: .05em; }
+  .resource-card .foundry-state { font-size: var(--type-small); letter-spacing: .05em; }
   .recipe-status { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
   .recipe-badge {
     display: inline-flex; align-items: center; gap: .25rem; padding: .125rem .5rem;
     color: var(--muted); background: var(--control); border: 1px solid var(--border); border-radius: 999px;
-    font: 700 .75rem/1rem var(--electron-display, system-ui); letter-spacing: .08em; text-transform: uppercase;
+    font: 700 var(--type-small)/1rem var(--electron-display, system-ui); letter-spacing: .08em; text-transform: uppercase;
   }
   .recipe-badge svg { width: .875rem; }
   .recipe-badge.owned { margin-inline-start: auto; }

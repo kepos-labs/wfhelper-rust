@@ -1096,7 +1096,7 @@
 <style>
   .relic-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
   .relic-header { flex-wrap: wrap; align-items: flex-start; }
-  .relic-header-actions > button, .relic-mission-actions > summary { padding: .36rem .58rem; font-size: .88rem; }
+  .relic-header-actions > button, .relic-mission-actions > summary { padding: .36rem .58rem; font-size: max(12px, .88rem); }
   .relic-mission-actions { position: relative; }
   .relic-mission-actions > summary { cursor: pointer; border: 1px solid var(--border); border-radius: .4rem; background: var(--control); }
   .relic-mission-actions > div { position: absolute; z-index: 4; inset: calc(100% + .35rem) 0 auto auto; display: grid; gap: .35rem; padding: .5rem; inline-size: min(16rem, 55vw); border: 1px solid var(--border); border-radius: .42rem; background: var(--panel); }
@@ -1124,17 +1124,17 @@
   .relic-title { gap: .55rem; overflow: hidden; }
   .relic-identity { display: grid; gap: .12rem; min-inline-size: 0; }
   .relic-name { font: 700 1.33rem/1.1 var(--electron-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .relic-card-open .tag { justify-self: start; padding-inline: .35rem; border: 1px solid currentColor; border-radius: .22rem; font: 700 .66rem/1.4 var(--electron-display); text-transform: uppercase; }
+  .relic-card-open .tag { justify-self: start; padding-inline: .35rem; border: 1px solid currentColor; border-radius: .22rem; font: 700 var(--type-caption)/1.4 var(--electron-display); text-transform: uppercase; }
   .relic-card-open .tag.archived { color: var(--electron-danger); }
   .relic-card-open .metric { margin-inline-start: auto; }
-  .relic-card-open .metric > small { font: 600 .68rem/1.4 var(--electron-display); text-transform: uppercase; letter-spacing: .04em; }
+  .relic-card-open .metric > small { font: 600 var(--type-caption)/1.4 var(--electron-display); text-transform: uppercase; letter-spacing: .04em; }
   .relic-metrics, .relic-metrics span { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem; font-weight: 700; }
   .relic-metrics { gap: .45rem; }
   .relic-cards .rewards { margin-block: .5rem; }
   .relic-cards .rewards li { min-block-size: 0; align-content: center; align-items: center; padding: .2rem .12rem; border: 1px solid var(--border); }
   .relic-cards .rewards li.held { border-color: var(--success); background: color-mix(in srgb, var(--success) 16%, var(--panel)); }
   .relic-cards .rewards :global(img) { inline-size: min(100%, 3.2rem); block-size: auto; aspect-ratio: 1; }
-  .relic-cards .grades button { padding: .1rem 0; font: 700 .8rem/1.18 var(--electron-display); }
+  .relic-cards .grades button { padding: .1rem 0; font: 700 var(--type-small)/1.18 var(--electron-display); }
   .relic-cards.text-only :global(.rewards li) { min-height: 0; }
   .relic-sort-controls { display: flex; gap: .3rem; }
   .relic-sort-controls button { flex: 0 0 auto; padding-inline: .55rem; }

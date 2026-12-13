@@ -370,11 +370,11 @@
 
 <style>
   #baro-title { font-family: var(--electron-display, inherit); font-size: 1.65rem; font-weight: 500; }
-  header p { margin-block: .3rem; font-size: .88rem; }
+  header p { margin-block: .3rem; font-size: max(12px, .88rem); }
   .baro-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem 1rem; margin-block: 1.1rem; }
   .baro-filters > div:not(.baro-filter-tabs) { display: grid; gap: .25rem; }
   .baro-filter-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-  .baro-filter-tabs button { background: var(--control); padding: .3rem .6rem; border-color: transparent; font-size: .82rem; }
+  .baro-filter-tabs button { background: var(--control); padding: .3rem .6rem; border-color: transparent; font-size: var(--type-small); }
   .baro-filter-tabs button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); border-color: var(--accent); }
   .baro-search-field { inline-size: min(16rem, 100%); }
   .baro-search-field input { inline-size: 100%; padding: .35rem .65rem; }
@@ -383,41 +383,41 @@
   input[type='number'] { inline-size: 4.2rem; }
   .baro-budget { margin-block: 1rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .baro-budget-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .8rem; }
-  .baro-budget-heading span { font-size: .85rem; color: var(--muted); }
+  .baro-budget-heading span { font-size: var(--type-small); color: var(--muted); }
   .baro-budget h3, .baro-budget h4 { margin: 0; }
   .baro-budget h3 { font-family: var(--electron-display, inherit); font-weight: 600; }
-  .baro-budget-scope { margin-block: .65rem 0; font-size: .78rem; }
+  .baro-budget-scope { margin-block: .65rem 0; font-size: var(--type-small); }
   .baro-budget-currencies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-block-start: .65rem; }
   .baro-budget-currencies section { border: 1px solid var(--border); border-radius: .4rem; padding: .65rem; }
-  .baro-budget-currencies h4 { font-size: .75rem; color: var(--muted); text-transform: uppercase; }
+  .baro-budget-currencies h4 { font-size: var(--type-small); color: var(--muted); text-transform: uppercase; }
   .baro-budget-currencies p { margin: .2rem 0 0; }
   .baro-total { color: inherit; font: 600 1.5rem var(--electron-display, inherit); font-variant-numeric: tabular-nums; }
-  .baro-balance, .baro-shortfall { color: var(--muted); font-size: .82rem; }
+  .baro-balance, .baro-shortfall { color: var(--muted); font-size: var(--type-small); }
   .baro-shortfall { color: var(--warning); }
   .baro-shortfall.covered { color: var(--success); }
   .baro-source { color: inherit; background: transparent; padding: 0; border: 0; text-align: start; }
   .baro-source:hover { color: var(--accent); }
   .baro-offer-name { display: flex; align-items: center; gap: .65rem; }
   .baro-offer-image { display: grid; place-items: center; flex: 0 0 44px; min-block-size: 44px; }
-  .baro-offer-name small { display: block; color: var(--muted); font-size: .75rem; }
+  .baro-offer-name small { display: block; color: var(--muted); font-size: var(--type-small); }
   .baro-offer-name .baro-owned { color: var(--success); }
   .baro-amount { text-align: end; font-variant-numeric: tabular-nums; }
   .baro-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--panel); }
   .baro-table { max-block-size: 50vh; background: var(--panel); }
   .baro-table table { min-inline-size: 42rem; }
-  .baro-table thead th { color: var(--muted); font-size: .76rem; text-transform: uppercase; }
-  .baro-live { color: var(--success); font-size: .8rem; }
-  .baro-last-seen { color: var(--muted); font-size: .8rem; }
+  .baro-table thead th { color: var(--muted); font-size: var(--type-small); text-transform: uppercase; }
+  .baro-live { color: var(--success); font-size: var(--type-small); }
+  .baro-last-seen { color: var(--muted); font-size: var(--type-small); }
   .baro-wish-cell { white-space: nowrap; text-align: end; }
   .baro-wish-cell input { text-align: end; }
-  .baro-wish-group th { color: var(--muted); font-size: .76rem; text-transform: uppercase; background: var(--control); }
-  .baro-historical-price { display: block; color: var(--muted); font-size: .76rem; }
+  .baro-wish-group th { color: var(--muted); font-size: var(--type-small); text-transform: uppercase; background: var(--control); }
+  .baro-historical-price { display: block; color: var(--muted); font-size: var(--type-small); }
   tbody th { position: sticky; inset-inline-start: 0; background: var(--panel); }
   td:last-child { white-space: nowrap; }
   .baro-visits { margin-block-start: 1rem; }
   .baro-catalog-search { margin-block: 1rem; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .baro-catalog-search h3 { margin-block: 0 .45rem; }
-  .baro-catalog-hint { color: var(--muted); font-size: .8rem; }
+  .baro-catalog-hint { color: var(--muted); font-size: var(--type-small); }
   .baro-catalog-field { display: grid; gap: .3rem; max-inline-size: 24rem; margin-block-start: .5rem; }
   .baro-candidates { display: grid; gap: .5rem; padding: 0; list-style: none; }
   @media (width >= 1024px) {
@@ -425,7 +425,7 @@
   }
   .baro-candidates li { display: flex; align-items: center; gap: .5rem; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; }
   .baro-candidates li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-  .baro-candidates li > button { flex: none; padding: .3rem .6rem; font-size: .8rem; }
+  .baro-candidates li > button { flex: none; padding: .3rem .6rem; font-size: var(--type-small); }
   .baro-visits details { border-block-end: 1px solid var(--border); padding-block: .55rem; }
   .visit-offers { margin-block-start: .4rem; inline-size: 100%; }
   .visit-offers th { position: static; font-weight: normal; }

@@ -137,10 +137,10 @@
     border-color: transparent;
     background: transparent;
     font: inherit;
-    font-size: .75rem;
+    font-size: var(--type-small);
   }
   .tree-controls button:hover:not(:disabled) { background: var(--control); }
-  output { min-inline-size: 3rem; font-size: .75rem; text-align: center; font-variant-numeric: tabular-nums; }
+  output { min-inline-size: 3rem; font-size: var(--type-small); text-align: center; font-variant-numeric: tabular-nums; }
   .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .tree-grip { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
   .tree-viewport { cursor: grab; }

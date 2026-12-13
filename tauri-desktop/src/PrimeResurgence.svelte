@@ -121,13 +121,13 @@
   h2 { margin: 0; }
   .resurgence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .55rem; }
   .resurgence-item { display: grid; align-content: start; justify-items: center; gap: .25rem; background: var(--panel); overflow-wrap: anywhere; }
-  .resurgence-item span { color: var(--muted); font-size: .8rem; }
+  .resurgence-item span { color: var(--muted); font-size: var(--type-small); }
   .resurgence-grid details { min-inline-size: 0; padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .resurgence-grid summary { display: grid; gap: .35rem; justify-items: center; text-align: center; cursor: pointer; }
   .resurgence-grid img { object-fit: contain; }
   .resurgence-grid p { margin-block-end: 0; }
   .equipment-actions { display: grid; gap: .35rem; margin-block-start: .45rem; }
-  .resurgence-grid span { font-size: .82rem; }
+  .resurgence-grid span { font-size: var(--type-small); }
   .announced { margin-block-start: .65rem; }
   .announced summary { cursor: pointer; }
   .pack-list { display: grid; gap: .45rem; padding-inline-start: 0; list-style: none; }

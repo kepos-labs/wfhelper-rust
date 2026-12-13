@@ -67,7 +67,7 @@
   dl > div::before, dl > div::after { position: absolute; content: ''; background: var(--border); }
   dl > div::before { left: -1px; top: 0; width: 1px; height: 100%; }
   dl > div::after { left: 0; top: -.5rem; height: 1px; width: 100%; }
-  dt, .detail, .note { font-size: .75rem; line-height: 1rem; color: var(--muted); }
+  dt, .detail, .note { font-size: var(--type-small); line-height: 1rem; color: var(--muted); }
   dt, .detail, .badge { font-weight: 600; }
   dt, .badge { text-transform: uppercase; letter-spacing: .025em; }
   dd { margin: 0; }

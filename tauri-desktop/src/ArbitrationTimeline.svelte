@@ -118,7 +118,7 @@
           <polyline points={chart.points.map(p => p.x + ',' + p.y).join(' ')}
             fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />
           <line x2="390" y1={avgY} y2={avgY} stroke="currentColor" stroke-dasharray="4" opacity=".8" />
-          <text x="390" y={avgY - 6} text-anchor="end" fill="currentColor" font-size="11">Moy. {chart.avg.toFixed(1)}</text>
+          <text x="390" y={avgY - 6} text-anchor="end" fill="currentColor" font-size="12">Moy. {chart.avg.toFixed(1)}</text>
           {#each chart.points as point, i}
             {@const last = i === series.length - 1}
             <circle cx={point.x} cy={point.y} r="2.5" fill="var(--accent)" />
@@ -243,7 +243,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
-    font-size: .75rem;
+    font-size: var(--type-small);
     line-height: 1rem;
   }
   section {
@@ -254,10 +254,10 @@
     border-radius: .62rem;
   }
   h3, dt { text-transform: uppercase; letter-spacing: .025em; }
-  h3 { margin: 0; font-size: .875rem; line-height: 1.25rem; font-weight: 600; color: var(--muted); }
+  h3 { margin: 0; font-size: max(12px, .875rem); line-height: 1.25rem; font-weight: 600; color: var(--muted); }
   p { margin: .25rem 0 .75rem; color: var(--dim); }
   .summary { margin: .75rem 0 0; }
-  .empty { margin: 0; padding: 1rem 0; text-align: center; font-size: .875rem; }
+  .empty { margin: 0; padding: 1rem 0; text-align: center; font-size: max(12px, .875rem); }
   .bars, .grid { display: grid; gap: .375rem; }
   .bars > div { display: grid; grid-template-columns: 3rem 1fr 3rem; align-items: center; gap: .5rem; text-align: right; font-family: monospace; }
   .bars span, .tile { color: var(--muted); }
@@ -267,23 +267,23 @@
   .tile { margin-top: 1rem; padding: .625rem .75rem; background: var(--control); border: 1px solid var(--border); border-radius: .42rem; }
   .tile strong { display: block; margin-top: .125rem; font-size: 1.5rem; line-height: 2rem; }
   .tile strong, dd { color: light-dark(#232937, #e8e4dc); }
-  svg { width: 100%; display: block; font: 10px monospace; }
+  svg { width: 100%; display: block; font: var(--type-caption) monospace; }
   .tooltip { position: fixed; z-index: 500; pointer-events: none; white-space: nowrap; padding: .25rem .625rem; background: var(--control); border: 1px solid var(--border); border-radius: .28rem; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(2.25rem, 1fr)); }
   .grid > * { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 2.25rem; background: var(--control); border-radius: .25rem; }
   .timeline { grid-column: 1 / -1; }
   .track { display: flex; height: 1.5rem; border: 1px solid var(--border); }
   .track div { min-width: 2px; }
-  .legend { display: flex; flex-wrap: wrap; gap: .25rem .75rem; color: var(--dim); font-size: 11px; margin-top: .75rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: .25rem .75rem; color: var(--dim); font-size: var(--type-small); margin-top: .75rem; }
   .timeline .legend { margin-top: .5rem; column-gap: 1rem; }
   .legend span { display: inline-flex; gap: .375rem; align-items: center; }
   i { width: .5rem; height: .5rem; border-radius: 50%; }
   dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem 1rem; margin: 1rem 0 0; color: var(--dim); }
-  dd { margin: .125rem 0; font-size: .875rem; font-weight: bold; line-height: 1.25rem; }
+  dd { margin: .125rem 0; font-size: max(12px, .875rem); font-weight: bold; line-height: 1.25rem; }
   .waits { grid-column-start: 1; }
   .map { grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); font-family: monospace; }
   .map > div { height: 2.75rem; border: 1px solid var(--border); line-height: 1.25; }
-  .map span { font-size: 10px; opacity: .7; }
+  .map span { font-size: var(--type-caption); opacity: .7; }
   .map .fast { color: var(--success); }
   .map .slow { color: var(--danger); }
   .map .fast, .map .slow {

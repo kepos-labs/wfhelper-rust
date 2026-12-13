@@ -279,8 +279,8 @@
 
 <style>
   .world-alerts { margin-block: 1rem; }
-  .world-alerts.inline { margin-block: .6rem; font-size: .82rem; }
-  .cycle-lead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .55rem; color: var(--muted); font-size: .75rem; }
+  .world-alerts.inline { margin-block: .6rem; font-size: var(--type-small); }
+  .cycle-lead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .55rem; color: var(--muted); font-size: var(--type-small); }
   .cycle-lead input { inline-size: 2.5rem; padding: .125rem .25rem; text-align: center; appearance: textfield; }
   .cycle-lead input::-webkit-inner-spin-button,
   .cycle-lead input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -290,7 +290,7 @@
   .world-alerts.inline select, .world-alerts.inline button { font-size: inherit; padding: .24rem .44rem; }
   .alerts-heading, .lead-time { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; }
   .alerts-heading { justify-content: space-between; }
-  .alerts-heading h3 { margin: 0; font-size: .875rem; }
+  .alerts-heading h3 { margin: 0; font-size: max(12px, .875rem); }
   .alerts-description { margin-block: .4rem; color: var(--muted); }
   .world-alerts input { accent-color: var(--accent); }
   .rule-field { display: grid; align-content: end; gap: .25rem; }

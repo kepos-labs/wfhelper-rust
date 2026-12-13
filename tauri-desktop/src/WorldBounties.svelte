@@ -158,9 +158,9 @@
   .bounty-group > summary { margin-block-end: .55rem; }
   .bounty-group > summary strong { margin-inline-end: .35rem; }
   .bounty-timer { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .bounty-count { float: inline-end; color: var(--muted); font-size: .82rem; }
+  .bounty-count { float: inline-end; color: var(--muted); font-size: var(--type-small); }
   .bounty-jobs { margin-inline-start: .9rem; }
-  .bounty-job { margin-block: 0; padding-block: .28rem; font-size: .875rem; }
+  .bounty-job { margin-block: 0; padding-block: .28rem; font-size: max(12px, .875rem); }
   .bounty-job summary:hover { background: var(--control); }
   .bounty-job small { color: var(--muted); }
   .job-rewards { margin: .25rem 0 0 .45rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--accent); }

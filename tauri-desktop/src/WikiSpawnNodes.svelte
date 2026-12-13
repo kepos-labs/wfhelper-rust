@@ -48,17 +48,17 @@
 
 <style>
   [data-enemy-faction-planets] { display: grid; gap: .375rem; margin-block-start: .375rem; color: var(--muted); }
-  [data-enemy-faction-planets] > span { font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; }
+  [data-enemy-faction-planets] > span { font-size: var(--type-small); line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; }
   [data-enemy-faction-planets] div { display: flex; flex-wrap: wrap; gap: .375rem; }
-  [data-enemy-faction-planets] div span { font-size: .82rem; line-height: 1.5; border: 1px solid var(--border); border-radius: .375rem; padding: .125rem .375rem; background: var(--control); }
-  .spawn-planets { display: flex; align-items: baseline; gap: .5rem; margin-block-start: .375rem; font-size: .875rem; line-height: 1.25rem; }
-  .spawn-planets span, th { font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  [data-enemy-faction-planets] div span { font-size: var(--type-small); line-height: 1.5; border: 1px solid var(--border); border-radius: .375rem; padding: .125rem .375rem; background: var(--control); }
+  .spawn-planets { display: flex; align-items: baseline; gap: .5rem; margin-block-start: .375rem; font-size: max(12px, .875rem); line-height: 1.25rem; }
+  .spawn-planets span, th { font-size: var(--type-small); line-height: 1rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .spawn-planets span { flex: 0 0 5rem; }
   [data-enemy-nodes] { margin-block-start: .625rem; overflow-x: auto; border: 1px solid var(--border); border-radius: .5rem; }
-  table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; line-height: 1.25rem; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: max(12px, .875rem); line-height: 1.25rem; }
   th { padding: .375rem .625rem; font-weight: 500; }
   td { padding: .25rem .625rem; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
   td:not(:nth-child(2), :nth-child(4)) { color: var(--muted); }
   :is(th,td):nth-child(4) { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  button { color: var(--accent); background: transparent; padding: 0; border: none; margin-block-start: .5rem; font-size: .8rem; }
+  button { color: var(--accent); background: transparent; padding: 0; border: none; margin-block-start: .5rem; font-size: var(--type-small); }
 </style>

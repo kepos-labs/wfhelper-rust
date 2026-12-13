@@ -249,34 +249,34 @@
   }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-inline-start: auto; }
   .actions :global(.eras) { margin: 0; gap: 0; }
-  .actions :global(button) { font-size: .75rem; padding: .25rem .5rem; }
+  .actions :global(button) { font-size: var(--type-small); padding: .25rem .5rem; }
   .actions :global(.eras button[aria-pressed=true]) { background: var(--accent); color: light-dark(white, #0a0e17); }
   .stock { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
-  .availability, .count { background: var(--control); border-radius: .35rem; padding: .12rem .35rem; font: 700 .7rem/1.5 var(--electron-display); }
+  .availability, .count { background: var(--control); border-radius: .35rem; padding: .12rem .35rem; font: 700 var(--type-caption)/1.5 var(--electron-display); }
   .availability { text-transform: uppercase; }
   .availability.archived { color: var(--electron-danger, var(--archived)); }
   .availability.active { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
-  .count { border-radius: 999px; color: var(--muted); font-size: .75rem; }
+  .count { border-radius: 999px; color: var(--muted); font-size: var(--type-small); }
   dialog h1 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
   .grades, .squad, .squad :global(.eras) { display: flex; align-items: center; flex-wrap: wrap; gap: .375rem; }
-  .grades button, .squad :global(button) { font: 600 .8rem/1.5 var(--electron-display); color: var(--muted); }
+  .grades button, .squad :global(button) { font: 600 var(--type-small)/1.5 var(--electron-display); color: var(--muted); }
   .grades button { padding: .5rem .75rem; }
   .grades button[aria-pressed=true], .squad :global(button[aria-pressed=true]) { border-color: var(--accent); color: var(--accent); background: var(--nav-selected); }
   .squad :global(.eras) { margin: 0; }
   .squad :global(button), .detail-quotes button { padding: .2rem .5rem; }
-  .squad, .detail-quotes, .odds { color: var(--muted); font-size: .8rem; margin-block-start: .5rem; }
+  .squad, .detail-quotes, .odds { color: var(--muted); font-size: var(--type-small); margin-block-start: .5rem; }
   .rewards-list { margin-block-start: .625rem; }
-  .reward-row { display: grid; grid-template-columns: 30px minmax(0,1fr) 72px 78px 78px 120px; align-items: center; gap: .375rem; padding: .375rem; width: 100%; background: transparent; border: 0; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; text-align: end; }
+  .reward-row { display: grid; grid-template-columns: 30px minmax(0,1fr) 72px 78px 78px 120px; align-items: center; gap: .375rem; padding: .375rem; width: 100%; background: transparent; border: 0; color: var(--muted); font-size: var(--type-small); font-variant-numeric: tabular-nums; text-align: end; }
   .reward-row:not(:last-child, .headings) { border-block-end: 1px solid var(--border); }
   .reward-row > :nth-child(2) { text-align: start; }
   .headings { padding-block: 0; }
   .reward-row[aria-expanded=true], .reward-row:hover:not(.headings) { background: var(--control); }
-  .reward-name { font-size: .875rem; color: light-dark(#232937, #e8e4dc); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rarity { --tone: light-dark(#835824, #c39564); display: grid; place-items: center; font-size: .75rem; font-weight: 700; width: 1.25rem; height: 1.25rem; border-radius: 50%; color: var(--tone); background: color-mix(in srgb, var(--tone) 15%, transparent); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); }
+  .reward-name { font-size: max(12px, .875rem); color: light-dark(#232937, #e8e4dc); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rarity { --tone: light-dark(#835824, #c39564); display: grid; place-items: center; font-size: var(--type-small); font-weight: 700; width: 1.25rem; height: 1.25rem; border-radius: 50%; color: var(--tone); background: color-mix(in srgb, var(--tone) 15%, transparent); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); }
   .rarity[data-rarity=Uncommon] { --tone: var(--reward-uncommon); }
   .rarity[data-rarity=Rare] { --tone: var(--reward-rare); }
   .priced, .estimates strong { color: var(--accent); font-weight: 700; }
-  .estimates { margin: .625rem 0 0; padding-block-start: .5rem; border-block-start: 1px solid var(--border); font-size: .875rem; color: var(--muted); }
+  .estimates { margin: .625rem 0 0; padding-block-start: .5rem; border-block-start: 1px solid var(--border); font-size: max(12px, .875rem); color: var(--muted); }
   .detail-quotes p { margin: 0; }
   @media (max-width: 800px) {
     .reward-row { grid-template-columns: 24px minmax(0,1fr) 56px 60px 60px 94px; }

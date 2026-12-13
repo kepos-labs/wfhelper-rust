@@ -11,7 +11,7 @@
   .fissure-tier {
     display: inline-flex; align-items: center; gap: .25rem;
     min-inline-size: 5rem; border-radius: .4rem; padding: .125rem .5rem;
-    font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .06em;
+    font-size: var(--type-small); line-height: 1rem; text-transform: uppercase; letter-spacing: .06em;
     background: color-mix(in srgb, currentColor var(--tint, 12%), transparent);
   }
   .compact {

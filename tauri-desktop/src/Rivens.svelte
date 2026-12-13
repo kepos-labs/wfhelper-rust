@@ -581,9 +581,9 @@
 <style>
   .finder { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:1rem; margin-block:1rem; }
   .finder > div { min-width:0; background:var(--panel); padding:.85rem; border:1px solid var(--border); border-radius:8px; }
-  .finder h2 { font-size:.8rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 .7rem; }
+  .finder h2 { font-size:var(--type-small); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 .7rem; }
   .finder input:not([type=checkbox]), .slot select { width:100%; min-width:0; }
-  .slot { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.4rem; margin:.4rem 0; font-size:.8rem; }
+  .slot { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.4rem; margin:.4rem 0; font-size:var(--type-small); }
   .slot strong { color:#42da91; }
   .slot:last-child strong { color:#ff7279; }
   .choices { max-height:12rem; overflow:auto; display:grid; }
@@ -592,38 +592,39 @@
   .eras button { padding: .5rem .75rem; border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); }
   .eras button[aria-pressed=true] { border-block-end-color: var(--accent); color: var(--accent); }
   .riven-filters label { min-inline-size: 0; }
-  .riven-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 1.25rem; }
+  .riven-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(270px, 19rem)), 1fr)); gap: 1.25rem; }
   .riven-grid[data-riven-card-size="compact"] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: .75rem; }
   .riven-grid article { min-inline-size: 0; }
   .riven-card { display: grid; width: 100%; gap: .35rem; position: relative; text-align: start; padding: .75rem; overflow-wrap: anywhere; }
   .riven-card.full {
-    width: min(100%, 18rem); margin-inline: auto; aspect-ratio: 316 / 400; grid-template-rows: 1fr;
+    width: min(100%, max(290px, 21rem)); margin-inline: auto; aspect-ratio: 316 / 400; grid-template-rows: 1fr;
     border: 0; background: var(--riven-template) center / 100% 100% no-repeat;
-    color: #fff; padding: 0; font-family: var(--electron-display, system-ui);
-    text-shadow: 0 1px 5px #000, 0 1px 8px #000;
+    color: #fff; padding: 0; font-family: "Segoe UI", system-ui, sans-serif;
+    text-shadow: 0 1px 2px #000;
   }
   .riven-card-title { min-inline-size: 0; font-weight: 700; font-size: 1.1rem; }
   .riven-card-grade { color: var(--accent); font-weight: 800; }
-  .riven-card-endo { font-size: .78rem; }
-  .riven-card-stats { display: grid; gap: .1rem; font-size: .84rem; }
+  .riven-card-endo { font-size: var(--type-small); }
+  .riven-card-stats { display: grid; gap: .1rem; font-size: max(14px, .95rem); font-weight: 500; }
   .riven-card-stats .negative { color: var(--warning); }
-  .riven-card-meta { display: flex; justify-content: space-between; gap: .25rem; font-size: .82rem; }
+  .riven-card-meta { display: flex; justify-content: space-between; gap: .25rem; font-size: max(12px, .85rem); }
   .riven-rank { display: flex; justify-content: center; gap: .22rem; }
   .riven-rank i { width: .44rem; height: .44rem; border: 1px solid #53667c; background: #222c3c; }
   .riven-rank .filled { border-color: #5ec8ff; background: #5ec8ff; box-shadow: 0 0 6px #5ec8ff; }
   .riven-card.full > span { position: absolute; }
-  .riven-card.full .riven-card-title { inset: 49% 13% auto; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .riven-card.full .riven-card-title { inset: 49% 12% auto; font-family: var(--electron-display, system-ui); font-size: max(17px, 1.2rem); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .riven-card.full .riven-card-grade { inset: 9% 15% auto auto; font-size: 1.15rem; color: #f0c95c; }
-  .riven-card.full .riven-card-endo { inset: 18% 14% auto auto; }
-  .riven-card.full .riven-card-stats { inset: 58% 13% auto; text-align: center; line-height: 1.12; }
+  .riven-card.full .riven-card-endo { inset: 18% 14% auto auto; font-size: max(13px, .9rem); font-weight: 600; background: #080b14e6; border-radius: 4px; padding: .08em .4em; }
+  .riven-card.full .riven-card-stats { inset: 57% 13% auto; text-align: center; line-height: 1.32; }
   .riven-card.full .riven-card-stats > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .riven-card.full .riven-card-meta { inset: 83% 19% auto; }
+  .riven-card.full .riven-card-meta { inset: 83% 19% auto; line-height: 1.3; }
+  .riven-card.full .negative { color: #ffda75; }
   .riven-card.full .riven-rank { inset: 93% 15% auto; }
   .veiled-group { margin-block: 1rem; }
-  .veiled-group h2 { font-size: .875rem; color: var(--muted); }
+  .veiled-group h2 { font-size: max(12px, .875rem); color: var(--muted); }
   .veiled-group h2 span { color: var(--muted); }
-  .veiled-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; width: 100%; margin-block: .5rem; padding: .625rem 1rem; text-align: start; background: var(--panel); font-size: .75rem; color: var(--muted); }
-  .veiled-row strong { min-width: 4rem; font-size: .875rem; color: var(--text); }
+  .veiled-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; width: 100%; margin-block: .5rem; padding: .625rem 1rem; text-align: start; background: var(--panel); font-size: var(--type-small); color: var(--muted); }
+  .veiled-row strong { min-width: 4rem; font-size: max(12px, .875rem); color: var(--text); }
   .veiled-row strong + span { flex: 1 1 12rem; }
   .veiled-row progress { width: 5rem; accent-color: var(--accent); }
   .unseen-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: .65rem; }

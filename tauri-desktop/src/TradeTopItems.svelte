@@ -43,14 +43,14 @@
   section { min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: .62rem; padding: .75rem; }
   header, .line { display: flex; align-items: baseline; gap: .5rem; justify-content: space-between; }
   header { flex-wrap: wrap; margin-bottom: .5rem; color: var(--muted); }
-  h2 { margin: 0; font-size: .75rem; line-height: 1rem; text-transform: uppercase; letter-spacing: .025em; }
-  small { font-size: .65rem; line-height: .975rem; color: var(--muted); }
+  h2 { margin: 0; font-size: var(--type-small); line-height: 1rem; text-transform: uppercase; letter-spacing: .025em; }
+  small { font-size: var(--type-caption); line-height: .975rem; color: var(--muted); }
   ol { list-style: none; padding: 0; margin: 0; display: grid; gap: .375rem; }
   li { min-width: 0; }
   .empty { color: var(--muted); text-align: center; padding: 1rem 0; }
   button, li > div { display: grid; gap: .25rem; width: 100%; padding: 0; background: transparent; border: 0; text-align: start; color: inherit; font: inherit; }
   button:hover { background: var(--control); }
-  .name { font-size: .875rem; line-height: 1.25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .name { font-size: max(12px, .875rem); line-height: 1.25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   strong { margin-inline-start: auto; font-size: 1rem; line-height: 1.5rem; font-variant-numeric: tabular-nums; }
   .line + .line { align-items: center; }
   .track { flex: 1; background: var(--border); height: .25rem; border-radius: 1rem; }

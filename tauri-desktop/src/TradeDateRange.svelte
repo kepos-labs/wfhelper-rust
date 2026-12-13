@@ -52,7 +52,7 @@
 </div>
 
 <style>
-  .trade-range-presets, label { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .75rem; line-height: 1rem; }
+  .trade-range-presets, label { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; }
   .trade-range-presets { flex-wrap: wrap; margin-block: .75rem; }
   span:first-child { text-transform: uppercase; letter-spacing: .025em; }
   label { min-width: 0; gap: .375rem; }

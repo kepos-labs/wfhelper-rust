@@ -104,7 +104,7 @@
 <style>
   aside { position: sticky; top: .75rem; margin-block: 1rem; max-height: calc(100dvh - 3rem); overflow-y: auto;
     display: grid; gap: 10px; padding: 10px; border-radius: 9px; background: #111827; color: #95a3ba;
-    border: 1px solid #292e39; font: 500 12px/1.35 var(--electron-display); overflow-wrap: anywhere; }
+    border: 1px solid #292e39; font: 500 var(--type-small)/1.35 var(--electron-display); overflow-wrap: anywhere; }
   @media(max-width:1100px) { aside { position: fixed; inset: .625rem .625rem .625rem auto; width: min(360px, calc(100vw - 5rem)); z-index: 40; align-content: start; } }
   .tools,.item { display:flex; align-items:center; gap:6px; }
   .thumb { width:52px; height:52px; background:#1b2334; border:1px solid #303747; border-radius:9px; display:grid; place-items:center; }
@@ -121,7 +121,7 @@
   .order-controls label { min-width: 0; display: block; }
   .order-controls input { width: auto; accent-color:#d4a843; vertical-align:middle; }
   section { padding:0; align-self:start; overflow:hidden; }
-  h3 { margin:0; text-align:center; font-size:12px; background:#193333; padding:6px; }
+  h3 { margin:0; text-align:center; font-size:var(--type-small); background:#193333; padding:6px; }
   h3,.metrics div:first-child b { color:#42da91; }
   .buy h3 { background:#342531; }
   .buy h3,.metrics div:nth-child(2) b { color:#ff7279; }

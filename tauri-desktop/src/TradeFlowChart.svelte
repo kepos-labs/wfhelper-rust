@@ -85,8 +85,8 @@
 <style>
   section { min-width: 0; display: flex; flex-direction: column; gap: .5rem; border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; background: var(--panel); color: var(--muted); }
   h2, dl, dl div { display: flex; align-items: baseline; flex-wrap: wrap; margin: 0; }
-  h2 { justify-content: space-between; gap: .5rem; font-size: .75rem; line-height: 1.25; text-transform: uppercase; letter-spacing: .05em; }
-  dl { gap: .25rem 1rem; justify-content: flex-end; font-size: .76rem; }
+  h2 { justify-content: space-between; gap: .5rem; font-size: var(--type-small); line-height: 1.25; text-transform: uppercase; letter-spacing: .05em; }
+  dl { gap: .25rem 1rem; justify-content: flex-end; font-size: var(--type-small); }
   dd { margin: 0 0 0 .35rem; }
   .profit { font: 700 1.5rem/1 var(--electron-display, system-ui); }
   .positive { color: var(--success); }
@@ -95,10 +95,10 @@
   svg { display: block; width: 100%; height: 8rem; }
   .daily svg { height: 6rem; }
   rect { fill: currentColor; opacity: .75; }
-  .labels { display: flex; margin-top: .5rem; font-size: .6rem; line-height: 1.45; }
+  .labels { display: flex; margin-top: .5rem; font-size: var(--type-caption); line-height: 1.45; }
   .labels span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; }
   input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .plot:focus-within { outline: 1px solid var(--accent); }
-  output { position: absolute; top: .25rem; width: max-content; max-width: 100%; padding: .45rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--panel); color: var(--text); pointer-events: none; font-size: .8rem; }
-  p { text-align: center; padding: 1.5rem 0; font-size: .88rem; margin: 0; }
+  output { position: absolute; top: .25rem; width: max-content; max-width: 100%; padding: .45rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--panel); color: var(--text); pointer-events: none; font-size: var(--type-small); }
+  p { text-align: center; padding: 1.5rem 0; font-size: max(12px, .88rem); margin: 0; }
 </style>

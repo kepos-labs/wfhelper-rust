@@ -58,6 +58,6 @@
   .market-alert-widget small { display: block; color: var(--muted); text-transform: uppercase; margin-bottom: 1rem; }
   .market-alert-widget ul { margin: .55rem 0 0; padding: 0; list-style: none; }
   .market-alert-widget li { display: grid; gap: .25rem; justify-items: start; padding: .5rem 0; border-top: 1px solid var(--border); }
-  .market-alert-widget li span { font-size: .88rem; color: var(--muted); }
+  .market-alert-widget li span { font-size: max(12px, .88rem); color: var(--muted); }
   .market-alert-widget button { text-align: start; overflow-wrap: anywhere; }
 </style>

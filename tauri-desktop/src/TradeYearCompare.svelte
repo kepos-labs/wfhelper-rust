@@ -45,18 +45,18 @@
 </section>
 
 <style>
-  .year-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; min-width: 0; margin-bottom: .75rem; padding: .75rem; border: 1px solid var(--border); border-radius: .625rem; background: var(--panel); color: var(--muted); font-size: .75rem; line-height: 1rem; }
+  .year-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; min-width: 0; margin-bottom: .75rem; padding: .75rem; border: 1px solid var(--border); border-radius: .625rem; background: var(--panel); color: var(--muted); font-size: var(--type-small); line-height: 1rem; }
   .year-panel h3 { margin: 0; font: inherit; font-weight: 600; letter-spacing: .025em; text-transform: uppercase; }
   .year-panel p { margin: 0; }
   .columns { overflow-x: auto; }
   .columns:focus-visible { outline-offset: -2px; }
-  .columns table { width: 100%; border-collapse: collapse; font-size: .875rem; line-height: 1.25rem; }
+  .columns table { width: 100%; border-collapse: collapse; font-size: max(12px, .875rem); line-height: 1.25rem; }
   .columns th, .columns td { padding: .25rem 0 0 .75rem; border: 0; background: transparent; text-align: right; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
-  .columns thead th { padding-top: 0; font-size: .65rem; line-height: .925rem; letter-spacing: .025em; text-transform: uppercase; }
+  .columns thead th { padding-top: 0; font-size: var(--type-caption); line-height: .925rem; letter-spacing: .025em; text-transform: uppercase; }
   .columns thead span:not(.sr-only) { display: block; text-transform: none; }
   .columns th:first-child { width: 100%; padding-inline-start: 0; text-align: left; }
   .columns td:first-of-type { color: light-dark(#232937, #e8e4dc); }
-  .columns td:last-child { font-size: .75rem; }
+  .columns td:last-child { font-size: var(--type-small); }
   .gain { color: var(--success); }
   .loss { color: var(--electron-danger); }
 </style>
