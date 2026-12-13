@@ -160,6 +160,15 @@ fn client_geometry(window: HWND) -> Option<(i32, i32, i32, i32)> {
     ))
 }
 
+/// Screen position and extent of the active game client, without capturing pixels.
+pub fn foreground_geometry(anchor: usize) -> Option<(i32, i32, i32, i32)> {
+    let game = foreground_game()?;
+    if game as usize != anchor {
+        return None;
+    }
+    client_geometry(game).filter(|&(_, _, w, h)| w > 0 && h > 0)
+}
+
 pub fn capture_foreground_game() -> Result<GameFrame, String> {
     let window = foreground_game().ok_or("Warframe doit être au premier plan.")?;
     let geometry = client_geometry(window).ok_or("Fenêtre de Warframe indisponible.")?;

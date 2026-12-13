@@ -279,7 +279,8 @@ impl RewardTail {
         if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
             || event.contains("TopMenu.lua: Abort:")
         {
-            self.mission_era = None;
+            self.reset_screens(signals);
+            return;
         }
         if let Some(tag) = mission_tag(event) {
             self.mission_era = [
@@ -631,6 +632,20 @@ mod tests {
         assert_eq!(tail.poll(at(53)).unwrap(), [RewardSignal::Ready]);
         file.append("53.100 Script [Info]: ProjectionRewardChoice: Relic reward screen shut down.\n");
         assert_eq!(tail.poll(at(54)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn mission_exit_invalidates_suspended_screens_without_a_shutdown_line() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("52.000 Script [Info]: TopMenu.lua: Abort: true\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed]);
+        file.append("55.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n");
+        assert_eq!(tail.poll(at(55)).unwrap(), [RewardSignal::Candidate]);
+        file.append("57.000 Sys [Info]: EOM missionLocationUnlocked=true\n");
+        assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::Closed]);
     }
 
     #[test]

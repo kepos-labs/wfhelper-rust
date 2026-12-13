@@ -130,6 +130,37 @@ mod scan_schedule {
     pub(super) const FOCUS_WINDOW: Duration = Duration::from_secs(15);
     const RETRY_WINDOW: Duration = Duration::from_secs(2);
 
+    pub(super) type Rect = (i32, i32, i32, i32);
+
+    #[derive(Debug, PartialEq)]
+    pub(super) enum Action {
+        Keep,
+        Hide,
+        Draw,
+        Rescan,
+        Close,
+    }
+
+    pub(super) fn transition(
+        drawn: Option<Rect>, current: Option<Rect>, frame: Option<(i32, i32)>,
+        expired: bool, failed: bool,
+    ) -> Action {
+        if expired {
+            return Action::Close;
+        }
+        let Some(rect) = current else {
+            return if drawn.is_some() { Action::Hide } else { Action::Keep };
+        };
+        if frame.is_some_and(|size| size != (rect.2, rect.3)) {
+            return Action::Rescan;
+        }
+        if failed || drawn != current {
+            Action::Draw
+        } else {
+            Action::Keep
+        }
+    }
+
     #[derive(Clone, Copy)]
     pub(super) struct Scan {
         pub(super) trigger: &'static str,
@@ -179,6 +210,9 @@ mod scan_schedule {
         }
 
         pub(super) fn started(mut self, now: Instant) -> Self {
+            if self.waiting {
+                self.first_attempt = None;
+            }
             self.first_attempt.get_or_insert(now);
             self.waiting = false;
             self
@@ -194,6 +228,26 @@ mod scan_schedule {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn restore_only_live_panels_and_never_reuse_resized_card_centers() {
+            use Action::*;
+            let game = Some((0, 0, 1920, 1080));
+            let moved = Some((-1920, 0, 1920, 1080));
+            let resized = Some((0, 0, 1280, 720));
+            let size = Some((1920, 1080));
+            for frame in [None, size] {
+                assert_eq!(transition(game, None, frame, false, false), Hide);
+                assert_eq!(transition(None, None, frame, false, false), Keep);
+                assert_eq!(transition(None, game, frame, false, false), Draw);
+                assert_eq!(transition(game, game, frame, false, false), Keep);
+                assert_eq!(transition(game, game, frame, false, true), Draw);
+                assert_eq!(transition(game, moved, frame, false, false), Draw);
+                assert_eq!(transition(None, game, frame, true, false), Close);
+            }
+            assert_eq!(transition(None, resized, size, false, false), Rescan);
+            assert_eq!(transition(game, resized, None, false, false), Draw);
+        }
 
         #[test]
         fn journal_display_uses_the_close_signal_instead_of_the_capture_deadline() {
@@ -212,6 +266,8 @@ mod scan_schedule {
             let resumed = scan.wait_for_game(delayed).unwrap().started(delayed);
             assert!(resumed.next <= delayed);
             assert!(resumed.retry(delayed).is_some());
+            let interrupted = scan.started(now).wait_for_game(delayed).unwrap();
+            assert!(interrupted.started(delayed).retry(delayed).is_some());
             assert!(scan.wait_for_game(now + WINDOW).is_some());
             assert!(scan.wait_for_game(now + FOCUS_WINDOW).is_none());
             assert!(Scan::shortcut(now).wait_for_game(now).is_none());
@@ -235,7 +291,7 @@ mod scan_schedule {
 
 #[cfg(windows)]
 pub(crate) mod native {
-    use super::scan_schedule::{Scan, FOCUS_WINDOW, WINDOW};
+    use super::scan_schedule::{transition, Action, Rect, Scan, FOCUS_WINDOW, WINDOW};
     use super::*;
     use crate::{
         overlay_view::{self, PanelContent},
@@ -256,7 +312,7 @@ pub(crate) mod native {
     use tauri::Manager;
     use wfhelper_rust::{
         overlay::{foreground_game, Overlay, RewardCards},
-        reward_frame::{capture_foreground_game, CaptureShortcut},
+        reward_frame::{capture_foreground_game, foreground_geometry, CaptureShortcut},
     };
 
     #[derive(Default)]
@@ -357,9 +413,10 @@ pub(crate) mod native {
     }
 
     thread_local! {
-        static PANEL: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
+        static PANEL: RefCell<Option<(Arc<AtomicBool>, Vec<Overlay>)>> = const { RefCell::new(None) };
     }
 
+    #[derive(Clone)]
     struct RewardAlignment {
         frame_size: (i32, i32),
         centers: Vec<i32>,
@@ -375,40 +432,75 @@ pub(crate) mod native {
     }
 
     pub(crate) fn stop(window: &Window) {
-        if let Ok(mut session) = window.state::<Session>().0.lock() {
-            if let Some(flag) = session.take() {
-                flag.store(false, Ordering::Release);
-            }
+        let worker = window.state::<Session>().0.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(flag) = worker {
+            flag.store(false, Ordering::Release);
+            hide(window, &flag);
         }
-        hide(window);
     }
 
-    fn hide(window: &Window) {
-        let _ = window.run_on_main_thread(|| {
+    fn hide(window: &Window, worker: &Arc<AtomicBool>) {
+        let worker = Arc::clone(worker);
+        let _ = window.run_on_main_thread(move || {
+            // A previous watcher may still be returning from OCR after a quick off/on.
             PANEL.with(|panel| {
-                panel.borrow_mut().clear();
+                let mut panel = panel.borrow_mut();
+                if panel.as_ref().is_some_and(|(owner, _)| Arc::ptr_eq(owner, &worker)) {
+                    *panel = None;
+                }
             })
         });
     }
 
-    fn show(
-        window: &Window,
-        flag: &Arc<AtomicBool>,
+    struct LivePanel {
         anchor: usize,
         cards: RewardCards,
         alignment: Option<RewardAlignment>,
-        expires: Instant,
+        expires: Option<Instant>,
         attempt: (&'static str, Instant),
-    ) {
+        drawn: Option<Rect>,
+        failed: Arc<AtomicBool>,
+        failures: u8,
+    }
+
+    impl LivePanel {
+        fn new(anchor: usize, cards: RewardCards, alignment: Option<RewardAlignment>,
+               expires: Option<Instant>, attempt: (&'static str, Instant)) -> Self {
+            Self {
+                anchor, cards, alignment, expires, attempt, drawn: None,
+                failed: Arc::default(), failures: 0,
+            }
+        }
+
+        fn picker(&self) -> bool {
+            self.alignment.is_none()
+        }
+    }
+
+    fn show(window: &Window, flag: &Arc<AtomicBool>, live: &mut LivePanel, rect: Rect) {
         let layout = overlay_view::relic_panel_layout(window.app_handle());
         let owner = window.clone();
         let flag = Arc::clone(flag);
-        let _ = window.run_on_main_thread(move || {
+        let anchor = live.anchor;
+        let cards = live.cards.clone();
+        let alignment = live.alignment.clone();
+        let expires = live.expires;
+        let attempt = live.attempt;
+        live.drawn = Some(rect);
+        // Replacing or dropping the ticket cancels any draw still queued on the UI thread.
+        live.failed = Arc::default();
+        let ticket = Arc::downgrade(&live.failed);
+        let queued = window.run_on_main_thread(move || {
+            if ticket.upgrade().is_none() {
+                return;
+            }
             if !flag.load(Ordering::Acquire)
-                || Instant::now() >= expires
-                || foreground_game().map(|value| value as usize) != Some(anchor)
+                || expires.is_some_and(|end| Instant::now() >= end)
+                || foreground_geometry(anchor) != Some(rect)
             {
-                record(&owner, &flag, Outcome::Expired, Some(attempt));
+                if let Some(failed) = ticket.upgrade() {
+                    failed.store(true, Ordering::Release);
+                }
                 return;
             }
             let displayed = PANEL.with(|panel| {
@@ -434,11 +526,17 @@ pub(crate) mod native {
                     })
                 };
                 if let Ok(overlays) = overlays {
-                    *panel = overlays;
-                    return true;
+                    if ticket.upgrade().is_some()
+                        && flag.load(Ordering::Acquire) && foreground_geometry(anchor) == Some(rect)
+                    {
+                        *panel = Some((Arc::clone(&flag), overlays));
+                        return true;
+                    }
                 }
                 false
             });
+            let Some(failed) = ticket.upgrade() else { return };
+            failed.store(!displayed, Ordering::Release);
             record(
                 &owner,
                 &flag,
@@ -450,6 +548,9 @@ pub(crate) mod native {
                 Some(attempt),
             );
         });
+        if queued.is_err() {
+            live.failed.store(true, Ordering::Release);
+        }
     }
 
     pub(super) async fn set(window: Window, enabled: bool) -> Result<(), String> {
@@ -654,10 +755,8 @@ pub(crate) mod native {
         shortcut: Option<CaptureShortcut>,
     ) {
         let mut candidate: Option<Scan> = None;
-        let mut visible: Option<(usize, Option<Instant>)> = None;
-        let mut picker_visible = false;
+        let mut visible: Option<LivePanel> = None;
         let mut picker_era = None;
-        let mut picker_cards = None;
         let mut picker_check = Instant::now();
         let mut picker_opening = None;
         let mut pending = Vec::new();
@@ -699,10 +798,8 @@ pub(crate) mod native {
                 match signal {
                     RewardSignal::Candidate => {
                         picker_opening = None;
-                        if picker_visible {
-                            picker_visible = false;
-                            visible = None;
-                            hide(&window);
+                        if visible.take().is_some() {
+                            hide(&window, &flag);
                         }
                         candidate = Some(Scan::journal(Instant::now()));
                     }
@@ -713,12 +810,16 @@ pub(crate) mod native {
                     }
                     RewardSignal::Closed => {
                         candidate = None;
-                        if !picker_visible && visible.take().is_some() {
-                            hide(&window);
+                        if visible.as_ref().is_some_and(|p| !p.picker()) {
+                            visible = None;
+                            hide(&window, &flag);
                         }
                     }
                     RewardSignal::PickerOpened(log_era) => {
                         candidate = None;
+                        if visible.take().is_some() {
+                            hide(&window, &flag);
+                        }
                         let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else {
                             trace(&window, "picker-waiting-for-foreground", serde_json::Value::Null);
                             picker_opening = Some((log_era, Instant::now() + Duration::from_secs(8)));
@@ -762,74 +863,27 @@ pub(crate) mod native {
                         ) {
                             Ok(cards) => {
                                 let expires = now + Duration::from_secs(90);
-                                picker_cards = Some(cards.clone());
                                 picker_check = now + Duration::from_secs(2);
-                                show(
-                                    &window,
-                                    &flag,
-                                    anchor,
-                                    cards,
-                                    None,
-                                    expires,
-                                    attempt,
-                                );
-                                picker_visible = true;
-                                visible = Some((anchor, Some(expires)));
+                                visible = Some(LivePanel::new(anchor, cards, None, Some(expires), attempt));
                             }
                             _ => record(&window, &flag, Outcome::PickerUnavailable, Some(attempt)),
                         }
                     }
                     RewardSignal::PickerClosed => {
                         picker_opening = None;
-                        if picker_visible {
-                            picker_visible = false;
+                        if visible.as_ref().is_some_and(LivePanel::picker) {
                             visible = None;
-                            hide(&window);
+                            hide(&window, &flag);
                         }
                     }
                     RewardSignal::LoggedIn | RewardSignal::MissionEnded => {}
                 }
             }
-            if let Some((anchor, expires)) = visible {
-                if expires.is_some_and(|deadline| Instant::now() >= deadline)
-                    || foreground_game().map(|value| value as usize) != Some(anchor)
-                {
-                    visible = None;
-                    picker_visible = false;
-                    hide(&window);
-                }
-            }
-            if picker_visible && Instant::now() >= picker_check {
-                picker_check = Instant::now() + Duration::from_secs(2);
-                if let Some((anchor, Some(expires))) = visible {
-                    if let Ok(cards) = relic_picker::cards(
-                        window.app_handle(),
-                        picker_era,
-                        picker_players(&window),
-                        &picker_filters(&window),
-                    ) {
-                        if picker_cards.as_ref() != Some(&cards) {
-                            picker_cards = Some(cards.clone());
-                            show(
-                                &window,
-                                &flag,
-                                anchor,
-                                cards,
-                                None,
-                                expires,
-                                ("relic-picker", Instant::now()),
-                            );
-                        }
-                    }
-                }
-            }
             if shortcut.as_ref().is_some_and(CaptureShortcut::pressed)
                 && foreground_game().is_some()
             {
-                if picker_visible {
-                    picker_visible = false;
-                    visible = None;
-                    hide(&window);
+                if visible.take().is_some() {
+                    hide(&window, &flag);
                 }
                 candidate = Some(Scan::shortcut(Instant::now()));
             }
@@ -858,23 +912,16 @@ pub(crate) mod native {
                                 let open = !signals.iter().any(|signal| {
                                     matches!(
                                         signal,
-                                        RewardSignal::Closed | RewardSignal::PickerOpened(_)
+                                        RewardSignal::Closed | RewardSignal::PickerOpened(_) | RewardSignal::Candidate
                                     )
                                 });
                                 pending.extend(signals);
                                 open
                             });
                             if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
-                                show(
-                                    &window,
-                                    &flag,
-                                    anchor,
-                                    cards,
-                                    Some(alignment),
-                                    expires,
-                                    attempt,
-                                );
-                                visible = Some((anchor, scheduled.display_deadline()));
+                                visible = Some(LivePanel::new(
+                                    anchor, cards, Some(alignment), scheduled.display_deadline(), attempt,
+                                ));
                             } else {
                                 record(&window, &flag, Outcome::Expired, Some(attempt));
                             }
@@ -897,10 +944,73 @@ pub(crate) mod native {
                     }
                 }
             }
+            if !flag.load(Ordering::Acquire) {
+                break;
+            }
+            if let Some(panel) = &mut visible {
+                let now = Instant::now();
+                let current = foreground_geometry(panel.anchor);
+                let failed = panel.failed.load(Ordering::Acquire);
+                let expired = panel.expires.is_some_and(|end| now >= end);
+                let frame = panel.alignment.as_ref().map(|alignment| alignment.frame_size);
+                let mut action = transition(panel.drawn, current, frame, expired, failed);
+                if current.is_some() && panel.picker() && now >= picker_check
+                    && matches!(action, Action::Draw | Action::Keep)
+                {
+                    picker_check = now + Duration::from_secs(2);
+                    if let Ok(cards) = relic_picker::cards(
+                        window.app_handle(), picker_era, picker_players(&window), &picker_filters(&window),
+                    ) {
+                        if panel.cards != cards {
+                            panel.cards = cards;
+                            action = Action::Draw;
+                        }
+                    }
+                }
+                match action {
+                    Action::Hide => {
+                        trace(&window, "panel-suspended", serde_json::Value::Null);
+                        // A manual capture has no journal lifecycle to confirm it is still open.
+                        if panel.attempt.0 == "shortcut" {
+                            visible = None;
+                            hide(&window, &flag);
+                            continue;
+                        }
+                        panel.drawn = None;
+                        panel.failed = Arc::default();
+                        panel.failures = 0;
+                        hide(&window, &flag);
+                    }
+                    Action::Draw => {
+                        panel.failures = if failed { panel.failures + 1 } else { 0 };
+                        if panel.failures >= 3 {
+                            record(&window, &flag, Outcome::DisplayFailed, Some(panel.attempt));
+                            visible = None;
+                            hide(&window, &flag);
+                        } else if let Some(rect) = current {
+                            show(&window, &flag, panel, rect);
+                        }
+                    }
+                    Action::Rescan => {
+                        // Never stretch old OCR coordinates across a resolution change.
+                        trace(&window, "panel-resized", serde_json::Value::Null);
+                        if panel.attempt.0 == "journal" {
+                            let mut scan = Scan::journal(panel.attempt.1);
+                            scan.ready(now);
+                            candidate = Some(scan);
+                        }
+                        visible = None;
+                        hide(&window, &flag);
+                    }
+                    Action::Close => {
+                        visible = None;
+                        hide(&window, &flag);
+                    }
+                    Action::Keep => {}
+                }
+            }
             std::thread::sleep(Duration::from_millis(150));
         }
-        if !active(&window) {
-            hide(&window);
-        }
+        hide(&window, &flag);
     }
 }
