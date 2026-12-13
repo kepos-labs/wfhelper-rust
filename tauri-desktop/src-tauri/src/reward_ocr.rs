@@ -277,6 +277,7 @@ fn measures_live_reward_corpus() {
     let (mut exact, mut total, mut screens, mut unknown, mut wrong, mut false_positives) =
         (0, 0, 0, 0, 0, 0);
     let (mut retried, mut recovered) = (0, 0);
+    let mut timings = Vec::with_capacity(fixtures.len());
     for fixture in &fixtures {
         let started = Instant::now();
         let file = manifest.parent().unwrap().join(&fixture.file);
@@ -341,6 +342,7 @@ fn measures_live_reward_corpus() {
         }
         let expected = fixture.expected.iter().map(Option::as_deref).collect::<Vec<_>>();
         let elapsed = started.elapsed().as_millis();
+        timings.push(elapsed);
         println!("{}: {elapsed}ms, expected {expected:?}, selected {actual:?}", fixture.file.display());
         if actual != expected {
             println!("  borders {borders:?}; layout evidence {evidence:?}; OCR {readings:?}");
@@ -359,6 +361,9 @@ fn measures_live_reward_corpus() {
             }
         }
     }
+    timings.sort_unstable();
+    let percentile = |p: usize| timings[(timings.len() * p).div_ceil(100) - 1];
+    println!("OCR replay ms: p50={} p95={}", percentile(50), percentile(95));
     println!("Exact cards {exact}/{total}; exact screens {screens}/{}; unknown {unknown}; wrong columns or IDs {wrong}; false positives {false_positives}", fixtures.len());
     println!("Targeted OCR retries: {recovered}/{retried} columns recovered");
     assert_eq!(screens, fixtures.len(), "live OCR corpus contains regressions");
@@ -463,6 +468,11 @@ pub(crate) fn reward_slot_alignment(
     native::reward_slot_alignment(size, slots, geometry.map_or(1.0, |cards| cards.scale))
 }
 
+#[cfg(all(test, windows))]
+mod sauvola;
+#[cfg(all(test, windows))]
+mod contrast_lab;
+
 #[cfg(windows)]
 mod native {
     use super::{CardGeometry, CardRect};
@@ -503,6 +513,10 @@ mod native {
         Raw,
         Contrast,
         Gold,
+        #[cfg(test)]
+        Sauvola,
+        #[cfg(test)]
+        Local,
     }
 
     struct Apartment;
@@ -1042,7 +1056,13 @@ mod native {
             "Lecture de la zone de récompense",
         )?;
         let output = win(DataWriter::new(), "Création du flux de la récompense")?;
-        normalize_title(&mut pixels, mode);
+        match mode {
+            #[cfg(test)]
+            Preprocess::Sauvola => super::sauvola::normalize(&mut pixels, bounds.Width as usize),
+            #[cfg(test)]
+            Preprocess::Local => super::contrast_lab::normalize(&mut pixels, bounds.Width as usize),
+            _ => normalize_title(&mut pixels, mode),
+        }
         win(output.WriteBytes(&pixels), "Copie de la récompense")?;
         let pixels = win(output.DetachBuffer(), "Lecture de la récompense")?;
         win(
@@ -1178,7 +1198,23 @@ mod native {
             (4608.0, Contrast, true),
             (4608.0, Gold, true),
         ] {
-            if extend && (geometry.is_none() || height < 720) { continue; }
+            if extend && geometry.is_none() { continue; }
+            // Small glyphs lose their descenders in the regular crop. Keep one
+            // wider vertical pass, excluding the bright sides of the card.
+            let small = extend && height < 720;
+            if small && (reference_width != 4608.0 || !matches!(mode, Raw)) {
+                continue;
+            }
+            #[cfg(test)]
+            let mode = if small {
+                match std::env::var("WFHELPER_OCR_TRIAL").as_deref() {
+                    Ok("baseline") => continue,
+                    Ok("sauvola") => Preprocess::Sauvola,
+                    Ok("local") => Preprocess::Local,
+                    Ok("otsu") => Contrast,
+                    _ => mode,
+                }
+            } else { mode };
             let scale = if extend {
                 title_scale(width, height, reference_width)
             } else {
@@ -1191,6 +1227,13 @@ mod native {
                 if extend {
                     let canvas = f64::from(scaled_height).min(f64::from(scaled_width) * 9.0 / 16.0);
                     bounds.Height += (0.0045 * canvas * geometry.unwrap().scale).round() as u32;
+                    if small {
+                        let inset = (canvas * 0.008).round() as u32;
+                        if bounds.Width <= inset * 2 { continue; }
+                        bounds.X += inset;
+                        bounds.Width -= inset * 2;
+                        bounds.Height += (canvas * 0.002).round() as u32;
+                    }
                 }
                 if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                     return Err("Délai de reconnaissance dépassé.".into());

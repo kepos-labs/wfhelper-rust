@@ -16,3 +16,19 @@ Le script crée un dossier par exécution. Il vérifie les identifiants des titr
 Pour rejouer des captures, passer aussi `-Replay @('D:/Temp/corpus/manifest.json')`. Utiliser le format du [manifeste public](fixtures/public/live-rust-manifest.json). Une case inconnue vaut `null`, un écran sans récompense attend `[]`. Conserver hors dépôt les images et les journaux de session. Une erreur de lecture ou un écart fait échouer la commande. Consulter les journaux dans le dossier indiqué à la fin.
 
 Les tests synthétiques utilisent un fond contrôlé. Une validation en jeu reste nécessaire pour le déclenchement, la visibilité effective et la fermeture du panneau. Sur les images réduites sous 720p, certaines lettres peuvent être indéchiffrables. Garder la case vide si le titre ne permet pas de trancher.
+
+### Comparer les lectures de petits caractères
+
+Avec le même catalogue et le fichier `labels.json` produit par la recette précédente, exécuter les deux séries séparément, sans autre charge OCR concurrente.
+
+```powershell
+foreach ($mode in 'Stress','Holdout') {
+    ./scripts/reward-scan-e2e/benchmark-rewards.ps1 -Mode $mode -Catalog D:/Temp/catalog/public.json -Labels D:/Temp/recette-ocr/<lot>/labels.json -OutDir D:/Temp/comparatif-ocr
+}
+```
+
+Chaque série génère 24 écrans français et anglais de quatre cartes sur dégradé. Stress utilise 540, 720 et 1080 pixels de haut. Holdout change les titres et utilise 600, 648 et 720 pixels. Garder le catalogue et les libellés fixes pour comparer deux versions. Après réglage sur une série, réserver de nouvelles captures indépendantes pour la prochaine validation.
+
+Le CSV compare la référence sans lecture supplémentaire (`baseline`), le recadrage brut (`crop`) et ce même recadrage avec Sauvola, contraste local ou Otsu. Seuls les écrans de moins de 720 pixels avec bordures détectées reçoivent cette passe. Les variantes expérimentales sont compilées uniquement en test. Les temps p50 et p95 incluent la lecture du fichier et le traitement local dans le binaire de test, hors capture et affichage en jeu.
+
+La recette stricte reste inchangée. Le comparatif accepte les inconnues pour en mesurer le nombre, signale les pertes par rapport à la référence et échoue en cas de mauvaise identification, faux positif, perte sur la variante livrée ou exécution incomplète. Les images, journaux et CSV restent hors Git.

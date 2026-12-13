@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string]$Labels,
-    [ValidateSet('Matrix','Catalog')][string]$Mode = 'Matrix'
+    [ValidateSet('Matrix','Catalog','Stress','Holdout')][string]$Mode = 'Matrix'
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -34,6 +34,14 @@ function New-RewardFrame([int]$width, [int]$height, [int]$percent, $cards, [stri
             $centers += $center
             $x = [int]($center - $cardWidth / 2)
             $g.FillRectangle([Drawing.Brushes]::MidnightBlue, $x, $top, $cardWidth, ($bottom - $top))
+            if ($Mode -in 'Stress','Holdout') {
+                # Alternate bright and dark backgrounds within the title, keeping real card edges.
+                $area = [Drawing.Rectangle]::new($x,$top,$cardWidth,($bottom - $top))
+                $glare = [Drawing.Drawing2D.LinearGradientBrush]::new(
+                    $area,[Drawing.Color]::MidnightBlue,[Drawing.Color]::FromArgb(225,213,156),
+                    [single](180 * ($i % 2)))
+                try { $g.FillRectangle($glare,$area) } finally { $glare.Dispose() }
+            }
             $g.DrawRectangle([Drawing.Pens]::PaleGoldenrod, $x, $top, $cardWidth, ($bottom - $top))
             $g.FillRectangle([Drawing.Brushes]::Silver, $x, ($bar - [int]$scale), $cardWidth, [int](3 * $scale))
 
@@ -80,6 +88,17 @@ $manifest = foreach ($language in 'en','fr') {
         $items += $extra
     }
     if (!$items.Count) { throw "No titles for $language" }
+    if ($Mode -in 'Stress','Holdout') {
+        $heights = if ($Mode -eq 'Stress') { 540,720,1080 } else { 600,648,720 }
+        $offsets = if ($Mode -eq 'Stress') { 0,40,80,120 } else { 12,60,92,156 }
+        foreach ($height in $heights) {
+            foreach ($offset in $offsets) {
+                $cards = foreach ($i in 0..3) { $items[($offset+$i) % $items.Count] }
+                New-RewardFrame ([int]($height * 16 / 9)) $height 100 $cards $language $offset
+            }
+        }
+        continue
+    }
     if ($Mode -eq 'Catalog') {
         for ($offset = 0; $offset -lt $items.Count; $offset += 4) {
             $cards = foreach ($i in 0..3) { $items[($offset+$i) % $items.Count] }
