@@ -98,14 +98,54 @@ impl RewardIndex {
         (!candidate.ambiguous).then_some(&candidate.reward)
     }
 
-    /// Recover two distinct readings of a full English Prime blueprint title when OCR dropped letters.
-    /// Used for saved captures, where an unresolved slot can be checked against the original image.
+    // Only repair the fixed word "Prime". Both the equipment and the component
+    // must be intact, and two different OCR readings must agree on the same ID.
+    fn component_blueprint<'a>(&'a self, readings: &[String]) -> Option<&'a RewardItem> {
+        let mut found: Option<(&RewardItem, String)> = None;
+        let mut confirmed = false;
+        let mut strong = false;
+        for raw in readings {
+            let Some(title) = normalize(raw) else { continue };
+            let Some(base) = title.strip_suffix(" blueprint") else { continue };
+            let base = base.trim_end_matches(['\'', '\\']);
+            for (at, _) in base.match_indices(" p") {
+                let name = &base[..at];
+                if name.len() < 3 || name.contains(" prime ") { continue; }
+                let tail = base[at + 1..].replace(' ', "");
+                for part in ["systems", "chassis", "neuroptics"] {
+                    let Some(word) = tail.strip_suffix(part) else { continue };
+                    // Allow dropped or substituted letters, never extra tokens.
+                    let mut expected = "prime".chars();
+                    let plausible = match word.chars().count() {
+                        2..=4 => word.chars().all(|c| expected.any(|e| e == c)),
+                        5 => word.chars().zip(expected).filter(|(a, b)| a == b).count() >= 3,
+                        _ => false,
+                    };
+                    if !plausible { continue; }
+                    strong |= word.starts_with("pri");
+                    let candidate = self.names.get(&format!("{name} prime {part} blueprint"))?;
+                    if candidate.ambiguous || candidate.reward.item_id.is_none() { return None; }
+                    if let Some((prior, first)) = &found {
+                        if prior.item_id != candidate.reward.item_id { return None; }
+                        confirmed |= first != word;
+                    } else {
+                        found = Some((&candidate.reward, word.to_owned()));
+                    }
+                    break;
+                }
+            }
+        }
+        found.filter(|_| confirmed && strong).map(|(item, _)| item)
+    }
+
+    /// Recover distinct readings of an English Prime blueprint title when OCR dropped letters.
     pub fn recover_prime_blueprint<'a>(&'a self, readings: &[String]) -> Option<&'a RewardItem> {
         if readings.iter().any(|text| normalize(text).is_some_and(|alias| {
             self.names.get(&alias).is_some_and(|entry| entry.ambiguous)
         })) {
             return None;
         }
+        let component = self.component_blueprint(readings);
         let readings = readings.iter().filter_map(|text| {
             let text = normalize(text)?;
             let (name, suffix) = text.rsplit_once(" prime ")?;
@@ -116,6 +156,8 @@ impl RewardIndex {
             (name.len() >= 5 && name.bytes().all(|byte| byte.is_ascii_lowercase()))
                 .then_some((name, usize::from(suffix == "blueprin")))
         }).collect::<BTreeSet<_>>();
+        if readings.is_empty() { return component; }
+        if component.is_some() { return None; }
         let first = &readings.first()?.0;
         if readings.iter().all(|(name, _)| name == first) {
             return None;
@@ -272,6 +314,26 @@ fn normalize(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn damaged_prime_requires_two_readings_and_one_unambiguous_part() {
+        let catalog = Catalog::parse(&json!([{
+            "uniqueName":"/Lotus/Test","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Fixture Prime Systems Blueprint","uniqueName":"/Lotus/Systems"}},
+                {"chance":2,"item":{"name":"Fixture Prime Chassis Blueprint","uniqueName":"/Lotus/Chassis"}}
+            ]
+        }])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        let recover = |a: &str, b: &str| {
+            index.recover_prime_blueprint(&[a.into(), b.into()]).and_then(|item| item.item_id.as_deref())
+        };
+        let first = "Fixture Prih€Systems' Blueprint";
+        assert_eq!(recover(first, "Fixture P eSystems Blueprint"), Some("/Lotus/Systems"));
+        assert_eq!(recover(first, first), None);
+        assert_eq!(recover(first, "Fixture PrimChassis Blueprint"), None);
+        assert_eq!(recover(first, "Fixture PrimSystem Blueprint"), None);
+        assert_eq!(recover("Fixture PeSystems Blueprint", "Fixture PmSystems Blueprint"), None);
+    }
 
     #[test]
     fn prime_blueprint_line_break_noise_still_requires_an_exact_part() {

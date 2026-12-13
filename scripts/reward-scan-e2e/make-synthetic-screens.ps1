@@ -1,7 +1,7 @@
 # Synthetic 1920x1080 relic reward screens on FIXED_REWARD_LAYOUTS[4] geometry.
 # Three variants: clean, wrap-clipped (second name line falls below the title
 # crop), bright strip behind slot 4. Invoked by run-check.cjs; Windows-only.
-param([string]$OutDir, [switch]$TauriLanguages)
+param([string]$OutDir, [switch]$TauriLanguages, [string]$Catalog)
 
 Add-Type -AssemblyName System.Drawing
 
@@ -60,9 +60,37 @@ function New-RewardScreen {
         }
     }
 
-    $g.Dispose()
+    foreach ($resource in $artBrush,$stripBrush,$goldBrush,$textBrush,$font,$g) { $resource.Dispose() }
     $bmp.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
+}
+
+if ($Catalog) {
+    # Generate a replay manifest for measures_live_reward_corpus from a local public snapshot.
+    # Each distinct title is drawn independently of its expected catalogue identifier.
+    $ErrorActionPreference = 'Stop'
+    $data = Get-Content -LiteralPath $Catalog -Raw -Encoding UTF8 | ConvertFrom-Json
+    $items = @($data.relics | ForEach-Object { $_.rewards } | ForEach-Object { $_.item } |
+        Sort-Object uniqueName -Unique)
+    if (!$items.Count -or ($items | Where-Object { !$_.uniqueName -or !$_.name })) { throw 'Invalid catalogue' }
+    $manifest = for ($offset = 0; $offset -lt $items.Count; $offset += 4) {
+        $names = @()
+        $expected = @()
+        for ($slot = 0; $slot -lt 4; $slot++) {
+            $item = $items[($offset + $slot) % $items.Count]
+            $expected += $item.uniqueName
+            $title = $item.name
+            $split = $title.LastIndexOf(' ', [int]($title.Length / 2))
+            if ($title.Length -gt 22 -and $split -gt 0) {
+                $names += ,@($title.Substring(0,$split), $title.Substring($split+1))
+            } else { $names += ,@($title) }
+        }
+        $file = "catalog-$offset.png"
+        New-RewardScreen (Join-Path $OutDir $file) $false $false
+        @{ file = $file; expected = $expected }
+    }
+    [IO.File]::WriteAllText((Join-Path $OutDir 'manifest.json'), (ConvertTo-Json -InputObject @($manifest) -Depth 4))
+    return
 }
 
 New-RewardScreen -Path (Join-Path $OutDir "synthetic-clean.png") -ClipSecondLine $false -BrightSlot4 $false
