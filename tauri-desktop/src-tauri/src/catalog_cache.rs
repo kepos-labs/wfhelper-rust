@@ -221,6 +221,14 @@ fn decode(bytes: &[u8], tag: &str) -> Option<(Catalog, Revision)> {
     validate(serde_json::from_slice(bytes).ok()?, tag)
 }
 
+#[test]
+#[ignore = "requires the public catalogue service"]
+fn public_signed_catalogue_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let fetched = refresh(dir.path()).unwrap().unwrap();
+    assert_eq!(load(dir.path()).unwrap().etag, fetched.etag);
+}
+
 fn bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(limit + 1).read_to_end(&mut bytes)?;

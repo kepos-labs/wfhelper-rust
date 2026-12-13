@@ -87,7 +87,9 @@ impl Equipment {
                 valid(id)
                     && matches!(
                         self.status.get(id),
-                        Some((_, _, _, Some(1..=100), Some(100 | 200)))
+                        // WFCD can list new gear before the public export supplies its rank cap.
+                        // Preserve the unknown cap rather than estimating XP from an invented rank.
+                        Some((_, _, _, None | Some(1..=100), Some(100 | 200)))
                     )
             })
             && self.categories.len() >= 3000
