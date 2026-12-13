@@ -72,6 +72,12 @@ impl RewardIndex {
                     .find_map(|suffix| reordered.strip_suffix(suffix))
                     .map_or(reordered.clone(), |base| format!("{base} (schema)"));
                 let corrected = match reordered.as_str() {
+                    // A bright edge can leave a stray mark at the end of the
+                    // first line. Still require an exact, unique catalogue entry.
+                    _ if title.contains(" prime ") && (title.ends_with("' blueprint") || title.ends_with("\\ blueprint")) => {
+                        let base = title.strip_suffix(" blueprint")?.strip_suffix(['\'', '\\'])?;
+                        format!("{base} blueprint")
+                    }
                     _ if reordered.ends_with(" (schema)") => {
                         let base = reordered.strip_suffix(" (schema)")?;
                         let (name, component) = split_french_prime_component(base)?;
@@ -266,6 +272,22 @@ fn normalize(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn prime_blueprint_line_break_noise_still_requires_an_exact_part() {
+        let catalog = Catalog::parse(&json!([{
+            "uniqueName":"/Lotus/MockRelic","name":"Lith X1 Intact","rewards":[
+                {"chance":2,"item":{"name":"Fixture Prime Systems Blueprint","uniqueName":"/Lotus/Fixtures/Systems"}}
+            ]
+        }])).unwrap();
+        let index = RewardIndex::from_catalog(&catalog);
+        for mark in ["'", "’", "\\"] {
+            let item = index.find(&format!("Fixture Prime Systems{mark}\nBlueprint")).unwrap();
+            assert_eq!(item.item_id.as_deref(), Some("/Lotus/Fixtures/Systems"));
+        }
+        assert!(index.find("Fixture Prime System' Blueprint").is_none());
+        assert!(index.find("Fixture Prime Systems'").is_none());
+    }
 
     #[test]
     fn standalone_french_schema_uses_catalogue_name_and_preserves_quantity() {
