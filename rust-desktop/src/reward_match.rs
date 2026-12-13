@@ -21,6 +21,25 @@ struct Candidate {
 }
 
 impl RewardIndex {
+    // WFCD can publish a relic before the translation dictionary adds its gear.
+    // Restrict aliases to the full Prime name and a known part, never a partial title.
+    pub fn french_prime_parts(title: &str) -> Vec<String> {
+        let Some((name, suffix)) = title.rsplit_once(" Prime ") else { return vec![] };
+        let parts: &[&str] = match suffix {
+            "Blueprint" => return vec![format!("{name} Prime (Schéma)")],
+            "Chassis Blueprint" => &["Châssis (Schéma)"],
+            "Systems Blueprint" => &["Systèmes (Schéma)"],
+            "Neuroptics Blueprint" => &["Neuroptiques (Schéma)"],
+            "Barrel" => &["Canon"],
+            "Stock" => &["Crosse"],
+            "Receiver" => &["Culasse"],
+            "Handle" => &["Manche", "Garde", "Poignée"],
+            "Blade" => &["Lame"],
+            _ => return vec![],
+        };
+        parts.iter().map(|part| format!("{name} Prime - {part}")).collect()
+    }
+
     pub fn from_catalog(catalog: &Catalog) -> Self {
         Self::with_names(catalog, |_| "")
     }
@@ -51,6 +70,11 @@ impl RewardIndex {
                 }
                 if let Some(id) = item_id {
                     let name = localized_name(id);
+                    if name.is_empty() || name == reward.name || name == id.rsplit('/').next().unwrap_or(id) {
+                        for label in Self::french_prime_parts(&reward.name) {
+                            index.insert(&label, &reward.name, item_id, reward.ducats);
+                        }
+                    }
                     // The basename is a fallback from the presentation catalogue, not a game label.
                     if name != id.rsplit('/').next().unwrap_or(id) {
                         index.insert(name, name, item_id, reward.ducats);

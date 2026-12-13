@@ -9,8 +9,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $OutDir = [IO.Directory]::CreateDirectory($OutDir).FullName
 $all = @(Get-Content -LiteralPath $Labels -Encoding UTF8 -Raw | ConvertFrom-Json | ForEach-Object { $_ })
-if (!$all.Count -or ($all | Where-Object { !$_.id -or !$_.en -or !$_.fr })) {
-    throw 'Missing reward identifier or translation. Check the exported labels.'
+if (!$all.Count -or ($all | Where-Object { !$_.id -or !$_.en })) {
+    throw 'Missing reward identifier or English title.'
 }
 
 function New-RewardFrame([int]$width, [int]$height, [int]$percent, $cards, [string]$language, [int]$offset) {
@@ -69,6 +69,16 @@ function New-RewardFrame([int]$width, [int]$height, [int]$percent, $cards, [stri
 
 $manifest = foreach ($language in 'en','fr') {
     $items = @($all | Where-Object { $_.$language } | Sort-Object id)
+    if ($language -eq 'fr' -and $Mode -eq 'Catalog') {
+        $extra = @(foreach ($missing in $all | Where-Object { !$_.fr }) {
+            if (!$missing.aliases.Count) { throw "No French title or fallback for $($missing.id)" }
+            foreach ($alias in $missing.aliases) {
+                [pscustomobject]@{ id=$missing.id; fr=$alias }
+            }
+        })
+        Write-Output "$($items.Count) translated labels and $($extra.Count) fallback aliases" | Out-Host
+        $items += $extra
+    }
     if (!$items.Count) { throw "No titles for $language" }
     if ($Mode -eq 'Catalog') {
         for ($offset = 0; $offset -lt $items.Count; $offset += 4) {

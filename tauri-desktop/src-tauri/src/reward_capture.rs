@@ -123,7 +123,12 @@ mod tests {
                 for title in [Some(en), fr].into_iter().flatten() {
                     assert_eq!(index.find(title).and_then(|hit| hit.item_id.as_deref()), Some(id), "{title}");
                 }
-                rows.insert(id, serde_json::json!({ "id": id, "en": en, "fr": fr }));
+                let aliases = if fr.is_none() {
+                    RewardIndex::french_prime_parts(en).into_iter()
+                        .filter(|s| index.find(s).and_then(|hit| hit.item_id.as_deref()) == Some(id))
+                        .collect::<Vec<_>>()
+                } else { vec![] };
+                rows.insert(id, serde_json::json!({ "id": id, "en": en, "fr": fr, "aliases": aliases }));
             }
         }
         assert!(!rows.is_empty());
