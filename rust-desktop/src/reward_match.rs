@@ -134,6 +134,24 @@ impl RewardIndex {
         let mut strong = false;
         for raw in readings {
             let Some(title) = normalize(raw) else { continue };
+            // A bright card edge can swallow the P and add a vertical stroke
+            // after Blueprint. Require a second intact reading of name + part.
+            if let Some((name, part)) = title.trim_end_matches(['l', ']'])
+                .strip_suffix(" blueprint").and_then(|s| s.rsplit_once(" rime "))
+            {
+                if name.len() >= 4 && matches!(part, "systems" | "chassis" | "neuroptics") {
+                    let plain = format!("{name} {part} blueprint");
+                    if readings.iter().any(|s| normalize(s).as_deref() == Some(&plain)) {
+                        let candidate = self.names.get(&format!("{name} prime {part} blueprint"))?;
+                        if candidate.ambiguous || candidate.reward.item_id.is_none()
+                            || found.as_ref().is_some_and(|(prior, _)| prior.item_id != candidate.reward.item_id)
+                        { return None; }
+                        found = Some((&candidate.reward, "rime".into()));
+                        confirmed = true;
+                        strong = true;
+                    }
+                }
+            }
             let Some(base) = title.strip_suffix(" blueprint") else { continue };
             let base = base.trim_end_matches(['\'', '\\']);
             for (at, _) in base.match_indices(" p") {
@@ -323,7 +341,7 @@ fn normalize(text: &str) -> Option<String> {
             'ç' => 'c',
             'é' | 'è' | 'ê' | 'ë' => 'e',
             'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
+            'ô' | 'ö' | 'ò' => 'o',
             'ù' | 'û' | 'ü' => 'u',
             'ÿ' => 'y',
             '’' => '\'',
@@ -356,6 +374,10 @@ mod tests {
             index.recover_prime_blueprint(&[a.into(), b.into()]).and_then(|item| item.item_id.as_deref())
         };
         let first = "Fixture Prih€Systems' Blueprint";
+        let edge = "Fixtùre rime Systems Blueprintl";
+        assert_eq!(recover(edge, "Fixture Systems Blueprint"), Some("/Lotus/Systems"));
+        assert_eq!(recover(edge, "Fixture Chassis Blueprint"), None);
+        assert_eq!(recover(edge, edge), None);
         assert_eq!(recover(first, "Fixture P eSystems Blueprint"), Some("/Lotus/Systems"));
         assert_eq!(recover(first, first), None);
         assert_eq!(recover(first, "Fixture PrimChassis Blueprint"), None);

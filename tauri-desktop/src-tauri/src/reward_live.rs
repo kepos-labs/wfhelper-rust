@@ -127,6 +127,7 @@ mod scan_schedule {
     const SHORTCUT_DISPLAY_WINDOW: Duration = Duration::from_secs(20);
     const SETTLE: Duration = Duration::from_millis(650);
     const RETRY: Duration = Duration::from_millis(375);
+    pub(super) const FOCUS_WINDOW: Duration = Duration::from_secs(15);
     const RETRY_WINDOW: Duration = Duration::from_secs(2);
 
     #[derive(Clone, Copy)]
@@ -134,6 +135,8 @@ mod scan_schedule {
         pub(super) trigger: &'static str,
         pub(super) detected: Instant,
         pub(super) next: Instant,
+        pub(super) waiting: bool,
+        first_attempt: Option<Instant>,
     }
 
     impl Scan {
@@ -141,6 +144,8 @@ mod scan_schedule {
             Self {
                 trigger: "journal",
                 detected: now,
+                waiting: false,
+                first_attempt: None,
                 next: now + SETTLE,
             }
         }
@@ -149,6 +154,8 @@ mod scan_schedule {
             Self {
                 trigger: "shortcut",
                 detected: now,
+                waiting: false,
+                first_attempt: None,
                 next: now,
             }
         }
@@ -164,9 +171,22 @@ mod scan_schedule {
             }
         }
 
+        // A temporary focus loss must not consume the OCR retry budget.
+        // Closed and PickerOpened cancel the pending scan in the journal loop.
+        pub(super) fn wait_for_game(self, now: Instant) -> Option<Self> {
+            (self.trigger == "journal" && now < self.detected + FOCUS_WINDOW)
+                .then_some(Self { waiting: true, ..self })
+        }
+
+        pub(super) fn started(mut self, now: Instant) -> Self {
+            self.first_attempt.get_or_insert(now);
+            self.waiting = false;
+            self
+        }
+
         pub(super) fn retry(self, now: Instant) -> Option<Self> {
             let next = now + RETRY;
-            (self.trigger == "journal" && next <= self.detected + RETRY_WINDOW)
+            (self.trigger == "journal" && next <= self.first_attempt.unwrap_or(self.detected) + RETRY_WINDOW)
                 .then_some(Self { next, ..self })
         }
     }
@@ -181,6 +201,20 @@ mod scan_schedule {
             let journal = Scan::journal(start);
             assert_eq!(journal.display_deadline(), None);
             assert!(Scan::shortcut(start).display_deadline().unwrap() > start + WINDOW);
+        }
+
+        #[test]
+        fn focus_can_return_after_the_last_normal_retry() {
+            let now = Instant::now();
+            let scan = Scan::journal(now);
+            let delayed = now + Duration::from_secs(3);
+            assert!(scan.retry(delayed).is_none());
+            let resumed = scan.wait_for_game(delayed).unwrap().started(delayed);
+            assert!(resumed.next <= delayed);
+            assert!(resumed.retry(delayed).is_some());
+            assert!(scan.wait_for_game(now + WINDOW).is_some());
+            assert!(scan.wait_for_game(now + FOCUS_WINDOW).is_none());
+            assert!(Scan::shortcut(now).wait_for_game(now).is_none());
         }
 
         #[test]
@@ -201,7 +235,7 @@ mod scan_schedule {
 
 #[cfg(windows)]
 pub(crate) mod native {
-    use super::scan_schedule::{Scan, WINDOW};
+    use super::scan_schedule::{Scan, FOCUS_WINDOW, WINDOW};
     use super::*;
     use crate::{
         overlay_view::{self, PanelContent},
@@ -684,6 +718,7 @@ pub(crate) mod native {
                         }
                     }
                     RewardSignal::PickerOpened(log_era) => {
+                        candidate = None;
                         let Some(anchor) = foreground_game().map(|anchor| anchor as usize) else {
                             trace(&window, "picker-waiting-for-foreground", serde_json::Value::Null);
                             picker_opening = Some((log_era, Instant::now() + Duration::from_secs(8)));
@@ -691,7 +726,6 @@ pub(crate) mod native {
                         };
                         let now = Instant::now();
                         let attempt = ("relic-picker", now);
-                        candidate = None;
                         relic_picker::prewarm(window.app_handle().clone());
                         picker_era = log_era.or_else(|| {
                             let frame = capture_foreground_game().ok()?;
@@ -801,48 +835,64 @@ pub(crate) mod native {
             }
             if let Some(scheduled) = candidate.filter(|scan| scan.next <= Instant::now()) {
                 candidate = None;
-                let expires = scheduled.detected + WINDOW;
+                let expires = scheduled.detected + if scheduled.trigger == "journal" { FOCUS_WINDOW } else { WINDOW };
                 let attempt = (scheduled.trigger, scheduled.detected);
-                match scan(&window, scheduled, expires) {
-                    Ok((anchor, cards, alignment)) => {
-                        let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
-                            let open = !signals.iter().any(|signal| {
-                                matches!(
-                                    signal,
-                                    RewardSignal::Closed | RewardSignal::PickerOpened(_)
-                                )
-                            });
-                            pending.extend(signals);
-                            open
-                        });
-                        if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
-                            show(
-                                &window,
-                                &flag,
-                                anchor,
-                                cards,
-                                Some(alignment),
-                                expires,
-                                attempt,
-                            );
-                            visible = Some((anchor, scheduled.display_deadline()));
-                        } else {
-                            record(&window, &flag, Outcome::Expired, Some(attempt));
-                        }
+                if Instant::now() >= expires {
+                    record(&window, &flag, Outcome::Expired, Some(attempt));
+                } else if foreground_game().is_none() {
+                    if !scheduled.waiting {
+                        trace(&window, "reward-waiting-for-foreground", serde_json::Value::Null);
                     }
-                    Err(outcome) => {
-                        trace(&window, "capture-outcome", serde_json::json!({
-                            "outcome": outcome,
-                            "trigger": scheduled.trigger,
-                            "elapsed_ms": scheduled.detected.elapsed().as_millis() as u64,
-                        }));
-                        if matches!(outcome, Outcome::Unrecognized | Outcome::CaptureUnavailable)
-                            && foreground_game().is_some()
-                        {
-                            candidate = scheduled.retry(Instant::now());
+                    candidate = scheduled.wait_for_game(Instant::now());
+                    if candidate.is_none() {
+                        record(&window, &flag, Outcome::CaptureUnavailable, Some(attempt));
+                    }
+                } else {
+                    if scheduled.waiting {
+                        trace(&window, "reward-foreground-restored", serde_json::Value::Null);
+                    }
+                    let scheduled = scheduled.started(Instant::now());
+                    match scan(&window, scheduled, expires) {
+                        Ok((anchor, cards, alignment)) => {
+                            let still_open = log.poll(SystemTime::now()).is_ok_and(|signals| {
+                                let open = !signals.iter().any(|signal| {
+                                    matches!(
+                                        signal,
+                                        RewardSignal::Closed | RewardSignal::PickerOpened(_)
+                                    )
+                                });
+                                pending.extend(signals);
+                                open
+                            });
+                            if still_open && flag.load(Ordering::Acquire) && Instant::now() < expires {
+                                show(
+                                    &window,
+                                    &flag,
+                                    anchor,
+                                    cards,
+                                    Some(alignment),
+                                    expires,
+                                    attempt,
+                                );
+                                visible = Some((anchor, scheduled.display_deadline()));
+                            } else {
+                                record(&window, &flag, Outcome::Expired, Some(attempt));
+                            }
                         }
-                        if candidate.is_none() {
-                            record(&window, &flag, outcome, Some(attempt));
+                        Err(outcome) => {
+                            trace(&window, "capture-outcome", serde_json::json!({
+                                "outcome": outcome,
+                                "trigger": scheduled.trigger,
+                                "elapsed_ms": scheduled.detected.elapsed().as_millis() as u64,
+                            }));
+                            if matches!(outcome, Outcome::CaptureUnavailable) && foreground_game().is_none() {
+                                candidate = scheduled.wait_for_game(Instant::now());
+                            } else if matches!(outcome, Outcome::Unrecognized | Outcome::CaptureUnavailable) {
+                                candidate = scheduled.retry(Instant::now());
+                            }
+                            if candidate.is_none() {
+                                record(&window, &flag, outcome, Some(attempt));
+                            }
                         }
                     }
                 }
