@@ -2,12 +2,16 @@
 
 Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.1](https://github.com/WFHelper/WFHelper/tree/v2.1.1) porte l’interface vers **Tauri 2 et Svelte**, avec les modèles et les accès aux données en Rust.
 
+## Pré-release 0.1.7 · Inventaire, valorisation et confort
+
+La [pré-release 0.1.7](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.7) améliore la fraîcheur de l’inventaire, mémorise les préférences d’affichage et harmonise la valorisation entre l’Inventaire, le Tableau de bord et les Reliques. Consultez les [notes de pré-release](docs/versions/0.1.7.md) et le [journal des changements](CHANGELOG.md).
+
 ## Installation
 
-Téléchargez la [préversion 0.1.6 — Résilience et parité](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.6) pour votre système. Consultez le [journal des changements](CHANGELOG.md) et les [notes de préversion](docs/versions/0.1.6.md). Retrouvez les versions publiées dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
+Téléchargez la pré-release pour votre système. Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la pré-release.
 
-- **Windows x64** utilise `WFHelper-Rust-0.1.6-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
-- **Linux x64** utilise `WFHelper-Rust-0.1.6-linux-amd64.deb` ou `WFHelper-Rust-0.1.6-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
+- **Windows x64** utilise [l’installateur 0.1.7](https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.7/WFHelper-Rust-0.1.7-windows-x64-setup.exe) et WebView2. L’installateur est non signé.
+- **Linux x64** utilise le [paquet DEB 0.1.7](https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.7/WFHelper-Rust-0.1.7-linux-amd64.deb) ou l’[AppImage 0.1.7](https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.7/WFHelper-Rust-0.1.7-linux-amd64.AppImage). Les deux formats sont testés sous Ubuntu 22.04.
 
 La branche `main` est la référence de WFHelper Rust. Les candidats sont testés sur `rust/test-electron-reuse`. Les tags `rust-v*` identifient les versions Rust publiées.
 
@@ -42,12 +46,12 @@ Le relevé d’un profil associé peut être rouvert hors ligne après redémarr
 
 ## Fonctionnalités et parité
 
-La préversion reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écart principal » signale ce qui reste à couvrir. Le relevé par vue distingue les comparaisons visuelles, les scénarios empaquetés et les essais en jeu. [Plan et preuves de parité](https://github.com/kepos-labs/wfhelper-rust/blob/rust-v0.1.6/docs/superpowers/plans/2026-12-08-parite-visuelle-toutes-les-vues.md)
+La pré-release reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écart principal » signale ce qui reste à couvrir. Le relevé par vue distingue les comparaisons visuelles, les scénarios empaquetés et les essais en jeu. [Plan et preuves de la 0.1.7](https://github.com/kepos-labs/wfhelper-rust/blob/3fb8245d55a8a6691517f5ab8a232ffa76abda91/docs/superpowers/plans/2026-12-14-inventaire-valorisation.md)
 
 | Catégorie | Disponible dans la préversion | Écart principal |
 |---|---|---|
 | Tableau de bord | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
-| Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, rangs de mods, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
+| Inventaire | Recherche, liste et cartes, favoris partagés avec le Marché, cotations des mods et Arcanes par rang, ducats, éclats d’Archonte par Warframe, fiches et sources Wiki. Les ensembles complets sont évalués séparément de leurs pièces. | Certaines catégories et fiches restent différentes de la référence Electron. |
 | Fonderie | Recettes, réservation des composants déjà fabriqués, composants imbriqués, fabrications en cours, objectifs et liste à récolter. | Couverture des recettes et cas particuliers. |
 | Maîtrise | Collection en cartes, progression, fiches des ensembles échangeables, feuille de route avec coût des prérequis, objectifs avec sous-recettes et couverture des besoins communs, Codex et Incarnon. | La présentation des cartes d’objectif et de la feuille de route diffère encore. L’inventaire Sainan seul ne signale pas les changements de compte. |
 | Statistiques | Grille de graphiques, choix des périodes et ressources, soldes, variations et export. | Collecte en conditions réelles et validation des changements de jour. |
