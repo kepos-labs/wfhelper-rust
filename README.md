@@ -4,12 +4,12 @@ Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.
 
 ## Installation
 
-**0.1.6 — Résilience et parité** est en cours de validation sur la branche de test. Consultez le [journal des changements](CHANGELOG.md) et les [notes de préversion](docs/versions/0.1.6.md). Retrouvez les versions publiées dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
+Téléchargez la [préversion 0.1.6 — Résilience et parité](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.6) pour votre système. Consultez le [journal des changements](CHANGELOG.md) et les [notes de préversion](docs/versions/0.1.6.md). Retrouvez les versions publiées dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.
 
 - **Windows x64** utilise `WFHelper-Rust-0.1.6-windows-x64-setup.exe` et WebView2. L’installateur est non signé.
 - **Linux x64** utilise `WFHelper-Rust-0.1.6-linux-amd64.deb` ou `WFHelper-Rust-0.1.6-linux-amd64.AppImage`. Les deux formats sont testés sous Ubuntu 22.04.
 
-La branche `main` est la référence de WFHelper Rust. Le candidat est testé sur `rust/test-electron-reuse`. Les tags `rust-v*` identifient les versions Rust publiées.
+La branche `main` est la référence de WFHelper Rust. Les candidats sont testés sur `rust/test-electron-reuse`. Les tags `rust-v*` identifient les versions Rust publiées.
 
 Dans **Réglages → À propos**, vous pouvez rechercher manuellement une nouvelle version pour votre format de paquet. L’application vous indique le résultat et vous laisse lancer le téléchargement.
 
@@ -17,7 +17,7 @@ Dans **Réglages → À propos**, vous pouvez rechercher manuellement une nouvel
 
 Warframe ne fournit pas d’API locale d’inventaire. Au premier lancement, l’assistant permet de régler l’apparence et la taille du texte, puis de choisir la source du stock.
 
-- **warframe-api-helper**, sous Windows x64. Choisissez **Télécharger le helper** dans l’assistant. WFHelper Rust télécharge l’exécutable officiel 1.1.2 de Sainan et vérifie son empreinte SHA-256 avant de l’enregistrer. Ouvrez ensuite son dossier, lancez le helper pendant que Warframe est ouvert, puis choisissez **Suivre l’instantané**. Le helper lit la mémoire du jeu et produit un `inventory.json` par lancement. En mode suivi, le candidat Rust consulte l’export le plus récent dans le dossier du helper Rust ou dans celui de WFHelper Electron. Le lien vers les versions officielles reste disponible.
+- **warframe-api-helper**, sous Windows x64. Choisissez **Télécharger le helper** dans l’assistant. WFHelper Rust télécharge l’exécutable officiel 1.1.2 de Sainan et vérifie son empreinte SHA-256 avant de l’enregistrer. Ouvrez ensuite son dossier, lancez le helper pendant que Warframe est ouvert, puis choisissez **Suivre l’instantané**. Le helper lit la mémoire du jeu et produit un `inventory.json` par lancement. En mode suivi, WFHelper Rust consulte l’export le plus récent dans le dossier du helper Rust ou dans celui de WFHelper Electron. Le lien vers les versions officielles reste disponible.
 - **Importer un JSON**. Sélectionnez un instantané d’inventaire compatible déjà disponible sur votre appareil.
 - **Importer le cache AlecaFrame**. Sélectionnez le fichier local `lastData.dat`. WFHelper Rust suit les mises à jour du fichier et conserve le dernier inventaire valide si une réécriture est incomplète.
 - **Continuer sans inventaire**. Le Monde et les offres publiques du Marché restent accessibles. Les quantités possédées et les calculs de stock dans Reliques, Fonderie et Maîtrise nécessitent un inventaire.
@@ -42,9 +42,9 @@ Le relevé d’un profil associé peut être rouvert hors ligne après redémarr
 
 ## Fonctionnalités et parité
 
-Le candidat reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écart principal » signale ce qui reste à couvrir. Le relevé par vue distingue les comparaisons visuelles, les scénarios empaquetés et les essais en jeu. [Plan et preuves de parité](docs/superpowers/plans/2026-12-08-parite-visuelle-toutes-les-vues.md)
+La préversion reprend les parcours de WFHelper Electron 2.1.1. La colonne « Écart principal » signale ce qui reste à couvrir. Le relevé par vue distingue les comparaisons visuelles, les scénarios empaquetés et les essais en jeu. [Plan et preuves de parité](docs/superpowers/plans/2026-12-08-parite-visuelle-toutes-les-vues.md)
 
-| Catégorie | Disponible dans le candidat | Écart principal |
+| Catégorie | Disponible dans la préversion | Écart principal |
 |---|---|---|
 | Tableau de bord | Cycles, fissures, Baro, Fonderie, historiques, valeur de stock en cache et objectifs de Maîtrise. | Options et détachement par widget. Les alertes reposent sur les offres observées dans l’application. |
 | Inventaire | Recherche, liste et cartes, ensembles Prime, exemplaires modulaires, rangs de mods, réserves et liens Marché/Wiki. | Couverture des catégories, des icônes et de la valeur du stock. |
