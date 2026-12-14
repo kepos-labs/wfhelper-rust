@@ -44,7 +44,7 @@ Utiliser les mécanismes de stockage existants. Éviter de conserver les recherc
 | [x] 2.3 | Valoriser les ensembles complets par leur référence commerciale exacte. Montrer séparément la somme des pièces. | Une recette demandant deux exemplaires du même composant produit le bon nombre d’ensembles. Le patrimoine ne compte pas à la fois un ensemble virtuel et ses composants. Conserver les réservations. |
 | [x] 2.4 | Réutiliser les données d’éclats de Maîtrise pour les cartes et fiches des Warframes. | Deux exemplaires d’une Warframe peuvent porter des éclats différents. Conserver couleur, variante Tauforgé et emplacement si disponibles. Distinguer stock libre et installé. |
 | [x] 2.5 | Raccorder Ressources au Wiki et aux sources de butin déjà connues. | Vérifier deux objets homonymes, une source inconnue et le retour à la recherche et à la page d’origine. |
-| [ ] 2.6 | Harmoniser les fiches et actions d’objet sur les dix catégories, en réutilisant les éléments communs et en chargeant le détail à la demande. | Comparer Tout, Pièces, Reliques, Mods, Arcanes, Ensembles, Équipement, Compagnons, Ressources et Divers. En cartes et en liste si disponibles, vérifier identité, illustration, quantité, badges, prix, liens et retour du focus. |
+| [x] 2.6 | Harmoniser les fiches et actions d’objet sur les dix catégories, en réutilisant les éléments communs et en chargeant le détail à la demande. | Comparer Tout, Pièces, Reliques, Mods, Arcanes, Ensembles, Équipement, Compagnons, Ressources et Divers. En cartes et en liste si disponibles, vérifier identité, illustration, quantité, badges, prix, liens et retour du focus. |
 
 ## 0.1.7 · Lot 3 — Cohérence des prix
 
@@ -53,20 +53,20 @@ Le travail sur le tableau de bord peut commencer en parallèle du lot 1. Les tes
 | Suivi | Travail | Validation attendue |
 | --- | --- | --- |
 | [x] 3.1 | Raccorder `DashboardInventoryValue.svelte` aux piles par rang et au calcul de `inventoryValue.js` sur une même révision de stock. | Sur un jeu fictif de trois R0 à 3 PL, un R5 à 6 PL et un R1 inconnu, les deux vues indiquent au moins 15 PL et un rang sans prix à périmètre identique. |
-| [ ] 3.2 | Harmoniser Inventaire et Reliques pour un même objet, rang, source et instant. | Comparer les prix unitaires et les ducats sur les mêmes identifiants. Vérifier séparément la valeur attendue d’une relique pondérée par les chances et la taille de l’escouade. |
+| [x] 3.2 | Harmoniser Inventaire et Reliques pour un même objet, rang, source et instant. | Comparer les prix unitaires et les ducats sur les mêmes identifiants. Vérifier séparément la valeur attendue d’une relique pondérée par les chances et la taille de l’escouade. |
 | [x] 3.3 | Afficher la date d’observation de la cotation quand elle est connue. | Une réponse HTTP 304, un redémarrage ou une lecture du cache ne rajeunit ni les prix ni l’inventaire. Distinguer ventes conclues et offres en direct. |
-| [ ] 3.4 | Partager les règles d’expiration et d’absence de données. | Un prix manquant ou expiré ne devient jamais zéro. Un zéro confirmé reste identifiable. Un total incomplet est signalé, le ratio sans prix reste inconnu et les ducats valides restent visibles. |
-| [ ] 3.5 | Vérifier le redémarrage hors connexion et la reprise en ligne. | Tester cache antérieur, cache valide, expiré, corrompu et absent. Garder les valeurs encore valides, puis actualiser sans duplication ni perte des préférences. |
+| [x] 3.4 | Partager les règles d’expiration et d’absence de données. | Un prix manquant ou expiré ne devient jamais zéro. Un zéro confirmé reste identifiable. Un total incomplet est signalé, le ratio sans prix reste inconnu et les ducats valides restent visibles. |
+| [x] 3.5 | Vérifier le redémarrage hors connexion et la reprise en ligne. | Tester cache antérieur, cache valide, expiré, corrompu et absent. Garder les valeurs encore valides, puis actualiser sans duplication ni perte des préférences. |
 
 ## 0.1.7 · Lot 4 — Validation du candidat unique
 
 - [ ] **4.1 Comparaison visuelle.** Rejouer les parcours touchés dans Electron et Tauri avec la même langue, le même thème et les mêmes données fictives. Vérifier survol, clavier, défilement, détails, retour et relance.
-- [ ] **4.2 Tailles.** Vérifier au minimum 860, 1 136 et 1 700 px de largeur avec barre latérale dépliée et réduite. Consigner les débordements, textes rognés et actions inaccessibles.
+- [x] **4.2 Tailles.** Vérifier au minimum 860, 1 136 et 1 700 px de largeur avec barre latérale dépliée et réduite. Consigner les débordements, textes rognés et actions inaccessibles.
 - [ ] **4.3 Inventaire.** Tester installation vierge, inventaire valide vide, ancien, désactivé, absent, invalide puis rétabli. Simuler un changement de fichier pendant une lecture. Rejouer les régressions des lots A et B du plan du 12 décembre.
-- [ ] **4.4 Données publiques.** Utiliser le vrai catalogue signé et le VPS avec un profil synthétique. Vérifier téléchargement initial, réutilisation conditionnelle, expiration, panne et retour en ligne. Contrôler les ducats sur les pièces Prime de la génération réellement testée.
+- [x] **4.4 Données publiques.** Utiliser le vrai catalogue signé et le VPS avec un profil synthétique. Vérifier téléchargement initial, réutilisation conditionnelle, expiration, panne et retour en ligne. Contrôler les ducats sur les pièces Prime de la génération réellement testée.
 - [ ] **4.5 Performances.** Comparer la base et le candidat optimisés sur le même poste, même stock et même cache. Mesurer sur trois ouvertures le délai jusqu’aux cartes utilisables, la mémoire privée de l’arbre de processus au repos puis après défilement et le poids installé. Documenter les écarts, notamment toute hausse durable.
 - [ ] **4.6 Paquets.** Sur un seul SHA de test, vérifier [Windows NSIS](../../../.github/workflows/tauri-windows.yml) et [Linux DEB/AppImage](../../../.github/workflows/tauri-linux.yml). Inclure première installation, migration depuis 0.1.6, contrôle historique depuis 0.1.5, relance et mode hors ligne. Conserver les liens des exécutions. Après correction, relancer les deux recettes sur le nouveau SHA.
-- [ ] **4.7 Documentation.** Préparer README, CHANGELOG et notes 0.1.7 avec limites et migrations. Vérifier les numéros de version et les liens avant de figer le candidat. À la publication autorisée, vérifier le README de main.
+- [x] **4.7 Documentation.** Préparer README, CHANGELOG et notes 0.1.7 avec limites et migrations. Vérifier les numéros de version et les liens avant de figer le candidat. À la publication autorisée, vérifier le README de main.
 
 Contrôles locaux depuis `tauri-desktop/`, puis vérification des parcours natifs sur le binaire réellement produit.
 
@@ -107,3 +107,17 @@ Ces deux préversions reprennent chacune les contrôles du lot 4 sur leur propre
 | `9b80bcdc` | 1.4–1.7 | Edge, 1 250 × 850, IPC simulés. Raccourci Fonderie prioritaire, périodes distinctes, journée glissante, Rivens voilés visibles avec préférences incompatibles, stockage corrompu et bloqué. | Contrôler la migration des profils. |
 | `02fae813` et `33180425` | 1.3, 2.1–2.6, 3.1–3.4 | Edge, 1 136 × 850, dix catégories sur données synthétiques, retours Wiki et focus. Windows natif, deux Mag avec éclats distincts, Axi A1 exceptionnelle, favori Ash visible au Marché, ensemble et somme des pièces distincts. Quatre composants Ash ont les mêmes prix, dates et ducats dans les réponses Inventaire et Reliques. Tests de valorisation par rang, expiration et absence de double compte. | Comparer les fiches à Electron et contrôler la reprise hors ligne sur le candidat. |
 | `d3217f25` | 4.6 | Ajout des empreintes des trois paquets publics 0.1.6 aux recettes. | Attendre les résultats des deux plateformes sur le même SHA. |
+
+### Contrôles du candidat Windows du 14 décembre
+
+Application `9d2fc9cd`, puis tests seuls `7413092b`. Exécutable Windows GNU optimisé de 52 298 543 octets, empreinte SHA-256 `3cc50d134880a0bbb8e741be85c539dc8a61cca81cf86069de9df41ac16db036`. Le premier passage Windows sur `f1306fd5` a détecté une recette de cache courant restée en v1. Le scénario de cache frais utilise maintenant la v3 et conserve son assertion réseau. La migration des formats v1 et v2 reste contrôlée séparément.
+
+| Critères | Résultat et limites |
+| --- | --- |
+| 1.1–1.2 et 4.3 | Binaire natif, compte fictif, relevé Electron vieux de six jours, fichier Rust tronqué, stock vide valide, désactivation puis réactivation. Contrôle séparé de la synchronisation sans événement sous Edge. Premier démarrage sur paquet à vérifier. |
+| 2.1–2.6 | Sous Edge avec IPC simulés, dix groupes, 19 retours de fiches et deux reliques inconnues, cartes et liste, retour Wiki et focus après retrait du dernier favori. En natif, favori Ash dans Marché, Axi A1 exceptionnelle avec récompenses, deux Mag, Arcane Égide R0 et R5, comparaison de l’ensemble Ash Prime et des pièces. |
+| 3.1–3.5 | Prix et ducats identiques entre réponses Inventaire et Reliques pour quatre composants Ash. Sur cache chaud relu hors ligne, Tableau de bord et Inventaire affichent 78 PL et 340 ducats. Pour les caches expiré, corrompu et absent, les deux affichent « Inconnu » et 340 ducats. Tests séparés de reprise, d’expiration par rang et de réponse 304. |
+| 4.1–4.2 | Grille comparée à 1 136 px aux captures Electron avec les mêmes douze schémas et quantités. Trois colonnes, cartes Rust de 249 × 217 px. Langues et données de prix différentes. Aucun débordement horizontal constaté pour cette grille à 860, 1 136 et 1 700 px avec barre dépliée ou réduite. |
+| 4.4 | Relevé public des prix, catalogue signé et téléchargement vérifié du helper sans exécution. Le test de réponse conditionnelle 304 utilise un serveur local. |
+| 4.5 | Trois lancements alternés par version, douze schémas, profil isolé, même cache et débogage WebView2, sept processus. Médianes base puis candidat, premier affichage des cartes 2,035 puis 2,179 s, mémoire privée engagée 340,29 puis 341,69 Mio et après défilement 342,82 puis 344,49 Mio. Exécutable seul en hausse de 199 122 octets. Les temps individuels varient de 0,98 à 2,19 s. Aucune conclusion de gain. Poids du paquet installé à vérifier. |
+| 4.7 | README, journal des changements, notes et versions des manifestes préparés. Le téléchargement public cible encore la dernière version publiée. |
