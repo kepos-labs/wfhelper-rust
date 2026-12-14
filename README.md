@@ -2,6 +2,12 @@
 
 Compagnon Warframe non officiel pour Windows et Linux. Ce fork de [WFHelper 2.1.1](https://github.com/WFHelper/WFHelper/tree/v2.1.1) porte l’interface vers **Tauri 2 et Svelte**, avec les modèles et les accès aux données en Rust.
 
+## Candidat 0.1.7 · Inventaire, valorisation et confort
+
+La [version en préparation](docs/versions/0.1.7.md) indique l’âge du stock dans la barre d’état. Cliquez dessus pour voir dans **Réglages → Général** quel fichier a fourni les données. Un fichier ancien peut rester lisible même si le jeu a été relancé depuis.
+
+Dans **Inventaire**, le filtre Favoris reprend les références du Marché. Les mods et les Arcanes affichent les prix par rang connu. Le prix d’un ensemble complet se compare à celui des pièces séparées. Seuls les objets physiques participent au total du stock.
+
 ## Installation
 
 Téléchargez la [préversion 0.1.6 — Résilience et parité](https://github.com/kepos-labs/wfhelper-rust/releases/tag/rust-v0.1.6) pour votre système. Consultez le [journal des changements](CHANGELOG.md) et les [notes de préversion](docs/versions/0.1.6.md). Retrouvez les versions publiées dans les [Releases de Kêpos Labs](https://github.com/kepos-labs/wfhelper-rust/releases). Vérifiez le paquet avec le fichier `SHA256SUMS.txt` joint à la préversion.

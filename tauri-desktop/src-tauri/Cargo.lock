@@ -4666,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "wfhelper-tauri"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "chrono",
  "ed25519-dalek",
