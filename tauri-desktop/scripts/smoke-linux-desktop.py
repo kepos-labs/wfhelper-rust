@@ -470,7 +470,7 @@ if mode == "foundry-set":
     sys.exit(0)
 
 if mode in {"upgrade-before", "upgrade-baseline-restart", "upgrade-after"}:
-    modern_layout = mode == "upgrade-after" or os.environ.get("WFHELPER_UPGRADE_FROM") == "0.1.5"
+    modern_layout = mode == "upgrade-after" or os.environ.get("WFHELPER_UPGRADE_FROM") in {"0.1.5", "0.1.6"}
     if mode == "upgrade-before":
         skip_inventory = find(window, "the baseline no-inventory button",
                               lambda role, name: role in BUTTON_ROLES and name == "Continuer sans inventaire",

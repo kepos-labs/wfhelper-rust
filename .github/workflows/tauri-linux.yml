@@ -625,7 +625,7 @@ jobs:
             exit 1
           fi
 
-      - name: Preserve Linux profiles when upgrading from 0.1.1 and 0.1.5
+      - name: Preserve Linux profiles when upgrading from 0.1.1, 0.1.5 and 0.1.6
         if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
@@ -720,3 +720,6 @@ jobs:
           verify_upgrade 0.1.5 \
             924025376729d0e36d67f9279fe369935e0e1d0d4acb6ebe46991908588cee35 \
             d6ea9eead69876ecba12fa1cb42d9a27a5218f6ef3eb7ed85e363c4bdc563040
+          verify_upgrade 0.1.6 \
+            6c4b6049af3367bdaceba31d71d42bad7ef28b54787a5ef532fa3f00284deb8b \
+            b828668af20aa544dcb159e96ff679ef7678e3a2c0611fcc52b689dd4a57f965
