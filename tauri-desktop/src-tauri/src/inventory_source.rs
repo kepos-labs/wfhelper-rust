@@ -15,6 +15,7 @@ const SETTINGS_LIMIT: u64 = 64 * 1024;
 #[derive(Serialize)]
 pub(crate) struct Source {
     path: Option<String>,
+    accepted_path: Option<String>,
     automatic: bool,
     aleca: bool,
     configured: bool,
@@ -114,6 +115,9 @@ fn source(library: &Library, warning: Option<String>) -> Source {
         (None, _) => SourceState::Unavailable,
     };
     Source {
+        accepted_path: library.inventory.source_path()
+            .filter(|_| !library.inventory_disabled)
+            .map(|path| path.to_string_lossy().into_owned()),
         path: (!library.inventory_disabled)
             .then(|| library.inventory_override.clone().or_else(default_inventory_path))
             .flatten()
@@ -224,10 +228,9 @@ mod tests {
         assert!(matches!(source(&library, None).state, SourceState::Ready));
         fs::write(&path, br#"{"MiscItems":["#).unwrap();
         let warning = refresh_inventory(&mut library).err();
-        assert!(matches!(
-            source(&library, warning).state,
-            SourceState::Previous
-        ));
+        let previous = source(&library, warning);
+        assert!(matches!(previous.state, SourceState::Previous));
+        assert_eq!(previous.accepted_path.as_deref(), path.to_str());
         fs::remove_file(path).unwrap();
     }
 

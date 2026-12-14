@@ -1,5 +1,6 @@
 <script>
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { inventoryFreshness, inventoryOrigin } from './inventoryFreshness.js';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import SettingsAppearance from './SettingsAppearance.svelte';
   import SettingsOverlays from './SettingsOverlays.svelte';
@@ -24,7 +25,8 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus } = $props();
+  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus,
+    focusSource = $bindable(false), statusTime = Date.now(), onInventorySource = () => {} } = $props();
   const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire et Maîtrise'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const categoryKey = 'wfhelper-rust:settings-category';
@@ -47,6 +49,30 @@
   const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner
     || overlayLayout?.percent !== savedLayout?.percent || overlayLayout?.opacity !== savedLayout?.opacity);
   let inventory = $state.raw(null);
+  let helper = $state.raw(null);
+  let sourceHeading = $state(null);
+  const freshness = $derived(inventoryFreshness(inventory, statusTime));
+
+  $effect(() => {
+    if (!focusSource) return;
+    focusSource = false;
+    untrack(() => selectCategory('general'));
+    tick().then(() => {
+      sourceHeading?.focus({ preventScroll: true });
+      sourceHeading?.scrollIntoView({ block: 'center' });
+    });
+  });
+
+  function acceptSource(source) {
+    inventory = source;
+    onInventorySource(source);
+  }
+
+  async function checkHelper() {
+    if (!windows) return;
+    try { helper = await invoke('api_helper_install_status'); }
+    catch { helper = null; }
+  }
   let path = $state('');
   let inventoryBusy = $state(false);
   let pickerOpen = $state(false);
@@ -73,7 +99,7 @@
     if (next !== 'none') return;
     inventoryBusy = true;
     try {
-      inventory = await invoke('set_inventory_disabled', { disabled: true });
+      acceptSource(await invoke('set_inventory_disabled', { disabled: true }));
       path = '';
     } catch (reason) {
       inventoryError = String(reason);
@@ -116,6 +142,7 @@
   onMount(() => {
     invoke('about_versions').then((value) => { if (!destroyed) versions = value; }).catch(() => {});
     if (windows) void loadOverlayLayout(overlayPanel);
+    void checkHelper();
   });
 
   $effect(() => {
@@ -130,7 +157,8 @@
       inventoryError = '';
       inventoryStatus = '';
     }
-    try { inventory = await invoke('inventory_source'); }
+    if (clearFeedback) void checkHelper();
+    try { acceptSource(await invoke('inventory_source')); }
     catch (reason) { inventoryError = String(reason); }
     finally { inventoryBusy = false; }
   }
@@ -147,7 +175,7 @@
     inventoryError = '';
     inventoryStatus = '';
     try {
-      inventory = await invoke('change_inventory_source', { path: value });
+      acceptSource(await invoke('change_inventory_source', { path: value }));
       path = '';
       inventoryStatus = inventory.state === 'ready'
         ? 'Source enregistrée. Inventaire chargé.'
@@ -181,7 +209,7 @@
     try {
       const saved = await invoke('export_inventory');
       if (saved) {
-        inventory = saved.source;
+        acceptSource(saved.source);
         const label = saved.previous_snapshot ? 'Dernier instantané valide exporté' : 'Inventaire exporté';
         exportStatus = `${label} · ${saved.file_name}`;
       }
@@ -294,7 +322,7 @@
     <SettingsBehavior />
     <article aria-labelledby="general-inventory">
       <div class="general-title">
-        <h2 id="general-inventory">Inventaire</h2>
+        <h2 id="general-inventory" bind:this={sourceHeading} tabindex="-1">Inventaire</h2>
         <button type="button" aria-label="À propos des sources" aria-expanded={sourceHelp}
           aria-controls="general-source-help" onclick={() => { sourceHelp = !sourceHelp; }}>i</button>
       </div>
@@ -319,6 +347,22 @@
         </div>
       </div>
       {#if inventory?.disabled}<p>Le suivi des objets est suspendu. Les données du Monde restent disponibles.</p>{/if}
+      {#if inventory && !inventory.disabled}
+        <div class="source-check" data-setting="inventory-freshness">
+          <div class="general-row">
+            <div><strong>{freshness.label}</strong>
+              {#if freshness.date}<small>{freshness.date} · {inventoryOrigin(inventory)}</small>{/if}
+            </div>
+            <button type="button" disabled={sourceBusy} onclick={() => refreshInventorySource()}>Vérifier</button>
+          </div>
+          {#if windows && inventory.automatic}
+            <p>{helper?.installed ? 'Helper Rust ' + helper.version + ' vérifié'
+              : helper?.available ? 'Helper Rust absent ou non vérifié'
+              : helper ? 'Helper indisponible sur cette plateforme' : 'État du helper inconnu'}</p>
+            <p>Le suivi relit le fichier quand il change. Vérifier la source ne lance pas le helper.</p>
+          {/if}
+        </div>
+      {/if}
       {#if inventory?.warning}<p class="notice">{inventory.warning}</p>{/if}
       {#if inventoryStatus}<p role="status">{inventoryStatus}</p>{/if}
       {#if inventoryError}<p class="notice" role="alert">{inventoryError}</p>{/if}
@@ -346,6 +390,9 @@
       : inventory.aleca ? 'Cache local AlecaFrame' : 'Fichier JSON personnalisé'}</p>
     {#if !inventory.disabled}
       <code>{inventory.path ?? 'Chemin indisponible'}</code>
+      {#if inventory.accepted_path && inventory.accepted_path !== inventory.path}
+        <p>Dernier fichier valide</p><code>{inventory.accepted_path}</code>
+      {/if}
       <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
     {/if}
     {#if inventory.last_import}<p>Instantané du {new Date(inventory.last_import * 1000).toLocaleString('fr-FR')}</p>{/if}
@@ -435,6 +482,9 @@
 {/if}
 
 <style>
+  .source-check { border-block: 1px solid var(--border); padding-block-end: .4rem; }
+  .source-check strong { color: var(--text); }
+  .source-check p { margin: .2rem 0; }
   .general-settings { columns: 3 400px; column-gap: .85rem; max-width: 1320px; }
   .general-settings article { break-inside: avoid; margin-block-end: .85rem; padding: 17px; border-radius: 13px; border: 1px solid var(--border); background: var(--panel); }
   .general-settings h2 { margin: 0 0 .625rem; font: 600 max(16px, 1rem)/1.45 var(--electron-display); letter-spacing: .03em; }

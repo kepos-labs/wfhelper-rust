@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { inventoryFreshness, inventoryOrigin } from './inventoryFreshness.js';
   import { readOverlayDetection } from './overlayDetection.js';
   import { focusViewSearch } from './searchFocus.js';
   import { availableBaroWishes, BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
@@ -141,25 +142,26 @@
     Réglages: NAV_ICON_URLS.settings,
   };
   let sidebarStatus = $state('');
-  let inventoryState = $state(null);
+  let inventorySource = $state.raw(null);
+  let statusTime = $state(Date.now());
+  let focusSource = $state(false);
   let inventoryFileChanges = $state(0);
   let catalogStatus = $state.raw(null);
   const catalogRevision = $derived(catalogStatus?.etag ?? null);
   let statusRequest = null;
-  const inventoryStatus = $derived({
-    ready: 'Inventaire chargé',
-    previous: 'Dernier inventaire valide conservé',
-    unavailable: 'Inventaire indisponible',
-    disabled: 'Sans inventaire',
-  }[inventoryState] ?? '');
+  const inventoryStatus = $derived(inventoryFreshness(inventorySource, statusTime));
+  function displaySource(source) {
+    inventorySource = source;
+    statusTime = Date.now();
+  }
 
   function updateInventoryStatus() {
     if (statusRequest) return statusRequest;
     statusRequest = invoke('inventory_source').then(result => {
-      inventoryState = result?.disabled ? 'disabled' : result?.state ?? null;
+      displaySource(result);
       return result;
     }).catch(() => {
-      if (inventoryState !== 'disabled') inventoryState = 'unavailable';
+      if (!inventorySource?.disabled) displaySource({ state: 'unavailable' });
       return null;
     }).finally(() => { statusRequest = null; });
     return statusRequest;
@@ -352,6 +354,7 @@
     if (name !== 'Wiki') wikiQuery = null;
     if (name !== 'Fonderie') foundryTab = null;
     if (name !== 'Maîtrise') masteryTab = null;
+    if (name !== 'Réglages') focusSource = false;
     view = name;
     if (name === 'Reliques') refresh(true);
     refreshVisibleWorld();
@@ -814,7 +817,7 @@
     {:else if view === 'Réglages'}
       {#await import('./Settings.svelte') then { default: Settings }}
         {#key inventorySetup === 'settings'}
-          <Settings data={world} refresh={refreshWorld} onSources={showItemSources} onLanguageChange={invalidateRelicLabels}
+          <Settings bind:focusSource {statusTime} onInventorySource={displaySource} data={world} refresh={refreshWorld} onSources={showItemSources} onLanguageChange={invalidateRelicLabels}
             openInventorySetup={() => { inventorySetup = 'settings'; }}
             {sidebar} {applySidebar} {inventoryFileChanges} {catalogStatus} />
         {/key}
@@ -1084,7 +1087,11 @@
     {/if}
   </main>
   <footer class="app-status">
-    <span class="inventory-status">{inventoryStatus}</span>
+    <button type="button" class="inventory-status" data-state={inventoryStatus.state}
+      title={[inventoryOrigin(inventorySource), inventoryStatus.date, 'Ouvrir les réglages de l’inventaire'].filter(Boolean).join(' · ')}
+      onclick={() => { navigate('Réglages'); if (view === 'Réglages') focusSource = true; }}>
+      {inventoryStatus.label}
+    </button>
     <NotificationHistory />
     <UpdateCheck compact />
     <span>v{appManifest.version}</span>

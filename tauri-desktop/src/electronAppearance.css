@@ -41,7 +41,18 @@
   color: light-dark(#576274, #8d9ab3);
   font: 400 max(12px, .85rem)/1.35 "Segoe UI", system-ui, sans-serif;
 }
-.inventory-status { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app-status .inventory-status {
+  min-inline-size: 0; margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font: inherit; color: inherit; padding: 0 .25rem; border: 0; background: none;
+}
+.inventory-status::before {
+  content: ''; display: inline-block; inline-size: .5rem; block-size: .5rem;
+  margin-inline-end: .4rem; border-radius: 50%; background: currentColor;
+}
+.inventory-status[data-state="ready"]::before { background: var(--success); }
+.app-status .inventory-status:is([data-state="old"], [data-state="unknown"], [data-state="previous"]) { color: light-dark(#855300, #efbe56); }
+.app-status .inventory-status[data-state="unavailable"] { color: light-dark(#a11a26, #ff9595); }
+.app-status .inventory-status:hover { text-decoration: underline; }
 .app-sidebar {
   position: sticky;
   inset-block-start: 0;
