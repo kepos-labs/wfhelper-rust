@@ -141,7 +141,20 @@ async function click(selector, label) {
   `));
 }
 
-const clickView = name => click('nav button', name);
+async function clickView(name) {
+  await click('nav button', name);
+  if (name !== 'Inventaire') return;
+  await waitFor('Inventory table with all groups', () => evaluate(`
+    (() => {
+      const all = document.querySelector('.inventory-toolbar .eras button');
+      if (!all || all.textContent.trim() !== 'Tout') return false;
+      if (all.getAttribute('aria-pressed') !== 'true') { all.click(); return false; }
+      const mode = document.querySelector('[data-inventory-mode]');
+      if (!mode) return false;
+      if (mode.getAttribute('aria-label') === 'Afficher en liste') { mode.click(); return false; }
+      return mode.getAttribute('aria-label') === 'Afficher en cartes';
+    })()`));
+}
 const clickWizard = name => click('dialog[open] button', name);
 const closeSacrifice = () => click('dialog[data-sacrifice-detail][open] button[aria-label="Fermer"]', '×');
 const settings = '.source-settings';
@@ -161,7 +174,7 @@ const hasText = (selector, label) => evaluate(`
 const hasSyntheticStock = count => evaluate(`
   [...document.querySelectorAll('.inventory-table tbody tr')].some(row =>
     row.querySelector('th button')?.textContent.trim() === 'Rubedo' &&
-    row.lastElementChild.textContent.trim() === ${text(String(count))})
+    row.querySelector('[data-owned]')?.textContent.trim() === ${text(String(count))})
 `);
 
 async function waitForAutomaticSource(description, expectedStatus, expectedPath = snapshot) {
@@ -489,6 +502,9 @@ async function exerciseStockRevision() {
     && await available('Inconnu'));
   await click('main button', 'Recalculer les réservations');
   await waitFor('three available blueprints after recalculation', () => available('3'));
+  await click('dialog.item-dialog[open] .close-item', '×');
+  await waitFor('Inventory details closed after reviewing the updated stock', () =>
+    evaluate("!document.querySelector('dialog.item-dialog[open]')"));
   console.log('Installed Windows Inventory discarded stale resale availability after a live stock change.');
 }
 

@@ -8,6 +8,9 @@
   import { inventoryValue } from './inventoryValue.js';
   import { rankedRows } from './inventoryRanks.js';
   import { itemNames, localizeRows } from './itemLanguage.js';
+  import InventoryCard from './InventoryCard.svelte';
+  import InventoryList from './InventoryList.svelte';
+  import { compareQuote, quote, toggleRange } from './inventoryDisplay.js';
   import InventoryOrders from './InventoryOrders.svelte';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
@@ -21,7 +24,81 @@
   let marks = $state.raw({});
   let nextClaim = Infinity;
   const pageSize = 48;
-  const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
+  const inventoryOptions = [...GROUPS.slice(0, 5), ['sets', 'Ensembles'], ...GROUPS.slice(5)];
+  const preferencesKey = 'wfhelper-rust:inventory-display';
+  function preferences() {
+    try { return JSON.parse(localStorage.getItem(preferencesKey)) ?? {}; }
+    catch { return {}; }
+  }
+  const saved = preferences();
+  let editing = $state(false);
+  let filters = $state(false);
+  let showValue = $state(saved.value !== false);
+  let showSearch = $state(saved.search !== false);
+  let showSort = $state(saved.sort !== false);
+  let selectionMode = $state(false);
+  const selectionKey = 'wfhelper-rust:inventory-selections';
+  function savedSelections() {
+    try {
+      const entries = JSON.parse(localStorage.getItem(selectionKey) ?? '[]');
+      return Array.isArray(entries) ? entries.filter(entry => typeof entry?.name === 'string'
+        && Array.isArray(entry.keys) && entry.keys.every(k => typeof k === 'string')) : [];
+    } catch { return []; }
+  }
+  let selections = $state.raw(savedSelections());
+  let selectionName = $state('');
+  let selectionMessage = $state('');
+  const named = $derived(selections.find(entry => entry.group === group && entry.name === selectionName.trim()));
+  function persistSelection(remove) {
+    const name = selectionName.trim();
+    if (!name || (!remove && !picked.length)) return;
+    const next = selections.filter(entry => entry !== named);
+    if (!remove) next.push({ name, group, keys: picked.map(row => row.key) });
+    try {
+      localStorage.setItem(selectionKey, JSON.stringify(next));
+      selections = next;
+      selectionMessage = remove ? 'Sélection supprimée.' : 'Sélection enregistrée sur cet appareil.';
+      if (remove) selectionName = '';
+    } catch { selectionMessage = 'Enregistrement local impossible.'; }
+  }
+  function loadSelection(name) {
+    selectionName = name;
+    if (!named) return;
+    const keys = new Set(named.keys);
+    checked = new Set(grouped.filter(row => keys.has(row.key)).map(row => row.key));
+    anchor = null;
+    selectionMessage = checked.size + ' / ' + keys.size + ' objets retrouvés.';
+  }
+  let checked = $state.raw(new Set());
+  let anchor = null;
+  let dialog = $state(null);
+  let toolbarHeight = $state(0);
+  let copies = $state(false);
+  let mastered = $state('');
+  let vaulted = $state('');
+  let minimum = $state(undefined);
+  let rankFilter = $state('');
+  const activeFilters = $derived([category, copies, mastered, vaulted, minimum, rankFilter, resourceMinimum].filter(Boolean).length);
+  function resetFilters() {
+    category = mastered = vaulted = rankFilter = resourceMinimum = '';
+    minimum = undefined;
+    copies = false;
+    page = 0;
+  }
+  function toggle(row, event) {
+    if (showOrders) closeDetail();
+    selectionMode = true;
+    const shift = event.shiftKey;
+    checked = toggleRange(checked, matches, row.key, anchor, shift);
+    anchor = row.key;
+  }
+  function saveDisplay() {
+    try {
+      localStorage.setItem(preferencesKey, JSON.stringify({
+        group, mode, value: showValue, search: showSearch, sort: showSort,
+      }));
+    } catch { sortStatus = 'Disposition conservée pour cette session seulement.'; }
+  }
   const number = new Intl.NumberFormat('fr-FR');
   const setLabel = count => count === 1n ? 'ensemble complet' : 'ensembles complets';
   const resourceNumber = new Intl.NumberFormat('fr-FR', { useGrouping: 'always' });
@@ -63,8 +140,8 @@
   let warning = $state('');
   let selected = $state(null);
   let query = $state('');
-  let group = $state('all');
-  let mode = $state('table');
+  let group = $state(untrack(() => initialItem ? 'all' : inventoryOptions.some(([id]) => id === saved.group) ? saved.group : 'parts'));
+  let mode = $state(saved.mode === 'table' ? 'table' : 'cards');
   let resourceSort = $state('name');
   let resourceMinimum = $state('');
   const minimumStock = $derived(/^\d+$/.test(resourceMinimum) ? BigInt(resourceMinimum) : 0n);
@@ -82,18 +159,25 @@
   let detailTrigger;
   let orderPanel = $state(false);
 
-  async function openCard(row, trigger) {
+  function focusDetail() {
+    if (dialog && !dialog.open) dialog.showModal();
+    itemHeading?.focus({ preventScroll: true });
+  }
+  async function openCard(row, trigger, expand = false) {
     detailTrigger = trigger;
-    orderPanel = row.group === 'mods' && row.rank != null;
+    orderPanel = !expand && mode === 'cards' && !row.build &&
+      (row.group === 'parts' || (row.group === 'mods' && row.rank != null));
     selected = row.key;
     await tick();
-    itemHeading?.focus({ preventScroll: orderPanel });
+    if (orderPanel) itemHeading?.focus({ preventScroll: true });
+    else focusDetail();
   }
 
   function closeDetail() {
+    dialog?.close();
     orderPanel = false;
     selected = null;
-    detailTrigger?.focus();
+    detailTrigger?.focus({ preventScroll: true });
     detailTrigger = null;
   }
   const protectionStorageKey = 'wfhelper.inventory.protection';
@@ -110,13 +194,26 @@
   const showSetProgress = $derived(group === 'sets' && !completeOnly);
   const categories = $derived([...new Set((group === 'sets' ? sets : rows.filter(row => group === 'all' || group === row.group)).map((row) => row.category))]
     .sort((a, b) => collator.compare(categoryName(a), categoryName(b)) || collator.compare(a, b)));
+  function rowMarks(row) { return marks[row.parts ? 'set:' + row.id : row.id] ?? ''; }
+  function advancedMatch(row) {
+    if (copies && row.quantity <= 1n) return false;
+    if (mastered && rowMarks(row).includes('M') !== (mastered === 'yes')) return false;
+    if (vaulted && rowMarks(row).includes('V') !== (vaulted === 'yes')) return false;
+    if (rankFilter && (row.rank == null || (row.rank > 0) !== (rankFilter === 'yes'))) return false;
+    if (+minimum > 0 && (quote(row, valuation, valuationClock, 'platinum') ?? 0) < +minimum) return false;
+    return true;
+  }
   const matches = $derived.by(() => {
     const terms = normal(query.trim()).split(/\s+/).filter(Boolean);
     const activeSort = group === 'resources' ? resourceSort : sort;
     return grouped.filter((row) => (!incomingId || incomingId === row.id) && (!category || category === row.category) &&
       (group !== 'sets' || !completeOnly || row.quantity > 0n) &&
       (group !== 'resources' || row.quantity >= minimumStock) &&
-      terms.every((term) => row.search.includes(term))).sort((a, b) => {
+      advancedMatch(row) && terms.every((term) => row.search.includes(term))).sort((a, b) => {
+        if (/^(platinum|ducats)/.test(activeSort)) {
+          const order = compareQuote(a, b, activeSort, valuation, valuationClock);
+          if (order) return order;
+        }
         if ((activeSort === 'quantity' || activeSort === 'quantity-asc') && a.quantity !== b.quantity) {
           return (a.quantity > b.quantity ? -1 : 1) * (activeSort === 'quantity' ? 1 : -1);
         }
@@ -132,10 +229,13 @@
         return (activeSort === 'name-desc' ? -byName : byName) || collator.compare(a.id, b.id);
       });
   });
+  const picked = $derived(grouped.filter(row => checked.has(row.key)));
+  const pickedValue = $derived(selectionMode && picked.length
+    ? inventoryValue(picked, valuation.items, 'tradable', 0, valuation.received, valuationClock) : null);
   const pageCount = $derived(Math.max(1, Math.ceil(matches.length / pageSize)));
   const currentPage = $derived(Math.min(page, pageCount - 1));
   const details = $derived(grouped.find((row) => row.key === selected));
-  const showOrders = $derived(orderPanel && mode === 'cards' && details?.group === 'mods' && details.rank != null);
+  const showOrders = $derived(orderPanel && mode === 'cards' && details != null);
   const shown = $derived(matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize));
   const foundryReport = $derived(revision && reservations?.foundry?.revision === revision ? reservations.foundry : null);
   const masteryReport = $derived(revision && reservations?.mastery?.revision === revision ? reservations.mastery : null);
@@ -247,12 +347,24 @@
     incomingId = null;
     incomingMissing = '';
     group = next;
+    resetFilters();
+    filters = false;
+    selectionMode = false;
+    selectionMessage = selectionName = '';
+    checked = new Set();
+    anchor = null;
+    saveDisplay();
     if (next !== 'sets' && sort === 'missing-parts') chooseSort('name');
     category = '';
     selected = null;
     page = 0;
   }
 
+  let heading = $state(null);
+  function goPage(index) {
+    page = index;
+    heading?.scrollIntoView({ block: 'start' });
+  }
   function chooseSort(next) {
     sort = next;
     sortStatus = next === 'missing-parts' ? 'Ensembles incomplets en premier, par nombre croissant de pièces à compléter.' : '';
@@ -346,6 +458,8 @@
         warning = snapshot.warning ?? '';
         void readValuation();
         if (category && !categories.includes(category)) category = '';
+        if (selected && !details) closeDetail();
+        if (checked.size) checked = new Set(picked.map(row => row.key));
       } else {
         warning = '';
       }
@@ -377,7 +491,7 @@
           if (row.group === 'resources') group = 'resources';
           selected = row.key;
           await tick();
-          itemHeading?.focus();
+          focusDetail();
         } else {
           incomingMissing = source ? `${initialItem.name} ne figure plus dans le stock chargé.` :
             `L’inventaire est indisponible pour afficher ${initialItem.name}.`;
@@ -394,23 +508,104 @@
 </script>
 
 {#snippet badges(row)}
-  {#each [...(marks[row.group === 'sets' ? 'set:' + row.id : row.id] ?? '')] as letter}
+  {#each [...rowMarks(row)] as letter}
     {#if options[letter]}<span class="mark" data-mark={letter} title={badgeTitles[letter]}>{letter}</span>{/if}
   {/each}
 {/snippet}
 
 <svelte:window onkeydown={(event) => {
-  if (event.key === 'Escape' && !event.defaultPrevented && (showOrders || event.target.closest?.('.inventory-detail'))) closeDetail();
+  if (event.key === 'Escape' && !event.defaultPrevented && showOrders) closeDetail();
 }} />
 
-<header>
-  <div>
-    <h1>Inventaire</h1>
-    <p>{number.format(matches.length)} / {number.format(grouped.length)} lignes · {source ? date.format(source * 1000) : 'Inventaire indisponible'}</p>
+<header class="stock-heading" bind:this={heading}>
+  <h1>Inventaire ({number.format(matches.length)})</h1>
+  <div class="quick-actions">
+    <button title={source ? 'Relevé du ' + date.format(source * 1000) : 'Inventaire indisponible'}
+      aria-label="Actualiser l’inventaire" onclick={() => refresh(true)} disabled={busy}>↻</button>
+    <button aria-expanded={editing} onclick={() => editing = !editing}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+        <rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/>
+        <rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/>
+      </svg>{editing ? 'Terminer' : 'Modifier la disposition'}
+    </button>
   </div>
-  <button onclick={() => refresh(true)} disabled={busy}>Actualiser</button>
 </header>
+{#if editing}
+  <div class="advanced" role="group" aria-label="Disposition de l’inventaire">
+    <label><input type="checkbox" checked={showValue} onchange={() => { showValue = !showValue; saveDisplay(); }} /> Estimation du stock</label>
+    <label><input type="checkbox" checked={showSearch} onchange={() => { showSearch = !showSearch; query = ''; page = 0; saveDisplay(); }} /> Recherche</label>
+    <label><input type="checkbox" checked={showSort} onchange={() => { showSort = !showSort; saveDisplay(); }} /> Tri</label>
+    <button onclick={() => { showValue = showSearch = showSort = true; saveDisplay(); }}>Réinitialiser</button>
+  </div>
+{/if}
 
+<div class="inventory-sticky" bind:clientHeight={toolbarHeight}>
+<div class="inventory-toolbar">
+<SegmentedControl label="Groupes de l’inventaire" value={group} options={inventoryOptions} onChange={chooseGroup} />
+<search class="inventory-filters" onchange={() => { page = 0; }}>
+  {#if showSearch}
+    <label class="lookup">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none"><circle cx="6" cy="6" r="4.5"/><path d="m9.5 9.5 4 4"/></svg>
+      <input type="search" aria-label="Rechercher dans l’inventaire" name="inventory" bind:value={query}
+        placeholder="Rechercher…" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }} />
+    </label>
+  {/if}
+  {#if showSort}
+    {@const active = group === 'resources' ? resourceSort : sort}
+    {@const base = active.replace(/-(asc|desc)$/, '')}
+    {@const ascending = active === 'name' || active.endsWith('-asc')}
+    <label>Tri
+      <select aria-label="Trier par" value={base} onchange={event => {
+        if (group === 'resources') resourceSort = event.currentTarget.value;
+        else chooseSort(event.currentTarget.value);
+      }}>
+        <option value="name">Nom</option><option value="quantity">Quantité</option>
+        {#if group !== 'resources'}
+          <option value="category">Catégorie</option><option value="platinum">Platines</option>
+          <option value="ducats">Ducats</option>
+          {#if showSetProgress}<option value="missing-parts">Pièces à compléter</option>{/if}
+        {/if}
+      </select>
+    </label>
+    <button type="button" class="direction" disabled={['category','missing-parts'].includes(base)}
+      aria-label="Inverser le tri" title={ascending ? 'Ordre croissant' : 'Ordre décroissant'}
+      onclick={() => {
+        const next = base === 'name' ? ascending ? 'name-desc' : 'name' : ascending ? base : base + '-asc';
+        if (group === 'resources') { resourceSort = next; page = 0; } else chooseSort(next);
+      }}>{ascending ? '↑' : '↓'}</button>
+  {/if}
+  {#if group !== 'resources'}
+    <button type="button" data-inventory-mode aria-label={mode === 'cards' ? 'Afficher en liste' : 'Afficher en cartes'}
+      title={mode === 'cards' ? 'Liste' : 'Cartes'} onclick={() => {
+        mode = mode === 'cards' ? 'table' : 'cards'; closeDetail(); saveDisplay();
+      }}>{mode === 'cards' ? '☷ Liste' : '▦ Cartes'}</button>
+    <button type="button" aria-pressed={selectionMode} data-inventory-select-toggle
+      onclick={() => { if (showOrders) closeDetail(); selectionMode = !selectionMode; checked = new Set(); anchor = null; }}>
+      Sélection
+    </button>
+  {/if}
+  <button type="button" aria-expanded={filters} class:highlight={activeFilters > 0 || filters}
+    onclick={() => filters = !filters}>Filtres{activeFilters ? ' (' + activeFilters + ')' : ''}</button>
+</search>
+</div>
+{#if filters}
+  <div class="advanced" role="group" aria-label="Filtres avancés" onchange={() => page = 0}>
+    <label>Catégorie<select bind:value={category} onchange={() => { selected = null; page = 0; }}>
+      <option value="">Toutes</option>
+      {#each categories as code}<option value={code}>{categoryName(code)}{code === 'RawUpgrades' ? ' bruts' : ''}</option>{/each}
+    </select></label>
+    {#if group === 'resources'}
+      <label>Stock minimum<input type="text" name="resourceMinimum" inputmode="numeric" pattern="[0-9]*" bind:value={resourceMinimum} oninput={() => page = 0} /></label>
+    {:else}
+      <label>Maîtrisé<select bind:value={mastered}><option value="">Tous</option><option value="yes">Oui</option><option value="no">Sans badge M</option></select></label>
+      <label>En voûte<select bind:value={vaulted}><option value="">Tous</option><option value="yes">Oui</option><option value="no">Sans badge V</option></select></label>
+      <label>Prix minimum (p)<input type="number" min="0" step="any" placeholder="Tous" bind:value={minimum} oninput={() => page = 0} /></label>
+      {#if group === 'mods' || group === 'all'}
+        <label>Rang<select bind:value={rankFilter}><option value="">Tous</option><option value="yes">Amélioré</option><option value="no">Rang 0</option></select></label>
+      {/if}
+    {/if}
+    <label><input type="checkbox" bind:checked={copies} /> Plusieurs exemplaires</label>
+    <button onclick={resetFilters}>Réinitialiser</button>
 {#if group !== 'resources'}
 <details class="stock-reservations">
   <summary>Réserve globale</summary>
@@ -427,28 +622,30 @@
 </details>
 {/if}
 
-<div class="inventory-toolbar">
-<SegmentedControl label="Groupes de l’inventaire" value={group} options={inventoryOptions} onChange={chooseGroup} />
-<search class="filters inventory-filters" onchange={() => { page = 0; }}>
-  <label class="search">Recherche<input type="search" name="inventory" bind:value={query} placeholder="Objet ou identifiant" oninput={() => { page = 0; incomingId = null; incomingMissing = ''; }}></label>
-  {#if group === 'resources'}
-  <label>Stock minimum<input type="text" name="resourceMinimum" inputmode="numeric" pattern="[0-9]*"
-    bind:value={resourceMinimum} oninput={() => { page = 0; }}></label>
-  <label>Tri<select bind:value={resourceSort}>
-    <option value="quantity">Quantité décroissante</option><option value="quantity-asc">Quantité croissante</option>
-    <option value="name">Nom croissant</option><option value="name-desc">Nom décroissant</option>
-  </select></label>
-  {:else}
-  <label>Catégorie<select bind:value={category} onchange={() => { selected = null; page = 0; }}><option value="">Toutes</option>
-    {#each categories as code}<option value={code}>{categoryName(code)}{code === 'RawUpgrades' ? ' bruts' : ''}</option>{/each}
-  </select></label>
-  <label>Tri<select value={sort} onchange={(event) => chooseSort(event.currentTarget.value)}>
-    <option value="name">Nom</option><option value="quantity">Quantité décroissante</option><option value="category">Catégorie</option>
-    {#if showSetProgress}<option value="missing-parts">Pièces à compléter</option>{/if}
-  </select></label>
-  <label>Affichage<select bind:value={mode}><option value="table">Liste</option><option value="cards">Cartes</option></select></label>
-  {/if}
-</search>
+
+  </div>
+{/if}
+{#if selectionMode}
+  <div class="advanced select-bar" data-inventory-select-bar>
+    <strong>{picked.length} sélectionné(s)</strong>
+    <button data-inventory-select-all onclick={() => checked = new Set([...checked, ...matches.map(row => row.key)])}>Tout sélectionner ({matches.length})</button>
+    <button disabled={!checked.size} onclick={() => { checked = new Set(); anchor = null; }}>Effacer</button>
+    {#if pickedValue?.counted}{@render valuationTotal('Estimation', pickedValue)}{/if}
+    <small>Maj + clic pour sélectionner une plage</small>
+    {#if group !== 'all' && group !== 'equipment'}
+      <label>Nom <input type="text" maxlength="60" bind:value={selectionName} oninput={() => selectionMessage = ''} /></label>
+      <button disabled={!selectionName.trim() || !picked.length} onclick={() => persistSelection(false)}>{named ? 'Remplacer' : 'Enregistrer'}</button>
+      {#if selections.some(entry => entry.group === group)}
+        <select aria-label="Sélections enregistrées" value={named?.name ?? ''} onchange={event => loadSelection(event.currentTarget.value)}>
+          <option value="">Sélections enregistrées</option>
+          {#each selections.filter(entry => entry.group === group) as entry}<option value={entry.name}>{entry.name}</option>{/each}
+        </select>
+        <button disabled={!named} onclick={() => persistSelection(true)}>Supprimer</button>
+      {/if}
+      {#if selectionMessage}<span role="status">{selectionMessage}</span>{/if}
+    {/if}
+  </div>
+{/if}
 </div>
 {#if group === 'sets'}
   <label class="set-filter"><input type="checkbox" checked={completeOnly} onchange={toggleCompleteOnly}> Ensembles complets uniquement</label>
@@ -456,16 +653,12 @@
 {#if group === 'pets' && source != null}
   <PetGenetics animals={animals.filter((animal) => normal([animal.name, animal.species_name, animal.species].join(' ')).includes(normal(query.trim())))} />
 {/if}
-{#if valuationAvailable}
-  <section class="inventory-value" aria-label="Estimation du stock">
-    <div class="filters">
-      <label>Périmètre<select bind:value={valueScope}>
-        <option value="prime">Pièces Prime</option><option value="tradable">Objets répertoriés au Marché</option>
-      </select></label>
-      <label>Platine par exemplaire<select bind:value={valueFloor}>
-        {#each [0, 5, 10, 15] as floor}<option value={floor}>{floor ? floor + '+' : 'Sans minimum'}</option>{/each}
-      </select></label>
-      <button type="button" disabled={valuationBusy} onclick={() => readValuation(true)}>Charger les cotations groupées</button>
+{#if valuationAvailable && showValue}
+  <section class="inventory-value" data-inventory-value-strip aria-label="Estimation du stock">
+    <div class="quick-actions">
+      <SegmentedControl label="Périmètre" value={valueScope} options={[['prime','Prime'],['tradable','Échangeables']]} onChange={value => valueScope = value} />
+      <SegmentedControl label="Prix minimum par exemplaire" value={valueFloor} options={[0,5,10,15].map(n => [n, n ? n + '+ p' : 'Tous'])} onChange={value => valueFloor = value} />
+      <button type="button" title="Charger les cotations groupées" aria-label="Charger les cotations groupées" disabled={valuationBusy} onclick={() => readValuation(true)}>↻</button>
     </div>
     {#if valuationBusy}<p>Lecture des cotations…</p>{/if}
     {#if valuationWarning}<p class="notice" role="status">{valuationWarning}</p>{/if}
@@ -496,115 +689,64 @@
             <RelicImage image={row.image} fallback={row.fallback_image} size={42} />
           </span>
           <div>
-            <h2><button type="button" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}>{row.name}</button></h2>
+            <h2><button type="button" aria-pressed={selected === row.key} onclick={event => openCard(row, event.currentTarget)}>{row.name}</button></h2>
             <p class="resource-count">{resourceNumber.format(row.quantity)}</p>
           </div>
         </article>
       {/each}
     </section>
   {:else if mode === 'cards'}
-    <div class:with-orders={showOrders}>
+    <div class:with-orders={showOrders} style:--inventory-sticky-height={toolbarHeight + 'px'}>
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
         {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
         {@const platinum = estimate && valuationClock < valuation.received + estimate.ttl_ms && estimate.platinum > 0 ? estimate.platinum : null}
         {@const ducats = estimate?.ducats > 0 ? estimate.ducats : null}
         {@const rankCap = row.group === 'mods' && row.maxRank > 0 ? row.maxRank : null}
-        <button class="item-card" aria-pressed={selected === row.key} onclick={(event) => openCard(row, event.currentTarget)}>
-          <span class="item-img-wrap">
-            <RelicImage image={row.image} fallback={row.fallback_image} size={96} />
-            <span class="marks">{@render badges(row)}</span>
-            <span class="card-detail">Détails</span>
-            {#if showSetProgress && row.missingTypes}
-              <b class="incomplete">{row.parts.length - row.missingTypes}/{row.parts.length}</b>
-            {:else}
-              <b>x{number.format(row.quantity)}</b>
-            {/if}
-          </span>
-          <span class="item-body">
-            <span class="item-name" title={row.name}>{row.name}</span>
-            <span class="item-type">{row.group === 'mods' ? 'Mod' : displayCategory(row)}
-              {#if showSetProgress && row.missingTypes}
-                · {number.format(row.missingTypes)} {row.missingTypes === 1 ? 'pièce' : 'pièces'} à compléter
-              {/if}
-            </span>
-            <span class="metrics">
-              <span class:known={platinum != null}><img src={platinumIcon} alt="Platines" />{platinum ?? '-'}</span>
-              {#if group === 'all' || group === 'parts' || group === 'sets'}
-                <span class:known={ducats != null}><img src={ducatIcon} alt="Ducats" />{ducats ?? '-'}</span>
-                <span class:known={ducats && platinum}><img src={ducatIcon} alt="Ducats" />/<img src={platinumIcon} alt="Platine" />{ducats && platinum ? Number((ducats / platinum).toFixed(2)) : '-'}</span>
-              {/if}
-            </span>
-            {#if rankCap !== null && estimate?.max_rank === rankCap}
-              <!-- The shared estimate has no buy/sell orders by rank. -->
-              <span class="rank-orders" title="Offres par rang indisponibles">
-                {#each [rankCap, 0] as rank}
-                  {#each ['WTS', 'WTB'] as side}
-                    <span class="inventory-rank-order-box">
-                      <span>{side} R{rank}</span>
-                      <strong>-</strong>
-                    </span>
-                  {/each}
-                {/each}
-              </span>
-            {/if}
-            {#if row.rank != null && rankCap !== null}
-              <span class="item-rank-bar" aria-hidden="true"><span class:max={row.rank === rankCap} style:width={100 * row.rank / rankCap + '%'}></span></span>
-              <span class="item-rank-text" aria-label={'Rang ' + row.rank + ' sur ' + rankCap}>{row.rank}/{rankCap}</span>
-            {:else if row.rank !== undefined}
-              <span class="item-rank-text">{row.rank === null ? 'Rang inconnu' : 'Rang ' + row.rank}</span>
-            {:else if rankCap !== null}
-              <span class="item-rank-text" title="Rang individuel indisponible">Rang max. {rankCap}</span>
-            {/if}
-          </span>
-        </button>
+        <InventoryCard {row} {group} {platinum} {ducats} {rankCap} {estimate} {showSetProgress} {badges}
+          category={displayCategory(row)} active={selected === row.key} {selectionMode} selected={checked.has(row.key)}
+          onOpen={openCard} onExpand={(item, trigger) => openCard(item, trigger, true)} onToggle={toggle} />
       {/each}
     </div>
     {#if showOrders}
       {#key details.key}
         <InventoryOrders item={details} bind:heading={itemHeading} close={closeDetail}
           openMarket={rank => onMarket({ ...details, rank })}
-          openDetails={async () => { orderPanel = false; await tick(); itemHeading?.focus(); }} />
+          openDetails={async () => { orderPanel = false; await tick(); focusDetail(); }} />
       {/key}
     {/if}
     </div>
   {:else}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex (the overflow region must be keyboard scrollable) -->
-  <div class="inventory-table" role="region" aria-label="Objets et quantités en stock" tabindex="0">
-    <table aria-label="Objets et quantités en stock">
-      <thead><tr><th scope="col">Objet</th><th scope="col">Catégorie</th>
-        {#if showSetProgress}<th scope="col" aria-sort={sort === 'missing-parts' ? 'other' : undefined}>Pièces à compléter</th>{/if}
-        <th scope="col">Quantité</th>
-      </tr></thead>
-      <tbody>
-        {#each shown as row (row.key)}
-          <tr class:selected={selected === row.key}>
-            <th scope="row"><button class="row-name" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}><RelicImage image={row.image} fallback={row.fallback_image} size={24} />{row.name}{@render badges(row)}</button></th>
-            <td>{displayCategory(row)}{#if row.rank !== undefined} · {row.rank === null ? 'Rang inconnu' : 'Rang ' + row.rank}{/if}</td>
-            {#if showSetProgress}<td>{number.format(row.missingTypes)}</td>{/if}
-            <td>{number.format(row.quantity)}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+    <InventoryList rows={shown} {selected} {showSetProgress} {sort} {displayCategory} {valuation}
+      {valuationClock} {badges} {marks} {group} {onMarket} {selectionMode} onOpen={openCard}
+      onSort={chooseSort} isChecked={row => checked.has(row.key)} onToggle={toggle} />
   {/if}
   {#if pageCount > 1}
     <div class="inventory-pages" aria-label="Pagination">
-      <button disabled={currentPage === 0} onclick={() => { page = currentPage - 1; }}>Précédent</button>
+      <button disabled={currentPage === 0} onclick={() => goPage(currentPage - 1)}>Précédent</button>
       <span>Page {currentPage + 1} sur {pageCount}</span>
-      <button disabled={currentPage === pageCount - 1} onclick={() => { page = currentPage + 1; }}>Suivant</button>
+      <button disabled={currentPage === pageCount - 1} onclick={() => goPage(currentPage + 1)}>Suivant</button>
     </div>
   {/if}
 {/if}
 {#if details && !showOrders}
+      {@const price = quote(details, valuation, valuationClock, 'platinum')}
+      {@const worth = quote(details, valuation, valuationClock, 'ducats')}
+  <dialog class="item-dialog" bind:this={dialog} aria-label="Détails de l’objet"
+    oncancel={event => { event.preventDefault(); closeDetail(); }}
+    onclick={event => { if (event.target === dialog) closeDetail(); }}>
   <section class="inventory-detail" aria-label="Détails de l’objet">
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? setLabel(details.quantity) : 'en stock'}</p></div></div>
-    <code>{details.id}</code>
+    <button class="close-item" aria-label="Fermer le détail" onclick={closeDetail}>×</button>
+    <div class="detail-badges">{@render badges(details)}
+      {#if price}<span><img src={platinumIcon} alt="Platines" /> {number.format(price)}</span>{/if}
+      {#if worth}<span><img src={ducatIcon} alt="Ducats" /> {number.format(worth)}</span>{/if}
+    </div>
+    <details class="internal-id"><summary>Identifiant du catalogue</summary><code>{details.id}</code></details>
     {#if details.rank !== undefined}
       <p>{details.rank === null ? 'Rang inconnu' : 'Rang ' + details.rank} · {number.format(details.quantity)} à ce rang</p>
     {/if}
-    <button onclick={closeDetail}>Fermer le détail</button>
+
     {#if details.build}
       {#if details.build.parts.length}
         <ul class="set-parts" aria-label="Pièces montées">
@@ -617,9 +759,9 @@
       {/if}
     {:else}
       {#if details.group !== 'resources'}
-        <button onclick={() => onMarket({ ...details, simulationStock: stockEstimate?.free ?? null, stockRevision: revision })}>Voir les offres du marché</button>
+        <button onclick={() => { const item = { ...details, simulationStock: stockEstimate?.free ?? null, stockRevision: revision }; closeDetail(); onMarket(item); }}>Voir les offres du marché</button>
       {/if}
-      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => onSources(details)}>Sources de butin</button>
+      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => { const item = details; closeDetail(); onSources(item); }}>Sources de butin</button>
       {#if details.parts}
         <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
           {#each details.parts as part (part.id)}
@@ -702,11 +844,12 @@
       {/if}
     {/if}
   </section>
+  </dialog>
 {/if}
 
 {#snippet valuationTotal(label, value)}
-  <p><strong>{label}</strong> · {value.platinumUnknown ? 'Au moins ' : ''}{number.format(value.platinum)} platines
-    {#if value.ducats || value.ducatsUnknown} · {value.ducatsUnknown ? 'Au moins ' : ''}{number.format(value.ducats)} ducats{/if}
+  <p class="valuation-total"><strong>{label}</strong> <img src={platinumIcon} alt="Platines" /> {value.platinumUnknown ? 'Au moins ' : ''}{number.format(value.platinum)}
+    {#if value.ducats || value.ducatsUnknown} <img src={ducatIcon} alt="Ducats" /> {value.ducatsUnknown ? 'Au moins ' : ''}{number.format(value.ducats)}{/if}
     {#if value.platinumUnknown} · {number.format(value.platinumUnknown)} sans prix en platine{/if}
     {#if value.ducatsUnknown} · {number.format(value.ducatsUnknown)} sans valeur en ducats{/if}
   </p>
@@ -722,19 +865,57 @@
 <style>
   .with-orders { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; gap: .75rem; }
   @media (max-width: 1100px) { .with-orders { display: block; } }
+  .stock-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-block-end: .5rem; }
+  .stock-heading h1 { margin: 0; line-height: 1.25; font-size: 2.2rem; }
+  .quick-actions, .advanced { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: var(--type-small); }
+  .quick-actions { margin-inline-start: auto; }
+  .quick-actions button, .inventory-filters button, .advanced button { display: inline-flex; gap: .35rem; align-items: center; padding: .38rem .63rem; color: var(--muted); font-size: var(--type-small); }
+  .quick-actions :global(.eras) { margin: 0; gap: .25rem; flex-wrap: wrap; }
+  .quick-actions :global(.eras button) { padding: .24rem .46rem; font-size: var(--type-small); }
+  .quick-actions :global(.eras button[aria-pressed=true]), .inventory-filters button:is(.highlight,[aria-pressed=true]) { color: var(--accent); background: var(--nav-selected); border-color: var(--accent); }
+  .advanced, .inventory-value { padding: .65rem .85rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--panel); color: var(--muted); }
+  .advanced { gap: .65rem; max-height: 52dvh; overflow-y: auto; }
+  .advanced label { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+  .advanced :is(input:not([type=checkbox]),select) { max-width: 12rem; padding: .25rem .4rem; }
+  .advanced input[type=number] { width: 6rem; }
+  .advanced input[type=checkbox] { accent-color: var(--accent); }
+  .select-bar { margin-top: .5rem; }
+  .inventory-value { border: 0; background: transparent; padding: 0 .25rem; display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; font-size: var(--type-small); }
+  .inventory-value .quick-actions { order: 2; }
+  .valuation-total { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+  .valuation-total img { width: 1.2rem; height: 1.2rem; object-fit: contain; }
+  .inventory-sticky { background: light-dark(#f8f8fa,#0a0e17); z-index: 3; }
+  @media (min-height: 650px) and (min-width: 850px) { .inventory-sticky { position: sticky; top: 0; } }
+  .inventory-filters label { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: var(--type-small); }
+  .lookup { position: relative; }
+  .lookup svg { position: absolute; left: .6rem; }
+  .inventory-toolbar .lookup input[type=search] { padding-left: 2rem; width: min(13rem, 100%); }
+  .inventory-filters .direction { color: var(--accent); background: var(--nav-selected); margin-inline-start: -.45rem; }
+  .item-dialog { background: var(--panel); border: 1px solid var(--border); color: inherit; border-radius: .8rem; padding: 0; width: min(44rem,94vw); max-height: 86dvh; overflow: auto; }
+  .item-dialog::backdrop { background: rgb(0 0 0 / .62); }
+  .item-dialog .inventory-detail { margin: 0; border: 0; }
+  .item-dialog .detail-title { flex: 1 1 70%; min-width: 0; padding-right: 1.8rem; overflow-wrap: anywhere; }
+  .item-dialog .detail-title h2 { margin: 0; }
+  .item-dialog .close-item { position: absolute; top: .7rem; right: .8rem; font-size: 1.4rem; border: 0; background: transparent; padding: 0 .45rem; }
+  .detail-badges { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .detail-badges:empty { display: none; }
+  .detail-badges img { width: 1.1rem; height: 1.1rem; object-fit: contain; vertical-align: middle; }
+  .internal-id { order: 10; width: 100%; color: var(--muted); font-size: var(--type-small); }
+  .item-dialog code { font-size: var(--type-small); }
   .inventory-toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
     gap: .45rem .8rem;
-    margin-block: 1rem .75rem;
+    margin-block: .35rem .65rem;
     padding-block-end: .5rem;
     border-block-end: 1px solid var(--border);
   }
   .inventory-toolbar :global(.eras) { flex: 1 1 max-content; min-inline-size: 0; margin: 0; gap: .25rem; }
   .inventory-toolbar :global(.eras > button) {
     min-block-size: 2rem;
-    padding: .3rem .6rem;
+    padding: .4rem .42rem;
+    font: 500 1rem/1.5 var(--electron-display);
     border: 0;
     border-block-end: 2px solid transparent;
     border-radius: 0;
@@ -742,8 +923,8 @@
     color: var(--muted);
   }
   .inventory-toolbar :global(.eras > button[aria-pressed=true]) {
-    border-block-end-color: var(--accent);
-    color: var(--accent);
+    border-block-end: 3px solid currentColor;
+    color: inherit;
   }
   .inventory-toolbar .inventory-filters {
     display: flex;
@@ -758,67 +939,21 @@
   }
   .inventory-toolbar .inventory-filters :is(input, select) { min-block-size: 2rem; max-inline-size: 100%; padding: .25rem .4rem; }
   .inventory-toolbar .inventory-filters label { min-inline-size: 0; }
+  .inventory-toolbar .inventory-filters select { width: min(10rem, 100%); }
+  .inventory-sticky:has(.advanced) { max-height: 73dvh; overflow-y: auto; }
+  .advanced input[type=text] { min-width: 0; width: 10rem; }
+  .valuation-total strong { color: inherit; }
+  .valuation-total { color: var(--accent); }
   .inventory-value { margin-block: .7rem; }
   .inventory-value p { margin-block: .35rem; }
   .inventory-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: .75rem; margin-block: 1rem; }
-  @media (max-width: 800px) {
+  @media (max-width: 1100px) {
     .inventory-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); }
   }
-  .item-card {
-    display: flex; flex-direction: column; padding: 0; overflow: hidden;
-    text-align: start; border-radius: .62rem; background: var(--panel);
-    transition: border-color .12s, background-color .12s;
-  }
-  .item-card:hover { border-color: color-mix(in srgb, var(--accent) 25%, transparent); background: var(--control); }
-  .item-card[aria-pressed=true] { border-color: var(--accent); }
-  .marks { position: absolute; inset: .4rem auto auto .4rem; display: flex; gap: .2rem; }
   .mark { color: var(--success); background: var(--panel); border: 1px solid currentColor; padding: 0 .22rem; border-radius: .25rem; font: 700 13px/1.25 var(--electron-display); }
   .mark[data-mark=V] { color: var(--danger, #ff7777); }
   .mark[data-mark=C] { color: var(--electron-blue); }
   .mark[data-mark=F] { color: var(--warning); }
-  .item-img-wrap {
-    position: relative; display: grid; place-items: center; height: 120px;
-    padding: .6rem; border-bottom: 1px solid var(--border);
-    background: color-mix(in oklab, var(--panel) 65%, black);
-  }
-  .item-img-wrap b {
-    position: absolute; right: .5rem; bottom: .375rem;
-    font: 700 1rem/1.5 var(--electron-display); color: var(--success);
-    text-shadow: 0 1px 2px rgb(0 0 0 / .8);
-  }
-  .item-img-wrap .incomplete { color: var(--electron-blue); }
-  .card-detail {
-    position: absolute; top: .375rem; right: .375rem; padding: .125rem .375rem;
-    border: 1px solid var(--border); border-radius: .25rem;
-    background: var(--sidebar); color: var(--muted);
-    font: 600 var(--type-small)/1.33 var(--electron-display); opacity: 0;
-  }
-  .item-card:is(:hover, :focus-visible) .card-detail { opacity: 1; }
-  .item-body { display: flex; flex-direction: column; gap: .2rem; padding: .62rem .68rem; }
-  .item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 max(12px, .9rem)/1.5 var(--electron-display); }
-  .item-type { font-size: var(--type-small); color: var(--muted); }
-  .metrics {
-    display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem;
-    min-height: 1.75rem; margin-top: .25rem; font: 700 1rem/1.5 var(--electron-display);
-    letter-spacing: .02em; color: var(--muted); overflow-wrap: anywhere;
-  }
-  .metrics span { display: inline-flex; align-items: center; gap: .25rem; }
-  .metrics img { width: 1rem; height: 1rem; object-fit: contain; }
-  .metrics .known { color: var(--accent); }
-  .rank-orders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
-  .inventory-rank-order-box {
-    display: grid; gap: .125rem; min-height: 2rem; align-content: center;
-    border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent);
-    background: color-mix(in oklab, var(--accent) 20%, transparent);
-    border-radius: .375rem; padding: .25rem .375rem;
-    font: 400 var(--type-small)/1.33 var(--electron-display); letter-spacing: .04em;
-    color: color-mix(in oklab, var(--accent) 80%, white);
-  }
-  .inventory-rank-order-box strong { font: 700 var(--type-small)/1.05 var(--electron-display); letter-spacing: .01em; color: var(--accent); }
-  .item-rank-text { font-size: var(--type-caption); color: var(--muted); }
-  .item-rank-bar { margin-top: .2rem; height: .28rem; width: 100%; overflow: hidden; border-radius: 999px; background: var(--border); }
-  .item-rank-bar span { display: block; height: 100%; background: var(--warning); border-radius: inherit; }
-  .item-rank-bar .max { background: var(--success); }
   .resource-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
     gap: .75rem;
@@ -853,8 +988,8 @@
   }
   .resource-card button[aria-pressed=true] { color: var(--accent); background: transparent; }
   .resource-count { margin: 0; color: var(--muted); font-size: var(--type-small); font-variant-numeric: tabular-nums; }
-  .row-name, .detail-title { display: flex; align-items: center; gap: .55rem; }
-  .row-name :global(img), .detail-title :global(img) { flex-shrink: 0; }
+  .detail-title { display: flex; align-items: center; gap: .55rem; }
+  .detail-title :global(img) { flex-shrink: 0; }
   .set-filter { display: inline-flex; gap: .45rem; align-items: center; margin-block: .65rem 0; }
   .set-parts { flex-basis: 100%; list-style: none; padding: 0; margin: 0; }
   .set-parts li { display: flex; justify-content: space-between; gap: .6rem; padding: .3rem 0; }
