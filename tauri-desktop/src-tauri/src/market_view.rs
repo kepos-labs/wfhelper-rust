@@ -439,21 +439,26 @@ fn inventory_estimates(
     ids: impl IntoIterator<Item = String>,
     quotes: &BTreeMap<String, RecentQuote>,
     catalog: Option<&MarketCatalog>,
+    library: &crate::Library,
 ) -> BTreeMap<String, InventoryEstimate> {
     ids.into_iter().filter_map(|id| {
         let listing = catalog.and_then(|catalog| catalog.by_game_ref(&id))
             .filter(|item| item.slug != "vendor_relic" && !item.slug.ends_with("_scene") && !item.slug.ends_with("_set"));
         let quote = quotes.get(&id);
         let prime_part = crate::inventory_sets::is_prime_part(&id);
-        if listing.is_none() && (catalog.is_some() || !prime_part || quote.is_none()) {
+        // Only value the tradable part, never the crafted item or its full set.
+        let local_ducats = prime_part.then(|| library.components.get(&id))
+            .flatten().and_then(|(_, value)| *value)
+            .and_then(|value| u16::try_from(value).ok()).filter(|n| *n > 0);
+        if local_ducats.is_none() && listing.is_none() && (catalog.is_some() || !prime_part || quote.is_none()) {
             return None;
         }
         // A base listing does not identify a ranked or refined inventory stack.
-        let quote = quote.filter(|_| listing.is_none_or(|item| item.max_rank.is_none() && item.subtypes.is_empty()));
+        let quote = quote.filter(|_| (listing.is_some() || catalog.is_none()) && listing.is_none_or(|item| item.max_rank.is_none() && item.subtypes.is_empty()));
         Some((id, InventoryEstimate {
             prime_part,
             platinum: quote.and_then(|quote| quote.price),
-            ducats: listing.and_then(|item| item.ducats),
+            ducats: local_ducats.or_else(|| listing.and_then(|item| item.ducats).filter(|n| *n > 0)),
             max_rank: listing.and_then(|item| item.max_rank),
             ttl_ms: quote.map_or(0, |quote| quote.ttl_ms),
         }))
@@ -572,7 +577,11 @@ pub(crate) async fn inventory_market_values(
         let (quotes, warning) = roadmap_prices(&app);
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
         let art = if targeted { reward_art(&ids) } else { BTreeMap::new() };
-        let items = inventory_estimates(ids, &quotes, catalog.as_deref());
+        let items = {
+            let state = app.state::<Mutex<crate::Library>>();
+            let library = state.lock().map_err(|error| error.to_string())?;
+            inventory_estimates(ids, &quotes, catalog.as_deref(), &library)
+        };
         let stocks = (include_stock == Some(true)).then(|| stock.into_iter()
             .filter(|(id, _)| items.contains_key(id))
             .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
@@ -900,7 +909,7 @@ mod tests {
         let art = reward_art(&ids);
         assert_eq!(art.len(), 1);
         assert!(art[id].fallback_image.as_deref().is_some_and(|url| url.ends_with("GenericWarframePrimeHelmet.png")));
-        assert!(inventory_estimates(ids, &BTreeMap::new(), None).is_empty());
+        assert!(inventory_estimates(ids, &BTreeMap::new(), None, &crate::Library::default()).is_empty());
     }
 
     #[test]
@@ -918,16 +927,23 @@ mod tests {
         let quotes = refs.into_iter().map(|id| (id.into(), RecentQuote {
             price: Some(17.5), observed_at: 4, ttl_ms: 20,
         })).collect();
-        let values = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, Some(&catalog));
+        let values = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, Some(&catalog), &crate::Library::default());
         assert_eq!(values.len(), 2);
         assert!(values[prime].prime_part);
         assert_eq!((values[prime].platinum, values[prime].ducats), (Some(17.5), Some(45)));
         assert_eq!(values["/Lotus/NativeMod"].platinum, None);
         assert_eq!(values["/Lotus/NativeMod"].max_rank, Some(10));
         assert_eq!(values[prime].max_rank, None);
-        let cold = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, None);
+        let cold = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, None, &crate::Library::default());
         assert_eq!(cold.len(), 1);
         assert_eq!(cold[prime].platinum, Some(17.5));
+
+        let mut library = crate::Library::default();
+        library.components.insert(prime.into(), (None, Some(100)));
+        let local = inventory_estimates([prime.into()], &quotes, Some(&catalog), &library);
+        assert_eq!((local[prime].platinum, local[prime].ducats), (Some(17.5), Some(100)));
+        let offline = inventory_estimates([prime.into()], &BTreeMap::new(), None, &library);
+        assert_eq!((offline[prime].platinum, offline[prime].ducats), (None, Some(100)));
     }
 
     #[test]

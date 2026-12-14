@@ -234,10 +234,30 @@ pub(crate) fn notify(app: &AppHandle) {
     }
 }
 
+// WFCD often prices the crafted component while inventory holds its blueprint.
+// Keep this projection tied to the signed catalogue, independent of manual recipes.
+fn add_blueprint_ducats(
+    items: &Value,
+    components: &mut BTreeMap<String, (Option<String>, Option<u64>)>,
+) {
+    let Some(items) = items.as_object() else { return };
+    let links: Vec<_> = items.iter().filter_map(|(id, item)| {
+        let product = item["product"].as_str().filter(|s| !s.is_empty())?;
+        let value = components.get(product)?.1.filter(|n| *n > 0)?;
+        Some((id, value))
+    }).collect();
+    for (id, value) in links {
+        let entry = components.entry(id.clone()).or_default();
+        if entry.1.unwrap_or(0) == 0 {
+            entry.1 = Some(value);
+        }
+    }
+}
+
 fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), String> {
     let catalog_cache::Catalog { data, etag, recipes, relics, equipment } = catalog;
     let names = Arc::new(Names::new(&data)?);
-    let components: BTreeMap<_, _> = data["components"]
+    let mut components: BTreeMap<_, _> = data["components"]
         .as_array()
         .ok_or("Composants absents")?
         .iter()
@@ -258,6 +278,7 @@ fn install(app: &AppHandle, catalog: catalog_cache::Catalog) -> Result<(), Strin
         items: names.ids.len(),
         ..Status::default()
     };
+    add_blueprint_ducats(&data["items"], &mut components);
     drop(data);
     let state = app.state::<Mutex<Library>>();
     let mut library = state.lock().map_err(|e| e.to_string())?;
@@ -415,4 +436,19 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn blueprint_ducats_follow_exact_products_without_overwriting_direct_values() {
+    let mut parts = BTreeMap::from([
+        ("part".into(), (None, Some(45))),
+        ("direct".into(), (None, Some(15))),
+    ]);
+    add_blueprint_ducats(&json!({
+        "blueprint": {"product":"part"}, "direct": {"product":"part"},
+        "unknown": {"name":"part"}, "other": {"product":"blueprint"}
+    }), &mut parts);
+    assert_eq!(parts["blueprint"].1, Some(45));
+    assert_eq!(parts["direct"].1, Some(15));
+    assert_eq!(parts.len(), 3);
 }
