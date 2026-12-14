@@ -111,6 +111,8 @@ jobs:
           }
 
           Install-Setup $setup 'install'
+          $installedBytes = (Get-ChildItem -LiteralPath $installDir -File -Recurse -Force | Measure-Object -Property Length -Sum).Sum
+          Write-Host "NSIS installed files ($setupVersion): $installedBytes bytes. Installer: $((Get-Item -LiteralPath $setup).Length) bytes."
           Test-NotificationIdentity
           # Windows PowerShell 5.1 can project the built-in WinRT toast API.
           & powershell.exe -NoProfile -NonInteractive -File scripts/smoke-windows-notification.ps1 `

@@ -127,6 +127,12 @@ jobs:
             fi
           done
           sudo apt-get install -y "$deb"
+          python3 - "$(dpkg-deb --field "$deb" Package)" "$deb" "${images[0]}" <<'PY'
+          import os, subprocess, sys
+          files = subprocess.check_output(["dpkg-query", "-L", sys.argv[1]], text=True).splitlines()
+          size = sum(os.stat(path).st_size for path in files if os.path.isfile(path) and not os.path.islink(path))
+          print(f"DEB installed files: {size} bytes. DEB: {os.path.getsize(sys.argv[2])} bytes. AppImage: {os.path.getsize(sys.argv[3])} bytes.")
+          PY
           check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri
 
       - name: Verify standing pools without a mastery rank
