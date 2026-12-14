@@ -16,6 +16,10 @@
   import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
   let { onMarket, onSources, initialItem, catalogRevision } = $props();
 
+  import { badgeTitles, readItems } from './itemPreferences.js';
+  const options = readItems();
+  let marks = $state.raw({});
+  let nextClaim = Infinity;
   const pageSize = 48;
   const inventoryOptions = [...GROUPS, ['sets', 'Ensembles Prime']];
   const number = new Intl.NumberFormat('fr-FR');
@@ -295,13 +299,15 @@
     if (busy) return;
     busy = true;
     try {
-      const snapshot = await invoke('inventory_snapshot', { force, seen: revision });
+      const snapshot = await invoke('inventory_snapshot', { force, seen: revision, hidePending: options.pending });
       if (snapshot) {
         const [names, french, english] = await Promise.all([
           itemNames(invoke), itemNames(invoke, 'fr'), itemNames(invoke, 'en'),
         ]);
         const aliases = id => [french?.[id], english?.[id]];
         if (disposed) return;
+        marks = snapshot.marks ?? {};
+        nextClaim = snapshot.next_claim_ms ?? Infinity;
         modRanks = snapshot.mod_ranks ?? null;
         const duplicates = new Map();
         rows = localizeRows(snapshot.rows, names).map((row) => {
@@ -378,7 +384,7 @@
         }
       });
     } else refresh(true);
-    const timer = setInterval(() => refresh(false), 3500);
+    const timer = setInterval(() => refresh(options.F && Date.now() >= nextClaim), 3500);
     return () => {
       disposed = true;
       clearInterval(timer);
@@ -386,6 +392,12 @@
     };
   });
 </script>
+
+{#snippet badges(row)}
+  {#each [...(marks[row.group === 'sets' ? 'set:' + row.id : row.id] ?? '')] as letter}
+    {#if options[letter]}<span class="mark" data-mark={letter} title={badgeTitles[letter]}>{letter}</span>{/if}
+  {/each}
+{/snippet}
 
 <svelte:window onkeydown={(event) => {
   if (event.key === 'Escape' && !event.defaultPrevented && (showOrders || event.target.closest?.('.inventory-detail'))) closeDetail();
@@ -501,6 +513,7 @@
         <button class="item-card" aria-pressed={selected === row.key} onclick={(event) => openCard(row, event.currentTarget)}>
           <span class="item-img-wrap">
             <RelicImage image={row.image} fallback={row.fallback_image} size={96} />
+            <span class="marks">{@render badges(row)}</span>
             <span class="card-detail">Détails</span>
             {#if showSetProgress && row.missingTypes}
               <b class="incomplete">{row.parts.length - row.missingTypes}/{row.parts.length}</b>
@@ -566,7 +579,7 @@
       <tbody>
         {#each shown as row (row.key)}
           <tr class:selected={selected === row.key}>
-            <th scope="row"><button class="row-name" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}><RelicImage image={row.image} fallback={row.fallback_image} size={24} />{row.name}</button></th>
+            <th scope="row"><button class="row-name" aria-pressed={selected === row.key} onclick={() => { selected = row.key; }}><RelicImage image={row.image} fallback={row.fallback_image} size={24} />{row.name}{@render badges(row)}</button></th>
             <td>{displayCategory(row)}{#if row.rank !== undefined} · {row.rank === null ? 'Rang inconnu' : 'Rang ' + row.rank}{/if}</td>
             {#if showSetProgress}<td>{number.format(row.missingTypes)}</td>{/if}
             <td>{number.format(row.quantity)}</td>
@@ -758,6 +771,11 @@
   }
   .item-card:hover { border-color: color-mix(in srgb, var(--accent) 25%, transparent); background: var(--control); }
   .item-card[aria-pressed=true] { border-color: var(--accent); }
+  .marks { position: absolute; inset: .4rem auto auto .4rem; display: flex; gap: .2rem; }
+  .mark { color: var(--success); background: var(--panel); border: 1px solid currentColor; padding: 0 .22rem; border-radius: .25rem; font: 700 13px/1.25 var(--electron-display); }
+  .mark[data-mark=V] { color: var(--danger, #ff7777); }
+  .mark[data-mark=C] { color: var(--electron-blue); }
+  .mark[data-mark=F] { color: var(--warning); }
   .item-img-wrap {
     position: relative; display: grid; place-items: center; height: 120px;
     padding: .6rem; border-bottom: 1px solid var(--border);

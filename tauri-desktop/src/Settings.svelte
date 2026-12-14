@@ -2,7 +2,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
-  import { excludeFoundryClaims, saveExcludeFoundryClaims } from './syndicateSettings.js';
+  import SettingsItems from './SettingsItems.svelte';
   import RewardCapture from './RewardCapture.svelte';
   import SidebarSettings from './SidebarSettings.svelte';
   import SettingsNotifications from './SettingsNotifications.svelte';
@@ -25,7 +25,7 @@
   import projectLicense from '../../LICENSE?raw';
 
   let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus } = $props();
-  const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire'], ['overlay', 'Overlays'],
+  const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire et Maîtrise'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
   const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
   const categoryKey = 'wfhelper-rust:settings-category';
@@ -36,19 +36,6 @@
   let busy = $state(false);
   let error = $state('');
   let status = $state('');
-  let excludePendingSacrifices = $state(excludeFoundryClaims());
-  let sacrificePreferenceError = $state('');
-
-  function changeSacrificePreference(event) {
-    const checked = event.currentTarget.checked;
-    if (saveExcludeFoundryClaims(checked)) {
-      excludePendingSacrifices = checked;
-      sacrificePreferenceError = '';
-    } else {
-      event.currentTarget.checked = excludePendingSacrifices;
-      sacrificePreferenceError = 'Impossible d’enregistrer le réglage de stock.';
-    }
-  }
   let destroyed = false;
   const windows = navigator.userAgent.includes('Windows');
   let overlayPanel = $state('fissures');
@@ -290,7 +277,7 @@
   });
 </script>
 
-<header><h1>Réglages</h1></header>
+<header><h1>Réglages</h1>{#if category === 'inventory'}<small>Les modifications s’appliquent automatiquement.</small>{/if}</header>
 <div class="settings-tabs" role="group" aria-label="Rubriques des réglages">
   {#each categories as [id, label] (id)}
     <button type="button" data-settings-category={id} aria-pressed={category === id} onclick={() => selectCategory(id)}>{label}</button>
@@ -369,6 +356,48 @@
       <button type="button" disabled={sourceBusy} onclick={openInventorySetup}>Reprendre la configuration</button>
     </article>
   </div>
+  <details class="advanced-source">
+    <summary>Source d’inventaire et imports avancés</summary>
+    <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
+  <h2 id="inventory-source-title">Source d’inventaire</h2>
+  {#if inventory}
+    <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper'
+      : inventory.aleca ? 'Cache local AlecaFrame' : 'Fichier JSON personnalisé'}</p>
+    {#if !inventory.disabled}
+      <code>{inventory.path ?? 'Chemin indisponible'}</code>
+      <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
+    {/if}
+    {#if inventory.last_import}<p>Instantané du {new Date(inventory.last_import * 1000).toLocaleString('fr-FR')}</p>{/if}
+    {#if inventory.warning}<p class="notice">{inventory.warning}</p>{/if}
+  {/if}
+  <form onsubmit={(event) => {
+    event.preventDefault();
+    if (!pickerOpen && !exportBusy) changeSource(path.trim().replace(/^"(.*)"$/, '$1'));
+  }}>
+    <label for="inventory-json-path">Chemin absolu du fichier d’inventaire</label>
+    <p id="inventory-json-help">Choisis un instantané JSON compatible ou le cache local <code>lastData.dat</code> créé par AlecaFrame.</p>
+    <input id="inventory-json-path" name="inventory-path" bind:value={path} required maxlength="4096" spellcheck="false"
+      aria-invalid={Boolean(inventoryError)} aria-describedby={inventoryError ? 'inventory-json-help inventory-source-error' : 'inventory-json-help'}
+      oninput={() => { inventoryError = ''; }} />
+    <div class="source-actions">
+      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => browseInventory()}>Parcourir les JSON…</button>
+      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy}
+        onclick={() => browseInventory('pick_aleca_inventory_file')}>Choisir le cache AlecaFrame…</button>
+      <button disabled={inventoryBusy || pickerOpen || exportBusy}>Charger ce fichier</button>
+        {#if inventory && (!inventory.automatic || windows)}
+          <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>{inventory.automatic ? 'Recharger la source automatique' : 'Revenir à la source automatique'}</button>
+      {/if}
+    </div>
+  </form>
+  <p role="status">{inventoryStatus}</p>
+  {#if inventoryError}<p class="notice" id="inventory-source-error" role="alert">{inventoryError}</p>{/if}
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => refreshInventorySource()}>Vérifier la source</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy || inventory?.disabled} onclick={exportInventory}>Exporter l’inventaire…</button>
+  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={openInventorySetup}>Choisir un mode d’inventaire…</button>
+  <p role="status">{exportStatus}</p>
+  {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
+</section>
+  </details>
 {:else if category === 'notifications'}
   <SettingsNotifications />
 {:else if category === 'appearance'}
@@ -412,51 +441,7 @@
 <SidebarSettings preferences={sidebar} apply={applySidebar} />
 {/if}
 {:else if category === 'inventory'}
-<section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
-  <h2 id="inventory-source-title">Source d’inventaire</h2>
-  <div>
-    <input id="exclude-foundry-sacrifices" type="checkbox" checked={excludePendingSacrifices}
-      onchange={changeSacrificePreference}>
-    <label class="sacrifice-preference" for="exclude-foundry-sacrifices">Exclure les schémas engagés en Fonderie des sacrifices de Syndicats</label>
-    {#if sacrificePreferenceError}<p class="notice" role="alert">{sacrificePreferenceError}</p>{/if}
-  </div>
-  {#if inventory}
-    <p>{inventory.disabled ? 'Mode sans inventaire' : inventory.automatic ? 'Source automatique · Warframe API Helper de WFHelper'
-      : inventory.aleca ? 'Cache local AlecaFrame' : 'Fichier JSON personnalisé'}</p>
-    {#if !inventory.disabled}
-      <code>{inventory.path ?? 'Chemin indisponible'}</code>
-      <p role="status">{inventory.state === 'ready' ? 'Inventaire chargé' : inventory.state === 'previous' ? 'Dernier inventaire valide conservé' : 'Aucun inventaire disponible'}</p>
-    {/if}
-    {#if inventory.last_import}<p>Instantané du {new Date(inventory.last_import * 1000).toLocaleString('fr-FR')}</p>{/if}
-    {#if inventory.warning}<p class="notice">{inventory.warning}</p>{/if}
-  {/if}
-  <form onsubmit={(event) => {
-    event.preventDefault();
-    if (!pickerOpen && !exportBusy) changeSource(path.trim().replace(/^"(.*)"$/, '$1'));
-  }}>
-    <label for="inventory-json-path">Chemin absolu du fichier d’inventaire</label>
-    <p id="inventory-json-help">Choisis un instantané JSON compatible ou le cache local <code>lastData.dat</code> créé par AlecaFrame.</p>
-    <input id="inventory-json-path" name="inventory-path" bind:value={path} required maxlength="4096" spellcheck="false"
-      aria-invalid={Boolean(inventoryError)} aria-describedby={inventoryError ? 'inventory-json-help inventory-source-error' : 'inventory-json-help'}
-      oninput={() => { inventoryError = ''; }} />
-    <div class="source-actions">
-      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => browseInventory()}>Parcourir les JSON…</button>
-      <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy}
-        onclick={() => browseInventory('pick_aleca_inventory_file')}>Choisir le cache AlecaFrame…</button>
-      <button disabled={inventoryBusy || pickerOpen || exportBusy}>Charger ce fichier</button>
-        {#if inventory && (!inventory.automatic || windows)}
-          <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => changeSource(null)}>{inventory.automatic ? 'Recharger la source automatique' : 'Revenir à la source automatique'}</button>
-      {/if}
-    </div>
-  </form>
-  <p role="status">{inventoryStatus}</p>
-  {#if inventoryError}<p class="notice" id="inventory-source-error" role="alert">{inventoryError}</p>{/if}
-  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={() => refreshInventorySource()}>Vérifier la source</button>
-  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy || inventory?.disabled} onclick={exportInventory}>Exporter l’inventaire…</button>
-  <button type="button" disabled={inventoryBusy || pickerOpen || exportBusy} onclick={openInventorySetup}>Choisir un mode d’inventaire…</button>
-  <p role="status">{exportStatus}</p>
-  {#if exportError}<p class="notice" role="alert">{exportError}</p>{/if}
-</section>
+  <SettingsItems />
 {:else if category === 'overlay'}
 <section class="inventory-detail settings-overlay" aria-labelledby="overlay-settings-title">
   <div>
@@ -579,7 +564,12 @@
   .text-scale-control { display: flex; align-items: center; gap: .5rem; inline-size: 100%; }
   .text-scale-control input { flex: 1; min-inline-size: 0; accent-color: var(--accent); }
   .source-settings { display: block; }
-  .sacrifice-preference { display: inline-flex; align-items: center; min-block-size: 44px; cursor: pointer; }
+  header:has(small) { align-items: center; flex-wrap: wrap; gap: .5rem; }
+  header:has(small) h1 { margin-block: 0; }
+  header small { color: var(--muted); }
+  .settings-tabs:has([data-settings-category="inventory"][aria-pressed="true"]) button { padding: .65rem 1rem; border-bottom-width: 3px; }
+  .advanced-source summary { cursor: pointer; padding: .6rem 0; }
+  .settings-tabs:has([data-settings-category="inventory"][aria-pressed="true"]) button[aria-pressed="true"] { border-color: currentColor; }
   .source-settings form { display: grid; gap: .35rem; margin-block: .8rem; }
   .source-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
   .overlay-layout { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; margin-block: .6rem; }

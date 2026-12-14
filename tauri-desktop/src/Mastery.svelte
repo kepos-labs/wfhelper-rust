@@ -31,7 +31,8 @@
   const plannerSortKey = 'wfhelper.mastery.planner.sort';
   const objectiveMaterialPreviewLimit = 4;
   const roadmapModeKey = 'wfhelper.mastery.roadmap.mode';
-  const founderPreferenceKey = 'wfhelper.mastery.hide-founder';
+  import { founderKey as founderPreferenceKey, readItems } from './itemPreferences.js';
+  const showVaulted = readItems().V;
   const componentStateLabels = {
     building: 'En fabrication', blueprint: 'Schéma possédé, composant à fabriquer',
     owned: 'Possédé', missing: 'Manquant', unknown: 'Stock inconnu',
@@ -1125,7 +1126,7 @@
 {#snippet collectionTags(row)}
   {#if foundryStateById.has(row.id)}<span class="mastery-upgrade">{foundryCollectionLabels[foundryStateById.get(row.id)]}</span>{/if}
   {#if row.subsumed}<span class="mastery-upgrade">Absorbé par le Helminth</span>{/if}
-  {#if row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
+  {#if showVaulted && row.vaulted}<span class="mastery-upgrade">En voûte</span>{/if}
   {#if sort === 'parts' && row.parts_owned != null}<span class="mastery-upgrade">{count.format(row.parts_owned)} {Number(row.parts_owned) === 1 ? 'type de pièce fabriqué ou détenu' : 'types de pièces fabriqués ou détenus'}</span>{/if}
   {#if sort === 'xp' && row.remaining_xp != null}<span class="mastery-upgrade">{count.format(row.remaining_xp)} XP restants</span>{/if}
   {#if sort === 'platinum'}{@render collectionPrice(row.id)}{/if}
@@ -1329,7 +1330,7 @@
             aria-posinset={$collectionGrid.start + index + 1} aria-setsize={incompleteSets.length}>
             <div class="collection-art">
               {@render itemArt(set)}
-              {#if set.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
+              {#if showVaulted && set.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
               <span class="set-tally">{set.parts_owned}/{set.parts_total}</span>
             </div>
             <div class="collection-card-body">
@@ -1361,7 +1362,7 @@
           aria-posinset={$collectionGrid.start + index + 1} aria-setsize={collection.length}>
           <div class="collection-art">
             {@render itemArt(row)}
-            {#if row.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
+            {#if showVaulted && row.vaulted}<span class="vault-badge" title="En voûte">V</span>{/if}
             <button type="button" class="card-pin" aria-label={pinned ? 'Désépingler ' + row.name : 'Épingler ' + row.name}
               title={pinned ? 'Désépingler' : 'Épingler'} aria-pressed={pinned} onclick={() => togglePin(row.id)}>
               <svg viewBox="0 0 16 16" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" aria-hidden="true">

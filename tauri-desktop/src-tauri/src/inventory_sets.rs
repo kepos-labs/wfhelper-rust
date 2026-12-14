@@ -10,6 +10,10 @@ use wfhelper_rust::{Inventory, recipes::RecipeBook};
 #[path = "stock_protection.rs"]
 pub(crate) mod stock_protection;
 
+#[path = "inventory_marks.rs"]
+mod marks;
+pub(crate) use marks::inventory_marks;
+
 const DATA: &str = include_str!("item_catalog/prime-sets.json");
 const MASTERY_DATA: &str = include_str!("item_catalog/mastery-sets.json");
 
@@ -161,12 +165,12 @@ pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
     (name != weapon.rsplit('/').next().unwrap_or(weapon) && !name.is_empty()).then_some(name)
 }
 
-pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
-    collect_sets(inventory, false)
+pub(crate) fn prime_sets(inventory: &Inventory, pending: &BTreeMap<String, u64>) -> Vec<PrimeSet> {
+    collect_sets(inventory, false, pending)
 }
 
 pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
-    collect_sets(inventory, true)
+    collect_sets(inventory, true, &pending_blueprints(inventory))
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -178,15 +182,16 @@ pub(crate) struct MasteryParts {
     pub(crate) total: usize,
 }
 
+type ComponentList = (&'static str, Vec<(&'static str, u64)>);
+static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
+        .expect("catalogue des composants de maîtrise")
+});
+
 pub(crate) fn mastery_parts(
     inventory: &Inventory,
     recipes: Option<&RecipeBook>,
 ) -> BTreeMap<&'static str, MasteryParts> {
-    type ComponentList = (&'static str, Vec<(&'static str, u64)>);
-    static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
-            .expect("catalogue des composants de maîtrise")
-    });
     let stock = stock_by_item(&inventory.rows);
     let all = all_definitions();
     let projected;
@@ -311,7 +316,7 @@ fn is_equipment_part(id: &str, masterable: &BTreeSet<&str>) -> bool {
     masterable.contains(id) || id.contains("/SentinelPowersuits/") || id.contains("/SentinelWeapons/")
 }
 
-fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
+pub(crate) fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
     wfhelper_rust::foundry::pending_orders(inventory.snapshot())
         .into_iter()
         .fold(BTreeMap::<String, u64>::new(), |mut counts, order| {
@@ -320,12 +325,11 @@ fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
         })
 }
 
-fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
+fn collect_sets(inventory: &Inventory, incomplete_only: bool, pending: &BTreeMap<String, u64>) -> Vec<PrimeSet> {
     if inventory.modified().is_none() {
         return Vec::new();
     }
     let stock = stock_by_item(&inventory.rows);
-    let pending = pending_blueprints(inventory);
     let mut definitions: BTreeMap<_, _> = prime_definitions()
         .iter()
         .map(|definition| (definition.0, definition))
@@ -340,7 +344,7 @@ fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
             set_view(
                 definition,
                 &stock,
-                &pending,
+                pending,
                 equipment.as_ref(),
                 incomplete_only,
             )
@@ -647,7 +651,7 @@ mod tests {
             .parts
             .iter()
             .any(|entry| entry.id == part && entry.owned == "1"));
-        assert!(prime_sets(&inventory).iter().all(|row| row.id != root));
+        assert!(prime_sets(&inventory, &pending_blueprints(&inventory)).iter().all(|row| row.id != root));
     }
 
     #[test]

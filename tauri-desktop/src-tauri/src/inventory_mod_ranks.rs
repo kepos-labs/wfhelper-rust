@@ -253,6 +253,7 @@ mod tests {
             &inventory,
             inventory.revision(),
             None,
+            &Default::default(),
         ))
         .unwrap()
     }
@@ -369,7 +370,7 @@ mod tests {
 
     #[test]
     fn separates_unavailable_inventory_from_a_loaded_inventory_without_mods() {
-        let absent = project_inventory_snapshot(&Inventory::default(), None, None);
+        let absent = project_inventory_snapshot(&Inventory::default(), None, None, &Default::default());
         assert_eq!(
             serde_json::to_value(absent).unwrap().get("mod_ranks"),
             Some(&Value::Null)

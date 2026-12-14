@@ -236,6 +236,8 @@ struct InventoryRow {
 
 #[derive(Serialize)]
 struct InventorySnapshot {
+    marks: std::collections::BTreeMap<String, String>,
+    next_claim_ms: Option<i64>,
     rows: Vec<InventoryRow>,
     mod_ranks: Option<inventory_mod_ranks::ByCategory>,
     sets: Vec<inventory_sets::PrimeSet>,
@@ -668,9 +670,14 @@ fn inventory_stacks(inventory: &Inventory) -> impl Iterator<Item = (&str, &str, 
     })
 }
 
-fn inventory_display_rows(inventory: &Inventory) -> Vec<InventoryRow> {
+fn inventory_display_rows(inventory: &Inventory, pending: &std::collections::BTreeMap<String, u64>) -> Vec<InventoryRow> {
     let protections = inventory_sets::stock_protection::project(inventory.snapshot());
     inventory_stacks(inventory)
+        .filter_map(|(category, id, quantity)| {
+            let reserved = if category == "Recipes" { pending.get(id).copied().unwrap_or(0) } else { 0 };
+            let available = quantity.saturating_sub(reserved);
+            (available > 0).then_some((category, id, available))
+        })
         .map(|(category, id, quantity)| {
             let metadata = item_catalog::presentation(id);
             InventoryRow {
@@ -730,21 +737,42 @@ fn inventory_stacks_keep_only_unassembled_modular_copies() {
     assert_eq!(inventory_stacks(&inventory).collect::<Vec<_>>(), [
         ("Pistols", chassis, 2), ("LongGuns", chassis, u64::MAX),
     ]);
-    let visible = inventory_display_rows(&inventory);
+    let visible = inventory_display_rows(&inventory, &Default::default());
     assert_eq!(visible.len(), 3);
     assert_eq!(visible.iter().filter(|row| row.build.is_some()).count(), 1);
     assert_eq!(visible[0].quantity, "2");
+}
+
+#[cfg(test)]
+#[test]
+fn pending_recipes_filter_only_reserved_copies_without_changing_stock() {
+    let mut inventory = Inventory::default();
+    inventory.rows.extend([
+        ("Recipes".into(), "/Lotus/A".into(), 3),
+        ("Recipes".into(), "/Lotus/B".into(), 1),
+        ("MiscItems".into(), "/Lotus/B".into(), 4),
+    ]);
+    let pending = std::collections::BTreeMap::from([("/Lotus/A".into(), 2), ("/Lotus/B".into(), 2)]);
+    let filtered = project_inventory_snapshot(&inventory, None, None, &pending);
+    assert_eq!(filtered.rows.iter().map(|r| r.quantity.as_str()).collect::<Vec<_>>(), ["1", "4"]);
+    let all = project_inventory_snapshot(&inventory, None, None, &Default::default());
+    assert_eq!(all.rows.len(), 3);
+    assert_eq!(all.rows[0].quantity, "3");
 }
 
 fn project_inventory_snapshot(
     inventory: &Inventory,
     revision: Option<String>,
     warning: Option<String>,
+    pending: &std::collections::BTreeMap<String, u64>,
 ) -> InventorySnapshot {
+    let (marks, next_claim_ms) = inventory_sets::inventory_marks(inventory);
     InventorySnapshot {
-        rows: inventory_display_rows(inventory),
+        marks,
+        next_claim_ms,
+        rows: inventory_display_rows(inventory, pending),
         mod_ranks: inventory_mod_ranks::project(inventory),
-        sets: inventory_sets::prime_sets(inventory),
+        sets: inventory_sets::prime_sets(inventory, pending),
         pet_genetics: pet_genetics::project(inventory.snapshot()),
         source: source_time(inventory),
         revision,
@@ -757,6 +785,7 @@ async fn inventory_snapshot(
     app: tauri::AppHandle,
     force: bool,
     seen: Option<String>,
+    hide_pending: Option<bool>,
 ) -> Result<Option<InventorySnapshot>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
@@ -772,7 +801,15 @@ async fn inventory_snapshot(
         if !force && seen == revision {
             return Ok(None);
         }
-        Ok(Some(project_inventory_snapshot(inventory, revision, warning)))
+        let mut pending = std::collections::BTreeMap::new();
+        if hide_pending.unwrap_or(true) {
+            pending = inventory_sets::pending_blueprints(inventory);
+            if !pending.is_empty() {
+                let _ = foundry_view::catalog(&mut library);
+                pending.retain(|id, _| !world_view::syndicate_reusable_blueprint(library.recipes.as_ref(), id));
+            }
+        }
+        Ok(Some(project_inventory_snapshot(&library.inventory, revision, warning, &pending)))
     })
     .await
     .map_err(|error| error.to_string())?

@@ -145,6 +145,16 @@ const clickView = name => click('nav button', name);
 const clickWizard = name => click('dialog[open] button', name);
 const closeSacrifice = () => click('dialog[data-sacrifice-detail][open] button[aria-label="Fermer"]', '×');
 const settings = '.source-settings';
+async function openSourceSettings() {
+  await click('button[data-settings-category=general]', 'Général');
+  await waitFor('advanced inventory source', () => evaluate(`
+    (() => {
+      const section = document.querySelector('.advanced-source');
+      if (!section) return false;
+      if (!section.open) section.querySelector('summary').click();
+      return section.open;
+    })()`));
+}
 const hasText = (selector, label) => evaluate(`
   [...document.querySelectorAll(${text(selector)})].some(node => node.textContent.trim() === ${text(label)})
 `);
@@ -815,7 +825,17 @@ async function exerciseManagedHelper() {
   await writeFile(journal, `0.000 Sys [Diag]: Current time: fixture [UTC: ${utc}]\n`);
   await openInstalledApp();
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await click('button[data-settings-category=inventory]', 'Inventaire et Maîtrise');
+  await waitFor('six item preferences', () => evaluate(`
+    document.querySelectorAll('[data-item-setting] input').length === 6`));
+  await evaluate(`document.querySelector('[data-item-setting=M] input').click()`);
+  await openSourceSettings();
+  await click('button[data-settings-category=inventory]', 'Inventaire et Maîtrise');
+  await waitFor('independent badge preferences after reopening', () => evaluate(`
+    ['M','C','F','V'].every(letter =>
+      document.querySelector('[data-item-setting=' + letter + '] input')?.checked === (letter !== 'M'))`));
+  await evaluate(`document.querySelector('[data-item-setting=M] input').click()`);
+  await openSourceSettings();
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await waitFor('the available helper download in Inventory Setup', () =>
     hasText('dialog[open] button', 'Télécharger le helper'));
@@ -843,7 +863,7 @@ async function exerciseManagedHelper() {
   await waitFor('the inventory configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
   // Time for the watcher to start tailing while the source is selected.
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await waitForAutomaticSource('the unavailable inventory before the first export', 'Aucun inventaire disponible');
   await delay(4500);
   await writeSnapshot(stock(31, 8), managedSnapshot);
@@ -855,7 +875,7 @@ async function exerciseManagedHelper() {
   await writeSnapshot(stock(47, 8), managedSnapshot);
   await waitFor('a second managed snapshot without reconnecting the source', () => hasSyntheticStock(47));
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await waitForAutomaticSource('the managed automatic inventory source', 'Inventaire chargé', managedSnapshot);
 
   await clickView('Inventaire');
@@ -869,7 +889,7 @@ async function exerciseManagedHelper() {
         node.textContent.includes('Inventaire local indisponible'))
     `));
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await click('main button', 'Recharger la source automatique');
   await waitFor('the accepted export preserved when reconnecting automatic tracking', () =>
     hasText('main [role=status]', 'Source enregistrée. Dernier inventaire valide conservé.'));
@@ -882,7 +902,7 @@ async function exerciseManagedHelper() {
   const manual = join(synthetic, 'manual-inventory.json');
   await writeSnapshot(stock(77, 8), manual);
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await waitFor('the manual inventory path input', () => evaluate(`
     (() => {
       const field = document.getElementById('inventory-json-path');
@@ -923,7 +943,7 @@ async function exerciseInventoryAndWorkspace() {
   await clickWizard('Continuer avec le suivi automatique');
   await waitFor('the first-run assistant to close', () => evaluate("!document.querySelector('dialog[open]')"));
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await waitForAutomaticSource('the missing automatic snapshot', 'Aucun inventaire disponible');
   await clickView('Inventaire');
   await writeSnapshot(stock(12, 8));
@@ -937,7 +957,7 @@ async function exerciseInventoryAndWorkspace() {
     return warning && await hasSyntheticStock(12);
   });
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await click('main button', 'Recharger la source automatique');
   await waitFor('the retained inventory confirmation after reselecting automatic tracking', () =>
     hasText('main [role=status]', 'Source enregistrée. Dernier inventaire valide conservé.'));
@@ -949,7 +969,7 @@ async function exerciseInventoryAndWorkspace() {
 
   await openInstalledApp();
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await waitForAutomaticSource('the restored automatic source', 'Inventaire chargé');
   await exerciseSidebarPersistence();
   await exerciseNativeRivenPreview();
@@ -1015,7 +1035,7 @@ async function exerciseInventoryAndWorkspace() {
   await exerciseStockRevision();
   const lastSnapshot = await exerciseMasteryNestedObjective();
   await clickView('Réglages');
-  await click('button[data-settings-category=inventory]', 'Inventaire');
+  await openSourceSettings();
   await click(`${settings} button`, 'Choisir un mode d’inventaire…');
   await clickWizard('Continuer sans inventaire');
   await waitFor('the configuration dialog to close', () => evaluate("!document.querySelector('dialog[open]')"));
