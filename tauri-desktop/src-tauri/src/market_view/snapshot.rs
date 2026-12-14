@@ -107,6 +107,8 @@ fn parse_snapshot(bytes: &[u8], now: i64) -> Result<NetworkSnapshot, String> {
     Ok(source)
 }
 
+const RANK_KEY: &str = ":rank-v3:r";
+
 fn project_quotes(
     snapshot: &NetworkSnapshot,
     catalog: &MarketCatalog,
@@ -115,22 +117,59 @@ fn project_quotes(
     snapshot
         .prices
         .iter()
-        .filter_map(|(slug, row)| {
+        .filter_map(|(key, row)| {
+            let (slug, rank) = match key.split_once(RANK_KEY) {
+                Some((slug, raw)) => {
+                    let rank = raw.parse::<u16>().ok()?;
+                    if raw != rank.to_string() || rank > catalog.by_slug(slug)?.max_rank? {
+                        return None;
+                    }
+                    (slug, Some(rank))
+                }
+                None => (key.as_str(), None),
+            };
             let id = catalog.by_slug(slug)?.game_ref.as_ref()?;
-            if catalog.by_game_ref(id)?.slug != *slug || market::item_page_url(slug).is_none() {
+            if catalog.by_game_ref(id)?.slug != slug || market::item_page_url(slug).is_none() {
                 return None;
             }
             let entry = row.as_ref()?;
             entry.expires_at(now)?;
-            Some((id.clone(), entry.clone()))
+            let key = rank.map_or_else(|| id.clone(), |rank| format!("{id}{RANK_KEY}{rank}"));
+            Some((key, entry.clone()))
         })
         .collect()
+}
+
+// Keep ranked sales out of the flat prices consumed by relics and mastery.
+pub(super) fn inventory_ranks(ids: &std::collections::BTreeSet<String>) -> BTreeMap<String, BTreeMap<u16, RecentQuote>> {
+    let (Ok(now), Ok(state)) = (unix_now_ms(), CACHE.lock()) else { return BTreeMap::new() };
+    let Some(data) = &state.data else { return BTreeMap::new() };
+    rank_view(&data.prices, ids, now)
+}
+
+fn rank_view(
+    prices: &BTreeMap<String, PriceEntry>,
+    ids: &std::collections::BTreeSet<String>,
+    now: i64,
+) -> BTreeMap<String, BTreeMap<u16, RecentQuote>> {
+    let mut result = BTreeMap::new();
+    for (key, entry) in prices {
+        let Some((id, rank)) = key.split_once(RANK_KEY) else { continue };
+        let (Ok(rank), Some(expiry), Some(price)) = (rank.parse::<u16>(), entry.expires_at(now), entry.median) else { continue };
+        if ids.contains(id) && rank <= 100 {
+            result.entry(id.to_owned()).or_insert_with(BTreeMap::new).insert(rank, RecentQuote {
+                price: Some(price), ttl_ms: (expiry - now) as u64, observed_at: entry.timestamp,
+            });
+        }
+    }
+    result
 }
 
 fn quote_view(prices: &BTreeMap<String, PriceEntry>, now: i64) -> BTreeMap<String, RecentQuote> {
     prices
         .iter()
         .filter_map(|(id, entry)| {
+            if id.contains(RANK_KEY) { return None; }
             let expiry = entry.expires_at(now)?;
             Some((
                 id.clone(),
@@ -197,12 +236,17 @@ fn read_cache(path: &Path, now: i64) -> Option<StoredSnapshot> {
         return None;
     }
     let mut cached: StoredSnapshot = serde_json::from_slice(&bytes).ok()?;
-    if cached.version != 1
+    if !matches!(cached.version, 1 | 2)
         || !recent_generation(cached.generated_at, now)
         || !(1..=now).contains(&cached.checked_at)
         || cached.prices.len() > MAX_ENTRIES
     {
         return None;
+    }
+    // v1 dropped ranked keys. Keep its offline prices, but force one full GET.
+    if cached.version == 1 {
+        cached.etag = None;
+        cached.checked_at = 0;
     }
     cached.etag = cached.etag.filter(|tag| usable_etag(tag));
     cached.prices.retain(|id, entry| {
@@ -284,6 +328,7 @@ pub(in crate::market_view) fn positive_prices(ids: Option<Vec<String>>) -> BTree
     };
     let price = |(id, entry): (&String, &PriceEntry)| {
         entry.expires_at(now)?;
+        if id.contains(RANK_KEY) { return None; }
         entry.median.map(|price| (id.clone(), price))
     };
     if let Some(ids) = ids {
@@ -402,7 +447,7 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         ));
     }
     Ok(Refresh::Updated(StoredSnapshot {
-        version: 1,
+        version: 2,
         generated_at: snapshot.generated_at,
         checked_at: now,
         etag,

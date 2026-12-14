@@ -1,3 +1,5 @@
+import { unitPlatinum } from './inventoryDisplay.js';
+
 const pricePrecision = 1_000_000n;
 
 function priceUnits(value) {
@@ -17,7 +19,7 @@ export function inventoryValue(rows, estimates, scope, minPlatinum, received, no
     if (row.build || row.group === 'sets' || row.quantity <= 0n) continue;
     const estimate = Object.hasOwn(estimates, row.id) ? estimates[row.id] : null;
     if (!estimate || (scope === 'prime' && !estimate.prime_part)) continue;
-    const price = now < received + estimate.ttl_ms ? priceUnits(estimate.platinum) : null;
+    const price = priceUnits(unitPlatinum(row, estimate, received, now));
     if (price != null && price < BigInt(minPlatinum) * pricePrecision) continue;
     counted++;
     if (price == null) platinumUnknown++;

@@ -170,6 +170,11 @@ fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
         )]),
     };
     save_cache(&path, &recorded).unwrap();
+    let legacy = read_cache(&path, NOW).unwrap();
+    assert!(legacy.etag.is_none());
+    assert_eq!(legacy.checked_at, 0);
+    assert_eq!(legacy.prices["/Lotus/Keep"].median, Some(11.0));
+    recorded.version = 2;
     recorded.prices.get_mut("/Lotus/Keep").unwrap().median = Some(12.0);
     save_cache(&path, &recorded).unwrap();
     let mut restored = SnapshotCache::default();
@@ -262,4 +267,24 @@ fn pilot_gzip_quote_survives_conditional_fetch_and_offline_restart() {
     assert!(request_snapshot(&agent, &url, None).is_err());
     assert_eq!(quote_view(&read_cache(&path, NOW + 1000).unwrap().prices, NOW + 1000)
         ["/Lotus/Test/RhinoPrime"].price, Some(17.5));
+}
+
+#[test]
+fn ranked_snapshot_keeps_exact_levels_out_of_generic_quotes() {
+    let catalog = MarketCatalog::parse(br#"{"data":[{"slug":"fixture","gameRef":"/Lotus/Mod","maxRank":5}]}"#).unwrap();
+    let mut source = serde_json::json!({"version":1,"generatedAt":NOW,"prices":{},"meta":{},"orderSummaries":{}});
+    for (rank, price) in [("0", 3), ("5", 80), ("05", 23), ("6", 900)] {
+        source["prices"][format!("fixture:rank-v3:r{rank}")] = serde_json::json!({
+            "status":"ok","median":price,"timestamp":NOW,"priceBasis":PRICE_BASIS
+        });
+    }
+    let network = parse_snapshot(&serde_json::to_vec(&source).unwrap(), NOW).unwrap();
+    let prices = project_quotes(&network, &catalog, NOW);
+    assert_eq!(prices.len(), 2);
+    assert!(quote_view(&prices, NOW).is_empty());
+    let ids = std::collections::BTreeSet::from(["/Lotus/Mod".to_owned()]);
+    let rows = rank_view(&prices, &ids, NOW);
+    assert_eq!(rows["/Lotus/Mod"][&0].price, Some(3.0));
+    assert_eq!(rows["/Lotus/Mod"][&5].price, Some(80.0));
+    assert!(rank_view(&prices, &ids, NOW + PRICE_TTL_MS + 1).is_empty());
 }

@@ -469,6 +469,8 @@ fn inventory_estimates(
 pub(crate) struct InventoryEstimates {
     items: BTreeMap<String, InventoryEstimate>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ranks: BTreeMap<String, BTreeMap<u16, RecentQuote>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     references: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     art: BTreeMap<String, RewardArt>,
@@ -577,16 +579,23 @@ pub(crate) async fn inventory_market_values(
         let (quotes, warning) = roadmap_prices(&app);
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
         let art = if targeted { reward_art(&ids) } else { BTreeMap::new() };
-        let items = {
+        let ranks = if targeted { BTreeMap::new() } else { snapshot::inventory_ranks(&ids) };
+        let mut items = {
             let state = app.state::<Mutex<crate::Library>>();
             let library = state.lock().map_err(|error| error.to_string())?;
             inventory_estimates(ids, &quotes, catalog.as_deref(), &library)
         };
+        // A warm disk cache can precede the in-memory market catalogue.
+        for id in ranks.keys() {
+            items.entry(id.clone()).or_insert(InventoryEstimate {
+                prime_part: false, platinum: None, ducats: None, max_rank: None, ttl_ms: 0,
+            });
+        }
         let stocks = (include_stock == Some(true)).then(|| stock.into_iter()
             .filter(|(id, _)| items.contains_key(id))
             .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
             .collect());
-        Ok(InventoryEstimates { items, stocks, art, references, warning: inventory_warning.or(catalog_warning).or(warning) })
+        Ok(InventoryEstimates { items, ranks, stocks, art, references, warning: inventory_warning.or(catalog_warning).or(warning) })
     }).await.map_err(|error| error.to_string())?
 }
 

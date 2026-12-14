@@ -33,3 +33,16 @@ test('scales and rounds a fractional estimate without rounding the stock first',
   assert.equal(tally.platinum, 13510798882111490n);
   assert.equal(tally.ducats, 135107988821114895n);
 });
+
+test('owned mod ranks use their own sales, never a generic price or an expired rank', () => {
+  const stock = [0, 3, 5, null].map(rank => ({ id: 'm', rank, quantity: rank === 0 ? 3n : 1n, group: 'mods' }));
+  const items = { m: { platinum: 99, ttl_ms: 100, ranks: {
+    0: { price: 4, ttl_ms: 80 }, 5: { price: 55, ttl_ms: 30 },
+  } } };
+  const total = (at, min = 0) => inventoryValue(stock, items, 'tradable', min, 0, at);
+  assert.equal(total(1).platinum, 67n);
+  assert.equal(total(1).platinumUnknown, 2);
+  assert.equal(total(1, 5).platinum, 55n);
+  assert.equal(total(30).platinum, 12n);
+  assert.equal(total(30).platinumUnknown, 3);
+});

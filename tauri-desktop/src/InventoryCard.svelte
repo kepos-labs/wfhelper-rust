@@ -4,12 +4,13 @@
 </script>
 
 <script>
+  import { saleAtRank } from './inventoryDisplay.js';
   import RelicImage from './RelicImage.svelte';
   import platinumIcon from '../../assets/Platinum.png?no-inline';
   import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
 
   let {
-    row, category, group, platinum, ducats, rankCap, estimate, showSetProgress, badges,
+    received, now, row, category, group, platinum, ducats, rankCap, estimate, showSetProgress, badges,
     active = false, selectionMode = false, selected = false, selectable = true,
     onOpen, onExpand, onToggle, safe = null,
   } = $props();
@@ -66,13 +67,11 @@
           <span class:known={ratio != null} title="Ducats par platine"><img src={ducatIcon} alt="Ducats" />/<img src={platinumIcon} alt="Platine" />{ratio == null ? '-' : metric.format(ratio)}</span>
         {/if}
       </span>
-      {#if rankCap > 1 && estimate?.max_rank === rankCap}
-        <!-- The shared snapshot does not contain rank-specific bids and asks. -->
-        <span class="rank-orders" title="Offres par rang indisponibles dans le relevé de prix">
+      {#if rankCap > 0 && estimate?.ranks}
+        <span class="rank-orders" title="Ventes conclues sur 48 h · moyenne pondérée par volume">
           {#each [rankCap, 0] as rank}
-            {#each ['WTS', 'WTB'] as side}
-              <span class="inventory-rank-order-box"><span>{side} R{rank}</span><strong>-</strong></span>
-            {/each}
+            {@const sale = saleAtRank(estimate, rank, received, now)}
+            <span class="inventory-rank-order-box"><span>Rang {rank}</span><strong>{sale == null ? '—' : metric.format(sale) + ' PL'}</strong></span>
           {/each}
         </span>
       {/if}

@@ -119,13 +119,15 @@
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   let rows = $state.raw([]);
   let modRanks = $state.raw(null);
-  const displayRows = $derived(rankedRows(category ? rows.filter(row => row.category === category) : rows, modRanks, valuation.items));
+  const allRanks = $derived(rankedRows(rows, modRanks, valuation.items));
+  const displayRows = $derived(category
+    ? rankedRows(rows.filter(row => row.category === category), modRanks, valuation.items) : allRanks);
   let sets = $state.raw([]);
   let animals = $state.raw([]);
   let source = $state(null);
   let revision = $state(null);
   let busy = $state(false);
-  let valueScope = $state('prime');
+  let valueScope = $state(saved.group === 'mods' ? 'tradable' : 'prime');
   let valueFloor = $state(0);
   let valuation = $state.raw({ items: {}, received: 0 });
   let valuationClock = $state(0);
@@ -135,7 +137,7 @@
   let disposed = false;
   const valuationAvailable = $derived(source != null && group !== 'resources' && group !== 'pets');
   const currentValue = $derived(valuationAvailable ? inventoryValue(matches, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
-  const overallValue = $derived(valuationAvailable ? inventoryValue(rows, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
+  const overallValue = $derived(valuationAvailable ? inventoryValue(allRanks, valuation.items, valueScope, valueFloor, valuation.received, valuationClock) : null);
 
   let warning = $state('');
   let selected = $state(null);
@@ -347,6 +349,7 @@
     incomingId = null;
     incomingMissing = '';
     group = next;
+    if (next === 'mods') valueScope = 'tradable';
     resetFilters();
     filters = false;
     selectionMode = false;
@@ -382,12 +385,16 @@
     clearTimeout(valuationExpiry);
     valuationClock = performance.now();
     const next = Object.values(valuation.items).reduce((next, item) => {
-      const expiration = valuation.received + item.ttl_ms;
-      return expiration > valuationClock ? Math.min(next, expiration) : next;
+      for (const sale of item.ranks ? [item, ...Object.values(item.ranks)] : [item]) {
+        const expiration = valuation.received + sale.ttl_ms;
+        if (expiration > valuationClock) next = Math.min(next, expiration);
+      }
+      return next;
     }, Infinity);
     if (Number.isFinite(next)) valuationExpiry = setTimeout(trackValuationExpiry, Math.max(1, next - valuationClock));
   }
 
+  let checkedPrices = false;
   async function readValuation(refresh = false) {
     if (valuationBusy || source == null || disposed) return;
     valuationBusy = true;
@@ -396,9 +403,16 @@
     try {
       const report = await invoke('inventory_market_values', { refresh });
       if (disposed || revision !== requestedRevision) return;
+      for (const [id, ranks] of Object.entries(report.ranks ?? {})) {
+        if (report.items[id]) report.items[id].ranks = ranks;
+      }
       valuation = { items: report.items, received };
       trackValuationExpiry();
       valuationWarning = report.warning ?? '';
+      if (!checkedPrices && !refresh && !report.ranks && rows.some(row => row.group === 'mods')) {
+        checkedPrices = true;
+        queueMicrotask(() => { if (!disposed) void readValuation(true); });
+      }
     } catch (error) {
       if (!disposed) valuationWarning = String(error);
     } finally {
@@ -700,10 +714,10 @@
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
         {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
-        {@const platinum = estimate && valuationClock < valuation.received + estimate.ttl_ms && estimate.platinum > 0 ? estimate.platinum : null}
+        {@const platinum = quote(row, valuation, valuationClock, 'platinum')}
         {@const ducats = estimate?.ducats > 0 ? estimate.ducats : null}
         {@const rankCap = row.group === 'mods' && row.maxRank > 0 ? row.maxRank : null}
-        <InventoryCard {row} {group} {platinum} {ducats} {rankCap} {estimate} {showSetProgress} {badges}
+        <InventoryCard received={valuation.received} now={valuationClock} {row} {group} {platinum} {ducats} {rankCap} {estimate} {showSetProgress} {badges}
           category={displayCategory(row)} active={selected === row.key} {selectionMode} selected={checked.has(row.key)}
           onOpen={openCard} onExpand={(item, trigger) => openCard(item, trigger, true)} onToggle={toggle} />
       {/each}

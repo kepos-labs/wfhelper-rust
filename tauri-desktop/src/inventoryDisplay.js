@@ -1,7 +1,19 @@
+export function saleAtRank(item, rank, received, now) {
+  const sale = Number.isInteger(rank) && item?.ranks?.[rank];
+  return sale?.price > 0 && now < received + sale.ttl_ms ? sale.price : null;
+}
+
+export function unitPlatinum(row, item, received, now) {
+  if (row.group === 'mods' && (row.rank !== undefined || item?.ranks || item?.max_rank != null)) {
+    return saleAtRank(item, row.rank, received, now);
+  }
+  return item?.platinum > 0 && now < received + item.ttl_ms ? item.platinum : null;
+}
+
 export function quote(row, valuation, now, field) {
   const item = !row.build && Object.hasOwn(valuation.items, row.id) && valuation.items[row.id];
+  if (field === 'platinum') return unitPlatinum(row, item, valuation.received, now);
   if (!item || !(item[field] > 0)) return null;
-  if (field === 'platinum' && !(now < valuation.received + item.ttl_ms)) return null;
   return item[field];
 }
 
