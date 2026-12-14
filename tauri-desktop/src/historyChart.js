@@ -10,10 +10,14 @@ export function visibleChart(rows, resourceId, counterId, showBalance, showChang
   const empty = !full || (full.high === 0n && full.low === 0n);
   if (!expanded && empty) return null;
   if (full && !empty) {
-    if (showChange && (counterId || showBalance)) return full;
+    // A flat balance still has observations, but only the first reading and
+    // dates with a change need dots, even if the change bars are hidden.
+    const changed = new Set(full.bars.filter(point => point.value !== 0n).map(point => point.date));
+    const markers = full.line.filter((point, index) => !index || changed.has(point.date));
+    if (showChange && (counterId || showBalance)) return { ...full, markers };
     if (!counterId && (showBalance || showChange)) {
       const visible = projectHistoryResources(rows, resourceId, showBalance, showChange, before);
-      if (visible) return visible;
+      if (visible) return { ...visible, markers: showBalance ? markers : [] };
     }
   }
   if (!rows.length) return null;
@@ -23,7 +27,7 @@ export function visibleChart(rows, resourceId, counterId, showBalance, showChang
     if (date < start) start = date;
     if (date > end) end = date;
   }
-  return { low: 0n, high: 0n, start, end, span: (Date.parse(end) - Date.parse(start)) / DAY, bars: [], line: [] };
+  return { low: 0n, high: 0n, start, end, span: (Date.parse(end) - Date.parse(start)) / DAY, bars: [], line: [], markers: [] };
 }
 
 // Electron's 1/2/5 tick spacing, keeping the bounds exact for imported u64 values.

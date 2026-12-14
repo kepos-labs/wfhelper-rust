@@ -20,6 +20,7 @@ const ONLINE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 struct OnlineCodexSession {
     last_attempt: Option<Instant>,
     last_success: Option<(String, Value)>,
+    personal: Option<Value>,
     bound: bool,
     cache_checked_for: Option<String>,
     generation: u64,
@@ -64,6 +65,7 @@ impl OnlineCodexSession {
 
     fn forget(&mut self) {
         self.last_success = None;
+        self.personal = None;
         self.bound = false;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -96,6 +98,7 @@ impl OnlineCodexSession {
     fn finish(&mut self, account: &str, result: Result<Value, String>) -> Result<Value, String> {
         if self.last_success.as_ref().is_some_and(|(previous, _)| previous != account) {
             self.last_success = None;
+            self.personal = None;
         }
         match result {
             Ok(report) => {
@@ -417,10 +420,27 @@ fn parse_scan_rows(rows: &Value, count_key: &str) -> Result<Value, String> {
     Ok(json!({"scans": scans.into_iter().collect::<Vec<_>>()}))
 }
 
+// Never include these counters in the disk-backed Codex report or a different account.
+pub(crate) fn personal_view(app: &tauri::AppHandle, library: &crate::Library, seen: Option<u64>) -> Value {
+    let account = selected_account(app, library);
+    let Ok(mut session) = ONLINE_CODEX.lock() else { return Value::Null };
+    session.reconcile_binding(account.as_deref());
+    let bound_report = session.last_success.as_ref().filter(|(id, _)|
+        session.bound && Some(id) == account.as_ref() && session.personal.is_some()
+    );
+    let updated = bound_report.and_then(|(_, report)| report["fetched_at"].as_u64());
+    json!({
+        "available": account.is_some(),
+        "retry": session.retry_after(Instant::now()).as_millis() as u64,
+        "updated": updated,
+        "payload": updated.filter(|_| updated != seen).and(session.personal.as_ref())
+    })
+}
+
 fn load_online_scans(
     account_id: &str,
     fetch: impl FnOnce(&str) -> Result<Vec<u8>, String>,
-) -> Result<Value, String> {
+) -> Result<(Value, Value), String> {
     if !valid_account_id(account_id) {
         return Err("L’identifiant du profil doit contenir 24 caractères hexadécimaux.".into());
     }
@@ -433,7 +453,7 @@ fn load_online_scans(
     let mut report = parse_scan_rows(rows, "scans")?;
     let timestamp = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as u64;
     report["fetched_at"] = json!(timestamp);
-    Ok(report)
+    Ok((report, crate::personal_loadouts::profile_fields(&profile)))
 }
 
 fn fetch_public_profile(url: &str) -> Result<Vec<u8>, String> {
@@ -495,9 +515,17 @@ pub(crate) async fn refresh_online_codex(
             return Err("Le profil Codex a changé pendant la consultation.".into());
         }
         if session.generation != generation { return Err("Consultation Codex annulée.".into()); }
-        let succeeded = result.is_ok();
+        let (result, personal) = match result {
+            Ok((report, profile)) => (Ok(report), Some(profile)),
+            Err(error) => (Err(error), None),
+        };
+        let succeeded = personal.is_some();
         let mut report = session.finish(&account_id, result);
-        if succeeded { session.bound = bound; }
+        // finish invalidates data from a different account before we install the new profile.
+        if succeeded {
+            session.personal = personal;
+            session.bound = bound;
+        }
         if succeeded && bound {
             if let Ok(value) = &mut report {
                 if bound_report_path(&app).is_none_or(|path| save_bound_report(&path, &account_id, value).is_err()) {
@@ -1015,10 +1043,13 @@ mod tests {
         assert!(session.account_for_refresh(None).is_ok());
 
         session.bound = true;
+        session.personal = Some(json!({"Stats": {"Income": 42}}));
         session.reconcile_binding(Some(first));
         assert!(session.account_for_refresh(None).is_ok());
+        assert!(session.personal.is_some());
         session.reconcile_binding(Some(other));
         assert!(session.account_for_refresh(None).is_err());
+        assert!(session.personal.is_none());
         assert_eq!(session.generation, 1);
     }
     #[test]
@@ -1038,7 +1069,7 @@ mod tests {
     fn online_codex_uses_public_profile_contract_only_and_redacts_failures() {
         let id = "0123456789abcdef01234567";
         let payload = br#"{"Results":[{"Stats":{"Scans":[{"type":"/Lotus/TestAvatar","scans":8}]}}],"accountId":"0123456789abcdef01234567"}"#;
-        let parsed = load_online_scans(id, |url| {
+        let (parsed, _) = load_online_scans(id, |url| {
             assert!(url.ends_with("?playerId=0123456789abcdef01234567"));
             Ok(payload.to_vec())
         }).unwrap();

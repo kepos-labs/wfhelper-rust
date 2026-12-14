@@ -4,6 +4,18 @@ import { balanceTrace, chartScale, chartWindow, fillTradeChartMonths, projectHis
 
 const row = (date, balance) => ({ date, resources: [{ id: 'plat', balance }] });
 
+test('flat balances keep their samples but only the first and changed dates have dots', () => {
+  const rows = ['577', '577', '500', '500'].map((balance, index) => ({
+    date: `2026-03-0${index + 1}`, resources: [{ id: 'plat', balance, delta: '0' }],
+  }));
+  for (const changes of [true, false]) {
+    const model = visibleChart(rows, 'plat', null, true, changes, false);
+    assert.deepEqual(model.markers.map(point => point.date), ['2026-03-01', '2026-03-03']);
+    assert.equal(model.line.length, 4);
+  }
+  assert.deepEqual(visibleChart(rows, 'plat', null, false, true, true).markers, []);
+});
+
 test('hiding activity retains its calendar without leaving stale bars or tooltip samples', () => {
   const rows = chartWindow([{ date: '2026-03-04', trades: '5' }], '2026-03-01', '2026-03-31');
   const hidden = visibleChart(rows, null, 'trades', true, false, false);

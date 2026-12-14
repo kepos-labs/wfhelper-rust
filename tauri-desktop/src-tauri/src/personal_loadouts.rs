@@ -18,6 +18,7 @@ const CHANNELS: [&str; 8] = ["t0", "t1", "t2", "t3", "m0", "m1", "en", "e1"];
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoadoutSnapshot {
     loadouts: Option<Vec<Loadout>>,
+    personal: Value,
     warning: Option<&'static str>,
 }
 
@@ -210,8 +211,46 @@ fn saved(inventory: &Value) -> Option<Vec<Loadout>> {
     )
 }
 
+// Only forward display fields used by the shared Electron parser. Never expose
+// the raw profile, instance identifiers or unrelated account data to the webview.
+pub(crate) fn profile_fields(payload: &Value) -> Value {
+    let player = &payload["Results"][0];
+    let stat = |key: &str| payload["Stats"].get(key).unwrap_or(&player["Stats"][key]);
+    let mut stats = serde_json::Map::new();
+    for key in ["TimePlayedSec", "Income", "ReviveCount", "HealCount", "Deaths", "MeleeKills",
+        "MissionsCompleted", "MissionsFailed", "MissionsQuit", "MissionsInterrupted", "MissionsDumped",
+        "CiphersSolved", "CiphersFailed", "CipherTime", "PickupCount", "DestroyCount", "FishCount"] {
+        if stat(key).is_number() { stats.insert(key.into(), stat(key).clone()); }
+    }
+    for (key, fields) in [
+        ("Weapons", &["equipTime", "kills", "headshots", "assists", "xp"][..]),
+        ("Enemies", &["kills", "headshots", "assists", "finishers", "deaths", "scans"]),
+        ("Scans", &["scans"]), ("Abilities", &["used"]), ("Missions", &["highScore"]),
+    ] {
+        let Some(rows) = stat(key).as_array() else { continue };
+        let filtered = rows.iter().take(10_000).filter_map(|row| {
+            let id = text(&row["type"], 512)?;
+            let mut entry = serde_json::json!({"type": id});
+            for &field in fields {
+                if row[field].is_number() { entry[field] = row[field].clone(); }
+            }
+            Some(entry)
+        }).collect();
+        stats.insert(key.into(), Value::Array(filtered));
+    }
+    let created = &player["Created"]["$date"];
+    serde_json::json!({
+        "Stats": stats,
+        "Results": [{
+            "DisplayName": text(&player["displayName"], 120).or_else(|| text(&player["DisplayName"], 120)),
+            "PlayerLevel": player["PlayerLevel"].as_u64(),
+            "Created": {"$date": created.as_u64().or_else(|| created["$numberLong"].as_str()?.parse::<u64>().ok())},
+        }]
+    })
+}
+
 #[tauri::command]
-pub(crate) async fn personal_loadouts(app: tauri::AppHandle) -> Result<LoadoutSnapshot, String> {
+pub(crate) async fn personal_loadouts(app: tauri::AppHandle, seen: Option<u64>) -> Result<LoadoutSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<Library>>();
         let mut library = state.lock().map_err(|error| error.to_string())?;
@@ -228,7 +267,8 @@ pub(crate) async fn personal_loadouts(app: tauri::AppHandle) -> Result<LoadoutSn
         } else {
             None
         };
-        Ok(LoadoutSnapshot { loadouts, warning })
+        let personal = crate::mastery_view::codex::personal_view(&app, &library, seen);
+        Ok(LoadoutSnapshot { loadouts, warning, personal })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -238,6 +278,19 @@ pub(crate) async fn personal_loadouts(app: tauri::AppHandle) -> Result<LoadoutSn
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn public_stats_keep_zero_and_precedence_without_leaking_the_raw_profile() {
+        let filtered = profile_fields(&json!({
+            "Results":[{"PlayerLevel":12,"AccountId":"private","Stats":{"Income":15,"MissionsCompleted":2}}],
+            "Stats":{"Income":0,"Weapons":[{"type":"/Lotus/Test","xp":123,"Owner":"private"}]}
+        }));
+        assert_eq!(filtered["Stats"]["Income"], 0);
+        assert_eq!(filtered["Stats"]["MissionsCompleted"], 2);
+        assert_eq!(filtered["Stats"]["Weapons"][0]["xp"], 123);
+        assert!(filtered["Stats"].get("Enemies").is_none());
+        assert!(!filtered.to_string().contains("private"));
+    }
 
     #[test]
     fn exact_instances_and_independent_configs_hide_internal_ids_and_fingerprints() {

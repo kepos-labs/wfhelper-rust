@@ -34,6 +34,36 @@
   let { mode, data = $bindable(null), localTrades = $bindable(null), tradeSource = $bindable('ledger'),
     statsTrades = null, openStatsTrades, onSources } = $props();
   const trading = $derived(mode === 'trades');
+  const layoutKey = 'wfhelper-rust:stats-layout';
+  const sections = [['summary', 'Résumé'], ['charts', 'Graphiques'], ['trades', 'Échanges']];
+  const defaults = { summary: true, charts: true, trades: true, chartsFirst: false };
+  function readLayout() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(layoutKey));
+      const next = Object.fromEntries(Object.entries(defaults).map(([key, fallback]) =>
+        [key, typeof saved?.[key] === 'boolean' ? saved[key] : fallback]));
+      if (next.summary || next.charts) return next;
+    } catch { /* use the default layout */ }
+    return { ...defaults };
+  }
+  let layout = $state(readLayout());
+  let editing = $state(false);
+  let layoutError = $state(false);
+  function setLayout(next) {
+    layout = next;
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(next));
+      layoutError = false;
+    } catch { layoutError = true; }
+  }
+  const compact = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+  function balanceLabel(raw) {
+    if (raw == null) return '—';
+    const value = BigInt(raw);
+    if (value >= 1000000n) return compact.format(Number(value) / 1000000) + ' M';
+    if (value >= 100000n) return compact.format(Number(value) / 1000) + ' k';
+    return display(value);
+  }
   const statsViewKey = 'wfhelper-rust:stats-view';
   const statsChartsKey = 'wfhelper-rust:stats-chart-resources';
   const resourceLabels = {
@@ -58,7 +88,7 @@
     profile = next;
     try { localStorage.setItem(statsViewKey, next ? 'profile' : 'tracking'); }
     catch {}
-    if (!next && !localTrades) void loadLedger();
+    if (!next && !archiveRail) void loadLedger();
   }
   const count = new Intl.NumberFormat('fr-FR');
   const signed = new Intl.NumberFormat('fr-FR', { signDisplay: 'exceptZero' });
@@ -67,7 +97,7 @@
   const tradeDay = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeZone: 'UTC' });
   const tradeMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-  const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' jours']);
+  const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' j']);
   const presets = $derived([['all', 'Tout'], ...statsPresets]);
   const startingPreset = untrack(() => {
     if (trading) return tradeSource === 'ledger' ? 'ytd' : 'all';
@@ -124,19 +154,15 @@
   let editButton = null;
   const tradeKinds = { Vente: 'sale', Achat: 'purchase', Échange: 'trade' };
   const usingLedger = $derived(trading && tradeSource === 'ledger');
+  const archiveRail = $derived(showArchive && data?.tradeArchive != null);
+  const railSource = $derived(trading ? [] : newestFirst((archiveRail ? data.tradeArchive : localTrades)?.rows ?? []));
   const railCounts = $derived.by(() => {
-    const all = !trading ? localTrades?.rows ?? [] : [];
+    const all = railSource;
     const counts = { '': all.length };
     for (const row of all) counts[row.kind] = (counts[row.kind] ?? 0) + 1;
     return counts;
   });
-  const railRows = $derived.by(() => {
-    if (trading) return [];
-    const search = railQuery.toLocaleLowerCase().trim();
-    return (localTrades?.rows ?? []).filter(row => (!railKind || row.kind === railKind)
-      && (!search || row.partner?.toLocaleLowerCase().includes(search)
-        || row.items.some(item => item.name.toLocaleLowerCase().includes(search))));
-  });
+  const railRows = $derived(ledgerSelection(railSource, railQuery, railKind, !archiveRail));
   const usingStats = $derived(trading && tradeSource === 'stats' && statsTrades?.rows?.length > 0);
   const activeData = $derived(trading ? (usingLedger ? localTrades : usingStats ? statsTrades : data) : showArchive ? data : localStats?.snapshot);
   const session = $derived(!trading && !showArchive
@@ -310,12 +336,15 @@
   }
 
   async function pollLocalStats() {
-    localClock = new Date();
+    const now = new Date();
+    if (!showArchive && typeof preset === 'number' && dayKey(now) !== dayKey(localClock)) applyPreset(preset);
+    localClock = now;
     if (localPending) return;
     localPending = true;
     try {
       const next = await invoke('local_inventory_stats', { seen: localStats?.revision ?? null });
       if (!unmounted) {
+        if (localStats && localStats.revision !== next.revision && !profile && !archiveRail) void loadLedger();
         localStats = { ...next, snapshot: next.snapshot ?? localStats?.snapshot };
         localWarning = next.warning ?? '';
       }
@@ -564,7 +593,7 @@
   }
 </script>
 
-<header class="history-heading">
+<header class="history-heading" class:tracking={!trading && !profile}>
   <h1>{trading ? 'Analyse des échanges' : 'Statistiques'}</h1>
   {#if trading}
     <div class="history-toolbar history-actions">
@@ -583,8 +612,8 @@
 
 {#if !trading}
   <div class="history-tabs" role="group" aria-label="Vues des statistiques">
-    <button type="button" aria-pressed={!profile} onclick={() => selectStatsView(false)}>Historique</button>
-    <button type="button" aria-pressed={profile} onclick={() => selectStatsView(true)}>Profil</button>
+    <button type="button" aria-pressed={!profile} onclick={() => selectStatsView(false)}>Suivi</button>
+    <button type="button" aria-pressed={profile} onclick={() => selectStatsView(true)}>Personnel</button>
   </div>
 {/if}
 {#if !trading && profile}
@@ -639,13 +668,36 @@
   {#if ledgerError && !pendingImport && !editRow}<p class="notice" role="alert">{ledgerError}</p>{/if}
 {/if}
 {#if !trading}
-  <div class="history-toolbar history-actions stats-controls">
+  <div class="history-toolbar history-actions stats-controls" data-stats-controls>
     {@render chartDisplay()}
     <button type="button" aria-haspopup="dialog" onclick={() => picker?.showModal()}>Ressources</button>
     {@render rangePreset()}
     {@render exports()}
-    {@render archiveImport('Importer un historique JSON…')}
+    {@render archiveImport('Importer AlecaFrame JSON')}
+    <button type="button" class="layout-button" aria-expanded={editing} onclick={() => editing = !editing}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+        <rect x="1" y="1" width="5" height="5" rx="1"/><rect x="10" y="1" width="5" height="5" rx="1"/>
+        <rect x="1" y="10" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/>
+      </svg>{editing ? 'Terminer' : 'Modifier la disposition'}
+    </button>
   </div>
+  {#if editing}
+    <div class="history-toolbar layout-options" role="group" aria-label="Disposition des statistiques">
+      {#each sections as [key, label]}
+        <label><input type="checkbox" checked={layout[key]}
+          disabled={(key === 'charts' && !layout.summary) || (key === 'summary' && !layout.charts)}
+          onchange={event => setLayout({ ...layout, [key]: event.currentTarget.checked })} /> {label}</label>
+      {/each}
+      <button disabled={!layout.summary || !layout.charts} onclick={() => setLayout({ ...layout, chartsFirst: !layout.chartsFirst })}>
+        {layout.chartsFirst ? 'Résumé en premier' : 'Graphiques en premier'}
+      </button>
+      <button onclick={() => setLayout({ ...defaults })}>Réinitialiser</button>
+      {#if layoutError}<span role="alert">Disposition appliquée pour cette session.</span>{/if}
+    </div>
+  {/if}
+  {#if !layout.charts && (showArchive || !visibleResources.length)}
+    <p class="history-note">Les graphiques sont masqués. <button onclick={() => setLayout({ ...layout, charts: true })}>Afficher les graphiques</button></p>
+  {/if}
   {#if showArchive && data?.tradeArchive}
     <p class="history-note" role="status">
       {data.rows.length} jour(s) · {data.tradeArchive.rows.length} échange(s) en lecture seule
@@ -655,30 +707,7 @@
       {/if}
     </p>
   {/if}
-  <details class="stats-follow">
-    <summary>Source et suivi des statistiques <small>· {activeData?.basis ?? 'Historique des ressources'}</small></summary>
-    <div class="stats-follow-body">
-      <p>Les soldes et variations sont enregistrés sur cet appareil à partir des instantanés d’inventaire acceptés.</p>
-      <fieldset class="stats-mode">
-        <legend>Historique affiché</legend>
-        <label><input type="radio" name="stats-mode" checked={!showArchive} onchange={() => chooseStatsMode(false)} /> Relevés locaux</label>
-        <label><input type="radio" name="stats-mode" checked={showArchive} onchange={() => chooseStatsMode(true)} /> Archives importées</label>
-      </fieldset>
-      {#if !showArchive}
-        <p class="history-status" role="status">{localWarning || (localStats?.recording === false
-          ? 'Connecte une source d’inventaire pour enregistrer de nouveaux relevés.'
-          : localStats && !localStats.snapshot?.rows.length ? 'En attente d’un instantané d’inventaire récent.' : '')}</p>
-      {/if}
-      <p>{followedFile ? `Source suivie · ${followedFile}` : 'Choisis le fichier stats-history.json de WFHelper.'}</p>
-      <p class="notice" role="status">{followWarning}</p>
-    </div>
-    <div class="history-toolbar history-actions">
-      <button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(false)}>
-        {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
-      </button>
-      {#if followedFile}<button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(true)}>Arrêter le suivi</button>{/if}
-    </div>
-  </details>
+
 {/if}
 {#if busy}<p role="status">Lecture de l’historique…</p>{/if}
 {#if error}<p class="notice" role="alert">{data ? 'Historique précédent conservé · ' : ''}{error}</p>{/if}
@@ -689,9 +718,14 @@
   {@render historyContent()}
 {:else}
   <div class="stats-content-frame">
-    <div class="stats-content">
-      <div class="stats-primary">{@render historyContent()}</div>
-      {@render statsTradeRail()}
+    <div class="stats-content" class:with-rail={layout.trades} data-stats-tracking>
+      <div class="stats-primary" class:charts-first={layout.chartsFirst}>
+        {#if !activeData || !activeData.rows.length}
+          <p class="history-note">{localWarning || (showArchive ? 'Importe une archive JSON ou sélectionne les relevés locaux.' : 'En attente d’un relevé d’inventaire.')}</p>
+        {/if}
+        {@render historyContent()}
+      </div>
+      {#if layout.trades}{@render statsTradeRail()}{/if}
     </div>
   </div>
 {/if}
@@ -699,43 +733,21 @@
 
 {#snippet historyContent()}
 {#if !trading && !showArchive && localStats}
-  {#if session && visibleResources.length}
+  {#if layout.summary && !session && activeData?.rows.length}
+    <p class="history-note">Aucun relevé local aujourd’hui.</p>
+  {:else if layout.summary && session && visibleResources.length}
     <dl class="session-strip" aria-label="Résumé du jour">
       {#each visibleResources as [id, label] (id)}
         {@const entry = sessionResources.get(id)}
         <div data-summary-item={id}>
           <dt>{#if chartIcons[id]}<img src={chartIcons[id]} alt="" width="30" height="30" />{/if}{label}</dt>
-          <dd title={display(entry?.balance)}>{display(entry?.balance)}</dd>
-          <dd class="variation">{display(entry?.delta, signed)} aujourd’hui</dd>
+          <dd title={display(entry?.balance)}>{balanceLabel(entry?.balance)}</dd>
+          <dd class="variation" class:gain={entry?.delta > 0} class:loss={entry?.delta < 0}>{entry?.delta != null && BigInt(entry.delta) === 0n ? '+0' : display(entry?.delta, signed)} aujourd’hui</dd>
         </div>
       {/each}
     </dl>
   {/if}
-  <details class="session-summary">
-    <summary>Résumé du jour · relevés locaux</summary>
-    {#if session}
-      {#if session.resources.length}
-        <p>Variations entre les relevés d’inventaire acceptés. Les soldes correspondent au dernier relevé connu de chaque ressource.</p>
-        {#if localStats.recording === false || localWarning}<p>Derniers relevés valides conservés.</p>{/if}
-        <div class="inventory-table">
-          <table>
-            <thead><tr><th scope="col">Ressource</th><th scope="col">Variation</th><th scope="col">Dernier solde connu</th></tr></thead>
-            <tbody>
-              {#each session.resources as entry (entry.id)}
-                <tr><th scope="row">{entry.label}</th><td>{display(entry.delta, signed)}</td><td>{display(entry.balance)}</td></tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-      {#if session.relics != null}<p>Reliques ouvertes (estimation) · {display(session.relics)}</p>{/if}
-      {#if session.trades != null}<p>Échanges du registre · {display(session.trades)}</p>{/if}
-    {:else}
-      <p>Aucun relevé local aujourd’hui.</p>
-    {/if}
-    <p>{localTradeHelp}</p>
-    {#if localStats.tradeWarning}<p role="status">{localStats.tradeWarning}</p>{/if}
-  </details>
+
 {/if}
 
 {#if activeData}
@@ -757,7 +769,7 @@
       {display} {displayTradeCents} {displayVariation} />
     {@render tradeHighlights()}
   {/if}
-  {#if !trading && !reversed && activityRows.length}
+  {#if !trading && layout.charts && !reversed && activityRows.length}
     <div class="history-charts-frame">
       <div class="history-charts" aria-label="Graphiques des statistiques">
         {#each chartCards as card (card.key)}
@@ -884,7 +896,60 @@
       <p class="history-note" id="history-results" role="status">{count.format(rows.length)} / {count.format(activeData.rows.length)} relevés</p>
       {@render historyTable()}
     </details>
-  {:else if !trading && !reversed}<p class="history-note">Aucun relevé sur cette période.</p>{/if}
+  {:else if !trading && !reversed && activeData.rows.length}<p class="history-note">Aucun relevé sur cette période.</p>{/if}
+{/if}
+{#if !trading && !showArchive && localStats}
+  <details class="session-summary">
+    <summary>Résumé du jour · relevés locaux</summary>
+    {#if session}
+      {#if session.resources.length}
+        <p>Variations entre les relevés d’inventaire acceptés. Les soldes correspondent au dernier relevé connu de chaque ressource.</p>
+        {#if localStats.recording === false || localWarning}<p>Derniers relevés valides conservés.</p>{/if}
+        <div class="inventory-table">
+          <table>
+            <thead><tr><th scope="col">Ressource</th><th scope="col">Variation</th><th scope="col">Dernier solde connu</th></tr></thead>
+            <tbody>
+              {#each session.resources as entry (entry.id)}
+                <tr><th scope="row">{entry.label}</th><td>{display(entry.delta, signed)}</td><td>{display(entry.balance)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+      {#if session.relics != null}<p>Reliques ouvertes (estimation) · {display(session.relics)}</p>{/if}
+      {#if session.trades != null}<p>Échanges du registre · {display(session.trades)}</p>{/if}
+    {:else}
+      <p>Aucun relevé local aujourd’hui.</p>
+    {/if}
+    <p>{localTradeHelp}</p>
+    {#if localStats.tradeWarning}<p role="status">{localStats.tradeWarning}</p>{/if}
+  </details>
+{/if}
+{#if !trading}
+  <details class="stats-follow">
+    <summary>Source et suivi des statistiques <small>· {activeData?.basis ?? 'Historique des ressources'}</small></summary>
+    <div class="stats-follow-body">
+      <p>Les soldes et variations sont enregistrés sur cet appareil à partir des instantanés d’inventaire acceptés.</p>
+      <fieldset class="stats-mode">
+        <legend>Historique affiché</legend>
+        <label><input type="radio" name="stats-mode" checked={!showArchive} onchange={() => chooseStatsMode(false)} /> Relevés locaux</label>
+        <label><input type="radio" name="stats-mode" checked={showArchive} onchange={() => chooseStatsMode(true)} /> Archives importées</label>
+      </fieldset>
+      {#if !showArchive}
+        <p class="history-status" role="status">{localWarning || (localStats?.recording === false
+          ? 'Connecte une source d’inventaire pour enregistrer de nouveaux relevés.'
+          : localStats && !localStats.snapshot?.rows.length ? 'En attente d’un instantané d’inventaire récent.' : '')}</p>
+      {/if}
+      <p>{followedFile ? `Source suivie · ${followedFile}` : 'Choisis le fichier stats-history.json de WFHelper.'}</p>
+      <p class="notice" role="status">{followWarning}</p>
+    </div>
+    <div class="history-toolbar history-actions">
+      <button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(false)}>
+        {followedFile ? 'Changer de fichier…' : 'Suivre un fichier…'}
+      </button>
+      {#if followedFile}<button type="button" disabled={busy || followBusy} onclick={() => changeStatsFollow(true)}>Arrêter le suivi</button>{/if}
+    </div>
+  </details>
 {/if}
 {/snippet}
 
@@ -940,7 +1005,7 @@
   {@const unavailable = busy || ledgerBusy || Boolean(editRow) || exporting || !exportRowsInView.length}
   {#if trading}<button type="button" disabled={unavailable} onclick={() => exportRows('trades-csv')}>Exporter CSV…</button>{/if}
   <button type="button" disabled={unavailable} onclick={() => exportRows(trading ? 'trades-json' : 'stats-json')}>
-    {usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}
+    {!trading ? 'Exporter les stats JSON' : usingLedger ? 'Exporter JSON sans partenaire…' : 'Exporter JSON…'}
   </button>
 {/snippet}
 
@@ -1007,8 +1072,8 @@
 {#snippet statsTradeRail()}
   <section class="stats-trade-rail" aria-labelledby="stats-trade-title">
     <div class="stats-trade-header">
-      <h2 id="stats-trade-title">Échanges du registre</h2>
-      <button type="button" disabled={ledgerBusy} onclick={loadLedger}>Actualiser</button>
+      <h2 id="stats-trade-title">Historique des échanges</h2>
+      {#if !archiveRail}<button type="button" aria-label="Actualiser le registre" title="Actualiser le registre" disabled={ledgerBusy} onclick={loadLedger}>↻</button>{/if}
     </div>
     <div class="stats-trade-types" role="group" aria-label="Type d’échange">
       {#each [['', 'Tous'], ['Vente', 'Ventes'], ['Achat', 'Achats'], ['Échange', 'Trocs']] as [value, label] (value)}
@@ -1019,13 +1084,20 @@
     </div>
     <label class="rail-search">
       <span class="sr-only">Rechercher un objet ou un partenaire</span>
-      <input type="search" bind:value={railQuery} placeholder="Objet ou partenaire…" oninput={() => { railLimit = pageSize; }}>
+      <input type="search" bind:value={railQuery} placeholder="Rechercher un objet ou un joueur…" oninput={() => { railLimit = pageSize; }}>
     </label>
-    {#if ledgerError}<p class="notice" role="alert">{ledgerError}</p>{/if}
-    {#if ledgerBusy && !localTrades}<p class="history-note" role="status">Lecture du registre…</p>
-    {:else if !railRows.length}<p class="history-note">{localTrades?.rows.length ? 'Aucun échange pour cette sélection.' : 'Aucun échange enregistré.'}</p>{/if}
+    {#if ledgerError && !archiveRail}<p class="notice" role="alert">{ledgerError}</p>{/if}
+    {#if ledgerBusy && !localTrades && !archiveRail}<p class="history-note" role="status">Lecture du registre…</p>
+    {:else if !railRows.length}
+      <div class="rail-empty">
+        <strong>{railSource.length ? 'Aucun résultat pour cette recherche.' : 'Aucun échange enregistré.'}</strong>
+        {#if !railSource.length}
+          <p>{archiveRail ? 'Cette archive ne contient aucun échange exploitable.' : 'Les échanges du registre local apparaissent ici. Tu peux aussi importer un historique AlecaFrame avec le bouton ci-dessus.'}</p>
+        {/if}
+      </div>
+    {/if}
     <ul class="stats-trade-list">
-      {#each railRows.slice(0, railLimit) as row (row.id)}
+      {#each railRows.slice(0, railLimit) as row, i (row.id ?? i)}
         <li>
           <div class="rail-entry-title">
             <span class="trade-kind" data-kind={row.kind}>{row.kind}</span>
@@ -1075,9 +1147,16 @@
 {/snippet}
 
 <style>
+  :global(main:has(> .history-heading.tracking)) {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--statusbar-height, 2rem));
+    padding-block: 1.65rem 0;
+  }
+  .history-heading.tracking { margin: 0 0 .45rem; }
   .history-heading { flex-wrap: wrap; align-items: center; gap: .55rem 1rem; }
   .history-heading h1 { margin-block: 0; }
-  .history-tabs { display: flex; flex-wrap: wrap; border-block-end: 1px solid var(--border); margin-block: .45rem .85rem; }
+  .history-tabs { display: flex; flex-wrap: wrap; border-block-end: 1px solid var(--border); margin-block: .35rem 1rem; }
   .history-tabs button { border: 0; border-radius: 0; border-block-end: 3px solid transparent; background: transparent; padding: .5rem 1rem; color: var(--muted); font: 500 1rem/1.5 var(--electron-display); }
   .history-tabs button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
   .history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
@@ -1088,9 +1167,16 @@
   .history-import:has(input:disabled) { opacity: .48; }
   .history-import:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
   .history-import input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; }
-  .stats-controls { margin-block: .5rem .85rem; }
+  .stats-controls { gap: .5rem; margin-block: 0 1rem; }
+  .stats-controls :is(button, .history-import, select) { padding: .25rem .55rem; background: var(--panel); color: var(--muted); line-height: 1.35; }
+  .stats-controls .layout-button { display: inline-flex; gap: .4rem; align-items: center; padding: .43rem .65rem; background: var(--control); }
+  .layout-options { gap: .6rem 1rem; margin-bottom: .65rem; padding: .6rem; border: 1px solid var(--border); background: var(--panel); border-radius: .6rem; }
+  .layout-options label { display: inline-flex; gap: .35rem; align-items: center; }
+  .layout-options input { accent-color: var(--accent); }
+  .period-control select { inline-size: 5rem; }
+  .period-control select:has(option[value="custom"]:checked) { inline-size: auto; }
   .chart-display { display: flex; gap: .25rem; }
-  .chart-display button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
+  .chart-display button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); border-color: var(--accent); font-weight: 600; }
   .period-control { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--type-small); }
   .stats-follow, .session-summary { margin-block: .65rem; }
   .stats-follow-body { margin-block: .45rem; padding: .65rem .85rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--panel); }
@@ -1107,19 +1193,39 @@
   .history-panel { min-inline-size: 0; padding: .65rem .8rem; background: var(--panel); border: 1px solid var(--border); border-radius: .55rem; }
   .history-panel h2 { color: var(--muted); font-size: max(12px, .88rem); font-weight: 650; letter-spacing: .035em; text-transform: uppercase; margin: 0 0 .35rem; }
   .history-charts-frame { container: history-charts / inline-size; }
-  .stats-content-frame { container: stats-content / inline-size; }
-  .stats-content { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .8rem 1rem; }
-  @container stats-content (inline-size >= 67rem) {
-    .stats-content { grid-template-columns: minmax(0, 1fr) 20rem; }
-    .stats-trade-rail { border-inline-start: 1px solid var(--border); padding-inline-start: .8rem; }
+  .stats-content-frame { container: stats-content / inline-size; flex: 1; min-height: 21rem; }
+  .stats-content { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1rem; }
+  .stats-primary, .stats-trade-rail { min-inline-size: 0; min-height: 0; }
+  .stats-primary { display: flex; flex-direction: column; }
+  .stats-primary > :global(*) { flex-shrink: 0; }
+  .stats-primary.charts-first .session-strip { order: 1; margin-top: .75rem; }
+  .stats-primary > details { order: 2; }
+  .stats-primary .history-charts { margin-block: 0; }
+  .stats-trade-rail { padding: .4rem .8rem 0; }
+  .rail-empty { padding: 2rem .8rem; color: var(--muted); font-size: var(--type-small); text-align: center; }
+  .rail-empty p { margin: .55rem 0 0; line-height: 1.6; }
+  @container stats-content (inline-size >= 39rem) {
+    .stats-content { height: 100%; gap: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    .stats-content.with-rail { grid-template-columns: minmax(0, 1fr) clamp(15rem, 38%, 20rem); }
+    .stats-primary { padding: 1rem; overflow-y: auto; scrollbar-gutter: stable; }
+    .stats-trade-rail { border-inline-start: 1px solid var(--border); overflow-y: auto; }
+    .stats-trade-rail .stats-trade-list { max-block-size: none; overflow: visible; }
   }
-  .stats-primary, .stats-trade-rail { min-inline-size: 0; }
+  @container stats-content (inline-size < 39rem) {
+    .stats-trade-rail { grid-row: 1; padding-inline: 0; }
+    .stats-trade-rail .stats-trade-list { max-block-size: 14rem; }
+    .rail-empty { padding: .6rem; }
+    .stats-content { padding-bottom: 2rem; }
+  }
   .stats-trade-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
   .stats-trade-header h2 { margin: 0; font-size: var(--type-small); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .stats-trade-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; margin-block: .4rem; }
   .stats-trade-types button, .stats-trade-header button { padding: .2rem .4rem; font-size: var(--type-small); }
-  .stats-trade-types button[aria-pressed='true'] { background: var(--nav-selected); color: var(--accent); }
-  .stats-trade-types small { color: var(--muted); }
+  .stats-trade-types button { background: transparent; color: var(--muted); }
+  .stats-trade-types button[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: light-dark(white,#0a0e17); font-weight: 600; }
+  .stats-trade-types button[aria-pressed='true'] small { color: inherit; background: transparent; }
+  .stats-trade-header button { padding: .05rem .3rem; background: transparent; border: none; color: var(--muted); }
+  .stats-trade-types small { color: var(--muted); background: var(--control); border-radius: .4rem; padding: .02rem .28rem; }
   .rail-search input { inline-size: 100%; padding: .3rem .5rem; font-size: var(--type-small); }
   .stats-trade-list { list-style: none; padding: 0; margin: .55rem 0; max-block-size: 64dvh; overflow-y: auto; }
   .stats-trade-list > li { padding: .5rem; margin-block-end: .4rem; background: var(--panel); border: 1px solid var(--border); border-radius: .4rem; font-size: var(--type-small); overflow-wrap: anywhere; }
@@ -1145,14 +1251,16 @@
   .trade-totals > div { min-inline-size: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem; }
   .trade-totals dt { color: var(--muted); font-size: var(--type-small); }
   .trade-totals dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .session-strip { display: flex; flex-wrap: wrap; row-gap: .5rem; padding: .75rem 1rem; margin: .75rem 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); }
-  .session-strip > div { position: relative; display: grid; flex: 1 1 auto; grid-template-columns: auto 1fr; align-items: baseline; gap: .25rem .5rem; min-width: 0; max-width: 100%; padding-inline: .875rem; }
-  .session-strip > div + div { border-inline-start: 1px solid var(--border); }
+  .session-strip { display: flex; flex-wrap: wrap; row-gap: .6rem; padding: .95rem 1rem; margin: 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--panel); }
+  .session-strip > div { position: relative; display: grid; flex: 1 1 auto; grid-template-columns: auto 1fr; align-items: baseline; gap: .32rem .5rem; min-width: 0; max-width: 100%; padding-inline: .875rem; }
+  .session-strip > div:not(:last-child) { border-inline-end: 1px solid var(--border); }
   .session-strip > div:has(img) { padding-inline-start: 3.5rem; }
   .session-strip img { position: absolute; inset-inline-start: .875rem; top: 50%; transform: translateY(-50%); object-fit: contain; opacity: .9; }
   .session-strip dt { font-weight: 600; font-size: max(12px, .875rem); text-transform: uppercase; letter-spacing: .05em; }
-  .session-strip dd { margin: 0; font-weight: 700; font-size: 1.25rem; line-height: 1; overflow-wrap: anywhere; }
+  .session-strip dd { margin: 0; font-weight: 700; font-size: 1.36rem; line-height: 1; overflow-wrap: anywhere; }
   .session-strip .variation { grid-column: 1 / -1; color: var(--muted); font-size: var(--type-small); font-weight: 600; }
+  .session-strip .variation.gain { color: var(--success); }
+  .session-strip .variation.loss { color: var(--electron-danger); }
   .trade-flow { margin-block: 1rem; }
   .trade-flow summary { cursor: pointer; }
   .trade-flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .6rem; }
