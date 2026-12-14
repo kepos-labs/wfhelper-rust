@@ -1,4 +1,5 @@
 use super::Layout;
+use std::cell::Cell;
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::{
@@ -29,6 +30,13 @@ const CARD_WIDTH: i32 = 186;
 const MIN_CARD_WIDTH: i32 = 160;
 const CARD_HEIGHT: i32 = 110;
 const FOOTER: i32 = 24;
+const PICKER_HEADER: i32 = 52;
+const PICKER_FOOTER: i32 = 28;
+const PICKER_CARD_HEIGHT: i32 = 64;
+const PICKER_CARD_STEP: i32 = 70;
+const PICKER_CARD_WIDTH: i32 = 232;
+const PICKER_MAX_HEIGHT: i32 = 620;
+pub const MAX_PICKER_CARDS: usize = 400;
 
 const fn rgb(hex: u32) -> u32 {
     ((hex & 0xff) << 16) | (hex & 0xff00) | (hex >> 16)
@@ -71,11 +79,19 @@ pub struct RelicCard {
     pub ducats: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PickerScrollKeys {
+    ControlAlt,
+    ControlShift,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct RewardCards {
     cards: Vec<RewardCard>,
     best: Option<usize>,
     picker: Option<(String, Vec<RelicCard>)>,
+    picker_row: Cell<usize>,
+    picker_scroll_keys: Cell<Option<PickerScrollKeys>>,
     attached: bool,
 }
 
@@ -108,6 +124,8 @@ impl RewardCards {
             cards,
             best,
             picker: None,
+            picker_row: Cell::new(0),
+            picker_scroll_keys: Cell::new(None),
             attached: false,
         })
     }
@@ -133,8 +151,26 @@ impl RewardCards {
             cards: Vec::new(),
             best: None,
             picker: Some((subtitle, cards)),
+            picker_row: Cell::new(0),
+            picker_scroll_keys: Cell::new(None),
             attached: false,
         }
+    }
+
+    pub(super) fn set_picker_scroll_keys(&self, keys: Option<PickerScrollKeys>) {
+        self.picker_scroll_keys.set(keys);
+    }
+
+    pub(super) fn picker_scroll_keys(&self) -> Option<PickerScrollKeys> {
+        self.picker_scroll_keys.get()
+    }
+
+    pub(super) fn picker_row(&self) -> usize {
+        self.picker_row.get()
+    }
+
+    pub(super) fn set_picker_row(&self, row: usize) {
+        self.picker_row.set(row);
     }
 
     pub(super) fn into_attached_cards(self) -> impl Iterator<Item = (usize, Self)> {
@@ -147,6 +183,8 @@ impl RewardCards {
                     cards: vec![card],
                     best: (self.best == Some(index)).then_some(0),
                     picker: None,
+                    picker_row: Cell::new(0),
+                    picker_scroll_keys: Cell::new(None),
                     attached: true,
                 }))
             })
@@ -174,21 +212,36 @@ fn columns(layout: Layout, count: usize, width: i32) -> usize {
 }
 
 fn picker_columns(layout: Layout, count: usize, width: i32) -> usize {
-    if count > 1 && width >= layout.scale(390) {
+    if count > 1 && width >= layout.scale(PADDING * 2 + PICKER_CARD_WIDTH * 2 + GAP) {
         2
     } else {
         1
     }
 }
 
-pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32, picker: bool) -> (i32, i32) {
+pub(super) fn panel_size(
+    layout: Layout,
+    count: usize,
+    max_width: i32,
+    max_height: i32,
+    picker: bool,
+) -> (i32, i32) {
     let gap = layout.scale(GAP);
     if picker {
         let cols = picker_columns(layout, count, max_width);
-        let rows = count.div_ceil(cols).max(1) as i32;
+        let rows = count.div_ceil(cols).max(1);
+        let chrome = layout.scale(PADDING * 2 + PICKER_HEADER + PICKER_FOOTER);
+        let row_step = layout.scale(PICKER_CARD_STEP);
+        let height_cap = max_height.min(layout.scale(PICKER_MAX_HEIGHT));
+        let rows_visible =
+            ((height_cap.saturating_sub(chrome) + gap) / row_step.max(1)).max(1) as usize;
+        let visible = rows.min(rows_visible);
+        let height = (chrome + visible as i32 * row_step - gap).min(max_height.max(1));
         return (
-            layout.scale(28 + 232 * cols as i32).min(max_width),
-            layout.scale(44 + rows * 59 + PADDING),
+            layout
+                .scale(PADDING * 2 + PICKER_CARD_WIDTH * cols as i32 + GAP * (cols as i32 - 1))
+                .min(max_width),
+            height,
         );
     }
     let cols = columns(layout, count, max_width) as i32;
@@ -200,6 +253,39 @@ pub(super) fn panel_size(layout: Layout, count: usize, max_width: i32, picker: b
         + (rows - 1) * gap
         + layout.scale(PADDING + GAP + FOOTER);
     (width, height)
+}
+
+fn picker_visible_rows(layout: Layout, height: i32) -> usize {
+    let gap = layout.scale(GAP);
+    let chrome = layout.scale(PADDING * 2 + PICKER_HEADER + PICKER_FOOTER);
+    let row_step = layout.scale(PICKER_CARD_STEP).max(1);
+    ((height.saturating_sub(chrome) + gap) / row_step).max(1) as usize
+}
+
+pub(super) fn scroll_picker(
+    cards: &RewardCards,
+    layout: Layout,
+    width: i32,
+    height: i32,
+    direction: i32,
+) -> bool {
+    let Some((_, relics)) = cards.picker.as_ref() else {
+        return false;
+    };
+    let cols = picker_columns(layout, relics.len(), width).max(1);
+    let total_rows = relics.len().div_ceil(cols).max(1);
+    let max_row = total_rows.saturating_sub(picker_visible_rows(layout, height));
+    let current = cards.picker_row().min(max_row);
+    let next = if direction < 0 {
+        current.saturating_sub(1)
+    } else {
+        current.saturating_add(1).min(max_row)
+    };
+    if next == current {
+        return false;
+    }
+    cards.set_picker_row(next);
+    true
 }
 
 pub(super) fn attached_size(layout: Layout) -> (i32, i32) {
@@ -268,7 +354,7 @@ unsafe fn rounded(dc: HDC, area: RECT, radius: i32, color: u32) {
 
 pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &RewardCards) {
     if let Some((subtitle, cards)) = &rewards.picker {
-        paint_picker(dc, area, layout, subtitle, cards);
+        paint_picker(dc, area, layout, rewards, subtitle, cards);
         return;
     }
     let px = |value| layout.scale(value);
@@ -452,14 +538,21 @@ pub(super) unsafe fn paint(dc: HDC, area: RECT, layout: Layout, rewards: &Reward
     SelectObject(dc, old_brush);
 }
 
-unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, cards: &[RelicCard]) {
+unsafe fn paint_picker(
+    dc: HDC,
+    area: RECT,
+    layout: Layout,
+    rewards: &RewardCards,
+    subtitle: &str,
+    cards: &[RelicCard],
+) {
     let px = |value| layout.scale(value);
     let width = area.right - area.left;
     let cols = picker_columns(layout, cards.len(), width) as i32;
     let pad = px(PADDING);
     let gap = px(GAP);
     let available = (width - 2 * pad - (cols - 1) * gap).max(0);
-    let single = DT_SINGLELINE | DT_END_ELLIPSIS;
+    let single = DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
     let brush = GetStockObject(DC_BRUSH);
     SetDCBrushColor(dc, PANEL);
     FillRect(dc, &area, brush);
@@ -472,21 +565,28 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
         right: width - pad,
         bottom: px(bottom),
     };
+    let accent = RECT {
+        right: width,
+        bottom: px(2),
+        ..area
+    };
+    SetDCBrushColor(dc, GOLD);
+    FillRect(dc, &accent, brush);
     label(
         dc,
-        "Choix de la relique",
-        header(5, 23),
-        px(14),
+        "RELIQUES CONSEILLÉES",
+        header(7, 24),
+        px(13),
         700,
         TEXT,
         single,
     );
-    label(dc, subtitle, header(24, 42), px(12), 400, MUTED, single);
+    label(dc, subtitle, header(27, 45), px(12), 400, MUTED, single);
     if cards.is_empty() {
         label(
             dc,
             "Aucune relique correspondante en stock.",
-            header(52, 74),
+            header(PICKER_HEADER, PICKER_HEADER + 22),
             px(13),
             500,
             TEXT,
@@ -498,12 +598,20 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
         .filter_map(|card| card.platinum)
         .filter(|value| value.is_finite() && *value >= 0.0)
         .max_by(f64::total_cmp);
-    for (index, card) in cards.iter().enumerate() {
-        let col = index as i32 % cols;
-        let row = index as i32 / cols;
+    let visible_rows = picker_visible_rows(layout, area.bottom - area.top);
+    let total_rows = cards.len().div_ceil(cols as usize).max(1);
+    let first = rewards
+        .picker_row()
+        .min(total_rows.saturating_sub(visible_rows))
+        * cols as usize;
+    let last = (first + visible_rows * cols as usize).min(cards.len());
+    for (index, card) in cards.iter().enumerate().take(last).skip(first) {
+        let local = index - first;
+        let col = local as i32 % cols;
+        let row = local as i32 / cols;
         let left = pad + col * gap + available * col / cols;
         let right = pad + col * gap + available * (col + 1) / cols;
-        let top = px(44) + row * px(59);
+        let top = px(PICKER_HEADER) + row * px(PICKER_CARD_STEP);
         let box_at = |inset, y, bottom| RECT {
             left: left + px(inset),
             top: top + px(y),
@@ -513,41 +621,123 @@ unsafe fn paint_picker(dc: HDC, area: RECT, layout: Layout, subtitle: &str, card
         let best = highest.is_some() && card.platinum == highest;
         rounded(
             dc,
-            box_at(0, 0, 54),
-            px(12),
-            if best { GOLD } else { EMPTY_BORDER },
+            box_at(0, 0, PICKER_CARD_HEIGHT),
+            px(10),
+            if best { GOLD } else { BORDER },
         );
         rounded(
             dc,
-            box_at(1, 1, 53),
-            px(12),
+            box_at(1, 1, PICKER_CARD_HEIGHT - 1),
+            px(9),
             if best { BEST_CARD } else { CARD },
         );
-        let name = format!("{} × {} · {}", card.count, card.name, card.refinement);
-        label(dc, &name, box_at(8, 6, 24), px(13), 700, TEXT, single);
+        let mut name_area = box_at(9, 7, 25);
+        name_area.right -= px(48);
+        label(dc, &card.name, name_area, px(14), 700, TEXT, single);
+        let count = format!("×{}", card.count);
+        label(
+            dc,
+            &count,
+            box_at(0, 7, 25),
+            px(12),
+            700,
+            GOLD,
+            single | DT_RIGHT,
+        );
+        let vault = match card.vaulted {
+            Some(true) => "EN VOÛTE",
+            Some(false) => "DISPONIBLE",
+            None => "STATUT INCONNU",
+        };
+        label(
+            dc,
+            &format!("{} · {vault}", card.refinement),
+            box_at(9, 27, 42),
+            px(10),
+            700,
+            MUTED,
+            single,
+        );
         let amount = |value: Option<f64>, unit| {
             value.map_or_else(
                 || format!("— {unit}"),
                 |value| format!("{value:.1} {unit}").replace('.', ","),
             )
         };
-        let vault = match card.vaulted {
-            Some(true) => " · En voûte",
-            Some(false) => " · Disponible",
-            None => "",
-        };
-        let estimated = format!(
-            "{} / {}{vault}",
-            amount(card.platinum, "p"),
-            amount(card.ducats, "d")
+        let platinum = amount(card.platinum, "p");
+        let ducats = amount(card.ducats, "d");
+        label(
+            dc,
+            &platinum,
+            box_at(9, 45, 61),
+            px(13),
+            700,
+            if best { BRIGHT_GOLD } else { MUTED },
+            single,
         );
         label(
             dc,
-            &estimated,
-            box_at(8, 29, 48),
-            px(12),
-            500,
-            if best { BRIGHT_GOLD } else { MUTED },
+            &ducats,
+            box_at(0, 45, 61),
+            px(11),
+            600,
+            GOLD,
+            single | DT_RIGHT,
+        );
+    }
+    if cards.len() > visible_rows * cols as usize {
+        let first_displayed = first + 1;
+        let shown = last.saturating_sub(first);
+        let controls = rewards.picker_scroll_keys.get().map_or_else(
+            || " · défilement indisponible".into(),
+            |keys| {
+                let chord = match keys {
+                    PickerScrollKeys::ControlAlt => "Ctrl + Alt",
+                    PickerScrollKeys::ControlShift => "Ctrl + Maj",
+                };
+                format!(" · {chord} + PgUp/PgDn")
+            },
+        );
+        let footer = format!(
+            "{first_displayed}–{} / {}{controls}",
+            first + shown,
+            cards.len()
+        );
+        let footer_area = RECT {
+            left: pad,
+            top: area.bottom - px(PICKER_FOOTER + PADDING),
+            right: width - pad,
+            bottom: area.bottom - pad,
+        };
+        rounded(dc, footer_area, px(8), SUMMARY);
+        let mut label_area = footer_area;
+        label_area.left += px(8);
+        label_area.right -= px(8);
+        label_area.top += px(4);
+        label(dc, &footer, label_area, px(11), 600, MUTED, single);
+    } else if let Some((price, _)) = cards
+        .iter()
+        .filter_map(|card| card.platinum.map(|price| (price, card.ducats)))
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+    {
+        let footer_area = RECT {
+            left: pad,
+            top: area.bottom - px(PICKER_FOOTER + PADDING),
+            right: width - pad,
+            bottom: area.bottom - pad,
+        };
+        rounded(dc, footer_area, px(8), SUMMARY);
+        let mut label_area = footer_area;
+        label_area.left += px(8);
+        label_area.top += px(4);
+        label_area.right -= px(8);
+        label(
+            dc,
+            &format!("Meilleur choix · ≈ {} p", platinum_amount(price)),
+            label_area,
+            px(11),
+            600,
+            BRIGHT_GOLD,
             single,
         );
     }
@@ -660,13 +850,13 @@ mod tests {
     #[test]
     fn large_scale_wraps_four_cards_when_the_monitor_is_narrow() {
         let normal = Layout::default();
-        assert_eq!(panel_size(normal, 1, 1920, false), (202, 180));
-        assert_eq!(panel_size(normal, 4, 1920, false), (778, 180));
+        assert_eq!(panel_size(normal, 1, 1920, 1080, false), (202, 180));
+        assert_eq!(panel_size(normal, 4, 1920, 1080, false), (778, 180));
         let large = Layout::new(super::super::Corner::TopRight, 150).unwrap();
         assert_eq!(columns(large, 4, 800), 2);
-        assert_eq!(panel_size(large, 4, 800, false), (591, 444));
-        assert_eq!(panel_size(normal, 6, 1920, true), (492, 229));
-        assert_eq!(panel_size(normal, 6, 380, true), (260, 406));
+        assert_eq!(panel_size(large, 4, 800, 1080, false), (591, 444));
+        assert_eq!(panel_size(normal, 6, 1920, 1080, true), (486, 300));
+        assert_eq!(panel_size(normal, 6, 380, 1080, true), (248, 510));
     }
 
     #[test]
@@ -710,7 +900,7 @@ mod tests {
         .collect();
         let picker = RewardCards::relic_picker("Lith · tri par quantité".into(), rows);
         assert_eq!(
-            offscreen_colors(&picker, &[(0, 0), (230, 68), (476, 68), (230, 127)]),
+            offscreen_colors(&picker, &[(0, 4), (210, 78), (448, 78), (210, 148)]),
             [PANEL, CARD, BEST_CARD, BEST_CARD],
         );
     }
@@ -721,7 +911,7 @@ mod tests {
             DIB_RGB_COLORS,
         };
         let layout = Layout::default();
-        let (width, height) = panel_size(layout, cards.len(), 1920, cards.is_picker());
+        let (width, height) = panel_size(layout, cards.len(), 1920, 1080, cards.is_picker());
         // The memory DC exercises the actual Windows paint path without opening a window.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());

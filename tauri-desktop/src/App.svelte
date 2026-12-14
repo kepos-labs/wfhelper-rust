@@ -319,7 +319,7 @@
 
   function chooseOverlaySelection() {
     return setRelicShortcut({ key: 'filtered', selection: {
-      players: squad, total: overlayRelics.length, rows: overlayRelics.slice(0, 6),
+      players: squad, total: overlayRelics.length, rows: overlayRelics.slice(0, 400),
     } });
   }
 
@@ -518,10 +518,12 @@
     .sort((left, right) => compareRelicRows(left, right, sort, sortDirection, eras));
   });
   const refinementSearch = $derived(source && relicSearchQuery(query).grades.length > 0);
-  const overlayRelics = $derived(source ? results.flatMap(({ relic }) => {
+  const overlayRelics = $derived(source ? results.flatMap(({ relic, platinum, ducats }) => {
     const grade = selection(relic);
     const owned = relic.counts[grade];
-    return Number.isSafeInteger(owned) && owned > 0 ? [{ name: relic.name, grade, owned }] : [];
+    return Number.isSafeInteger(owned) && owned > 0
+      ? [{ name: relic.name, grade, owned, vaulted: relic.vaulted, platinum, ducats }]
+      : [];
   }) : []);
   const quoteBatch = $derived(results.slice(0, limit).map(row => row.relic)
     .filter(relic => quoteIds(relic).some(id => !rewardQuotes[id] || quoteClock >= rewardQuotes[id].expires))
@@ -871,7 +873,7 @@
             <summary>En mission</summary>
             <div>
               {#if overlayRelics.length}
-                <button type="button" disabled={shortcutBusy} onclick={chooseOverlaySelection}>Envoyer à l’overlay · {Math.min(overlayRelics.length, 6)} sur {overlayRelics.length}</button>
+                <button type="button" disabled={shortcutBusy} onclick={chooseOverlaySelection}>Envoyer à l’overlay · {Math.min(overlayRelics.length, 400)} sur {overlayRelics.length}</button>
               {/if}
               <button type="button" disabled={pickerFilterBusy} onclick={sendPickerFilters}>Appliquer les filtres à la sélection en mission</button>
               {#if pickerFilters}

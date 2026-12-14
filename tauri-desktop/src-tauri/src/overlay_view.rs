@@ -77,6 +77,7 @@ impl OverlayPanel {
 }
 
 const SHARED_LAYOUT_FILE: &str = "overlay-layout.json";
+const RELIC_SELECTION_LIMIT: usize = 400;
 
 fn read_valid_layout(file: &Path) -> Option<OverlayLayout> {
     let mut bytes = Vec::new();
@@ -328,7 +329,15 @@ pub(crate) async fn overlay_relic_shortcut(
     selection: Option<RelicSelection>,
 ) -> Result<(), String> {
     use wfhelper_rust::overlay::GameOverlay;
-    let content = shortcut_content(payload, selection)?;
+    let content = match (payload, selection) {
+        (Some(_), Some(_)) => return Err("Choisis soit une relique, soit la sélection.".into()),
+        (Some(payload), None) => shortcut_content(Some(payload), None)?
+            .map(|(title, body)| RelicShortcutContent::Text(title, body)),
+        (None, Some(selection)) => Some(RelicShortcutContent::Picker(relic_selection_cards(
+            selection,
+        )?)),
+        (None, None) => None,
+    };
     let layout = if content.is_some() {
         overlay_layout(window.app_handle().clone(), Some(OverlayPanel::Relics))
             .await?
@@ -342,21 +351,30 @@ pub(crate) async fn overlay_relic_shortcut(
         .run_on_main_thread(move || {
             let result = GAME.with(|game| {
                 let mut game = game.borrow_mut();
-                let Some((title, body)) = content else {
+                let Some(content) = content else {
                     game.take();
                     return Ok(());
                 };
-                if let Some(overlay) = game.as_ref() {
+                if let Some(overlay) = game.as_mut() {
+                    match content {
+                        RelicShortcutContent::Text(title, body) => overlay
+                            .set_content(&title, &body)
+                            .map_err(|error| error.to_string())?,
+                        RelicShortcutContent::Picker(cards) => overlay.set_picker_content(cards),
+                    }
                     overlay
                         .set_layout(layout)
                         .map_err(|error| error.to_string())?;
-                    return overlay
-                        .set_content(&title, &body)
-                        .map_err(|error| error.to_string());
+                    return Ok(());
                 }
                 let hwnd = owner.hwnd().map_err(|error| error.to_string())?;
-                let overlay =
-                    GameOverlay::new(hwnd.0, &title, &body).map_err(|error| error.to_string())?;
+                let overlay = match content {
+                    RelicShortcutContent::Text(title, body) => {
+                        GameOverlay::new(hwnd.0, &title, &body)
+                    }
+                    RelicShortcutContent::Picker(cards) => GameOverlay::new_picker(hwnd.0, cards),
+                }
+                .map_err(|error| error.to_string())?;
                 overlay
                     .set_layout(layout)
                     .map_err(|error| error.to_string())?;
@@ -390,18 +408,21 @@ pub(crate) struct RelicPreview {
     rewards: Vec<RelicReward>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct RelicSelection {
     players: u8,
     total: usize,
     rows: Vec<RelicSelectionRow>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct RelicSelectionRow {
     name: String,
     grade: u8,
     owned: u64,
+    platinum: Option<f64>,
+    ducats: Option<f64>,
+    vaulted: Option<bool>,
 }
 
 fn shortcut_content(
@@ -414,7 +435,7 @@ fn shortcut_content(
     if payload.is_some()
         || !(1..=4).contains(&selection.players)
         || selection.rows.is_empty()
-        || selection.rows.len() > 6
+        || selection.rows.len() > RELIC_SELECTION_LIMIT
         || selection.total < selection.rows.len()
         || selection.total > 10_000
     {
@@ -427,6 +448,11 @@ fn shortcut_content(
             .ok_or("Raffinement invalide.")?;
         if row.owned == 0 {
             return Err("La sélection requiert des reliques en stock.".into());
+        }
+        if row.platinum.is_some_and(|value| !value.is_finite() || value < 0.0)
+            || row.ducats.is_some_and(|value| !value.is_finite() || value < 0.0)
+        {
+            return Err("Une estimation de la sélection est invalide.".into());
         }
         lines.push(format!(
             "{} · {grade} · ×{}",
@@ -443,6 +469,36 @@ fn shortcut_content(
         format!("Reliques · {} / {} · {group}", lines.len(), selection.total),
         lines.join("\n"),
     )))
+}
+
+#[cfg(windows)]
+enum RelicShortcutContent {
+    Text(String, String),
+    Picker(wfhelper_rust::overlay::RewardCards),
+}
+
+#[cfg(windows)]
+fn relic_selection_cards(
+    selection: RelicSelection,
+) -> Result<wfhelper_rust::overlay::RewardCards, String> {
+    use wfhelper_rust::overlay::{RelicCard, RewardCards};
+
+    let (subtitle, _) = shortcut_content(None, Some(selection.clone()))?
+        .ok_or_else(|| "Sélection de reliques invalide.".to_owned())?;
+    let cards = selection
+        .rows
+        .into_iter()
+        .map(|row| RelicCard {
+            name: one_line(&row.name, 44),
+            refinement: ["Intacte", "Exceptionnelle", "Impeccable", "Éclatante"]
+                [usize::from(row.grade)],
+            count: row.owned,
+            vaulted: row.vaulted,
+            platinum: row.platinum,
+            ducats: row.ducats,
+        })
+        .collect();
+    Ok(RewardCards::relic_picker(subtitle, cards))
 }
 
 #[cfg(not(windows))]
@@ -758,11 +814,17 @@ mod tests {
                     name: "Axi A1".into(),
                     grade: 3,
                     owned,
+                    platinum: Some(12.5),
+                    ducats: Some(42.0),
+                    vaulted: Some(true),
                 },
                 RelicSelectionRow {
                     name: "Lith A4".into(),
                     grade: 0,
                     owned: 8,
+                    platinum: None,
+                    ducats: None,
+                    vaulted: Some(false),
                 },
             ],
         };

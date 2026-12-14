@@ -1,5 +1,6 @@
 mod rewards;
-pub use rewards::{RelicCard, RewardCard, RewardCards};
+use rewards::PickerScrollKeys;
+pub use rewards::{RelicCard, RewardCard, RewardCards, MAX_PICKER_CARDS};
 
 use std::{
     fmt,
@@ -24,7 +25,8 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::KeyboardAndMouse::{
-            RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_T,
+            RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+            VK_NEXT, VK_PRIOR, VK_T,
         },
         WindowsAndMessaging::*,
     },
@@ -38,6 +40,8 @@ const MARGIN: i32 = 12;
 const TITLE_LIMIT: usize = 96;
 const BODY_LIMIT: usize = 1024;
 const GAME_HOTKEY: i32 = 1;
+const PICKER_SCROLL_UP_HOTKEY: i32 = 2;
+const PICKER_SCROLL_DOWN_HOTKEY: i32 = 3;
 const FOCUS_TIMER: usize = 1;
 const LAYOUT_SLOT: i32 = 0;
 const REWARDS_SLOT: i32 = size_of::<isize>() as i32;
@@ -151,6 +155,18 @@ impl GameOverlay {
     pub fn new(owner: HWND, title: &str, body: &str) -> Result<Self, OverlayError> {
         let overlay = Overlay::new(owner)?;
         overlay.set_content(title, body)?;
+        Self::register_toggle(&overlay)?;
+        Ok(Self(overlay))
+    }
+
+    pub fn new_picker(owner: HWND, cards: RewardCards) -> Result<Self, OverlayError> {
+        let mut overlay = Overlay::new(owner)?;
+        overlay.set_reward_cards(cards);
+        Self::register_toggle(&overlay)?;
+        Ok(Self(overlay))
+    }
+
+    fn register_toggle(overlay: &Overlay) -> Result<(), OverlayError> {
         // SAFETY: the overlay receives the hotkey on its owning UI thread.
         if unsafe {
             RegisterHotKey(
@@ -163,7 +179,7 @@ impl GameOverlay {
         {
             return Err(OverlayError::last("Raccourci Ctrl + Alt + T"));
         }
-        Ok(Self(overlay))
+        Ok(())
     }
 
     pub fn set_content(&self, title: &str, body: &str) -> Result<(), OverlayError> {
@@ -172,6 +188,12 @@ impl GameOverlay {
         // SAFETY: the previous visible panel may have armed its focus timer.
         unsafe { KillTimer(self.0.window, FOCUS_TIMER) };
         Ok(())
+    }
+
+    pub fn set_picker_content(&mut self, cards: RewardCards) {
+        self.0.hide();
+        unsafe { KillTimer(self.0.window, FOCUS_TIMER) };
+        self.0.set_reward_cards(cards);
     }
 
     pub fn set_layout(&self, layout: Layout) -> Result<(), OverlayError> {
@@ -407,11 +429,32 @@ impl Overlay {
     ) -> Result<(), OverlayError> {
         let count = cards.len();
         let picker = cards.is_picker();
+        if !picker {
+            self.unregister_picker_scroll_hotkeys();
+        }
         self.set_reward_cards(cards);
-        place(self.window, target, z_order, PanelSize::Rewards(count, picker))
+        if picker {
+            self.register_picker_scroll_hotkeys();
+        }
+        let result = place(
+            self.window,
+            target,
+            z_order,
+            PanelSize::Rewards(count, picker),
+        );
+        if result.is_err() {
+            self.unregister_picker_scroll_hotkeys();
+        }
+        result
     }
 
     fn set_reward_cards(&mut self, cards: RewardCards) {
+        if let Some(previous) = self.rewards.as_deref() {
+            if self.is_visible() && previous.is_picker() && cards.is_picker() {
+                cards.set_picker_row(previous.picker_row());
+                cards.set_picker_scroll_keys(previous.picker_scroll_keys());
+            }
+        }
         let cards = Box::new(cards);
         // The window and the box belong to this UI thread. Replace the callback's
         // pointer before dropping any previous box, and destroy the window first.
@@ -424,6 +467,18 @@ impl Overlay {
             )
         };
         self.rewards = Some(cards);
+    }
+
+    fn register_picker_scroll_hotkeys(&self) {
+        if let Some(cards) = self.rewards.as_deref() {
+            register_picker_scroll_hotkeys(self.window, cards);
+        }
+    }
+
+    fn unregister_picker_scroll_hotkeys(&self) {
+        if let Some(cards) = self.rewards.as_deref() {
+            unregister_picker_scroll_hotkeys(self.window, cards);
+        }
     }
 
     fn show_at(
@@ -443,6 +498,7 @@ impl Overlay {
     }
 
     fn set_content(&self, title: &str, body: &str) -> Result<(), OverlayError> {
+        self.unregister_picker_scroll_hotkeys();
         let text: Vec<u16> = title
             .encode_utf16()
             .filter(|&unit| !matches!(unit, 0 | 10 | 13))
@@ -467,12 +523,59 @@ impl Overlay {
     }
 
     pub fn hide(&self) {
+        self.unregister_picker_scroll_hotkeys();
         // SAFETY: Win32 validates the handle, which belongs to this UI thread.
         unsafe { ShowWindow(self.window, SW_HIDE) };
     }
 
     pub fn is_visible(&self) -> bool {
         unsafe { IsWindowVisible(self.window) != 0 }
+    }
+}
+
+fn register_picker_scroll_hotkeys(window: HWND, cards: &RewardCards) {
+    if !cards.is_picker() || cards.picker_scroll_keys().is_some() {
+        return;
+    }
+    let register = |modifiers, up, down| unsafe {
+        if RegisterHotKey(
+            window,
+            PICKER_SCROLL_UP_HOTKEY,
+            modifiers | MOD_NOREPEAT,
+            u32::from(up),
+        ) == 0
+        {
+            return false;
+        }
+        if RegisterHotKey(
+            window,
+            PICKER_SCROLL_DOWN_HOTKEY,
+            modifiers | MOD_NOREPEAT,
+            u32::from(down),
+        ) == 0
+        {
+            UnregisterHotKey(window, PICKER_SCROLL_UP_HOTKEY);
+            return false;
+        }
+        true
+    };
+    let keys = if register(MOD_CONTROL | MOD_ALT, VK_PRIOR, VK_NEXT) {
+        Some(PickerScrollKeys::ControlAlt)
+    } else if register(MOD_CONTROL | MOD_SHIFT, VK_PRIOR, VK_NEXT) {
+        Some(PickerScrollKeys::ControlShift)
+    } else {
+        None
+    };
+    cards.set_picker_scroll_keys(keys);
+}
+
+fn unregister_picker_scroll_hotkeys(window: HWND, cards: &RewardCards) {
+    if cards.picker_scroll_keys().is_some() {
+        unsafe {
+            UnregisterHotKey(window, PICKER_SCROLL_UP_HOTKEY);
+            UnregisterHotKey(window, PICKER_SCROLL_DOWN_HOTKEY);
+        }
+        cards.set_picker_scroll_keys(None);
     }
 }
 
@@ -534,7 +637,9 @@ fn panel_bounds(
                 .min(max_width),
             layout.scale(HEIGHT.max(52 + lines.min(12) as i32 * 25)),
         ),
-        PanelSize::Rewards(count, picker) => rewards::panel_size(layout, count, max_width, picker),
+        PanelSize::Rewards(count, picker) => {
+            rewards::panel_size(layout, count, max_width, max_height, picker)
+        }
     };
     let height = height.min(max_height);
     let margin = layout.scale(MARGIN);
@@ -586,6 +691,7 @@ fn place(window: HWND, target: HWND, z_order: HWND, panel: PanelSize) -> Result<
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.unregister_picker_scroll_hotkeys();
         // SAFETY: the window is owned by this guard on its creating UI thread.
         unsafe { DestroyWindow(self.window) };
     }
@@ -598,21 +704,72 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_HOTKEY
+            if wparam == PICKER_SCROLL_UP_HOTKEY as usize
+                || wparam == PICKER_SCROLL_DOWN_HOTKEY as usize =>
+        {
+            if IsWindowVisible(window) == 0 {
+                return 0;
+            }
+            let mut area: RECT = std::mem::zeroed();
+            if GetClientRect(window, &mut area) == 0 {
+                return 0;
+            }
+            let layout = Layout::from_packed(GetWindowLongPtrW(window, LAYOUT_SLOT));
+            let cards = GetWindowLongPtrW(window, REWARDS_SLOT) as *const RewardCards;
+            if let Some(cards) = cards.as_ref() {
+                let direction = if wparam == PICKER_SCROLL_UP_HOTKEY as usize {
+                    -1
+                } else {
+                    1
+                };
+                if rewards::scroll_picker(
+                    cards,
+                    layout,
+                    area.right - area.left,
+                    area.bottom - area.top,
+                    direction,
+                ) {
+                    InvalidateRect(window, null(), 0);
+                }
+            }
+            0
+        }
         WM_HOTKEY if wparam == GAME_HOTKEY as usize => {
             if IsWindowVisible(window) != 0 {
+                if let Some(cards) =
+                    (GetWindowLongPtrW(window, REWARDS_SLOT) as *const RewardCards).as_ref()
+                {
+                    unregister_picker_scroll_hotkeys(window, cards);
+                }
                 ShowWindow(window, SW_HIDE);
                 KillTimer(window, FOCUS_TIMER);
             } else if let Some(game) = foreground_game() {
                 let mut text = [0; TITLE_LIMIT + BODY_LIMIT + 2];
                 let count =
                     GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32).max(0) as usize;
-                let lines = text[..count].iter().filter(|&&unit| unit == 10).count();
+                let cards =
+                    (GetWindowLongPtrW(window, REWARDS_SLOT) as *const RewardCards).as_ref();
+                let panel = cards.map_or_else(
+                    || PanelSize::Text(text[..count].iter().filter(|&&unit| unit == 10).count()),
+                    |cards| {
+                        if cards.is_picker() {
+                            register_picker_scroll_hotkeys(window, cards);
+                        }
+                        PanelSize::Rewards(cards.len(), cards.is_picker())
+                    },
+                );
                 if SetTimer(window, FOCUS_TIMER, 150, None) != 0 {
                     // This window's user data holds the exact foreground anchor while visible.
                     SetWindowLongPtrW(window, GWLP_USERDATA, game as isize);
-                    if place(window, game, HWND_TOPMOST, PanelSize::Text(lines)).is_err() {
+                    if place(window, game, HWND_TOPMOST, panel).is_err() {
                         KillTimer(window, FOCUS_TIMER);
+                        if let Some(cards) = cards {
+                            unregister_picker_scroll_hotkeys(window, cards);
+                        }
                     }
+                } else if let Some(cards) = cards {
+                    unregister_picker_scroll_hotkeys(window, cards);
                 }
             }
             0
@@ -620,6 +777,11 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam == FOCUS_TIMER => {
             let anchor = GetWindowLongPtrW(window, GWLP_USERDATA) as HWND;
             if anchor.is_null() || GetForegroundWindow() != anchor || IsIconic(anchor) != 0 {
+                if let Some(cards) =
+                    (GetWindowLongPtrW(window, REWARDS_SLOT) as *const RewardCards).as_ref()
+                {
+                    unregister_picker_scroll_hotkeys(window, cards);
+                }
                 ShowWindow(window, SW_HIDE);
                 KillTimer(window, FOCUS_TIMER);
             }

@@ -231,13 +231,10 @@ pub(crate) fn cards(
     } else {
         ""
     };
-    let subtitle = format!(
-        "{era} · {} types · estimation {scope}{freshness}",
-        rows.len()
-    );
+    let total = rows.len();
     let cards = rows
         .into_iter()
-        .take(6)
+        .take(wfhelper_rust::overlay::MAX_PICKER_CARDS)
         .map(|row| RelicCard {
             name: row
                 .name
@@ -252,6 +249,13 @@ pub(crate) fn cards(
             ducats: row.scores.1,
         })
         .collect();
+    let shown = total.min(wfhelper_rust::overlay::MAX_PICKER_CARDS);
+    let listed = if total > shown {
+        format!("{shown}/{total}")
+    } else {
+        shown.to_string()
+    };
+    let subtitle = format!("{era} · {listed} reliques · {scope}{freshness}");
     Ok(RewardCards::relic_picker(subtitle, cards))
 }
 
