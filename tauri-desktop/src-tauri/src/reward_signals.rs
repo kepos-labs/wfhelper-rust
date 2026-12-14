@@ -1,4 +1,4 @@
-//! Read-only, forward-only signals for Warframe's relic picker and reward choice.
+//! Read-only signals from Warframe's local journal.
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -24,6 +24,8 @@ pub(crate) enum RewardSignal {
     Closed,
     PickerOpened(Option<&'static str>),
     PickerClosed,
+    LoggedIn,
+    MissionEnded,
 }
 
 struct PickerSession {
@@ -33,6 +35,7 @@ struct PickerSession {
 
 pub(crate) struct RewardTail {
     path: PathBuf,
+    inventory_only: bool,
     cursor: Option<u64>,
     checkpoint: Vec<u8>,
     partial: Vec<u8>,
@@ -47,9 +50,32 @@ pub(crate) struct RewardTail {
 }
 
 impl RewardTail {
+    #[cfg(any(windows, test))]
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
-        let mut tail = Self {
+        let mut tail = Self::new(path, false);
+        match File::open(&tail.path) {
+            Ok(mut file) => tail.seek_to_end(&mut file)?,
+            // The desktop companion can start before the first game session.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(tail)
+    }
+
+    pub(crate) fn for_inventory(path: PathBuf, skip_existing: bool) -> Self {
+        let mut tail = Self::new(path, true);
+        if skip_existing {
+            if let Ok(mut file) = File::open(&tail.path) {
+                let _ = tail.seek_to_end(&mut file);
+            }
+        }
+        tail
+    }
+
+    fn new(path: PathBuf, inventory_only: bool) -> Self {
+        Self {
             path,
+            inventory_only,
             cursor: None,
             checkpoint: Vec::new(),
             partial: Vec::new(),
@@ -61,13 +87,24 @@ impl RewardTail {
             picker_closed_at: None,
             last_picker_pattern: None,
             mission_era: None,
-        };
-        let file = File::open(&tail.path)?;
-        tail.seek_to_end(file)?;
-        Ok(tail)
+        }
     }
 
-    fn seek_to_end(&mut self, mut file: File) -> io::Result<()> {
+    fn start_new_file(&mut self, mut file: File) -> io::Result<()> {
+        if self.inventory_only {
+            self.seek_to_end(&mut file)?;
+            // Login may arrive in the first flush of a new game log.
+            let start = self.cursor.unwrap_or(0).saturating_sub(MAX_APPEND_BYTES);
+            self.checkpoint = read_checkpoint(&mut file, start)?;
+            self.cursor = Some(start);
+            self.skip_partial = self.checkpoint.last().is_some_and(|byte| *byte != b'\n');
+            Ok(())
+        } else {
+            self.seek_to_end(&mut file)
+        }
+    }
+
+    fn seek_to_end(&mut self, file: &mut File) -> io::Result<()> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(
@@ -77,14 +114,14 @@ impl RewardTail {
         }
         let end = metadata.len();
         let mut header = Vec::new();
-        (&mut file)
+        (&mut *file)
             .take(end.min(HEADER_BYTES))
             .read_to_end(&mut header)?;
         self.utc_offset_ms = header
             .split_inclusive(|&byte| byte == b'\n')
             .filter_map(|line| line.strip_suffix(b"\n").and_then(stamped_line))
             .find_map(|(uptime, event)| utc_offset(event, uptime));
-        self.checkpoint = read_checkpoint(&mut file, end)?;
+        self.checkpoint = read_checkpoint(file, end)?;
         self.cursor = Some(end);
         self.partial.clear();
         self.skip_partial = self.checkpoint.last().is_some_and(|byte| *byte != b'\n');
@@ -103,7 +140,7 @@ impl RewardTail {
             Err(error) => return Err(error),
         };
         let Some(cursor) = self.cursor else {
-            self.seek_to_end(file)?;
+            self.start_new_file(file)?;
             return Ok(signals);
         };
         let len = file.metadata()?.len();
@@ -112,7 +149,7 @@ impl RewardTail {
             || read_checkpoint(&mut file, cursor)? != self.checkpoint
         {
             self.reset_screens(&mut signals);
-            self.seek_to_end(file)?;
+            self.start_new_file(file)?;
             return Ok(signals);
         }
         let now_ms = now
@@ -222,10 +259,32 @@ impl RewardTail {
         if !(-2_000..=MAX_AGE_MS).contains(&age) {
             return;
         }
+        if self.inventory_only {
+            let signal = if event.split_once(" [Info]: ").is_some_and(|(_, message)| {
+                message
+                    .strip_prefix("ThemedMainMenu.lua: ")
+                    .unwrap_or(message)
+                    .strip_prefix("MainMenu::LoginDone result=true")
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            }) {
+                Some(RewardSignal::LoggedIn)
+            } else if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
+                || event.contains("TopMenu.lua: Abort:")
+            {
+                Some(RewardSignal::MissionEnded)
+            } else {
+                None
+            };
+            if let Some(signal) = signal.filter(|signal| !signals.contains(signal)) {
+                signals.push(signal);
+            }
+            return;
+        }
         if event.starts_with("Sys [Info]: EOM missionLocationUnlocked=")
             || event.contains("TopMenu.lua: Abort:")
         {
-            self.mission_era = None;
+            self.reset_screens(signals);
+            return;
         }
         if let Some(tag) = mission_tag(event) {
             self.mission_era = [
@@ -253,12 +312,15 @@ impl RewardTail {
                 }
                 return;
             }
-            Some(PickerMarker::Mapping) => {
+            Some(marker @ (PickerMarker::Mapping | PickerMarker::Closed)) => {
                 // Input setup fires on entry as well, sometimes once per device.
                 if self
                     .picker
                     .as_ref()
-                    .is_some_and(|session| time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS)
+                    .is_some_and(|session| {
+                        matches!(marker, PickerMarker::Closed)
+                            || time.saturating_sub(session.opens_at) >= PICKER_ENTRY_MS
+                    })
                 {
                     self.picker_closed_at = Some(time);
                     self.close_picker(signals);
@@ -266,6 +328,25 @@ impl RewardTail {
                 return;
             }
             None => {}
+        }
+        // The script's initialization is direct screen evidence. The picker
+        // cooldown only protects generic reward chatter and preview messages.
+        let reward_event = reward_script_event(event);
+        if reward_event.is_some_and(|text| text.eq_ignore_ascii_case("Relic rewards initialized")) {
+            if self.active_since_ms.is_none() {
+                self.close_picker(signals);
+                self.active_since_ms = Some(time);
+                signals.push(RewardSignal::Candidate);
+            }
+            return;
+        }
+        let rewards_loaded = reward_event.is_some_and(|text| text.eq_ignore_ascii_case("Got rewards"));
+        if rewards_loaded && self.active_since_ms.is_some() {
+            if !self.ready {
+                self.ready = true;
+                signals.push(RewardSignal::Ready);
+            }
+            return;
         }
         match parse_marker(event) {
             Some(RewardSignal::Candidate) if self.active_since_ms.is_none() => {
@@ -297,6 +378,7 @@ impl RewardTail {
 enum PickerMarker {
     Loaded,
     Mapping,
+    Closed,
 }
 
 fn mission_tag(event: &str) -> Option<&str> {
@@ -320,9 +402,6 @@ fn mission_tag(event: &str) -> Option<&str> {
 
 fn picker_marker(event: &str) -> Option<PickerMarker> {
     let (target, message) = event.split_once(" [Info]: ")?;
-    if !matches!(target, "Sys" | "Script" | "Game") {
-        return None;
-    }
     let message = message.trim();
     let word_prefix = |text: &str, prefix: &str| {
         text.get(..prefix.len())
@@ -332,8 +411,13 @@ fn picker_marker(event: &str) -> Option<PickerMarker> {
                 .get(prefix.len())
                 .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
     };
-    if word_prefix(&message, "initmapping for all devices with bindings") {
+    if matches!(target, "Input" | "Sys" | "Script" | "Game")
+        && word_prefix(message, "initmapping for all devices with bindings")
+    {
         return Some(PickerMarker::Mapping);
+    }
+    if !matches!(target, "Sys" | "Script" | "Game") {
+        return None;
     }
     let (script, method) = message.split_once(':')?;
     let (script, extension) = script.rsplit_once('.')?;
@@ -344,12 +428,17 @@ fn picker_marker(event: &str) -> Option<PickerMarker> {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphabetic() || byte == b'_')
         });
-    (extension.eq_ignore_ascii_case("lua")
-        && is_projection
-        && ["loadingcompleteend", "populateinventorygrid"]
-            .iter()
-            .any(|method_name| word_prefix(method.trim_start(), *method_name)))
-    .then_some(PickerMarker::Loaded)
+    if !extension.eq_ignore_ascii_case("lua") || !is_projection {
+        return None;
+    }
+    let method = method.trim();
+    if method.eq_ignore_ascii_case("We got all the votes so we can close now!") {
+        return Some(PickerMarker::Closed);
+    }
+    ["loadingcompleteend", "populateinventorygrid"]
+        .iter()
+        .any(|method_name| word_prefix(method, method_name))
+        .then_some(PickerMarker::Loaded)
 }
 
 fn read_checkpoint(file: &mut File, cursor: u64) -> io::Result<Vec<u8>> {
@@ -399,26 +488,44 @@ fn utc_offset(event: &str, uptime: i64) -> Option<i64> {
     wfhelper_rust::foundry::iso_timestamp_ms(&date)?.checked_sub(uptime)
 }
 
+// Allow formatting differences between builds, without matching chat or
+// unrelated scripts which happen to mention a reward.
+fn reward_script_event(event: &str) -> Option<&str> {
+    let (channel, rest) = event.split_once(':')?;
+    if !channel.eq_ignore_ascii_case("Script [Info]") { return None; }
+    let (script, message) = rest.split_once(':')?;
+    let script = script.trim().rsplit('/').next()?;
+    if !script.eq_ignore_ascii_case("ProjectionRewardChoice.lua")
+        && !script.eq_ignore_ascii_case("ProjectionRewardChoice") {
+        return None;
+    }
+    Some(message.trim().trim_end_matches(['.', '!']))
+}
+
 fn parse_marker(event: &str) -> Option<RewardSignal> {
+    if reward_script_event(event).is_some_and(|text| text.eq_ignore_ascii_case("Relic reward screen shut down")) {
+        return Some(RewardSignal::Closed);
+    }
     let (target, message) = event.split_once(" [Info]: ")?;
     if !matches!(target, "Sys" | "Script" | "Game") {
         return None;
     }
     let message = message.trim().to_ascii_lowercase();
+    let reward_choice_message = message
+        .strip_prefix("projectionrewardchoice.lua:")
+        .map(str::trim_start);
+    let candidate_message = reward_choice_message.unwrap_or(&message);
     if ["pause countdown done", "got rewards"]
         .iter()
         .any(|marker| {
-            message
+            candidate_message
                 .strip_prefix(marker)
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with(['.', '!', ',', ':', '(']))
         })
     {
         return Some(RewardSignal::Candidate);
     }
-    let (_, script_message) = message
-        .strip_prefix("projectionrewardchoice.lua")?
-        .split_once(':')?;
-    let script_message = script_message.trim_start();
+    let script_message = reward_choice_message?;
     if script_message.starts_with("missing icon data!") {
         Some(RewardSignal::Ready)
     } else if script_message.trim_end_matches(['.', '!']) == "relic reward screen shut down" {
@@ -483,6 +590,132 @@ mod tests {
     }
 
     #[test]
+    fn watcher_started_before_game_reads_new_reward_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("EE.log");
+        let mut tail = RewardTail::open(path.clone()).unwrap();
+        assert!(tail.poll(at(49)).unwrap().is_empty());
+        fs::write(&path, HEADER).unwrap();
+        assert!(tail.poll(at(50)).unwrap().is_empty());
+        let file = Fixture(path);
+        file.append("51.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), vec![RewardSignal::Candidate]);
+    }
+
+    #[test]
+    fn inventory_tail_ignores_old_lines_and_incomplete_or_failed_logins() {
+        let file = Fixture::new();
+        file.append("48.000 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=true\n");
+        let mut tail = RewardTail::for_inventory(file.0.clone(), true);
+        assert!(tail.poll(at(49)).unwrap().is_empty());
+        file.append("50.000 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=false\n");
+        file.append("50.100 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=tr");
+        assert!(tail.poll(at(51)).unwrap().is_empty());
+        file.append("ue\n51.200 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), vec![RewardSignal::LoggedIn]);
+        assert!(tail.poll(at(53)).unwrap().is_empty());
+        file.append("54.000 Sys [Info]: EOM missionLocationUnlocked=fixture\n");
+        file.append("55.000 Script [Info]: TopMenu.lua: Abort: fixture\n");
+        assert_eq!(tail.poll(at(56)).unwrap(), vec![RewardSignal::MissionEnded]);
+    }
+
+    #[test]
+    fn inventory_tail_reads_the_first_flush_when_the_game_creates_its_log() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("EE.log");
+        let mut tail = RewardTail::for_inventory(path.clone(), true);
+        assert!(tail.poll(at(0)).unwrap().is_empty());
+        fs::write(&path, format!(
+            "{HEADER}16.880 Script [Info]: ThemedMainMenu.lua: MainMenu::LoginDone result=true\n"
+        )).unwrap();
+        let now = at(17);
+        assert!(tail.poll(now).unwrap().is_empty());
+        assert_eq!(tail.poll(now).unwrap(), vec![RewardSignal::LoggedIn]);
+        assert!(tail.poll(now).unwrap().is_empty());
+    }
+
+    #[test]
+    fn alternate_script_format_keeps_lifecycle_and_ignores_unrelated_text() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Chat [Info]: ProjectionRewardChoice: Relic rewards initialized\n",
+            "50.100 Script [Info]: OtherProjectionRewardChoice: Relic rewards initialized\n",
+        ));
+        assert!(tail.poll(at(51)).unwrap().is_empty());
+        file.append("51.100 Script [Info]: /Lotus/Interface/ProjectionRewardChoice:  Relic rewards initialized.\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::Candidate]);
+        file.append("52.100 Script [Info]: ProjectionRewardChoice: Got rewards!\n");
+        assert_eq!(tail.poll(at(53)).unwrap(), [RewardSignal::Ready]);
+        file.append("53.100 Script [Info]: ProjectionRewardChoice: Relic reward screen shut down.\n");
+        assert_eq!(tail.poll(at(54)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn mission_exit_invalidates_suspended_screens_without_a_shutdown_line() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("52.000 Script [Info]: TopMenu.lua: Abort: true\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed]);
+        file.append("55.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n");
+        assert_eq!(tail.poll(at(55)).unwrap(), [RewardSignal::Candidate]);
+        file.append("57.000 Sys [Info]: EOM missionLocationUnlocked=true\n");
+        assert_eq!(tail.poll(at(57)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn initialized_reward_screen_opens_even_after_a_picker_and_closes_once() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append("50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n");
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append(concat!(
+            "51.200 Sys [Info]: VoidProjections: OpenVoidProjectionRewardScreen - PostMigration: 0\n",
+            "51.210 Sys [Info]: Created /Lotus/Interface/ProjectionRewardChoice.swf\n",
+            "51.214 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n",
+        ));
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed, RewardSignal::Candidate]);
+        file.append("52.200 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n");
+        assert_eq!(tail.poll(at(53)).unwrap(), [RewardSignal::Ready]);
+        file.append("60.000 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n");
+        assert_eq!(tail.poll(at(60)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn initialized_reward_screen_does_not_capture_after_a_buffered_close() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n",
+            "50.342 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n",
+            "50.343 Script [Info]: ProjectionRewardChoice.lua: Missing icon data!\n",
+            "65.345 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n",
+        ));
+        assert_eq!(tail.poll(at(66)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn reads_reward_choice_messages_from_a_live_survival_fissure() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "72.000 Script [Info]: ProjectionRewardChoice.lua: Pause countdown done\n",
+            "72.232 Script [Info]: ProjectionRewardChoice.lua: Got rewards\n",
+            "72.232 Script [Info]: ProjectionRewardChoice.lua: Missing icon data!\n",
+        ));
+        assert_eq!(
+            tail.poll(at(73)).unwrap(),
+            [RewardSignal::Candidate, RewardSignal::Ready]
+        );
+        file.append(
+            "80.236 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n",
+        );
+        assert_eq!(tail.poll(at(81)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
     fn only_reads_fresh_complete_lines_and_preserves_a_single_screen() {
         let file = Fixture::new();
         file.append("25.000 Sys [Info]: Got rewards\n40.000 Sys [Info]: Got rewards");
@@ -523,6 +756,23 @@ mod tests {
         file.append("25.000 Sys [Info]: Got rewards\n");
         assert_eq!(tail.poll(at(25)).unwrap(), [RewardSignal::Candidate]);
         assert_eq!(tail.poll(at(46)).unwrap(), [RewardSignal::Closed]);
+    }
+
+    #[test]
+    fn picker_closes_on_live_vote_or_input_transition() {
+        let file = Fixture::new();
+        let mut tail = file.tail();
+        file.append(concat!(
+            "50.000 Script [Info]: ThemedProjectionManager.lua: PopulateInventoryGrid\n",
+            "50.007 Input [Info]: InitMapping for all devices with bindings /Configs/EE.cfg/LotusWindows_KeyBindings and filter /EE/Types/Input/MenuInputFilter\n",
+        ));
+        assert_eq!(tail.poll(at(51)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("51.050 Script [Info]: ThemedProjectionManager.lua: We got all the votes so we can close now!\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), [RewardSignal::PickerClosed]);
+        file.append("53.000 Script [Info]: ThemedProjectionManager.lua: LoadingCompleteEnd\n");
+        assert_eq!(tail.poll(at(54)).unwrap(), [RewardSignal::PickerOpened(None)]);
+        file.append("55.000 Input [Info]: InitMapping for all devices with bindings /Configs/EE.cfg/LotusWindows_KeyBindings and filter /Lotus/Types/Player/TennoShipInputFilter\n");
+        assert_eq!(tail.poll(at(55)).unwrap(), [RewardSignal::PickerClosed]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { foundryReservations, manualReservation, protectionKey, readDefaultReserve, readProtections, setReservation, writeProtections } from './inventoryReservations.js';
+import { foundryReservations, manualReservation, protectionKey, readDefaultReserve, readProtections, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
 
 test('joins by exact ID and counts only the stock that covers the demand', () => {
   const result = foundryReservations([
@@ -58,4 +58,46 @@ test('the default protects components unless the component explicitly overrides 
   assert.equal(manualReservation(set, protections, 1).free, 2n);
   protections.set(protectionKey(set.parts[0]), { locked: false, spare: 0 });
   assert.equal(manualReservation(set, protections, 1).free, 3n);
+});
+
+test('equipped stock, the last mastery copy and both objective reports share a maximum floor', () => {
+  const id = '/Lotus/A';
+  const item = { id, quantity: 5n, protection: {
+    equipment_reserved: '1', equipment_complete: true, mastery_pending: true, tradable: true,
+  } };
+  const foundry = new Map([[id, { reserved: 3n }]]);
+  const mastery = new Map([[id, { reserved: 2n }]]);
+  const common = { protections: new Map(), foundry, mastery, defaultReserve: 2 };
+  assert.deepEqual(stockProtection(item, common), {
+    reserved: 3n, free: 2n, reasons: ['foundry'], unknown: [],
+  });
+  assert.equal(stockProtection({ ...item, quantity: 1n }, { ...common, foundry: new Map(), mastery: new Map(), defaultReserve: 0 }).free, 0n);
+});
+
+test('missing equipment, tradability or recipe evidence never marks stock free', () => {
+  const id = '/Lotus/A';
+  const item = { id, quantity: 5n, protection: {
+    equipment_reserved: '1', equipment_complete: false, mastery_pending: false, tradable: null,
+  } };
+  const common = { protections: new Map(), foundry: new Map(), mastery: null };
+  assert.deepEqual(stockProtection(item, common), {
+    reserved: 1n, free: null, reasons: ['equipment'], unknown: ['equipment', 'tradability', 'mastery'],
+  });
+  const protections = readProtections([['item', id, true, null]]);
+  assert.equal(stockProtection(item, { ...common, protections }).free, 0n);
+});
+
+test('an exact set respects shared component floors and calculates whole packages', () => {
+  const part = { id: '/Lotus/Part', owned: '9', required: '2' };
+  const surplusPart = { id: '/Lotus/Surplus', owned: '12', required: '1' };
+  const set = { id: '/Lotus/Set', quantity: 4n, parts: [part, surplusPart] };
+  const facts = { equipment_reserved: '0', equipment_complete: true, mastery_pending: false, tradable: true };
+  const protections = readProtections([['set', set.id, false, 1], ['item', part.id, false, 3]]);
+  const foundry = new Map([[part.id, { reserved: 4n }], [surplusPart.id, { reserved: 9n }]]);
+  const mastery = new Map([[part.id, { reserved: 2n }]]);
+  const partFacts = new Map([[part.id, facts], [surplusPart.id, facts]]);
+  assert.deepEqual(stockProtection(set, { protections, foundry, mastery, partFacts }), {
+    reserved: 2n, free: 2n, reasons: ['component'], unknown: [],
+  });
+  assert.equal(stockProtection(set, { protections, foundry, mastery, partFacts: new Map() }).free, null);
 });

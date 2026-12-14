@@ -12,6 +12,7 @@ use tauri::Manager;
 use wfhelper_rust::market::{self, MarketCatalog};
 
 const URL: &str = "https://api.wfhelper.com/v1/snapshot?client=closed-average-v3";
+const DEFAULT_PILOT_URL: &str = "https://82.70.239.253/v1/snapshot";
 const PRICE_BASIS: &str = "closed-volume-average-48h-v1";
 const HOUR_MS: i64 = 3_600_000;
 const PRICE_TTL_MS: i64 = 48 * HOUR_MS;
@@ -21,6 +22,28 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 30_000;
 const MIN_RETRY_MS: i64 = 60_000;
 
+fn pilot_url(value: &str) -> Option<String> {
+    let uri: ureq::http::Uri = value.parse().ok()?;
+    let authority = uri.authority()?;
+    let scheme = uri.scheme_str()?;
+    let allowed_scheme = scheme == "https"
+        || (scheme == "http" && authority.host() == "127.0.0.1");
+    (allowed_scheme && !authority.as_str().contains('@') && uri.path() == "/v1/snapshot")
+        .then(|| uri.to_string())
+}
+
+pub(super) fn configured_pilot_url() -> Option<String> {
+    select_pilot_url(std::env::var("WFHELPER_PRICE_PILOT_URL").ok().as_deref())
+}
+
+fn select_pilot_url(value: Option<&str>) -> Option<String> {
+    let value = value.map(str::trim);
+    if value == Some("upstream") {
+        return None;
+    }
+    Some(value.and_then(pilot_url).unwrap_or_else(|| DEFAULT_PILOT_URL.to_owned()))
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PriceEntry {
@@ -29,6 +52,8 @@ struct PriceEntry {
     status: String,
     #[serde(default)]
     price_basis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    set_slug: Option<String>,
 }
 
 impl PriceEntry {
@@ -84,6 +109,8 @@ fn parse_snapshot(bytes: &[u8], now: i64) -> Result<NetworkSnapshot, String> {
     Ok(source)
 }
 
+const RANK_KEY: &str = ":rank-v3:r";
+
 fn project_quotes(
     snapshot: &NetworkSnapshot,
     catalog: &MarketCatalog,
@@ -92,22 +119,62 @@ fn project_quotes(
     snapshot
         .prices
         .iter()
-        .filter_map(|(slug, row)| {
+        .filter_map(|(key, row)| {
+            let (slug, rank) = match key.split_once(RANK_KEY) {
+                Some((slug, raw)) => {
+                    let rank = raw.parse::<u16>().ok()?;
+                    if raw != rank.to_string() || rank > catalog.by_slug(slug)?.max_rank? {
+                        return None;
+                    }
+                    (slug, Some(rank))
+                }
+                None => (key.as_str(), None),
+            };
             let id = catalog.by_slug(slug)?.game_ref.as_ref()?;
-            if catalog.by_game_ref(id)?.slug != *slug || market::item_page_url(slug).is_none() {
+            if catalog.by_game_ref(id)?.slug != slug || market::item_page_url(slug).is_none() {
                 return None;
             }
             let entry = row.as_ref()?;
             entry.expires_at(now)?;
-            Some((id.clone(), entry.clone()))
+            let key = rank.map_or_else(|| id.clone(), |rank| format!("{id}{RANK_KEY}{rank}"));
+            let mut projected = entry.clone();
+            // Derive this locally from the exact gameRef, never trust an incoming alias.
+            projected.set_slug = (rank.is_none() && slug.ends_with("_set")).then(|| slug.to_owned());
+            Some((key, projected))
         })
         .collect()
+}
+
+// Keep ranked sales out of the flat prices consumed by relics and mastery.
+pub(super) fn inventory_ranks(ids: &std::collections::BTreeSet<String>) -> BTreeMap<String, BTreeMap<u16, RecentQuote>> {
+    let (Ok(now), Ok(state)) = (unix_now_ms(), CACHE.lock()) else { return BTreeMap::new() };
+    let Some(data) = &state.data else { return BTreeMap::new() };
+    rank_view(&data.prices, ids, now)
+}
+
+fn rank_view(
+    prices: &BTreeMap<String, PriceEntry>,
+    ids: &std::collections::BTreeSet<String>,
+    now: i64,
+) -> BTreeMap<String, BTreeMap<u16, RecentQuote>> {
+    let mut result = BTreeMap::new();
+    for (key, entry) in prices {
+        let Some((id, rank)) = key.split_once(RANK_KEY) else { continue };
+        let (Ok(rank), Some(expiry), Some(price)) = (rank.parse::<u16>(), entry.expires_at(now), entry.median) else { continue };
+        if ids.contains(id) && rank <= 100 {
+            result.entry(id.to_owned()).or_insert_with(BTreeMap::new).insert(rank, RecentQuote {
+                price: Some(price), ttl_ms: (expiry - now) as u64, observed_at: entry.timestamp, set_slug: None,
+            });
+        }
+    }
+    result
 }
 
 fn quote_view(prices: &BTreeMap<String, PriceEntry>, now: i64) -> BTreeMap<String, RecentQuote> {
     prices
         .iter()
         .filter_map(|(id, entry)| {
+            if id.contains(RANK_KEY) { return None; }
             let expiry = entry.expires_at(now)?;
             Some((
                 id.clone(),
@@ -115,6 +182,7 @@ fn quote_view(prices: &BTreeMap<String, PriceEntry>, now: i64) -> BTreeMap<Strin
                     price: entry.median,
                     ttl_ms: (expiry - now) as u64,
                     observed_at: entry.timestamp,
+                    set_slug: entry.set_slug.clone(),
                 },
             ))
         })
@@ -174,12 +242,17 @@ fn read_cache(path: &Path, now: i64) -> Option<StoredSnapshot> {
         return None;
     }
     let mut cached: StoredSnapshot = serde_json::from_slice(&bytes).ok()?;
-    if cached.version != 1
+    if !matches!(cached.version, 1..=3)
         || !recent_generation(cached.generated_at, now)
         || !(1..=now).contains(&cached.checked_at)
         || cached.prices.len() > MAX_ENTRIES
     {
         return None;
+    }
+    // v1 dropped ranked keys, v2 lacked set identity. Keep offline prices until one full GET.
+    if cached.version < 3 {
+        cached.etag = None;
+        cached.checked_at = 0;
     }
     cached.etag = cached.etag.filter(|tag| usable_etag(tag));
     cached.prices.retain(|id, entry| {
@@ -217,11 +290,20 @@ fn save_cache(path: &Path, data: &StoredSnapshot) -> Result<(), ()> {
 }
 
 fn cache_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let name = configured_pilot_url().map_or_else(
+        || "market-public-prices-v1.json".to_owned(),
+        |url| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            url.hash(&mut hash);
+            format!("market-pilot-prices-v1-{:016x}.json", hash.finish())
+        },
+    );
     Some(
         app.path()
             .app_cache_dir()
             .ok()?
-            .join("market-public-prices-v1.json"),
+            .join(name),
     )
 }
 
@@ -252,6 +334,7 @@ pub(in crate::market_view) fn positive_prices(ids: Option<Vec<String>>) -> BTree
     };
     let price = |(id, entry): (&String, &PriceEntry)| {
         entry.expires_at(now)?;
+        if id.contains(RANK_KEY) { return None; }
         entry.median.map(|price| (id.clone(), price))
     };
     if let Some(ids) = ids {
@@ -268,33 +351,46 @@ enum Refresh {
     Unchanged,
 }
 
-fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refresh, (i64, String)> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
+type SnapshotResponse = ureq::http::Response<ureq::Body>;
+
+fn snapshot_config(
+    timeout: Duration,
+    proxy: Option<ureq::Proxy>,
+    roots: ureq::tls::RootCerts,
+) -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .proxy(proxy)
         .http_status_as_error(false)
         .max_redirects(0)
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .root_certs(roots)
                 .build(),
         )
-        .build();
+        .build()
+}
+
+fn request_snapshot(
+    agent: &ureq::Agent,
+    url: &str,
+    tag: Option<&str>,
+) -> Result<Option<SnapshotResponse>, (i64, String)> {
     let client = concat!("WFHelper-Rust/", env!("CARGO_PKG_VERSION"));
-    let agent = ureq::Agent::new_with_config(config);
     let mut request = agent
-        .get(URL)
+        .get(url)
         .header("Accept", "application/json")
         .header("User-Agent", client)
         .header("x-wfhelper-client", client);
     if let Some(tag) = tag {
         request = request.header("If-None-Match", tag);
     }
-    let mut response = request
+    let response = request
         .call()
         .map_err(|_| (MIN_RETRY_MS, "Snapshot de prix indisponible.".into()))?;
     match response.status().as_u16() {
-        304 if tag.is_some() => return Ok(Refresh::Unchanged),
+        304 if tag.is_some() => return Ok(None),
         429 => {
             let retry = response
                 .headers()
@@ -307,6 +403,29 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         200 => {}
         _ => return Err((MIN_RETRY_MS, "Snapshot de prix indisponible.".into())),
     }
+    Ok(Some(response))
+}
+
+fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refresh, (i64, String)> {
+    let pilot = configured_pilot_url();
+    let roots = match (pilot.as_deref(), std::env::var_os("WFHELPER_PRICE_PILOT_CA_PEM")) {
+        (Some(url), Some(path)) if url.starts_with("https://127.0.0.1:") => {
+            let cert = fs::read(path)
+                .ok()
+                .and_then(|bytes| ureq::tls::Certificate::from_pem(&bytes).ok())
+                .ok_or((MIN_RETRY_MS, "Certificat local du pilote de prix illisible.".into()))?;
+            ureq::tls::RootCerts::new_with_certs(&[cert])
+        }
+        _ => ureq::tls::RootCerts::PlatformVerifier,
+    };
+    let agent = ureq::Agent::new_with_config(snapshot_config(
+        Duration::from_secs(8),
+        ureq::Proxy::try_from_env(),
+        roots,
+    ));
+    let Some(mut response) = request_snapshot(&agent, pilot.as_deref().unwrap_or(URL), tag)? else {
+        return Ok(Refresh::Unchanged);
+    };
     let etag = response
         .headers()
         .get("ETag")
@@ -334,7 +453,7 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         ));
     }
     Ok(Refresh::Updated(StoredSnapshot {
-        version: 1,
+        version: 3,
         generated_at: snapshot.generated_at,
         checked_at: now,
         etag,

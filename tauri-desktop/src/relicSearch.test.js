@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchesRelicSearch, relicSearchQuery, relicSearchTerms } from './relicSearch.js';
+import { localizeRelics } from './itemLanguage.js';
+
+test('les récompenses traduites gardent les quantités, la clé de prix et la recherche canonique', () => {
+  const key = '/Lotus/Types/Recipes/Components/FormaBlueprint';
+  const drop = { item_id: key, name: '2X Forma Blueprint', chance: 11, ducats: 0 };
+  const original = { ...relic, variants: [null, { rewards: [drop] }], unrefined: { rewards: [drop] } };
+  const [translated] = localizeRelics([original], { [key]: 'Plano de Forma' });
+  for (const variant of [translated.variants[1], translated.unrefined]) {
+    assert.deepEqual(variant.rewards[0], { ...drop, displayName: '2X Plano de Forma' });
+  }
+  for (const query of ['plano', 'blueprint', '2X Forma']) {
+    assert(matchesRelicSearch(translated, relicSearchTerms(translated), relicSearchQuery(query), false));
+  }
+  assert.equal(drop.displayName, undefined);
+});
 
 const relic = { name: 'Lith A10', counts: [1, 0, 0, 3], variants: [{ rewards: [
   { name: 'Épée Prime Blueprint' }, { name: 'Lame de Nikana Prime' },

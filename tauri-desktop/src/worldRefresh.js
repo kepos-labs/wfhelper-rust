@@ -8,7 +8,7 @@ export function createWorldRefresh(fetchSnapshot, publish, now = Date.now) {
   let lastSuccess = null;
   let pending = null;
 
-  return function refresh(force, maxAge = WORLD_REFRESH_MS) {
+  function refresh(force, maxAge = WORLD_REFRESH_MS) {
     if (pending) return pending;
     const age = lastSuccess === null ? Infinity : now() - lastSuccess;
     if (!force && age >= 0 && age < maxAge) return;
@@ -25,5 +25,13 @@ export function createWorldRefresh(fetchSnapshot, publish, now = Date.now) {
     });
     publish({ data, error, busy: true });
     return pending;
+  }
+
+  // The first World response may have used bundled Varzia packs while the
+  // signed catalogue was still loading. Wait for any in-flight projection.
+  refresh.catalogReady = async () => {
+    if (pending) await pending;
+    if (data?.catalogReady === false) return refresh(true);
   };
+  return refresh;
 }

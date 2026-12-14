@@ -93,6 +93,28 @@ mod tests {
     }
 
     #[test]
+    fn reserves_owned_craftable_parts_but_not_future_batch_surplus() {
+        let book = parse_recipe_export(&json!({
+            "/Bow": {"resultType": "/Weapon", "ingredients": [{"ItemType": "/Forma"}]},
+            "/MakeForma": {"resultType": "/Forma", "num": 2, "ingredients": [{"ItemType": "/Ore"}]}
+        })).unwrap();
+        let stock = Counts::from([("/Forma".into(), 1)]);
+        let goals = Counts::from([("/Bow".into(), 3)]);
+        let combined = plan_craft_chain(&book, &stock, &Counts::new(), &goals).unwrap();
+        let (ordered, details) = plan_craft_chain_by_goal(
+            &book, &stock, &Counts::new(), &["/Bow", "/Bow", "/Bow"],
+        ).unwrap();
+        for plan in [&combined, &ordered] {
+            assert_eq!(plan.requirements.ingredients["/Forma"], Requirement { needed: 1, owned: 1 });
+            assert_eq!(plan.subcrafts["/MakeForma"], 1);
+            assert_eq!(plan.requirements.ingredients["/Ore"].missing(), 1);
+        }
+        assert_eq!(details[0].requirements.ingredients["/Forma"].owned, 1);
+        assert!(details[1..].iter().all(|goal| goal.needs_subcrafts
+            && !goal.requirements.ingredients.contains_key("/Forma")));
+    }
+
+    #[test]
     fn reports_an_active_cycle_but_accepts_a_cycle_broken_by_owned_parts() {
         let book = parse_recipe_export(&json!({
             "/BpA": {"resultType": "/A", "consumeOnUse": false, "ingredients": [{"ItemType": "/B"}]},
@@ -523,18 +545,20 @@ impl<'a> Chain<'a> {
         if quantity == 0 {
             return Ok(());
         }
+        // A batch is made only after existing stock is exhausted. Its surplus
+        // is already accounted for by its inputs, never reserve it as stock.
+        let surplus = self.spare_outputs.get(item).copied().unwrap_or_default();
         let used = self.take(item, quantity);
-        let Some(recipes) = self.by_product.get(item) else {
+        let reserved = used.saturating_sub(surplus);
+        let recipes = self.by_product.get(item);
+        let required = if recipes.is_some() { reserved } else { quantity };
+        if required > 0 {
             if let Some(goal) = &mut self.goal {
-                record(&mut goal.requirements.ingredients, item, quantity, used)?;
+                record(&mut goal.requirements.ingredients, item, required, reserved)?;
             }
-            return record(
-                &mut self.plan.requirements.ingredients,
-                item,
-                quantity,
-                used,
-            );
-        };
+            record(&mut self.plan.requirements.ingredients, item, required, reserved)?;
+        }
+        let Some(recipes) = recipes else { return Ok(()) };
         let deficit = quantity - used;
         if deficit == 0 {
             return Ok(());
@@ -573,8 +597,8 @@ impl<'a> Chain<'a> {
         let spare = multiply(recipe.output, builds)? - deficit;
         if let Some(goal) = &mut self.goal {
             goal.needs_subcrafts = true;
-            add_count(&mut self.spare_outputs, item, spare)?;
         }
+        add_count(&mut self.spare_outputs, item, spare)?;
         add_count(&mut self.stock, item, spare)
     }
 }

@@ -4,7 +4,7 @@
   import RelicImage from './RelicImage.svelte';
   import { remaining } from './worldDisplay.js';
 
-  let { rotations, now, onEquipment } = $props();
+  let { rotations, now, onEquipment, onItem, sellerId = null } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   const elements = {
     Impact: 'Impact', Puncture: 'Perforation', Slash: 'Tranchant', Heat: 'Feu',
@@ -15,6 +15,7 @@
     { id: 'coda', name: 'Eleanor · Armes Coda', cost: '10 Cellules Cardiaques Vivantes' },
     { id: 'tenet', name: 'Ergo Glast · Armes Principe', cost: '40 Holo-Clefs Corrompues' },
   ];
+  const displayedSellers = $derived(sellerId ? sellers.filter(seller => seller.id === sellerId) : sellers);
   let error = $state('');
   let dialog = $state();
   let selected = $state.raw(null);
@@ -22,7 +23,13 @@
     ? rotations[selected.seller.id].weapons.find(weapon => weapon.id === selected.weapon.id)
     : null);
 
-  async function showWeapon(seller, weapon) {
+  async function showWeapon(seller, weapon, end) {
+    if (onItem) {
+      onItem({ ...weapon, masterable: true, vendorOffer: {
+        name: seller.name, cost: seller.cost, bonus: weapon.bonus, element: bonusLabel(weapon), end,
+      } });
+      return;
+    }
     selected = { seller, weapon };
     error = '';
     await tick();
@@ -47,16 +54,16 @@
   const ownedLabel = value => value == null ? 'Inventaire indisponible' : value ? 'Possédée' : 'Non possédée';
 </script>
 
-{#each sellers as seller (seller.id)}
+{#each displayedSellers as seller (seller.id)}
   {@const rotation = rotations?.[seller.id]}
-  <section class="vendor" aria-labelledby={'adversary-vendor-' + seller.id}>
-    <h2 id={'adversary-vendor-' + seller.id}>{seller.name}</h2>
+  <section class="vendor" class:embedded={sellerId !== null} aria-label={seller.name}>
+    {#if !sellerId}<h2>{seller.name}</h2>{/if}
     {#if rotation?.end > now}
       <p>{rotation.batch ? 'Lot ' + rotation.batch + ' · ' : ''}Rotation dans {remaining(rotation.end, now)} · {seller.cost} par arme</p>
       <ul class="weapons">
         {#each rotation.weapons as weapon (weapon.id)}
           <li>
-            <button type="button" class="weapon" onclick={() => showWeapon(seller, weapon)}
+            <button type="button" class="weapon" onclick={() => showWeapon(seller, weapon, rotation.end)}
               aria-haspopup="dialog" aria-label={'Voir la fiche de ' + weapon.name}>
               <span class="weapon-image"><RelicImage image={weapon.image} fallback={weapon.fallbackImage} size={48} /></span>
               <span class="weapon-name">{weapon.name}</span>
@@ -111,6 +118,7 @@
 
 <style>
   .vendor { margin-block: 1.25rem; }
+  .vendor.embedded, .vendor.embedded p { margin-block: .35rem; }
   .weapons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .55rem; margin-block: .65rem; padding: 0; list-style: none; }
   .weapon { box-sizing: border-box; inline-size: 100%; block-size: 100%; min-block-size: 7.6rem; padding: .5rem; display: flex; flex-direction: column; gap: .2rem; align-items: center; justify-content: center; }
   .weapon-image { display: grid; place-items: center; min-block-size: 48px; }

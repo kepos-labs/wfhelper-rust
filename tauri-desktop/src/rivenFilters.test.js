@@ -1,6 +1,22 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { filterRivenOffers, matchesRivenGrades, validBounds } from './rivenFilters.js';
+import { filterRivenOffers, matchesRivenGrades, scoreRivenOffers, validBounds } from './rivenFilters.js';
+
+test('la recherche distingue le signe, les attributs obligatoires et la similarité avant le prix', () => {
+  const crit = { key: 'critical_chance', positive: true };
+  const zoom = { key: 'zoom', positive: false };
+  const slots = [{ ...crit, required: true }, zoom];
+  const rows = [
+    { price: 5, attributes: [zoom] },
+    { price: 6, attributes: [crit, { ...zoom, positive: true }] },
+    { price: 12, attributes: [crit, zoom] },
+    { price: 9, attributes: [crit, zoom] },
+  ];
+  assert.deepEqual(scoreRivenOffers(rows, slots, false, 50).map(r => [r.price, r.similarity]),
+    [[9, 100], [12, 100], [6, 50]]);
+  assert.deepEqual(scoreRivenOffers(rows, slots, true, 0).map(r => r.price), [9, 12]);
+  assert.deepEqual(scoreRivenOffers(rows, slots, false, 51).map(r => r.price), [9, 12]);
+});
 
 test('active and reroll filters retain observed zero but exclude missing values', () => {
   const rows = [

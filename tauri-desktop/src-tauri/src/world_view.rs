@@ -167,6 +167,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
                 (stock, circuit_calendar::plan(&payload, snapshot))
             },
         );
+        let catalog_ready = crate::equipment_catalog::active().is_some();
         let mut current_activities = activities(&payload, now, &stock);
         if let (Some(oracle), Some(bounties)) =
             (bounty_stages::cached_oracle(now), current_activities["bounties"].as_array_mut())
@@ -179,7 +180,7 @@ pub async fn world_snapshot(app: tauri::AppHandle, window: tauri::WebviewWindow)
             "source": state.source_timestamp_ms, "partial": partial, "warning": warning,
             "cycles": cycles, "fissures": fissures,
             "circuit": state.circuit_hard_choices, "baro": baro,
-            "activities": current_activities,
+            "activities": current_activities, "catalogReady": catalog_ready,
         });
         Ok(snapshot)
     }).await.map_err(|error| error.to_string())?
@@ -656,8 +657,9 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
                 syndicates::SyndicateKind::OpenWorld => "Mondes ouverts",
                 syndicates::SyndicateKind::Other => "Autres",
             };
-            let steps: Vec<_> = row.steps.iter().map(|step| json!({
-                "level": step.level, "title": step.title, "standing": step.standing_needed,
+            let steps: Vec<_> = row.steps.iter().enumerate().map(|(index, step)| json!({
+                "level": step.level, "title": step.title,
+                "standing": (row.standing_known || index > 0).then_some(step.standing_needed),
                 "credits": step.credits, "initiation": step.initiation,
                 "items": step.items.iter().map(|item| {
                     let metadata = item_catalog::presentation(&item.item_type);
@@ -671,7 +673,7 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
             })).collect();
             json!({
                 "tag": row.tag, "name": row.name, "wikiPage": row.wiki_page,
-                "kind": kind, "level": row.level, "title": row.title,
+                "kind": kind, "level": row.level_known.then_some(row.level), "title": row.title,
                 "standing": row.standing_known.then_some(row.standing),
                 "next": row.next_level, "remaining": row.standing_to_next,
                 "daily": row.daily_remaining, "progress": row.progress_percent(),
@@ -679,13 +681,13 @@ pub async fn syndicate_snapshot(app: tauri::AppHandle, exclude_pending: Option<b
             })
         }).collect();
         Ok(json!({"source": source, "revision": inventory.revision(), "warning": warning, "cap": report.daily_cap, "credits": report.credits,
-            "rows": rows, "relicStock": syndicate_relic_stock(&inventory.rows), "sacrificeProtection": protection}))
+            "rows": rows, "relicStock": relic_source_stock(&inventory.rows), "sacrificeProtection": protection}))
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-fn syndicate_relic_stock(rows: &[(String, String, u64)]) -> BTreeMap<String, [u64; 4]> {
+pub(crate) fn relic_source_stock(rows: &[(String, String, u64)]) -> BTreeMap<String, [u64; 4]> {
     use wfhelper_rust::relics::{self, QUALITY_LABELS};
 
     let suffixes = [" Intact", " Exceptional", " Flawless", " Radiant"];
@@ -713,7 +715,7 @@ fn syndicate_sources_use_exact_catalog_names_and_keep_owned_refinements_separate
         ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionHydroidPrimeBBronze", 4),
         ("MiscItems", "/Lotus/Types/Game/Projections/T1VoidProjectionNotInCatalogBronze", 9),
     ].map(|(kind, id, count)| (kind.to_owned(), id.to_owned(), count));
-    let stock = syndicate_relic_stock(&rows);
+    let stock = relic_source_stock(&rows);
     assert_eq!(stock.len(), 2);
     assert_eq!(stock["lith s1 relic"], [8, 0, 0, 2]);
     assert_eq!(stock["lith b2 relic"], [4, 0, 0, 0]);

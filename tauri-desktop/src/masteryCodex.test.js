@@ -19,10 +19,24 @@ test('joins unique profile aliases without merging Eximus or local fragments fro
   const merged = mergeProfileScans(rows, profile);
   equal(merged.find(row => row.name === 'Foo').scans, 12);
   equal(merged.find(row => row.name === 'Foo Eximus').scans, 2);
-  equal(merged.find(row => row.name === 'Local fragment').scans, null);
+  equal(merged.find(row => row.name === 'Local fragment').scans, 0);
   equal(merged.find(row => row.name === 'Unseen').scans, 0);
   equal(merged.find(row => row.name === 'Shared A').scans, null);
   equal(merged.find(row => row.id === '/Lotus/SharedAvatar').scans, 8);
+});
+
+test('a loaded profile includes unreported fragments in incomplete results while an absent profile preserves uncertainty', () => {
+  const rows = [
+    row('CorpusReliefG', 'A New Beginning', 'lore', null, 1),
+    row('Aftermath', 'The Aftermath', 'lore', null, 6),
+    row('Unknown', 'Unknown threshold', 'lore', null, null),
+  ];
+  const options = { faction: 'lore', filter: 'incomplete' };
+  deepEqual(selectCodexRows(mergeProfileScans(rows, null), options), []);
+  const merged = mergeProfileScans(rows, new Map([['/Lotus/Aftermath', 1]]));
+  deepEqual(selectCodexRows(merged, options).map(item => [item.id, item.scans]), [
+    ['/Lotus/CorpusReliefG', 0], ['/Lotus/Aftermath', 1],
+  ]);
 });
 
 test('progress sorting puts unknown and unquantified rows last and incomplete excludes both', () => {

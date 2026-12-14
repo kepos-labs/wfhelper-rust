@@ -1,4 +1,5 @@
 <script>
+  import FissureTier from './FissureTier.svelte';
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import Arbitrations from './Arbitrations.svelte';
@@ -9,21 +10,42 @@
   import WorldVendors from './WorldVendors.svelte';
   import WorldCircuit from './WorldCircuit.svelte';
   import PrimeResurgence from './PrimeResurgence.svelte';
-  import WorldWeeklyDetails from './WorldWeeklyDetails.svelte';
   import WorldWorkspaces from './WorldWorkspaces.svelte';
   import WorldInvasions from './WorldInvasions.svelte';
+  import WorldAlerts from './WorldAlerts.svelte';
+  import WorldItemDialog from './WorldItemDialog.svelte';
+  import RelicImage from './RelicImage.svelte';
   import { worldDate as date, remaining, secondsRemaining } from './worldDisplay.js';
-  import { filterFissures, FISSURE_MODES, normalizeFissureMode } from './worldFissures.js';
+  import { filterFissures, FISSURE_MODES, FISSURE_MODE_KEY, normalizeFissureMode, readFissureMode } from './worldFissures.js';
   import { cycleDisplay } from './worldCycles.js';
+  import { CYCLE_NAMES } from './worldAlerts.js';
+  import { periodEnd } from './worldTracker.js';
   import {
-    MAX_WORLD_PRESET_NAME, normalizeWorldLayouts, normalizeWorldPresets,
+    MAX_WORLD_PRESET_NAME, normalizeWorldLayouts, normalizeWorldPresets, planWorldOverview,
     saveWorldPreset, updateWorldLayout, WORLD_LAYOUT_PRESETS, WORLD_MODULES,
   } from './worldLayout.js';
   import { WORLD_DETACHED_PANELS } from './worldDetached.js';
+  import earthIcon from '../../assets/world-icons/earth.webp?no-inline';
+  import vallisIcon from '../../assets/world-icons/vallis.webp?no-inline';
+  import cambionIcon from '../../assets/world-icons/cambion.webp?no-inline';
+  import zarimanIcon from '../../assets/world-icons/zariman.webp?no-inline';
+  import lithIcon from '../../assets/world-icons/relic-lith.png?no-inline';
+  import mesoIcon from '../../assets/world-icons/relic-meso.png?no-inline';
+  import neoIcon from '../../assets/world-icons/relic-neo.png?no-inline';
+  import axiIcon from '../../assets/world-icons/relic-axi.png?no-inline';
+  import requiemIcon from '../../assets/world-icons/relic-requiem.png?no-inline';
 
-  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources } = $props();
+  let { data, busy, error, refresh, tab = $bindable('Vue d’ensemble'), detached = null, onEquipment, onSources, lookupLoadedRelic, detailRevision } = $props();
   const layoutKey = 'wfhelper-rust:world-overview-layout';
   const presetsKey = 'wfhelper-rust:world-overview-presets';
+  const disclosuresKey = 'wfhelper-rust:world-overview-disclosures';
+  const views = ['Vue d’ensemble', 'Arbitrages', 'Quotidien / Hebdo', 'Baro'];
+  const secondaryViews = ['Cycles', 'Circuit', 'Fissures', 'Vendeurs', 'Résurgence Prime',
+    'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Ondes nocturnes'];
+  let secondaryOpen = $state(false);
+  let openPanels = $state.raw(readOpenPanels());
+  let selectedItem = $state.raw(null);
+  const showItem = (item) => { selectedItem = item; };
   let layouts = $state.raw(readLayout());
   let breakpoint = $state('narrow');
   let overviewGrid = $state(null);
@@ -41,14 +63,21 @@
   const overview = $derived(tab === 'Vue d’ensemble');
   const modules = $derived(layout.order.filter(id => !layout.hidden.includes(id)));
   const count = new Intl.NumberFormat('fr-FR');
-  const fissureModeKey = 'wfhelper-rust:world-fissure-mode';
+  const cycleIcons = {
+    earth: earthIcon,
+    cetus: earthIcon,
+    vallis: vallisIcon,
+    cambion: cambionIcon,
+    zariman: zarimanIcon,
+    duviri: zarimanIcon,
+  };
   const fissureIcons = {
-    lith: new URL('../../assets/world-icons/relic-lith.png', import.meta.url).href,
-    meso: new URL('../../assets/world-icons/relic-meso.png', import.meta.url).href,
-    neo: new URL('../../assets/world-icons/relic-neo.png', import.meta.url).href,
-    axi: new URL('../../assets/world-icons/relic-axi.png', import.meta.url).href,
-    requiem: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
-    omnia: new URL('../../assets/world-icons/relic-requiem.png', import.meta.url).href,
+    lith: lithIcon,
+    meso: mesoIcon,
+    neo: neoIcon,
+    axi: axiIcon,
+    requiem: requiemIcon,
+    omnia: requiemIcon,
   };
   let now = $state(Date.now());
   let mode = $state(readFissureMode());
@@ -57,20 +86,29 @@
   const intervals = $derived(filterFissures(data?.fissures ?? [], mode, era, now));
   const eras = $derived([...new Set((data?.fissures ?? []).map((row) => row.tier))]);
   const activities = $derived(data?.activities);
-  function readFissureMode() {
-    try { return normalizeFissureMode(localStorage.getItem(fissureModeKey)); }
-    catch { return 'normal'; }
-  }
-
+  const baroVisit = $derived(data?.baro?.end > now ? data.baro : null);
+  const baroActive = $derived(baroVisit != null && baroVisit.start <= now);
+  const baroAvailable = $derived(baroVisit && (!baroActive || baroVisit.inventory?.length));
+  const overviewModules = $derived(modules.filter(id => {
+    if (id === 'baro') return baroAvailable;
+    if (id === 'bounties') return activities?.bounties?.length;
+    if (id === 'invasions') return activities?.invasions?.length;
+    if (id === 'darvo') return activities?.vendors?.darvo?.some(deal => deal.end > now);
+    if (id === 'teshin') return activities?.vendors?.teshin != null;
+    return true;
+  }));
+  const overviewRows = $derived(planWorldOverview(layout, overviewModules, breakpoint === 'wide'));
+  const sortie = $derived(activities?.resets?.find(reset => reset.id === 'sortie' && reset.end > now));
+  const steelReset = $derived(activities?.vendors?.teshin?.end ?? activities?.steel?.end);
   function setFissureMode(value) {
     mode = normalizeFissureMode(value);
-    try { localStorage.setItem(fissureModeKey, mode); } catch {}
+    try { localStorage.setItem(FISSURE_MODE_KEY, mode); } catch {}
   }
 
   function syncFissureMode(event) {
-    if (event.storageArea === localStorage && (event.key === fissureModeKey || event.key === null)) mode = readFissureMode();
+    if (event.storageArea === localStorage && (event.key === FISSURE_MODE_KEY || event.key === null)) mode = readFissureMode();
   }
-  const trackerVisible = $derived((tab === 'Cycles' && !detached) || tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
+  const trackerVisible = $derived(tab === 'Quotidien / Hebdo' || (overview && modules.includes('week')));
   let evidence = $state.raw(null);
   let evidenceWarning = $state('');
   let nightwaveProgress = $state.raw(null);
@@ -156,11 +194,26 @@
   });
   let trackerTab = $state(null);
   let editor = $state(null);
+  let layoutEditorOpen = $state(false);
   function readLayout(fallback = normalizeWorldLayouts(null)) {
     try {
       const saved = localStorage.getItem(layoutKey);
       return saved == null ? fallback : normalizeWorldLayouts(JSON.parse(saved));
     } catch { return fallback; }
+  }
+
+  function readOpenPanels() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(disclosuresKey) ?? '{}');
+      return Object.fromEntries(Object.keys(WORLD_MODULES)
+        .filter(id => typeof saved?.[id] === 'boolean').map(id => [id, saved[id]]));
+    } catch { return {}; }
+  }
+
+  function setPanelOpen(id, open) {
+    if ((openPanels[id] ?? false) === open) return;
+    openPanels = { ...readOpenPanels(), ...openPanels, [id]: open };
+    try { localStorage.setItem(disclosuresKey, JSON.stringify(openPanels)); } catch {}
   }
 
   function readPresets() {
@@ -240,10 +293,16 @@
     setLayouts(prior, 'Dernière modification annulée.', false);
     previousLayout = null;
   }
+  function chooseMainView(label) {
+    secondaryOpen = false;
+    tab = label;
+  }
   async function openTracker(taskId = null) {
-    tab = 'Quotidien / Hebdo';
+    chooseMainView('Quotidien / Hebdo');
     await tick();
     const task = taskId ? document.getElementById('tracker-task-' + taskId) : null;
+    const group = task?.closest('details.tracker-section');
+    if (group) group.open = true;
     (task ?? trackerTab)?.focus();
   }
   async function openWindow(id) {
@@ -279,8 +338,9 @@
     previousLayout = null;
   }
   if (event.storageArea === localStorage && (event.key === presetsKey || event.key === null)) customPresets = readPresets();
+  if (event.storageArea === localStorage && (event.key === disclosuresKey || event.key === null)) openPanels = readOpenPanels();
 }} />
-<header>
+<header class="world-header">
   <div><h1>{detached?.name ?? 'Monde'}</h1><p>{data?.source ? (data.partial ? 'Digital Extremes' : 'WFCD') + ' · PC · ' + date.format(data.source) : 'État du monde · PC'}</p></div>
   <div class="world-actions">
     {#if detached?.id !== 'arbitrations'}<button type="button" onclick={refresh} disabled={busy}>Actualiser</button>{/if}
@@ -288,30 +348,54 @@
       <button type="button" disabled={windowBusy} onclick={() => openWindow('overview')}>Ouvrir Monde en fenêtre</button>
       {#if currentPanel && currentPanel !== 'overview'}<button type="button" disabled={windowBusy} onclick={() => openWindow(currentPanel)}>Ouvrir en fenêtre</button>{/if}
     {/if}
+    {#if fullWorld}
+      <button class="world-secondary-toggle" type="button" aria-expanded={secondaryOpen}
+        aria-controls="world-secondary-views" onclick={() => { secondaryOpen = !secondaryOpen; }}>Autres vues</button>
+    {/if}
+    {#if overview}
+      <button type="button" aria-expanded={layoutEditorOpen} aria-controls="world-layout-options"
+        onclick={() => { layoutEditorOpen = !layoutEditorOpen; }}>Modifier la disposition</button>
+    {/if}
   </div>
 </header>
 {#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
 {#if windowStatus}<p role="status">{windowStatus}</p>{/if}
 {#if fullWorld}
-{#if !detached}<WorldWorkspaces />{/if}
-<div class="eras" aria-label="Vues du monde">
-  {#each ['Vue d’ensemble', 'Cycles', 'Circuit', 'Fissures', 'Baro', 'Vendeurs', 'Résurgence Prime', 'Activités', 'Invasions', 'Mises à prix', 'Réinitialisations', 'Quotidien / Hebdo', 'Ondes nocturnes', 'Arbitrages'] as label}
-    {#if label === 'Quotidien / Hebdo'}
-      <button bind:this={trackerTab} aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
-    {:else}
-      <button aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
-    {/if}
-  {/each}
-</div>
+  <div class="world-navigation">
+    <div class="world-tabs" role="group" aria-label="Vues du monde">
+      {#each views as label (label)}
+        {#if label === 'Quotidien / Hebdo'}
+          <button type="button" bind:this={trackerTab} aria-pressed={tab === label} onclick={() => chooseMainView(label)}>{label}</button>
+        {:else}
+          <button type="button" aria-pressed={tab === label} onclick={() => chooseMainView(label)}>{label}</button>
+        {/if}
+      {/each}
+    </div>
+    <div class="world-shortcuts">
+      {#if overview && baroVisit}
+        <span class="baro-shortcut">
+          {baroActive ? 'Départ de Baro' : 'Arrivée de Baro'} dans {remaining(baroActive ? baroVisit.end : baroVisit.start, now)}
+          {#if baroVisit.location} · {baroVisit.location}{/if}
+        </span>
+      {/if}
+      {#if !secondaryOpen && secondaryViews.includes(tab)}<span class="world-current-view">{tab}</span>{/if}
+    </div>
+  </div>
+  <div class="world-secondary" id="world-secondary-views" role="group" aria-label="Autres vues du monde" hidden={!secondaryOpen}>
+    {#each secondaryViews as label (label)}
+      <button type="button" aria-pressed={tab === label} onclick={() => { tab = label; }}>{label}</button>
+    {/each}
+  </div>
 {/if}
 {#if tab === 'Arbitrages'}
   <Arbitrations {now} />
 {:else}
 {#if error}<p class="notice" role="status">{data ? 'Dernier relevé conservé · ' : ''}{error}</p>{/if}
-{#if busy && !data}<p role="status">Chargement du monde…</p>{/if}
+{#if busy && !data}<p class="world-empty" role="status">Chargement du monde…</p>
+{:else if !data && !error}<p class="world-empty">Aucun relevé du monde disponible.</p>{/if}
 {#if overview}
-  <details class="layout-options" bind:this={editor}>
-    <summary>Disposition</summary>
+  <div class="layout-options" id="world-layout-options" bind:this={editor} hidden={!layoutEditorOpen}>
+    {#if layoutEditorOpen && !detached}<WorldWorkspaces />{/if}
     <div class="layout-controls">
       <button type="button" disabled={!previousLayout} onclick={undoLayout}>Annuler le dernier changement</button>
       <button type="button" onclick={() => setLayouts(normalizeWorldLayouts(null), 'Disposition réinitialisée.')}>Rétablir la disposition</button>
@@ -363,130 +447,235 @@
       {/each}
     </fieldset>
     <p role="status">{layoutStatus}</p>
-  </details>
-  <div class="world-grid-width"><div class="world-overview" bind:this={overviewGrid}>
-    {#each modules as id (id)}
-      <section class="world-panel" class:wide={layout.wide.includes(id)} data-column={layout.columns[id]} aria-label={WORLD_MODULES[id]}>
-        {#if id === 'week'}
-          {@render weekBlock()}
-        {:else}
-          <div class="world-actions panel-heading">
-            {#if !['baro', 'nightwave', 'resurgence'].includes(id)}<h2>{WORLD_MODULES[id]}</h2>{/if}
-            {#if !detached && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
-              <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
-                onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
-            {/if}
-          </div>
-          {#if id === 'cycles'}{@render cycleBlock()}
-          {:else if id === 'resets'}{@render resetBlock()}
-          {:else if id === 'vendors'}<WorldVendors vendors={activities?.vendors} {rotations} {now} {onEquipment} {onSources} />
-          {:else if id === 'resurgence'}<PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
-          {:else if id === 'circuit'}<WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} {onEquipment} {onSources} />
-          {:else if id === 'fissures'}{@render fissureBlock()}
-          {:else if id === 'activities'}{@render activityBlock()}
-          {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
-          {:else if id === 'nightwave'}<NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
-          {:else if id === 'baro'}<Baro visit={data?.baro} {now} {onSources} />
-          {:else if id === 'bounties'}<WorldBounties bounties={activities?.bounties} {now} {onSources} />
+  </div>
+  {#if data}
+    <div class="world-grid-width">
+      <div class="world-overview" bind:this={overviewGrid}>
+        {#each overviewRows as row (row.id)}
+          {#if row.columns}
+            {#each row.columns as column, index (index)}
+              <div class="world-column" data-column={index + 1}>
+                {#each column as id (id)}{@render overviewPanel(id)}{/each}
+              </div>
+            {/each}
+          {:else}
+            <div class="world-column wide">{@render overviewPanel(row.id)}</div>
           {/if}
-        {/if}
-      </section>
-    {/each}
-  </div></div>
+        {/each}
+      </div>
+    </div>
+  {/if}
 {:else if tab === 'Cycles'}
-  {#if fullWorld}{@render weekBlock()}{/if}
   {@render cycleBlock()}
 {:else if tab === 'Baro'}
-  <Baro visit={data?.baro} {now} {onSources} />
+  <Baro visit={data?.baro} {now} onItem={showItem} {onSources} />
 {:else if tab === 'Quotidien / Hebdo'}
-  <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} {now} {evidence}
-    {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} {onEquipment} />
+  <WorldTracker {activities} baroVisit={data?.baro} circuitSteel={data?.circuit} source={data?.source} {now} {evidence}
+    {evidenceWarning} {nightwaveProgress} {nightwaveWarning} {rotations} {onEquipment} onItem={showItem} />
 {:else if tab === 'Ondes nocturnes'}
-  <NightwaveShop season={activities?.nightwaveSeason} {now} {onSources} />
+  <NightwaveShop season={activities?.nightwaveSeason} {now} onItem={showItem} {onSources} />
 {:else if tab === 'Vendeurs'}
-  <WorldVendors vendors={activities?.vendors} {rotations} {now} {onEquipment} {onSources} />
+  <WorldVendors vendors={activities?.vendors} {rotations} {now} onItem={showItem} {onEquipment} {onSources} />
 {:else if tab === 'Résurgence Prime'}
-  <PrimeResurgence rotation={activities?.vendors?.varzia} {now} {onEquipment} {onSources} />
+  <PrimeResurgence rotation={activities?.vendors?.varzia} {now} onItem={showItem} {onEquipment} {onSources} />
 {:else if tab === 'Circuit'}
-  <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} {onEquipment} {onSources} />
+  <WorldCircuit calendar={activities?.circuitCalendar} source={data?.source} {now} onItem={showItem} {onEquipment} {onSources} />
 {:else if tab === 'Fissures'}
   {@render fissureBlock()}
+  {#if !detached}<WorldAlerts controls standalone inline />{/if}
 {:else if tab === 'Activités'}
   {@render activityBlock()}
 {:else if tab === 'Invasions'}
   <WorldInvasions invasions={activities?.invasions} />
 {:else if tab === 'Mises à prix'}
-  <WorldBounties bounties={activities?.bounties} {now} {onSources} />
+  <WorldBounties bounties={activities?.bounties} {now} onItem={showItem} {onSources} />
 {:else if tab === 'Réinitialisations'}
   {@render resetBlock()}
 {/if}
 {/if}
+
+{#if selectedItem}
+  <WorldItemDialog item={selectedItem} {onEquipment} {onSources} {lookupLoadedRelic} {detailRevision} onClose={() => { selectedItem = null; }} />
+{/if}
+
+{#snippet overviewPanel(id)}
+  <section class="world-panel" data-world-panel={id} aria-label={WORLD_MODULES[id]}>
+    {#if id === 'week'}
+      {@render weekBlock()}
+    {:else if id === 'baro' && !baroActive}
+      <div class="world-baro-summary">
+        <strong>Baro Ki’Teer</strong>
+        <span class="baro-inactive">Absent</span>
+        <span>{remaining(baroVisit.start, now)}{baroVisit.location ? ' · ' + baroVisit.location : ''}</span>
+      </div>
+    {:else if id === 'fissure-alerts'}
+      <WorldAlerts controls standalone inline scope="fissures" />
+    {:else if id === 'fissures'}
+      <div class="fissure-panel-heading">
+        <button type="button" class="world-disclosure-button" aria-expanded={openPanels.fissures ?? false}
+          aria-controls="world-overview-fissures" onclick={() => setPanelOpen('fissures', !openPanels.fissures)}>
+          <span aria-hidden="true">{openPanels.fissures ? '▾' : '▸'}</span>
+          {WORLD_MODULES.fissures}
+        </button>
+        {@render fissureModes(true)}
+      </div>
+      <div id="world-overview-fissures" class="world-panel-content" hidden={!openPanels.fissures}>
+        {#if openPanels.fissures}
+          {#if !detached && layoutEditorOpen}<div class="world-actions panel-heading">
+            <button type="button" disabled={windowBusy} aria-label="Ouvrir en fenêtre · Fissures"
+              onclick={() => openWindow('fissures')}>Ouvrir en fenêtre</button>
+          </div>{/if}
+          {@render fissureBlock(true)}
+        {/if}
+      </div>
+    {:else}
+      <details class="world-disclosure" open={openPanels[id] ?? false}
+        ontoggle={(event) => setPanelOpen(id, event.currentTarget.open)}>
+        <summary>{WORLD_MODULES[id]}</summary>
+        {#if openPanels[id]}
+        <div class="world-panel-content">
+          {#if !detached && layoutEditorOpen && Object.hasOwn(WORLD_DETACHED_PANELS, id)}
+            <div class="world-actions panel-heading">
+              <button type="button" disabled={windowBusy} aria-label={'Ouvrir en fenêtre · ' + WORLD_DETACHED_PANELS[id].name}
+                onclick={() => openWindow(id)}>Ouvrir en fenêtre</button>
+            </div>
+          {/if}
+          {#if id === 'cycles'}{@render cycleBlock()}
+          {:else if id === 'resets'}{@render resetBlock()}
+          {:else if id === 'darvo' || id === 'teshin'}<WorldVendors panel={id} vendors={activities?.vendors} {now} onItem={showItem} {onEquipment} {onSources} />
+          {:else if id === 'vendors'}<WorldVendors panel="rotations" {rotations} {now} {onEquipment} onItem={showItem} />
+          {:else if id === 'resurgence'}<PrimeResurgence compact rotation={activities?.vendors?.varzia} {now} onItem={showItem} {onEquipment} {onSources} />
+          {:else if id === 'circuit'}<WorldCircuit compact calendar={activities?.circuitCalendar} source={data?.source} {now} onItem={showItem} {onEquipment} {onSources} />
+          {:else if id === 'invasions'}<WorldInvasions invasions={activities?.invasions} />
+          {:else if id === 'nightwave'}<NightwaveShop season={activities?.nightwaveSeason} {now} onItem={showItem} {onSources} />
+          {:else if id === 'baro'}{@render baroOffers()}
+          {:else if id === 'bounties'}<WorldBounties compact bounties={activities?.bounties} {now} onItem={showItem} {onSources} />
+          {/if}
+        </div>
+        {/if}
+      </details>
+    {/if}
+  </section>
+{/snippet}
+
+{#snippet baroOffers()}
+  {#if baroActive}
+    <p class="baro-active">{baroVisit.location ?? 'Lieu inconnu'} <span>Départ dans {remaining(baroVisit.end, now)}</span></p>
+    <ul class="baro-offers">
+      {#each baroVisit.inventory as offer (offer.id)}
+        <li>
+          <button type="button" onclick={() => showItem(offer)}>
+            <RelicImage image={offer.image} fallback={offer.fallbackImage} size={64} />
+            <strong>{offer.name}</strong>
+            <span>{offer.ducats == null ? '—' : count.format(offer.ducats)} Ducats</span>
+            <span>{offer.credits == null ? '—' : count.format(offer.credits)} Crédits</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
 
 {#snippet weekBlock()}
   <WorldTracker {activities} circuitSteel={data?.circuit} {now} {evidence} {evidenceWarning} {openTracker} />
 {/snippet}
 
 {#snippet cycleBlock()}
-  {#if data}
-    <div class="cards">
-      {#each data.cycles as cycle (cycle.name)}
-        {@const display = cycleDisplay(cycle, now)}
-        <article>
-          <h2>{cycle.name}</h2>
-          {#if display}
-            <p><strong>{display.phase ?? 'Phase inconnue'}</strong></p>
-            <p class:cycle-urgent={display.urgent}>
-              {display.next ? display.next + ' dans ' : 'Fin de la phase dans '}<time role="timer">{display.time}</time>
-            </p>
-          {:else}
-            <p>Cycle expiré · actualise le relevé.</p>
-          {/if}
-        </article>
-      {/each}
-      {#if activities?.circuitNormal?.length}
-        <article><h2>Circuit · Normal</h2><p>{activities.circuitNormal.join(' · ')}</p></article>
-      {/if}
-      {#if data.circuit?.length}
-        <article><h2>Circuit · Route de l’Acier</h2><p>{data.circuit.join(' · ')}</p></article>
-      {/if}
-    </div>
-  {/if}
+  <div class="cycle-width">
+    {#if data?.cycles?.length}
+      <WorldAlerts controls standalone inline scope="cycles" cycleRows={cycleRows} />
+    {:else if data}<p class="world-empty">Aucun cycle renseigné dans le relevé.</p>{/if}
+  </div>
 {/snippet}
 
-{#snippet fissureBlock()}
+{#snippet cycleRows(selected, toggleAlert)}
+    <ul class="cycle-list">
+      {#each data.cycles as cycle (cycle.name)}
+        {@const display = cycleDisplay(cycle, now)}
+        {@const icon = cycleIcons[cycle.kind]}
+        {@const alertKey = CYCLE_NAMES[cycle.kind]}
+        {@const alertOn = selected.includes(alertKey)}
+        <li class="cycle-row">
+          <div class="cycle-name">
+            {#if icon}<img src={icon} width="33" height="33" alt="">{/if}
+            <strong>{cycle.name}</strong>
+            {#if display}<span class="cycle-phase" data-phase={cycle.phase?.toLowerCase()}>{display.phase ?? 'Phase inconnue'}</span>{/if}
+          </div>
+          <div class="cycle-status">
+            {#if display}
+              <p class="cycle-timing" class:cycle-urgent={display.urgent}>
+                <span>{display.next ? display.next + ' dans' : 'Fin de la phase dans'}</span>
+                <time role="timer">{display.time}</time>
+              </p>
+            {:else}
+              <p>Cycle expiré · actualise le relevé.</p>
+            {/if}
+            {#if alertKey}
+              <button type="button" class="cycle-bell" aria-label={'Rappels · ' + alertKey}
+                title={'Rappels · ' + alertKey} aria-pressed={alertOn} onclick={() => toggleAlert(alertKey)}>
+                {#if alertOn}
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                    <path d="M8 1a5 5 0 0 0-5 5v2.586l-.707.707A1 1 0 0 0 3 11h10a1 1 0 0 0 .707-1.707L13 8.586V6a5 5 0 0 0-5-5zM6.5 14a1.5 1.5 0 0 0 3 0H6.5z" />
+                  </svg>
+                {:else}
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                    <path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.586l-.707.707A1 1 0 0 0 3.5 11h9a1 1 0 0 0 .707-1.707L12.5 8.586V6a4.5 4.5 0 0 0-4.5-4.5zM6.5 13.5a1.5 1.5 0 0 0 3 0" />
+                  </svg>
+                {/if}
+              </button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+{/snippet}
+
+{#snippet fissureBlock(compact = false)}
   {#if data}
-    <div class="filters">
-      <fieldset class="fissure-modes">
-        <legend>Mode des fissures</legend>
-        {#each Object.entries(FISSURE_MODES) as [value, label] (value)}
-          <label><input type="radio" name="world-fissure-mode" {value} checked={mode === value}
-            onchange={() => setFissureMode(value)}>{label}</label>
-        {/each}
-      </fieldset>
-      <label for="world-fissure-era">Ère</label>
-      <select id="world-fissure-era" bind:value={era}>
-        <option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}
-      </select>
+    {@const shown = compact ? filterFissures(data.fissures ?? [], mode, '', now) : intervals}
+    {#if !compact}
+    <div class="fissure-filters">
+      {@render fissureModes(false)}
+      <div class="fissure-era">
+        <label for="world-fissure-era">Ère</label>
+        <select id="world-fissure-era" bind:value={era}>
+          <option value="">Toutes</option>{#each eras as label}<option value={label}>{label}</option>{/each}
+        </select>
+      </div>
     </div>
-    {#if intervals.length}
+    {/if}
+    {#if shown.length}
       <ul class="fissure-list">
-        {#each intervals as fissure}
+        {#each shown as fissure}
           {@const icon = fissureIcons[fissure.tier?.toLowerCase()]}
           <li>
-            <span class="fissure-tier">{#if icon}<img src={icon} width="20" height="20" alt="">{/if}{fissure.tier}</span>
-            <span><strong>{fissure.mission}</strong> · {fissure.node}
-              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}
-                <span class="fissure-steel">Route de l’Acier</span>
-              {/if}
+            <FissureTier tier={fissure.tier} {icon} />
+            <span class="fissure-location">
+              <strong>{fissure.mission || 'Mission'}</strong>
+              {#if mode !== 'steel' && (fissure.mode === 'Route de l’Acier' || fissure.mode === 'Tempête · Route de l’Acier')}<span class="fissure-steel" title="Route de l’Acier">SP</span>{/if}
+              <span class="fissure-node">{fissure.node || 'Inconnu'}</span>
             </span>
             <time role="timer">{secondsRemaining(fissure.end, now)}</time>
           </li>
         {/each}
       </ul>
     {:else}
-      <p>Aucune fissure active pour ce mode et cette ère.</p>
+      <p class="world-empty">{compact ? 'Aucune fissure active pour ce mode.' : 'Aucune fissure active pour ce mode et cette ère.'}</p>
     {/if}
   {/if}
+{/snippet}
+
+{#snippet fissureModes(compact)}
+  <fieldset class="fissure-modes" class:compact>
+    <legend class:sr-only={compact}>Mode des fissures</legend>
+    {#each Object.entries(FISSURE_MODES) as [value, label] (value)}
+      <label title={compact ? label : undefined}>
+        <input type="radio" name="world-fissure-mode" {value} checked={mode === value}
+          onchange={() => setFissureMode(value)}>
+        <span>{compact && value === 'all' ? 'Toutes' : label}</span>
+      </label>
+    {/each}
+  </fieldset>
 {/snippet}
 
 {#snippet activityBlock()}
@@ -518,61 +707,130 @@
 {/snippet}
 
 {#snippet resetBlock()}
-  {#if data}
-    <div class="cards">
-      {#each (activities?.resets ?? []).filter(reset => reset.end > now) as reset}
-        <article>
-          <h2>{reset.name}</h2>
-          <p>{[reset.boss, reset.reward, remaining(reset.end, now)].filter(Boolean).join(' · ')}</p>
-          <ul>{#each reset.missions as mission}
-            <li>{mission.node ?? mission.type}{mission.node && mission.type ? ' · ' + mission.type : ''}{mission.modifier ? ' · ' + mission.modifier : ''}</li>
-          {/each}</ul>
-        </article>
-      {/each}
-      {#each (activities?.weeklyRotations ?? []).filter(rotation => rotation.start <= now && now < rotation.end) as rotation (rotation.id)}
-        <article>
-          <h2>{rotation.name}</h2>
-          <p>{[rotation.season, remaining(rotation.end, now)].filter(Boolean).join(' · ')}</p>
-          <WorldWeeklyDetails {rotation} />
-        </article>
-      {/each}
-      {#if activities?.steel}
-        {@const steel = activities.steel}
-        <article><h2>Route de l’Acier</h2><p>{steel.name}{steel.cost != null ? ' · ' + count.format(steel.cost) + ' essences d’acier' : ''}</p>
-          {#if steel.end != null}<p>{remaining(steel.end, now)}</p>{/if}
-        </article>
-      {/if}
-    </div>
-  {/if}
+  <dl class="reset-list">
+    {#each [
+      ['Sortie quotidienne', sortie?.end],
+      ['Réinitialisation quotidienne', periodEnd('daily', now)],
+      ['Réinitialisations hebdomadaires', periodEnd('weekly', now)],
+      ['Offre de la Route de l’Acier', steelReset],
+    ] as [label, end] (label)}
+      <div><dt>{label}</dt><dd>{end > now ? secondsRemaining(end, now) : 'Indisponible'}</dd></div>
+    {/each}
+  </dl>
 {/snippet}
 
 <style>
+  .world-header { flex-wrap: wrap; align-items: center; }
+  .world-header h1 { margin-block-end: .1rem; }
+  .world-header p { margin: 0; font-size: max(12px, .88rem); }
+  .world-navigation { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0 .8rem; border-block-end: 1px solid var(--border); margin-block: .55rem 1rem; }
+  .world-tabs, .world-shortcuts, .world-secondary:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; }
+  .world-tabs button { border: 0; border-radius: 0; border-block-end: 3px solid transparent; background: transparent; padding: .53rem 1rem; color: var(--muted); font: 500 1rem/1.5 var(--electron-display); }
+  .world-tabs button[aria-pressed=true] { border-block-end-color: currentColor; color: inherit; }
+  @media (max-width: 700px) {
+    .world-tabs { gap: .05rem .38rem; }
+    .world-tabs button { padding: .45rem .28rem; font-size: max(12px, .9rem); }
+  }
+  .world-shortcuts { padding-block: .25rem; }
+  .world-current-view { color: var(--accent); font-size: var(--type-small); }
+  .world-secondary-toggle, .world-secondary button { padding: .3rem .55rem; font-size: var(--type-small); }
+  .world-secondary { margin-block: 0 .75rem; }
+  .baro-shortcut { padding: .125rem .5rem; color: var(--warning); border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .25rem; background: color-mix(in srgb, currentColor 10%, transparent); font-size: var(--type-small); font-weight: 600; }
   .world-section { margin-block: 1.5rem; }
   .world-section > h2 { margin-block-end: .65rem; }
   .world-section h3 { margin: 0; font-size: 1.08rem; }
-  .fissure-modes { display: flex; flex-wrap: wrap; gap: .35rem .65rem; border: 0; padding: 0; margin: 0 .45rem .45rem 0; }
-  .fissure-modes label, .fissure-tier { display: inline-flex; gap: .35rem; align-items: center; }
-  .fissure-list { list-style: none; padding: 0; }
-  .fissure-list li { display: grid; grid-template-columns: minmax(5.5rem, auto) 1fr auto; gap: .55rem; padding: .5rem 0; border-block-end: 1px solid var(--border); }
-  .fissure-list time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .fissure-steel { display: inline-block; font-size: .75rem; border: 1px solid var(--border); border-radius: .3rem; padding: .03rem .25rem; }
-  .cycle-urgent { font-weight: 700; color: var(--warn, #eab54d); }
+  .world-empty { padding-block: .3rem .6rem; }
+  .reset-list { margin: 0; }
+  .reset-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; padding-block: .4rem; border-block-end: 1px dashed var(--border); }
+  .reset-list dt { color: var(--muted); }
+  .reset-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .world-baro-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem .8rem; padding-block: .65rem; }
+  .world-baro-summary > span { color: var(--muted); }
+  .world-baro-summary > span:last-child { margin-inline-start: auto; }
+  .baro-inactive { padding: .12rem .35rem; background: var(--control); border-radius: .25rem; font-size: var(--type-small); font-weight: 650; text-transform: uppercase; }
+  .baro-active { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin-block: 0 .65rem; color: var(--muted); }
+  .baro-offers { display: flex; flex-wrap: wrap; gap: .65rem; padding: 0; margin: 0; list-style: none; }
+  .baro-offers button { display: grid; justify-items: center; gap: .25rem; align-content: start; inline-size: 8rem; min-block-size: 100%; padding: .6rem; text-align: center; background: var(--panel); }
+  .baro-offers button > span { color: var(--muted); font-size: var(--type-small); }
+  .fissure-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem 1rem; padding-block-end: .55rem; border-block-end: 1px solid var(--border); }
+  .fissure-modes { display: flex; flex-wrap: wrap; gap: .3rem; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+  .fissure-modes legend, .fissure-era { color: var(--muted); font-size: var(--type-small); }
+  .fissure-modes legend { padding: 0; margin-block-end: .25rem; }
+  .fissure-modes label { display: flex; align-items: center; gap: .3rem; padding: .28rem .5rem; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  .fissure-modes label:has(input:checked) { border-color: var(--accent); background: var(--selected); color: var(--selected-text); }
+  .fissure-modes input { accent-color: var(--accent); margin: 0; }
+  .fissure-modes.compact { gap: 0; border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; background: var(--panel); }
+  .fissure-modes.compact label { position: relative; border: 0; border-radius: 0; padding: .25rem .5rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; }
+  .fissure-modes.compact label + label { border-inline-start: 1px solid var(--border); }
+  .fissure-modes.compact label:has(input:checked) { color: light-dark(white, #0a0e17); background: var(--accent); font-weight: 600; }
+  .fissure-modes.compact input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; cursor: pointer; }
+  .fissure-modes.compact label:has(input:focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
+  .fissure-era { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .fissure-era select { padding: .3rem .5rem; color: inherit; max-inline-size: 100%; }
+  .fissure-list, .cycle-list { list-style: none; padding: 0; margin-block: 0; }
+  .fissure-list li { display: flex; align-items: center; gap: .55rem; padding-block: .35rem; border-block-end: 1px dashed color-mix(in srgb, var(--border) 60%, transparent); font-size: max(12px, .875rem); line-height: 1.25rem; }
+  .fissure-list li:last-child { border-block-end: 0; }
+  .fissure-steel { margin-inline-start: .375rem; color: var(--warning); background: color-mix(in srgb, currentColor 20%, transparent); font-size: var(--type-caption); line-height: 1rem; font-weight: 700; border-radius: .25rem; padding: .125rem .25rem; }
+  .fissure-location { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  .fissure-node { margin-inline-start: .375rem; color: var(--muted); font-size: var(--type-small); line-height: 1rem; opacity: .75; }
+  .fissure-list time { white-space: nowrap; font-family: var(--electron-display); letter-spacing: .02em; }
+  .cycle-timing time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 640; }
+  .cycle-width { container: world-cycles / inline-size; }
+  .cycle-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1.25rem; }
+  @container world-cycles (inline-size >= 29rem) {
+    .cycle-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .cycle-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .55rem; padding-block: .35rem; border-block-end: 1px dashed var(--border); }
+  .cycle-row p { margin: 0; }
+  .cycle-name, .cycle-timing, .cycle-status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .cycle-name img { flex: none; border-radius: 50%; object-fit: cover; }
+  .cycle-name strong { font-size: max(12px, .875rem); font-weight: 600; }
+  .cycle-timing { font-size: var(--type-small); }
+  .cycle-timing > span { color: var(--muted); font-size: var(--type-small); }
+  .cycle-timing > time { font: 500 max(12px, .875rem) var(--electron-display, sans-serif); letter-spacing: .02em; }
+  .cycle-timing.cycle-urgent > time { color: light-dark(#a52121, #ef4444); }
+  .cycle-bell { display: inline-grid; place-items: center; flex: none; inline-size: 1.25rem; block-size: 1.25rem; padding: 0; color: var(--muted); background: transparent; opacity: .65; }
+  .cycle-bell:hover, .cycle-bell:focus-visible { opacity: 1; }
+  .cycle-bell[aria-pressed='true'] { opacity: 1; color: var(--warning); border-color: color-mix(in srgb, currentColor 40%, transparent); background: color-mix(in srgb, currentColor 10%, transparent); }
+  .cycle-phase {
+    --phase-color: var(--muted);
+    color: var(--phase-color);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-radius: .25rem;
+    padding: .125rem .375rem;
+    font-size: var(--type-small);
+    font-weight: 700;
+  }
+  .cycle-phase:is([data-phase='day'], [data-phase='joy']) { --phase-color: light-dark(#805713, #fbbf24); }
+  .cycle-phase:is([data-phase='night'], [data-phase='sorrow']) { --phase-color: light-dark(#255e94, #60a5fa); }
+  .cycle-phase:is([data-phase='warm'], [data-phase='fass']) { --phase-color: light-dark(#98420e, #f97316); }
+  .cycle-phase[data-phase='cold'] { --phase-color: light-dark(#095f7d, #38bdf8); }
+  .cycle-phase:is([data-phase='vome'], [data-phase='fear']) { --phase-color: light-dark(#6146a0, #a78bfa); }
+  .cycle-phase[data-phase='anger'] { --phase-color: light-dark(#a52121, #ef4444); }
+  .cycle-phase[data-phase='envy'] { --phase-color: light-dark(#206b3a, #22c55e); }
   .layout-options { margin-block: .75rem; }
-  .layout-options summary { cursor: pointer; }
+  .layout-options summary { cursor: pointer; color: var(--accent); }
   .layout-presets { margin-block: .65rem; }
   .layout-controls, .layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .5rem; }
   .layout-row > label { display: flex; align-items: center; gap: .35rem; min-inline-size: min(14rem, 100%); }
   .world-grid-width { container: world-overview / inline-size; }
-  .world-overview { --world-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
-  @container world-overview (inline-size >= 49rem) {
-    .world-overview { --world-layout-mode: wide; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .world-panel[data-column='1'] { grid-column: 1; }
-    .world-panel[data-column='2'] { grid-column: 2; }
+  .world-overview { --world-layout-mode: narrow; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 1.5rem; align-items: start; }
+  @container world-overview (inline-size > 1100px) {
+    .world-overview { --world-layout-mode: wide; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .world-column[data-column='1'] { grid-column: 1; }
+    .world-column[data-column='2'] { grid-column: 2; }
   }
-  .world-panel { min-inline-size: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; }
+  .world-column, .world-panel { min-inline-size: 0; }
+  .world-column.wide { grid-column: 1 / -1; }
+  .world-panel { border-block-end: 1px solid var(--border); }
+  .world-disclosure > summary { padding-block: .85rem; font-weight: 680; cursor: pointer; }
+  .world-disclosure > summary::marker { color: var(--muted); }
+  .world-panel-content:not([hidden]) { padding-block-end: .85rem; display: flow-root; }
+  .fissure-panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; padding-block: .6rem; }
+  .world-disclosure-button { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem 0; border: 0; background: transparent; color: inherit; font-weight: 680; }
+  .world-disclosure-button span { color: var(--muted); }
   .world-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-  .panel-heading { justify-content: space-between; }
-  .panel-heading > h2 { margin-block: 0 .55rem; }
-  .world-panel.wide { grid-column: 1 / -1; }
+  .panel-heading { justify-content: flex-end; margin-block-end: .5rem; }
+  .panel-heading > button { padding: .28rem .5rem; font-size: var(--type-small); }
   ul { padding-inline-start: 1.2rem; }
 </style>

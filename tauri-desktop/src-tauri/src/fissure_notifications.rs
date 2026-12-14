@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::Manager;
-use tauri_plugin_notification::NotificationExt;
 use wfhelper_rust::world::{self, FissureMode};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -19,6 +18,8 @@ const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 #[serde(deny_unknown_fields)]
 pub(crate) struct AlertSettings {
     minutes: i64,
+    #[serde(default, rename = "cycleMinutes")]
+    cycle_minutes: Option<i64>,
     baro: bool,
     #[serde(default, rename = "baroArrival")]
     baro_arrival: bool,
@@ -97,6 +98,9 @@ struct FissureAppearance {
 impl AlertSettings {
     fn valid(&self) -> bool {
         [3, 5, 15, 30, 60].contains(&self.minutes)
+            && self
+                .cycle_minutes
+                .is_none_or(|minutes| (0..=120).contains(&minutes))
             && self.cycles.iter().all(|name| {
                 ["Terre", "Cetus", "Vallée Orbis", "Puy de Cambion", "Duviri"]
                     .contains(&name.as_str())
@@ -115,6 +119,14 @@ impl AlertSettings {
             || !self.cycles.is_empty()
             || !self.tiers.is_empty()
             || !self.rules.is_empty()
+    }
+
+    fn lead_ms(&self, selection: &Selection) -> i64 {
+        let minutes = match selection {
+            Selection::Cycle(..) => self.cycle_minutes.unwrap_or(self.minutes),
+            _ => self.minutes,
+        };
+        minutes * 60_000
     }
 
     fn matches(&self, rotation: &Rotation) -> bool {
@@ -298,7 +310,6 @@ impl WorldAlerts {
     }
 
     fn wait_until_due(&self, now: i64) -> Duration {
-        let lead = self.settings.minutes * 60_000;
         let next = self
             .active
             .iter()
@@ -313,7 +324,9 @@ impl WorldAlerts {
                 if rotation.selection.immediate() {
                     return 0;
                 }
-                let lead_start = entry.end.saturating_sub(lead);
+                let lead_start = entry
+                    .end
+                    .saturating_sub(self.settings.lead_ms(&rotation.selection));
                 lead_start
                     .max(rotation.start.unwrap_or(lead_start))
                     .saturating_sub(now)
@@ -337,7 +350,7 @@ impl WorldAlerts {
                     && if rotation.selection.immediate() {
                         self.appeared.contains(occurrence)
                     } else {
-                        remaining <= self.settings.minutes * 60_000
+                        remaining <= self.settings.lead_ms(&rotation.selection)
                             && rotation.start.is_none_or(|start| start <= now)
                     }
             })
@@ -633,12 +646,7 @@ fn run_world_alerts(app: tauri::AppHandle, directory: std::path::PathBuf) {
                 let left = (alert.occurrence.end - delivery_time + 59_999) / 60_000;
                 format!("{} · dans {left} min", alert.body)
             };
-            let _ = app
-                .notification()
-                .builder()
-                .title(alert.title)
-                .body(body)
-                .show();
+            crate::notification_history::deliver_world(&app, &alert.title, &body);
         }
         let Ok(next) = WORLD_ALERTS.lock() else {
             return;
@@ -753,6 +761,53 @@ mod tests {
     }
 
     #[test]
+    fn cycle_lead_accepts_legacy_preferences_and_leaves_other_reminders_independent() {
+        let legacy = serde_json::json!({
+            "minutes": 15, "baro": true, "cycles": ["Cetus"], "tiers": [], "rules": []
+        });
+        let mut settings: AlertSettings = serde_json::from_value(legacy.clone()).unwrap();
+        let cycle = Selection::Cycle("Cetus", Some("Jour"));
+        assert!(settings.valid());
+        assert_eq!(settings.lead_ms(&cycle), 900_000);
+        for minutes in [-1, 0, 17, 120, 121] {
+            let mut payload = legacy.clone();
+            payload["cycleMinutes"] = minutes.into();
+            settings = serde_json::from_value(payload).unwrap();
+            assert_eq!(settings.valid(), (0..=120).contains(&minutes));
+            assert_eq!(settings.lead_ms(&Selection::Baro), 900_000);
+            assert_eq!(settings.lead_ms(&Selection::Fissure("Axi".into())), 900_000);
+        }
+
+        settings.cycle_minutes = Some(120);
+        let occurrence = Occurrence {
+            id: "cycle:Cetus".into(),
+            end: 3_600_000,
+        };
+        let mut state = WorldAlerts {
+            settings,
+            ..WorldAlerts::default()
+        };
+        state.observe(
+            1,
+            BTreeMap::from([(
+                occurrence.clone(),
+                Rotation {
+                    selection: cycle,
+                    start: Some(0),
+                    title: "Cycle",
+                    body: "Cetus".into(),
+                },
+            )]),
+            1,
+        );
+        assert!(state.still_due(&occurrence, 1));
+        assert_eq!(state.wait_until_due(1), Duration::from_millis(1));
+        state.settings.cycle_minutes = Some(0);
+        assert!(!state.still_due(&occurrence, 3_599_999));
+        assert!(!state.still_due(&occurrence, 3_600_000));
+    }
+
+    #[test]
     fn cycle_start_and_expiration_are_independent_and_stale_phases_do_not_notify() {
         let mut state = WorldAlerts::default();
         state.settings.minutes = 3;
@@ -780,6 +835,7 @@ mod tests {
         assert_eq!(ending.len(), 1);
         assert!(!ending[0].immediate);
         assert_eq!(state.wait_until_due(298_000), Duration::from_secs(2));
+        state.settings.cycle_minutes = Some(0);
         state.observe(300_000, cycle(Some("Nuit"), 300_000, 900_000), 300_000);
         state.observe(300_001, cycle(Some("Nuit"), 300_000, 900_000), 300_001);
         state.observe(20, cycle(Some("Jour"), 0, 300_000), 300_001);
@@ -788,6 +844,8 @@ mod tests {
         assert!(start[0].immediate);
         assert_eq!(start[0].body, "Nouvelle phase · Nuit");
         assert!(state.due(300_002).is_empty());
+        assert!(state.due(720_000).is_empty());
+        state.settings.cycle_minutes = Some(3);
         assert_eq!(state.due(720_000).len(), 1);
         state.observe(900_000, cycle(None, 900_000, 1_500_000), 900_000);
         state.observe(900_001, cycle(Some("Jour"), 900_000, 1_500_000), 900_001);

@@ -1,0 +1,15 @@
+[Unit]
+Description=WFHelper public catalog (loopback)
+
+[Service]
+WorkingDirectory=%h/catalog-v1
+ExecStart=/usr/bin/python3 -B catalog.py serve
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+TasksMax=48
+MemoryMax=192M
+
+[Install]
+WantedBy=default.target

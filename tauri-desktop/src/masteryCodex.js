@@ -42,7 +42,9 @@ export function mergeProfileScans(rows, profile) {
   return [
     ...rows.map(row => ({
       ...row,
-      scans: counts.get(row.id) ?? (row.faction === 'lore' || uncertain.has(row.id) ? null : 0),
+      // Like Electron, a loaded profile starts unreported entries at zero.
+      // Never carry local counts across profiles or resolve an ambiguous alias.
+      scans: counts.get(row.id) ?? (uncertain.has(row.id) ? null : 0),
     })),
     ...appended,
   ];

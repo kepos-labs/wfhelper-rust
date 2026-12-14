@@ -1,4 +1,4 @@
-//! Local daily history from WFHelper's stats-history.json.
+//! Daily history from WFHelper and AlecaFrame exports.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -134,8 +134,120 @@ fn parse_day(entry: &Value) -> Result<DailyStats, String> {
     })
 }
 
+fn has_aleca_fields(row: &Value) -> bool {
+    row.get("platGain").is_some()
+        || row.get("relicOpened").is_some()
+        || row["trades"].is_number()
+        || LEGACY_FIELDS
+            .iter()
+            .any(|(id, _, _)| row.get(*id).is_some())
+}
+
+fn has_daily_fields(row: &Value) -> bool {
+    has_aleca_fields(row)
+        || ["dailyTrades", "relicsOpened", "daysPlayed", "resources"]
+            .iter()
+            .any(|key| row.get(key).is_some())
+        || LEGACY_FIELDS
+            .iter()
+            .any(|(_, delta, abs)| row.get(*delta).is_some() || row.get(*abs).is_some())
+}
+
+fn aleca_rows(value: &Value) -> Option<&[Value]> {
+    // An explicit WFHelper envelope must always go through its strict validator.
+    if value.get("entries").is_some() || value.get("schemaVersion").is_some() {
+        return None;
+    }
+    if let Some(rows) = value.as_array() {
+        // Bare arrays are also the legacy UTC format. Keep those semantics
+        // unless an AlecaFrame field actually identifies a different format.
+        return rows
+            .iter()
+            .any(|row| {
+                has_aleca_fields(row)
+                    || ((row["ts"].is_string()
+                        || row["date"].as_str().is_some_and(|s| s.contains('T')))
+                        && has_daily_fields(row))
+            })
+            .then_some(rows);
+    }
+    ["generalDataPoints", "history", "data"]
+        .iter()
+        .find_map(|key| value.get(key)?.as_array().map(Vec::as_slice))
+}
+
+// Electron 06fa6897 normalizeAlecaFrameStats reads adjacent balances in file
+// order, before importHistory sorts the days and keeps the last row of each day.
+fn parse_aleca(rows: &[Value]) -> Result<StatsHistory, String> {
+    if rows.len() > 10_000 {
+        return Err("Historique AlecaFrame supérieur à 10 000 relevés".into());
+    }
+    let mut days = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        if !has_daily_fields(row) {
+            continue;
+        }
+        let Some(date) = row["ts"]
+            .as_str()
+            .or_else(|| row["date"].as_str())
+            .and_then(|ts| ts.get(..10))
+            .filter(|date| valid_date(date))
+        else {
+            continue;
+        };
+        let field = |key: &str| row.get(key).filter(|v| !v.is_null());
+        let mut day = serde_json::json!({"date": date});
+        for key in ["resourcesVersion", "resources", "daysPlayed"] {
+            if let Some(field) = row.get(key) {
+                day[key] = field.clone();
+            }
+        }
+        for (target, aliases) in [
+            ("dailyTrades", ["trades", "dailyTrades"]),
+            ("relicsOpened", ["relicsOpened", "relicOpened"]),
+        ] {
+            if let Some(count) = aliases.into_iter().find_map(field) {
+                day[target] = count.clone();
+            }
+        }
+        for &(id, delta_key, balance_key) in LEGACY_FIELDS {
+            let current = field(id);
+            if let Some(balance) = field(balance_key).or(current) {
+                day[balance_key] = balance.clone();
+            }
+            let gain = if id == "plat" {
+                field("platGain")
+            } else {
+                None
+            };
+            if let Some(delta) = gain.or_else(|| field(delta_key)) {
+                day[delta_key] = delta.clone();
+            } else if let (Some(now), Some(previous)) = (
+                current.and_then(Value::as_u64),
+                index.checked_sub(1).and_then(|i| rows[i][id].as_u64()),
+            ) {
+                let delta = i64::try_from(i128::from(now) - i128::from(previous))
+                    .map_err(|_| format!("Jour {} · variation de {id} hors limites", index + 1))?;
+                day[delta_key] = delta.into();
+            }
+        }
+        let entry = parse_day(&day).map_err(|error| format!("Jour {} · {error}", index + 1))?;
+        days.insert(date, entry);
+    }
+    if days.is_empty() {
+        return Err("Aucun relevé statistique AlecaFrame valide".into());
+    }
+    Ok(StatsHistory {
+        basis: DayBasis::Local,
+        entries: days.into_values().collect(),
+    })
+}
+
 /// Parse the legacy array or versioned envelope without moving recorded day keys.
 pub fn parse(value: &Value) -> Result<StatsHistory, String> {
+    if let Some(rows) = aleca_rows(value) {
+        return parse_aleca(rows);
+    }
     let (basis, entries) = if let Some(entries) = value.as_array() {
         (DayBasis::LegacyUtc, entries)
     } else {
@@ -256,6 +368,85 @@ mod tests {
             }
         );
         assert!(day.resources.contains_key("future"));
+    }
+
+    #[test]
+    fn aleca_preserves_calendar_dates_and_prefers_reported_gains_over_balance_changes() {
+        let rows = json!([
+            {"ts":"2026-12-06T23:15:00-03:00","plat":100,"credits":30,"endo":0,"trades":0},
+            {"ts":"2026-12-07T01:00:00+02:00","plat":125,"absPlat":127,"platGain":-8,
+             "platDelta":25,"credits":10,"relicOpened":2,"trades":1,"dailyTrades":9},
+            {"date":"2026-12-08","plat":130,"credits":0,"endo":40}
+        ]);
+        for value in [
+            rows.clone(),
+            json!({"generalDataPoints":rows}),
+            json!({"history":rows}),
+            json!({"data":rows}),
+        ] {
+            let history = parse(&value).unwrap();
+            assert_eq!(history.basis, DayBasis::Local);
+            assert_eq!(history.entries.len(), 3);
+            let first = &history.entries[0];
+            assert_eq!(first.date, "2026-12-06");
+            assert_eq!(
+                first.resources["plat"],
+                ResourceDay {
+                    delta: 0,
+                    balance: Some(100)
+                }
+            );
+            assert_eq!(first.daily_trades, Some(0));
+            let second = &history.entries[1];
+            assert_eq!(
+                second.resources["plat"],
+                ResourceDay {
+                    delta: -8,
+                    balance: Some(127)
+                }
+            );
+            assert_eq!(second.resources["credits"].delta, -20);
+            assert_eq!(second.relics_opened, Some(2));
+            assert_eq!(second.daily_trades, Some(1));
+            assert_eq!(second.resources["endo"].balance, None);
+            let last = &history.entries[2];
+            assert_eq!(last.resources["credits"].balance, Some(0));
+            assert_eq!(last.resources["plat"].delta, 5);
+            assert_eq!(last.resources["endo"].delta, 0);
+        }
+    }
+
+    #[test]
+    fn aleca_timestamped_deltas_keep_the_last_entry_per_day_without_accepting_trade_lists() {
+        let rows = json!([
+            {"ts":"2026-02-29T00:00:00Z","platDelta":100},
+            {"ts":"2026-03-01T10:00:00Z","platDelta":20},
+            {"ts":"2026-03-01T15:00:00Z","platDelta":-5,"absPlat":0}
+        ]);
+        let history = parse(&rows).unwrap();
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(
+            history.entries[0].resources["plat"],
+            ResourceDay {
+                delta: -5,
+                balance: Some(0)
+            }
+        );
+        assert!(parse(&json!([{"ts":"2026-03-01T10:00:00Z","type":1,"totalPlat":5}])).is_err());
+        assert!(parse(&json!({"data":[{"date":"2026-03-01","unrelated":5}]})).is_err());
+    }
+
+    #[test]
+    fn aleca_rejects_empty_or_oversized_exports_and_never_wraps_deltas() {
+        for value in [
+            json!({"generalDataPoints":[]}),
+            json!({"generalDataPoints":[{"ts":"2026-02-29","plat":25}]}),
+            json!({"generalDataPoints":[{"ts":"2026-12-06","credits":0},{"ts":"2026-12-07","credits":u64::MAX}]}),
+            json!({"generalDataPoints":vec![json!({"ts":"2026-12-06","plat":1}); 10_001]}),
+            json!({"entries":null,"generalDataPoints":[{"ts":"2026-12-06","plat":1}]}),
+        ] {
+            assert!(parse(&value).is_err());
+        }
     }
 
     #[test]

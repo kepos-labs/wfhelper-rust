@@ -1,7 +1,8 @@
 <script>
   import { remaining, worldDate } from './worldDisplay.js';
+  import RelicImage from './RelicImage.svelte';
 
-  let { rotation, now, onEquipment, onSources } = $props();
+  let { rotation, now, onEquipment, onSources, onItem, compact = false } = $props();
   const active = $derived(rotation?.start <= now && now < rotation.end);
   const announced = $derived((rotation?.announced ?? []).filter(entry => entry.end > now));
   const number = new Intl.NumberFormat('fr-FR');
@@ -18,12 +19,19 @@
   }
 </script>
 
-<section aria-labelledby="resurgence-title">
-  <h2 id="resurgence-title">Résurgence Prime</h2>
+<section aria-label="Résurgence Prime">
+  {#if !compact}<h2>Résurgence Prime</h2>{/if}
   {#if active}
-    <p>{rotation.location ?? 'Bazar de Maroo'} · Fin dans {remaining(rotation.end, now)}</p>
+    <p>{compact ? '' : (rotation.location ?? 'Bazar de Maroo') + ' · '}Fin de la rotation dans {remaining(rotation.end, now)}</p>
     <div class="resurgence-grid">
       {#each rotation.featured ?? [] as item (item.id)}
+        {#if onItem}
+          <button type="button" class="resurgence-item" onclick={() => onItem(item)}>
+            <RelicImage image={item.image} fallback={item.fallbackImage} size={80} />
+            <strong>{item.name}</strong>
+            {#if item.owned != null}<span>{item.owned ? 'Possédé' : 'Non possédé'}</span>{/if}
+          </button>
+        {:else}
         <details>
           <summary>
             {#if item.image || item.fallbackImage}
@@ -51,25 +59,24 @@
             {/if}
           </div>
         </details>
+        {/if}
       {:else}
         <p>Aucun équipement Prime identifié dans cette rotation.</p>
       {/each}
     </div>
-    {#if rotation.packs?.length}
+    {#if !compact && rotation.packs?.length}
       <h3>Packs de la rotation</h3>
       <ul class="pack-list">
         {#each rotation.packs as pack (pack.id)}
           <li>
             <details>
               <summary>{pack.name}{cost(pack) ? ' · ' + cost(pack) : ''}</summary>
-              {#if pack.image}
-                <img src={pack.image} alt="" width="90" height="90" loading="lazy"
-                  onerror={(event) => recoverImage(event, pack)}>
-              {/if}
+              <RelicImage image={pack.image} size={90} />
               {#if pack.equipment?.length}
                 <ul>
                   {#each pack.equipment as item}
                     <li>
+                      <RelicImage image={item.image} fallback={item.fallbackImage} size={32} />
                       <strong>{item.name}</strong>{item.quantity > 1 ? ' × ' + number.format(item.quantity) : ''}
                       {#if item.owned != null} · {item.owned ? 'Possédé' : 'Non possédé'}{/if}
                       {#if item.masterable && onEquipment}
@@ -100,7 +107,7 @@
   {:else}
     <p>Rotation indisponible dans ce relevé.</p>
   {/if}
-  {#if announced.length}
+  {#if !compact && announced.length}
     <details class="announced">
       <summary>Rotations suivantes publiées</summary>
       <ul>{#each announced as entry}
@@ -113,17 +120,19 @@
 <style>
   h2 { margin: 0; }
   .resurgence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .55rem; }
+  .resurgence-item { display: grid; align-content: start; justify-items: center; gap: .25rem; background: var(--panel); overflow-wrap: anywhere; }
+  .resurgence-item span { color: var(--muted); font-size: var(--type-small); }
   .resurgence-grid details { min-inline-size: 0; padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .resurgence-grid summary { display: grid; gap: .35rem; justify-items: center; text-align: center; cursor: pointer; }
   .resurgence-grid img { object-fit: contain; }
   .resurgence-grid p { margin-block-end: 0; }
   .equipment-actions { display: grid; gap: .35rem; margin-block-start: .45rem; }
-  .resurgence-grid span { font-size: .82rem; }
+  .resurgence-grid span { font-size: var(--type-small); }
   .announced { margin-block-start: .65rem; }
   .announced summary { cursor: pointer; }
   .pack-list { display: grid; gap: .45rem; padding-inline-start: 0; list-style: none; }
   .pack-list > li { padding: .55rem .65rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .pack-list summary { cursor: pointer; }
-  .pack-list img { object-fit: contain; }
+  .pack-list li li :global(img) { vertical-align: middle; }
   .pack-list ul { display: grid; gap: .35rem; padding-inline-start: 1.15rem; }
 </style>

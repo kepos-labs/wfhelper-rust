@@ -5,6 +5,8 @@ export const FISSURE_MODES = {
   railjack: 'Railjack',
 };
 
+export const FISSURE_MODE_KEY = 'wfhelper-rust:world-fissure-mode';
+
 const sourceModes = new Map([
   ['Normale', 'normal'],
   ['Route de l’Acier', 'steel'],
@@ -16,6 +18,11 @@ const tiers = ['lith', 'meso', 'neo', 'axi', 'requiem', 'omnia'];
 
 export function normalizeFissureMode(value) {
   return Object.hasOwn(FISSURE_MODES, value) ? value : 'normal';
+}
+
+export function readFissureMode() {
+  try { return normalizeFissureMode(localStorage.getItem(FISSURE_MODE_KEY)); }
+  catch { return 'normal'; }
 }
 
 function tierRank(tier) {

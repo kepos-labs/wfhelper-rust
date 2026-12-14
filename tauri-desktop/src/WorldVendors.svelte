@@ -2,7 +2,7 @@
   import { remaining, worldDate } from './worldDisplay.js';
   import AdversaryVendors from './AdversaryVendors.svelte';
 
-  let { vendors, rotations, now, onEquipment, onSources } = $props();
+  let { vendors, rotations, now, onEquipment, onSources, onItem, panel = 'all' } = $props();
   const number = new Intl.NumberFormat('fr-FR');
   let lookup = $state('');
   const deals = $derived((vendors?.darvo ?? []).filter(deal => deal.end > now));
@@ -20,8 +20,11 @@
   }
 </script>
 
-<section class="vendor" aria-labelledby="darvo-rotations">
+{#if panel === 'all' || panel === 'darvo'}
+<section class="vendor" aria-label="Offre de Darvo">
+  {#if panel === 'all'}
   <h2 id="darvo-rotations">Offre de Darvo</h2>
+  {/if}
   {#each deals as deal}
     <article class="darvo-deal">
       {#if deal.image || deal.fallbackImage}
@@ -29,7 +32,7 @@
           onerror={(event) => recoverImage(event, deal)}>
       {/if}
       <div>
-        <h3>{deal.name}</h3>
+        <h3>{#if onItem}<button type="button" class="darvo-item" onclick={() => onItem(deal)}>{deal.name}</button>{:else}{deal.name}{/if}</h3>
         <p><strong>{deal.salePrice == null ? 'Prix inconnu' : number.format(deal.salePrice) + ' platinum'}</strong>
           {#if deal.originalPrice != null} · <s>{number.format(deal.originalPrice)} platinum</s>{/if}
           {#if deal.discount != null} · −{number.format(deal.discount)} %{/if}</p>
@@ -52,7 +55,9 @@
     <p>Aucune offre active dans ce relevé.</p>
   {/each}
 </section>
+{/if}
 
+{#if panel === 'all'}
 <section class="vendor" aria-labelledby="varzia-rotations">
   <h2 id="varzia-rotations">Varzia · Résurgence Prime</h2>
   {#if varzia}
@@ -83,14 +88,26 @@
     {/if}
   {:else}<p>Rotation indisponible dans ce relevé.</p>{/if}
 </section>
+{/if}
 
-<section class="vendor" aria-labelledby="teshin-rotations">
+{#if panel === 'all' || panel === 'teshin'}
+<section class="vendor" aria-label="Teshin · Route de l’Acier">
+  {#if panel === 'all'}
   <h2 id="teshin-rotations">Teshin · Route de l’Acier</h2>
+  {/if}
   {#if steelActive}
     <article><h3>{steel.current.name}</h3>
       <p>{steel.current.cost == null ? 'Coût inconnu' : number.format(steel.current.cost) + ' essences d’acier'} · {remaining(steel.end, now)}</p>
     </article>
-    {#if steel.next.length}
+    {#if panel === 'teshin' && steel.next?.length}
+      <ul class="teshin-next">
+        {#each steel.next.slice(0, 2) as entry}
+          <li><span>Dans {remaining(steel.end + (entry.week - 1) * 604_800_000, now)} · <strong>{entry.name}</strong></span>
+            {#if entry.cost != null}<span>{number.format(entry.cost)} essences d’acier</span>{/if}
+          </li>
+        {/each}
+      </ul>
+    {:else if steel.next?.length}
       <details>
         <summary>Ordre des prochaines offres</summary>
         <ol>{#each steel.next as entry}
@@ -99,7 +116,7 @@
       </details>
     {/if}
   {:else}<p>Offre hebdomadaire indisponible dans ce relevé.</p>{/if}
-  {#if steel?.permanent.length}
+  {#if panel === 'all' && steel?.permanent?.length}
     <details>
       <summary>Offres permanentes</summary>
       <ul>{#each steel.permanent as entry}
@@ -108,10 +125,16 @@
     </details>
   {/if}
 </section>
+{/if}
 
-<AdversaryVendors {rotations} {now} {onEquipment} />
+{#if panel === 'all' || panel === 'rotations'}
+  <AdversaryVendors {rotations} {now} {onEquipment} {onItem} />
+{/if}
 
 <style>
+  .darvo-item { padding: .18rem .35rem; }
+  .teshin-next { padding: 0; list-style: none; }
+  .teshin-next li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; padding-block: .25rem; }
   .vendor { margin-block: 1.25rem; }
   .vendor article { margin-block: .6rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); }
   .vendor article h3 { margin: 0; font-size: 1.1rem; }

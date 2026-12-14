@@ -11,7 +11,7 @@ fn vendor_id(entry: &Value) -> Option<String> {
     text(&entry["uniqueName"]).map(canonical_id)
 }
 
-fn canonical_id(raw: &str) -> String {
+pub(super) fn canonical_id(raw: &str) -> String {
     raw.strip_prefix("/Lotus/StoreItems/")
         .map_or_else(|| raw.to_owned(), |path| format!("/Lotus/{path}"))
 }
@@ -35,7 +35,7 @@ fn prime_item(id: &str, stock: &Stock) -> Option<Value> {
     Some(json!({
         "id": id, "name": item.name, "image": item.image, "fallbackImage": item.fallback_image,
         "owned": stock.owns(id),
-        "masterable": crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id),
+        "masterable": crate::equipment_catalog::ids().any(|entry| entry == id),
     }))
 }
 
@@ -52,7 +52,7 @@ fn resurgence_packs(inventory: &Value, stock: &Stock) -> Vec<Value> {
             if !id.starts_with(PACK_PREFIX) || !seen.insert(id) {
                 return None;
             }
-            let pack = &CATALOG[id];
+            let pack = crate::equipment_catalog::active().and_then(|graph| graph.varzia.get(id)).unwrap_or(&CATALOG[id]);
             let equipment: Option<Vec<_>> = pack["components"].as_array().map(|components| {
                 components.iter().filter_map(|component| {
                     let id = canonical_id(text(&component["typeName"])?);
@@ -105,7 +105,7 @@ pub(super) fn snapshot(payload: &Value, now: i64, stock: &Stock) -> Value {
             let catalog_id = vendor_id(entry).filter(|id| item_catalog::contains(id));
             let item = catalog_id.as_deref().map(item_catalog::presentation);
             let masterable = catalog_id.as_ref().is_some_and(|id|
-                crate::mastery_view::MASTERABLE_IDS.lines().any(|entry| entry == id));
+                crate::equipment_catalog::ids().any(|entry| entry == id));
             Some(json!({
                 "name": named(entry)?, "end": end,
                 "id": catalog_id, "image": item.as_ref().and_then(|item| item.image.as_deref()),
@@ -189,6 +189,32 @@ fn upcoming(steel: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn featured_resurgence_prefers_exact_nova_offer_over_the_same_item_in_a_pack() {
+        // Adapted from the Nova case in WFHelper 06fa6897 (tests/fixtures/world/circuitFixture.ts).
+        // The pinned Public Export maps this SKU to Nova's exact ID and its associated equipment.
+        let nova = "/Lotus/Powersuits/AntiMatter/NovaPrime";
+        let soma = "/Lotus/Weapons/Tenno/LongGuns/PrimeSoma/PrimeSomaRifle";
+        let inventory = json!([
+            {"uniqueName":"/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVNovaPrimeSinglePack",
+             "item":"Nova Prime Single Pack","ducats":6},
+            {"uniqueName":"/Lotus/Powersuits/AntiMatter/NovaPrime","item":"Nova Prime","ducats":3},
+            {"uniqueName":"/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVUnpublishedNovaPack",
+             "item":"Nova Prime Pack","ducats":9},
+        ]);
+        let stock = super::super::baro::stock(None);
+        let packs = resurgence_packs(&inventory, &stock);
+        let featured = featured_primes(&inventory, &stock, &packs);
+        let offers = |id: &str| featured.iter().filter(|row| row["id"] == id).collect::<Vec<_>>();
+        assert_eq!(offers(nova).len(), 1);
+        assert_eq!(offers(nova)[0]["regalAya"], 3);
+        assert!(offers(nova)[0]["bundleOnly"].as_bool().is_none());
+        assert_eq!(offers(soma).len(), 1);
+        assert_eq!(offers(soma)[0]["bundleOnly"], true);
+        assert!(offers(soma)[0]["regalAya"].is_null());
+        assert!(packs[1]["equipment"].is_null());
+    }
 
     #[test]
     fn official_varzia_skus_resolve_sevagoth_and_dual_pack_equipment() {

@@ -1,5 +1,12 @@
 import { dayKey } from './historyDates.js';
 
+// Electron missionRewardRows.ts uses rolling windows except for local today.
+export function missionPeriodStart(period, now) {
+  if (period === 'all') return null;
+  if (period === 1) return new Date(now).setHours(0, 0, 0, 0);
+  return now.getTime() - period * 86_400_000;
+}
+
 const alphabetic = new Intl.Collator('fr-FR');
 
 export function rewardSummary(rows) {
@@ -23,6 +30,14 @@ export function rewardSummary(rows) {
 
 export function withReward(rows, key) {
   return key ? rows.filter(row => row.items?.some(item => item.key === key)) : rows;
+}
+
+export function missionRewardSource(item) {
+  const name = typeof item?.name === 'string' ? item.name.trim() : '';
+  const key = item?.key;
+  if (!name || new TextEncoder().encode(name).length > 480
+    || typeof key !== 'string' || !/^\/Lotus(?:\/[A-Za-z0-9._-]+)+$/.test(key) || key.length > 256) return null;
+  return { id: key, name };
 }
 
 export function missionHistoryOverview(rows, localDay) {

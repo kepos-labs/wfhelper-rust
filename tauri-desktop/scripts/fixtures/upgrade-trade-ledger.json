@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "id": "upgrade-purchase-a",
+      "date": "2026-01-01T10:00:00Z",
+      "type": "purchase",
+      "platChange": 10,
+      "itemsIncomplete": false,
+      "items": [{ "displayName": "Pièce QA", "internalName": "/Lotus/Fixture/Fifo", "wfmSlug": null, "count": 1, "direction": "received" }]
+    },
+    {
+      "id": "upgrade-purchase-b",
+      "date": "2026-01-02T10:00:00Z",
+      "type": "purchase",
+      "platChange": 30,
+      "itemsIncomplete": false,
+      "items": [{ "displayName": "Pièce QA", "internalName": "/Lotus/Fixture/Fifo", "wfmSlug": null, "count": 1, "direction": "received" }]
+    },
+    {
+      "id": "upgrade-sale",
+      "date": "2026-01-03T10:00:00Z",
+      "type": "sale",
+      "platChange": 90,
+      "itemsIncomplete": false,
+      "items": [{ "displayName": "Pièce QA", "internalName": "/Lotus/Fixture/Fifo", "wfmSlug": null, "count": 3, "direction": "given" }]
+    }
+  ]
+}

@@ -7,6 +7,13 @@ use std::{
 };
 use wfhelper_rust::{Inventory, recipes::RecipeBook};
 
+#[path = "stock_protection.rs"]
+pub(crate) mod stock_protection;
+
+#[path = "inventory_marks.rs"]
+mod marks;
+pub(crate) use marks::inventory_marks;
+
 const DATA: &str = include_str!("item_catalog/prime-sets.json");
 const MASTERY_DATA: &str = include_str!("item_catalog/mastery-sets.json");
 
@@ -23,14 +30,28 @@ static DEFINITIONS: LazyLock<Vec<Definition>> =
 static MASTERY_DEFINITIONS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     serde_json::from_str(MASTERY_DATA).expect("catalogue des ensembles de maîtrise")
 });
-static ALL_DEFINITIONS: LazyLock<BTreeMap<&str, &Definition>> = LazyLock::new(|| {
-    DEFINITIONS
-        .iter()
-        .chain(MASTERY_DEFINITIONS.iter())
-        .map(|row| (row.0, row))
-        .collect()
-});
-const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
+fn project_sets(rows: &'static [crate::equipment_catalog::Set]) -> Vec<Definition> {
+    rows.iter().map(|(id, category, parts)| Definition(id, category,
+        parts.iter().map(|(part,n)| (part.as_str(), *n)).collect(), None)).collect()
+}
+
+fn prime_definitions() -> &'static [Definition] {
+    static LIVE: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
+    let Some(graph) = crate::equipment_catalog::active() else { return &DEFINITIONS };
+    LIVE.get_or_init(|| project_sets(&graph.prime_sets))
+}
+
+fn all_definitions() -> &'static BTreeMap<&'static str, &'static Definition> {
+    static LIVE: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
+    static INDEX: [std::sync::OnceLock<BTreeMap<&str, &Definition>>;2] = [const {std::sync::OnceLock::new()};2];
+    let graph = crate::equipment_catalog::active();
+    INDEX[usize::from(graph.is_some())].get_or_init(|| {
+        let additional = graph.map(|g| LIVE.get_or_init(|| project_sets(&g.mastery_sets)));
+        // The bundled non-Prime sets include hand-curated Electron overrides.
+        prime_definitions().iter().chain(additional.into_iter().flatten())
+            .chain(MASTERY_DEFINITIONS.iter()).map(|row| (row.0,row)).collect()
+    })
+}
 
 // WFHelper 2.1.1 keeps these masterable despite their SpecialItems classification.
 pub(crate) const VENARI_MASTERY_IDS: [&str; 2] = [
@@ -55,6 +76,9 @@ pub(crate) fn equipment_status(id: &str) -> EquipmentStatus {
             mastery_xp_per_rank: Some(200),
             ..EquipmentStatus::default()
         };
+    }
+    if let Some(status) = crate::equipment_catalog::active().and_then(|graph| graph.status(id)) {
+        return status;
     }
     static STATUS: LazyLock<BTreeMap<&str, EquipmentStatus>> = LazyLock::new(|| {
         let flag = |raw| match raw { "0" => Some(false), "1" => Some(true), _ => None };
@@ -108,12 +132,54 @@ struct Part {
     owned: String,
 }
 
-pub(crate) fn prime_sets(inventory: &Inventory) -> Vec<PrimeSet> {
-    collect_sets(inventory, false)
+pub(crate) fn is_prime_part(id: &str) -> bool {
+    type Parts = std::sync::OnceLock<BTreeSet<&'static str>>;
+    static PARTS: [Parts;2] = [const {Parts::new()};2];
+    PARTS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(||
+        prime_definitions().iter().flat_map(|definition| definition.2.iter().map(|(part, _)| *part)).collect()
+    ).contains(id)
+}
+
+/// Resolve a Prime weapon blueprint through the catalogue's exact set membership.
+pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
+    const WEAPON_RECIPE: &str = "/Lotus/Types/Recipes/Weapons/";
+    let recipe = id.strip_prefix(WEAPON_RECIPE)?;
+    if recipe.contains('/') || !recipe.ends_with("Blueprint") {
+        return None;
+    }
+    type Owners = std::sync::OnceLock<BTreeMap<&'static str, Option<&'static str>>>;
+    static OWNERS: [Owners;2] = [const {Owners::new()};2];
+    let owners = OWNERS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(|| {
+        let mut owners = BTreeMap::new();
+        for definition in prime_definitions().iter().filter(|definition| definition.0.starts_with("/Lotus/Weapons/")) {
+            for &(part, _) in &definition.2 {
+                owners.entry(part).and_modify(|owner| {
+                    if *owner != Some(definition.0) { *owner = None; }
+                }).or_insert(Some(definition.0));
+            }
+        }
+        owners
+    });
+    let weapon = owners.get(id).copied().flatten()?;
+    let name = crate::item_name(weapon);
+    (name != weapon.rsplit('/').next().unwrap_or(weapon) && !name.is_empty()).then_some(name)
+}
+
+/// Include missing pieces for comparisons, without adding them to the owned stock.
+pub(crate) fn market_sets(owned: &BTreeSet<String>) -> impl Iterator<Item = (&'static str, &'static [(&'static str, u64)])> + '_ {
+    prime_definitions().iter()
+        .filter(move |definition| definition.2.iter().any(|(id, _)| {
+            owned.contains(*id) || (!id.ends_with("Blueprint") && owned.contains(&format!("{id}Blueprint")))
+        }))
+        .map(|definition| (definition.0, definition.2.as_slice()))
+}
+
+pub(crate) fn prime_sets(inventory: &Inventory, pending: &BTreeMap<String, u64>) -> Vec<PrimeSet> {
+    collect_sets(inventory, false, pending)
 }
 
 pub(crate) fn incomplete_sets(inventory: &Inventory) -> Vec<PrimeSet> {
-    collect_sets(inventory, true)
+    collect_sets(inventory, true, &pending_blueprints(inventory))
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -125,21 +191,36 @@ pub(crate) struct MasteryParts {
     pub(crate) total: usize,
 }
 
+type ComponentList = (&'static str, Vec<(&'static str, u64)>);
+static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
+        .expect("catalogue des composants de maîtrise")
+});
+
+// Only the crafted product contributes to the "built" counter. Knowing a
+// blueprint/product link does not imply a recipe is available to build it.
+fn mastery_product<'a>(id: &str, recipes: Option<&'a RecipeBook>) -> Option<&'a str> {
+    recipes.and_then(|book| book.get(id)).map(|recipe| recipe.product.as_str())
+        .or_else(|| crate::equipment_catalog::active()?.prime_products.get(id).map(String::as_str))
+}
+
 pub(crate) fn mastery_parts(
     inventory: &Inventory,
     recipes: Option<&RecipeBook>,
 ) -> BTreeMap<&'static str, MasteryParts> {
-    type ComponentList = (&'static str, Vec<(&'static str, u64)>);
-    static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
-            .expect("catalogue des composants de maîtrise")
-    });
     let stock = stock_by_item(&inventory.rows);
-    let rows = ALL_DEFINITIONS
+    let all = all_definitions();
+    let projected;
+    let components = if let Some(graph) = crate::equipment_catalog::active() {
+        projected = graph.mastery_parts.iter().filter(|(root,_)| !all.contains_key(root.as_str()))
+            .map(|(root,parts)| (root.as_str(), parts.iter().map(|(id,n)| (id.as_str(),*n)).collect())).collect::<Vec<ComponentList>>();
+        &projected
+    } else { &*COMPONENTS };
+    let rows = all
         .values()
         .map(|Definition(root, _, parts, _)| (*root, parts.as_slice()))
-        .chain(COMPONENTS.iter().map(|(root, parts)| (*root, parts.as_slice())));
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+        .chain(components.iter().map(|(root, parts)| (*root, parts.as_slice())));
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     let equipment_ids = rows.clone().flat_map(|(_, parts)| parts.iter())
         .map(|&(id, _)| id)
         .filter(|id| is_equipment_part(id, &masterable));
@@ -171,7 +252,7 @@ pub(crate) fn mastery_parts(
             collection_owned: 0, built: 0, craftable: craftable_output.as_ref().map(|_| 0), total: 0,
         };
         for &(part, required) in components {
-            let product = recipes.and_then(|book| book.get(part)).map(|recipe| recipe.product.as_str());
+            let product = mastery_product(part, recipes);
             let crafted = product.filter(|&id| id != part && id != root).and_then(|id| stock.get(id).copied());
             let held = equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
                 if part.ends_with("Blueprint") { 0 } else { stock.get(part).copied().unwrap_or_default() }
@@ -197,42 +278,48 @@ pub(crate) fn mastery_parts(
     }).collect()
 }
 
+pub(crate) fn has_mastery_set(id: &str) -> bool {
+    all_definitions().contains_key(id)
+}
+
 pub(crate) fn missing_mastery_set_parts<'a>(
     inventory: &'a Inventory,
     eligible: &'a BTreeSet<&'a str>,
     recipes: Option<&'a RecipeBook>,
+    market_sets: &'a [(&'static str, &'static str, MissingParts)],
 ) -> impl Iterator<Item = (&'static str, &'static str, MissingParts)> + 'a {
     let stock = stock_by_item(&inventory.rows);
     let pending = pending_blueprints(inventory);
-    let definitions = eligible.iter().filter_map(|id| ALL_DEFINITIONS.get(id).copied());
+    let definitions = eligible.iter().filter_map(|id| all_definitions().get(id).copied());
     let equipment = sellable_equipment(inventory.snapshot(), equipment_part_ids(definitions.clone()));
-    definitions.filter_map(move |definition| {
-        let Definition(id, category, components, _) = definition;
-        let missing = components
-            .iter()
-            .filter_map(|&(id, required)| {
-                let crafted = recipes
-                    .and_then(|book| book.get(id))
-                    .filter(|recipe| recipe.product != id && recipe.product != definition.0)
-                    .and_then(|recipe| stock.get(recipe.product.as_str()).copied())
-                    .unwrap_or_default();
-                let available = equipment
-                    .get(id)
-                    .copied()
-                    .unwrap_or_else(|| part_owned(id, &stock, &pending));
-                let in_foundry = pending.get(id).copied().unwrap_or_default();
-                let unfilled = required.saturating_sub(available.saturating_add(crafted).saturating_add(in_foundry));
-                (unfilled > 0).then_some((id, unfilled))
-            })
-            .collect::<MissingParts>();
-        (!missing.is_empty()).then_some((*id, *category, missing))
-    })
+    definitions.map(|d| (d.0, d.1, &d.2))
+        .chain(market_sets.iter().map(|(id, category, parts)| (*id, *category, parts)))
+        .map(move |(root, category, components)| {
+            let missing = components
+                .iter()
+                .filter_map(|&(id, required)| {
+                    let crafted = mastery_product(id, recipes)
+                        .or_else(|| crate::item_catalog::bundled_product(id))
+                        .filter(|&product| product != id && product != root)
+                        .and_then(|product| stock.get(product).copied())
+                        .unwrap_or_default();
+                    let available = equipment
+                        .get(id)
+                        .copied()
+                        .unwrap_or_else(|| part_owned(id, &stock, &pending));
+                    let in_foundry = pending.get(id).copied().unwrap_or_default();
+                    let unfilled = required.saturating_sub(available.saturating_add(crafted).saturating_add(in_foundry));
+                    (unfilled > 0).then_some((id, unfilled))
+                })
+                .collect::<MissingParts>();
+            (root, category, missing)
+        })
 }
 
 fn equipment_part_ids<'a>(
     definitions: impl Iterator<Item = &'a Definition> + 'a,
 ) -> impl Iterator<Item = &'static str> + 'a {
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     definitions
         .flat_map(|definition| &definition.2)
         .map(|&(id, _)| id)
@@ -243,7 +330,7 @@ fn is_equipment_part(id: &str, masterable: &BTreeSet<&str>) -> bool {
     masterable.contains(id) || id.contains("/SentinelPowersuits/") || id.contains("/SentinelWeapons/")
 }
 
-fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
+pub(crate) fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
     wfhelper_rust::foundry::pending_orders(inventory.snapshot())
         .into_iter()
         .fold(BTreeMap::<String, u64>::new(), |mut counts, order| {
@@ -252,23 +339,18 @@ fn pending_blueprints(inventory: &Inventory) -> BTreeMap<String, u64> {
         })
 }
 
-fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
+fn collect_sets(inventory: &Inventory, incomplete_only: bool, pending: &BTreeMap<String, u64>) -> Vec<PrimeSet> {
     if inventory.modified().is_none() {
         return Vec::new();
     }
     let stock = stock_by_item(&inventory.rows);
-    let pending = pending_blueprints(inventory);
-    let mut definitions: BTreeMap<_, _> = DEFINITIONS
+    let mut definitions: BTreeMap<_, _> = prime_definitions()
         .iter()
         .map(|definition| (definition.0, definition))
         .collect();
     let equipment = incomplete_only.then(|| {
-        definitions.extend(
-            MASTERY_DEFINITIONS
-                .iter()
-                .map(|definition| (definition.0, definition)),
-        );
-        sellable_equipment(inventory.snapshot(), equipment_part_ids(MASTERY_DEFINITIONS.iter()))
+        definitions.extend(all_definitions());
+        sellable_equipment(inventory.snapshot(), equipment_part_ids(all_definitions().values().copied()))
     });
     definitions
         .into_values()
@@ -276,7 +358,7 @@ fn collect_sets(inventory: &Inventory, incomplete_only: bool) -> Vec<PrimeSet> {
             set_view(
                 definition,
                 &stock,
-                &pending,
+                pending,
                 equipment.as_ref(),
                 incomplete_only,
             )
@@ -364,6 +446,55 @@ fn part_owned(id: &str, stock: &BTreeMap<&str, u64>, pending: &BTreeMap<String, 
     count.max(alias_count.saturating_sub(pending.get(alias.as_str()).copied().unwrap_or_default()))
 }
 
+pub(crate) struct RewardSetProgress<'a> {
+    stock: BTreeMap<&'a str, u64>,
+    pending: BTreeMap<String, u64>,
+}
+
+impl<'a> RewardSetProgress<'a> {
+    pub(crate) fn new(inventory: &'a Inventory) -> Self {
+        Self {
+            stock: stock_by_item(&inventory.rows),
+            pending: pending_blueprints(inventory),
+        }
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<([u64; 2], [u64; 2])> {
+        type Parents = std::sync::OnceLock<BTreeMap<&'static str, Option<&'static Definition>>>;
+        static PARENTS: [Parents;2] = [const {Parents::new()};2];
+        let parents = PARENTS[usize::from(crate::equipment_catalog::active().is_some())].get_or_init(|| {
+                let mut parents = BTreeMap::new();
+                for definition in prime_definitions() {
+                    if definition.2.len() < 2 { continue; }
+                    for &(part, _) in &definition.2 {
+                        parents.entry(part).and_modify(|parent| *parent = None).or_insert(Some(definition));
+                    }
+                }
+                parents
+            });
+        let aliases = crate::reward_aliases(id);
+        let mut matches = std::iter::once(id).chain(aliases.iter().flatten().map(String::as_str))
+            .filter_map(|variant| parents.get_key_value(variant));
+        let (&part, definition) = matches.next()?;
+        // Never attach a part to an arbitrary parent if the catalog disagrees.
+        let definition = *definition.as_ref()?;
+        if matches.any(|(_, other)| !other.is_some_and(|other| other.0 == definition.0)) {
+            return None;
+        }
+        let mut amount = [0, 0];
+        let mut set = [0_u64, 0_u64];
+        for &(piece, required) in &definition.2 {
+            let count = part_owned(piece, &self.stock, &self.pending);
+            set[0] = set[0].saturating_add(count.min(required));
+            set[1] = set[1].saturating_add(required);
+            if piece == part {
+                amount = [count, required];
+            }
+        }
+        Some((amount, set))
+    }
+}
+
 fn set_view(
     definition: &Definition,
     stock: &BTreeMap<&str, u64>,
@@ -417,6 +548,26 @@ fn set_view(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reward_progress_resolves_exact_prime_parts_and_does_not_count_mirrored_or_surplus_stock() {
+        let barrel = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let alias = format!("{barrel}Blueprint");
+        let receiver = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiver";
+        let rows = vec![
+            ("Recipes".into(), alias.clone(), 2),
+            ("MiscItems".into(), barrel.into(), 2),
+            ("MiscItems".into(), receiver.into(), 1),
+        ];
+        let mut inventory = Inventory::default();
+        inventory.rows = rows;
+        let progress = RewardSetProgress::new(&inventory);
+        assert_eq!(progress.get(&alias), Some(([2, 1], [2, 4])));
+        assert_eq!(progress.get(crate::FORMA_BLUEPRINT), None);
+        let empty_inventory = Inventory::default();
+        let empty = RewardSetProgress::new(&empty_inventory);
+        assert_eq!(empty.get(barrel), Some(([0, 1], [0, 4])));
+    }
 
     #[test]
     fn mastery_parts_cover_standard_equipment_without_counting_raw_resources_or_blueprints() {
@@ -514,7 +665,7 @@ mod tests {
             .parts
             .iter()
             .any(|entry| entry.id == part && entry.owned == "1"));
-        assert!(prime_sets(&inventory).iter().all(|row| row.id != root));
+        assert!(prime_sets(&inventory, &pending_blueprints(&inventory)).iter().all(|row| row.id != root));
     }
 
     #[test]

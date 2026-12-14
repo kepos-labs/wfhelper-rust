@@ -111,6 +111,8 @@ jobs:
           }
 
           Install-Setup $setup 'install'
+          $installedBytes = (Get-ChildItem -LiteralPath $installDir -File -Recurse -Force | Measure-Object -Property Length -Sum).Sum
+          Write-Host "NSIS installed files ($setupVersion): $installedBytes bytes. Installer: $((Get-Item -LiteralPath $setup).Length) bytes."
           Test-NotificationIdentity
           # Windows PowerShell 5.1 can project the built-in WinRT toast API.
           & powershell.exe -NoProfile -NonInteractive -File scripts/smoke-windows-notification.ps1 `
@@ -133,34 +135,69 @@ jobs:
             $upgradeSetup = $candidates[0].FullName
           }
 
-          $previous = Join-Path $env:RUNNER_TEMP 'WFHelper-Rust-0.1.0-windows-x64-setup.exe'
-          $previousUrl = 'https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v0.1.0/WFHelper-Rust-0.1.0-windows-x64-setup.exe'
-          Invoke-WebRequest -Uri $previousUrl -OutFile $previous
-          if ((Get-FileHash -LiteralPath $previous).Hash -ne '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849') {
-            throw 'The downloaded 0.1.0 installer does not match the published SHA-256.'
-          }
-          Install-Setup $previous 'install from public release'
-          $previousExeHash = (Get-FileHash -LiteralPath $app).Hash
+          $publicInstallers = @(
+            @{ Version = '0.1.0'; Sha256 = '99c4aec0198e6fcf634978355ae956809a64eaea0d2b356e2cdfa567f8eea849' }
+            @{ Version = '0.1.1'; Sha256 = 'df2d53560fd7a2c4ef477a5348dac8dc196ecc5ef911420c6e81f22b7c5df7fd' }
+            @{ Version = '0.1.5'; Sha256 = '4f9bd439c1353fe3dad0dfebb50e2532c0a52c936f96f17fe11a61b22c83768d' }
+            @{ Version = '0.1.6'; Sha256 = '126c7c986ebf1587d5bba7f62439ed239fa2054d074a1a9cc28e9fab73dd482a' }
+          )
           $configDir = Join-Path $env:APPDATA 'lab.kepos.wfhelper'
           $preference = Join-Path $configDir 'inventory-source.json'
-          New-Item -ItemType Directory -Force -Path $configDir | Out-Null
-          '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
-          $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
+          $ledger = Join-Path $configDir 'trade-ledger.json'
+          $ledgerFixture = (Resolve-Path 'scripts/fixtures/upgrade-trade-ledger.json').Path
+          foreach ($baseline in $publicInstallers) {
+            $version = $baseline.Version
+            $asset = "WFHelper-Rust-$version-windows-x64-setup.exe"
+            $previous = Join-Path $env:RUNNER_TEMP $asset
+            $previousUrl = "https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v$version/$asset"
+            Invoke-WebRequest -Uri $previousUrl -OutFile $previous
+            if ((Get-FileHash -LiteralPath $previous).Hash -ne $baseline.Sha256) {
+              throw "The downloaded $version installer does not match the published SHA-256."
+            }
+            Install-Setup $previous "install public $version"
+            $previousExeHash = (Get-FileHash -LiteralPath $app).Hash
+            New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+            '{"disabled":true}' | Set-Content -LiteralPath $preference -Encoding utf8
+            $preferenceHash = (Get-FileHash -LiteralPath $preference).Hash
+            Copy-Item -LiteralPath $ledgerFixture -Destination $ledger
+            $ledgerHash = (Get-FileHash -LiteralPath $ledger).Hash
 
-          Install-Setup $upgradeSetup 'upgrade from 0.1.0'
-          if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
-            throw 'The upgrade left the original executable in place.'
+            Install-Setup $upgradeSetup "upgrade from $version"
+            if ((Get-FileHash -LiteralPath $app).Hash -eq $previousExeHash) {
+              throw "The upgrade from $version left the original executable in place."
+            }
+            if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
+              throw "The upgrade from $version changed the saved inventory preference."
+            }
+            if (!(Test-Path -LiteralPath $ledger) -or (Get-FileHash -LiteralPath $ledger).Hash -ne $ledgerHash) {
+              throw "The upgrade from $version changed the saved trade ledger."
+            }
+            Write-Host "NSIS replaced public $version with the candidate and preserved the inventory preference and trade ledger."
+            $env:WFHELPER_SMOKE_UPGRADE_LEDGER = 'true'
+            try {
+              node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+              if ($LASTEXITCODE -ne 0) { throw "The ledger preserved from $version did not render the expected FIFO totals." }
+            } finally {
+              Remove-Item Env:WFHELPER_SMOKE_UPGRADE_LEDGER -ErrorAction SilentlyContinue
+            }
+            if ((Get-FileHash -LiteralPath $ledger).Hash -ne $ledgerHash) {
+              throw "Reading the ledger after upgrading from $version changed its contents."
+            }
+            if ($version -ne $publicInstallers[-1].Version) { Uninstall-Setup }
           }
-          if (!(Test-Path -LiteralPath $preference) -or (Get-FileHash -LiteralPath $preference).Hash -ne $preferenceHash) {
-            throw 'The upgrade changed the saved inventory preference.'
-          }
-          Write-Host 'NSIS upgraded the public 0.1.0 release and preserved the inventory preference.'
           $env:WFHELPER_SMOKE_MASTERY_CACHE = 'true'
           try {
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows Mastery offline cache validation failed.' }
           } finally {
             Remove-Item Env:WFHELPER_SMOKE_MASTERY_CACHE -ErrorAction SilentlyContinue
+          }
+          $env:WFHELPER_SMOKE_MANAGED_HELPER = 'true'
+          try {
+            node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows managed helper download or inventory tracking failed.' }
+          } finally {
+            Remove-Item Env:WFHELPER_SMOKE_MANAGED_HELPER -ErrorAction SilentlyContinue
           }
           node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows inventory or World workspace validation failed.' }
@@ -187,6 +224,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not generate the isolated fixture server certificate.' }
           $thumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($root).Thumbprint
           $proxy = $null
+          $oldAllProxy = $env:ALL_PROXY
           $oldHttpsProxy = $env:HTTPS_PROXY
           $oldNoProxy = $env:NO_PROXY
           try {
@@ -200,7 +238,10 @@ jobs:
             }
             $env:WFHELPER_SMOKE_BARO_MARKER = 'WFHelper-Baro-' + [Guid]::NewGuid().ToString('N')
             $env:WFHELPER_SMOKE_WORLD_FIXTURE = $fixture
+            $proxyOutput = Join-Path $fixture 'proxy-output.log'
+            $proxyErrors = Join-Path $fixture 'proxy-errors.log'
             $proxy = Start-Process -FilePath (Get-Command python.exe).Source -WindowStyle Hidden -PassThru `
+              -RedirectStandardOutput $proxyOutput -RedirectStandardError $proxyErrors `
               -ArgumentList @('scripts/smoke-world-notification-fixture.py', ('"{0}"' -f $fixture), $env:WFHELPER_SMOKE_BARO_MARKER)
             $portFile = Join-Path $fixture 'proxy-port'
             $deadline = [DateTime]::UtcNow.AddSeconds(12)
@@ -209,12 +250,48 @@ jobs:
             }
             if ($proxy.HasExited -or !(Test-Path -LiteralPath $portFile)) { throw 'The loopback World fixture did not start.' }
             $port = [int](Get-Content -LiteralPath $portFile -Raw)
+            if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid loopback World fixture port.' }
             $env:HTTPS_PROXY = "http://127.0.0.1:$port"
+            # ureq checks ALL_PROXY before HTTPS_PROXY.
+            $env:ALL_PROXY = $env:HTTPS_PROXY
             $env:NO_PROXY = 'localhost,127.0.0.1'
+            # The disposable CA publishes no revocation service. Verify its chain
+            # and the endpoint name in an isolated TLS context for this probe.
+            $fixtureJson = @'
+          import http.client
+          import ssl
+          import sys
+
+          port, ca = sys.argv[1:]
+          host = "api.warframestat.us"
+          context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+          context.load_verify_locations(cafile=ca)
+          connection = http.client.HTTPSConnection("127.0.0.1", int(port), context=context, timeout=10)
+          connection.set_tunnel(host, 443)
+          try:
+              connection.request("GET", "/pc")
+              response = connection.getresponse()
+              if response.status != 200:
+                  raise SystemExit(f"World fixture returned HTTP {response.status}")
+              print(response.read().decode("utf-8"))
+          finally:
+              connection.close()
+          '@ | & python.exe - $port $root
+            if ($LASTEXITCODE -ne 0 -or ($fixtureJson | ConvertFrom-Json).voidTrader.location -ne $env:WFHELPER_SMOKE_BARO_MARKER) {
+              throw 'The verified HTTPS fixture did not return the expected Baro visit.'
+            }
             Write-Host 'Checking installed Windows Codex and Baro, Cetus and Varzia notifications with loopback fixtures.'
             node scripts/smoke-windows-inventory.mjs $app $appManifest.identifier
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows World or Codex validation failed.' }
+          } catch {
+            foreach ($file in @($proxyOutput, $proxyErrors)) {
+              if ($file -and (Test-Path -LiteralPath $file)) {
+                Get-Content -LiteralPath $file -Tail 30
+              }
+            }
+            throw
           } finally {
+            $env:ALL_PROXY = $oldAllProxy
             $env:HTTPS_PROXY = $oldHttpsProxy
             $env:NO_PROXY = $oldNoProxy
             Remove-Item Env:WFHELPER_SMOKE_BARO_MARKER -ErrorAction SilentlyContinue

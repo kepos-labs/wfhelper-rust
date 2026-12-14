@@ -35,6 +35,21 @@ test('one visible feed refreshes after two minutes without notification preferen
   assert.equal(latest.busy, false);
 });
 
+test('a late catalogue replaces bundled Varzia packs even during the first World request', async () => {
+  let latest, finish;
+  const first = new Promise(resolve => { finish = resolve; });
+  let calls = 0;
+  const refresh = createWorldRefresh(() => ++calls === 1 ? first : { catalogReady: true, packs: 5 },
+    update => { latest = update.data; });
+  refresh(false);
+  const ready = refresh.catalogReady();
+  finish({ catalogReady: false, packs: 2 });
+  await ready;
+  assert.equal(latest.packs, 5);
+  await refresh.catalogReady();
+  assert.equal(calls, 2);
+});
+
 test('a failed refresh reports the error, retains the last feed and retries', async () => {
   let time = 0;
   let latest;

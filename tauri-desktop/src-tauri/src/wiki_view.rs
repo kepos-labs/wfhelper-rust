@@ -1,4 +1,3 @@
-use crate::fetch_bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -10,12 +9,13 @@ use wfhelper_rust::drops::{self, DropKind, DropRow, DropTable, SearchMode};
 #[path = "wiki_codex.rs"]
 mod codex;
 
-const DROP_TABLES: &str = "https://drops.warframestat.us/data/all.json";
+#[path = "wiki_cache.rs"]
+mod cache;
+pub(crate) use cache::WikiCatalog;
 const PAGE_SIZE: usize = 60;
 const VEILBREAKER_SOURCE: &str = "https://www.warframe.com/en/patch-notes/pc/35-0-0";
-const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
-    include_str!("wiki_items.tsv")
+    let mut aliases: Vec<_> = include_str!("wiki_items.tsv")
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
@@ -25,7 +25,26 @@ static ITEM_NAMES: LazyLock<Vec<ItemAlias<'static>>> = LazyLock::new(|| {
                 parent: fields.next().filter(|value| !value.is_empty()),
             })
         })
-        .collect()
+        .collect();
+    // Include missing blueprint aliases from the same product join as the UI.
+    // Keep established aliases and leave collisions to exact_alias.
+    let known: HashSet<_> = aliases.iter().map(|alias| alias.id).collect();
+    for (id, name) in BLUEPRINT_NAMES.iter() {
+        if !known.contains(id) {
+            aliases.push(ItemAlias { name, id, parent: None });
+        }
+    }
+    aliases.sort_unstable_by_key(|alias| alias.name);
+    aliases
+});
+
+static BLUEPRINT_NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
+    let labels = crate::item_catalog::ItemNames::new("en").display_names();
+    include_str!("item_catalog/blueprint-products.tsv").lines().filter_map(|line| {
+        let (id, _) = line.split_once('\t')?;
+        let name = labels.get(id)?.trim().to_lowercase();
+        name.ends_with(" blueprint").then_some((id, name))
+    }).collect()
 });
 
 static NAMES_BY_ID: LazyLock<BTreeMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
@@ -108,15 +127,11 @@ fn item_links(app: &tauri::AppHandle, query: &str) -> Option<ItemLinks<'static>>
         .any(|(_, row_id, count)| row_id == id && *count > 0)
         .then(|| target(id));
     let mastery_id = parent.unwrap_or(id);
-    let mastery = MASTERABLE_IDS
-        .lines()
+    let mastery = crate::equipment_catalog::ids()
         .any(|row| row == mastery_id)
         .then(|| target(mastery_id));
     (inventory.is_some() || mastery.is_some()).then_some(ItemLinks { inventory, mastery })
 }
-
-#[derive(Default)]
-pub(crate) struct WikiCatalog(Option<(DropTable, RelicTables)>);
 
 type RelicTables = BTreeMap<String, BTreeMap<Refinement, Vec<RelicReward>>>;
 
@@ -177,6 +192,7 @@ pub(crate) enum Mode {
     Item,
     Place,
     Enemy,
+    Spawn,
     Parent,
 }
 
@@ -198,11 +214,15 @@ struct Row<'a> {
 
 #[derive(Serialize)]
 struct Page<'a> {
+    blueprint_source: bool,
+    stale: bool,
+    checked_at: Option<u64>,
     rows: Vec<Row<'a>>,
     total: usize,
     page: usize,
     pages: usize,
     enemy: Option<&'a codex::Enemy>,
+    spawn_nodes: Vec<&'a codex::SpawnNode>,
     relic: Option<&'a BTreeMap<Refinement, Vec<RelicReward>>>,
     has_relic_sources: bool,
     item_links: Option<ItemLinks<'a>>,
@@ -268,6 +288,16 @@ fn source_query<'a>(table: &DropTable, display_name: &'a str, id: &str) -> &'a s
         .unwrap_or_default()
 }
 
+// Match EnemyDetailModal before pagination so variants cannot displace the named enemy.
+fn order_codex_drops(rows: &mut [&DropRow], query: &str) {
+    let name = query.trim();
+    rows.sort_by(|a, b| {
+        let exact = |row: &DropRow| row.place.trim().eq_ignore_ascii_case(name);
+        exact(b).cmp(&exact(a))
+            .then_with(|| b.chance.unwrap_or_default().total_cmp(&a.chance.unwrap_or_default()))
+    });
+}
+
 #[tauri::command]
 pub(crate) async fn wiki_search(
     app: tauri::AppHandle,
@@ -278,10 +308,13 @@ pub(crate) async fn wiki_search(
     exact: Option<bool>,
     item_id: Option<String>,
     owned_relic_sources: Option<Vec<String>>,
+    codex_order: Option<bool>,
+    component: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     // This relation is bundled metadata. Return it before taking the drop
     // catalogue lock or fetching the public tables.
     let mode = match mode {
+        Mode::Spawn => return Ok(codex::spawn_panel(&query)),
         Mode::Parent => {
             return Ok(serde_json::json!({
                 "item_parent": item_id.as_deref().and_then(sacrifice_parent),
@@ -297,21 +330,28 @@ pub(crate) async fn wiki_search(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Mutex<WikiCatalog>>();
         let mut state = state.lock().map_err(|error| error.to_string())?;
-        if reload || state.0.is_none() {
-            let bytes = fetch_bytes(DROP_TABLES, 32 * 1024 * 1024)?;
-            let json = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            let mut catalog = drops::parse(&json)?;
-            drops::add_bundled_sources(&mut catalog)?;
-            state.0 = Some((catalog, relic_tables(&json)));
-        }
-        let (table, relics) = state.0.as_ref().ok_or("Catalogue indisponible.")?;
-        let query = if mode == SearchMode::Item && exact == Some(true) {
+        let directory = app.path().app_cache_dir().ok();
+        let cached = state.get(directory.as_deref(), reload)?;
+        let (table, relics) = (&cached.table, &cached.relics);
+        let mut query = if mode == SearchMode::Item && exact == Some(true) {
             item_id
                 .as_deref()
                 .map_or(query.as_str(), |id| source_query(table, &query, id))
         } else {
             query.as_str()
         };
+        let mut blueprint_source = false;
+        if component == Some(true) && mode == SearchMode::Item && exact == Some(true) && query.is_empty() {
+            if let Some(id) = item_id.as_deref() {
+                let library = app.state::<Mutex<crate::Library>>();
+                let library = library.lock().map_err(|error| error.to_string())?;
+                let keys = crate::item_catalog::component_blueprints(id, library.recipes.as_ref());
+                if let [key] = keys.as_slice() {
+                    query = source_query(table, "", key);
+                    blueprint_source = !query.is_empty();
+                }
+            }
+        }
         let mut result = if exact.unwrap_or(false) {
             table.detail(query, mode)
         } else {
@@ -321,6 +361,9 @@ pub(crate) async fn wiki_search(
             if let Some(owned) = owned_relic_sources.as_deref() {
                 prioritize_owned_relic_sources(&mut result.rows, owned);
             }
+        }
+        if mode == SearchMode::Place && codex_order == Some(true) {
+            order_codex_drops(&mut result.rows, query);
         }
         let enemy = (mode == SearchMode::Enemy)
             .then(|| codex::enemy(query))
@@ -340,11 +383,15 @@ pub(crate) async fn wiki_search(
             .map(|row| row_detail(row, relics))
             .collect();
         serde_json::to_value(Page {
+            blueprint_source,
+            stale: cached.stale,
+            checked_at: cached.checked_at,
             rows,
             total: result.total,
             page,
             pages,
             enemy,
+            spawn_nodes: codex::spawn_nodes(query, mode),
             relic,
             has_relic_sources,
             item_links: if mode == SearchMode::Item && exact == Some(true) {
@@ -424,7 +471,9 @@ fn wiki_destination(
     }
     let canonical = wfhelper_rust::syndicates::sacrifice_name(id).or_else(|| {
         let [name] = NAMES_BY_ID.get(id)?.as_slice() else { return None };
-        Some(*name)
+        // The lookup index uses lowercase aliases. Keep the display spelling
+        // when it is already the same canonical title.
+        Some(if name.eq_ignore_ascii_case(title) { title } else { *name })
     });
     // MediaWiki's automatic title match redirects to the article when available
     // and falls back to search for catalog labels without a dedicated page.
@@ -504,6 +553,11 @@ mod tests {
             wiki_destination("Schéma · Keratinos - Lames", None, false, Some(blades)),
             Ok(wiki_url("Keratinos Blades Blueprint")),
         );
+        let parent = sacrifice_parent(blades).unwrap();
+        assert_eq!(
+            wiki_destination(parent.name, None, false, Some(parent.id)),
+            Ok(wiki_url("Keratinos")),
+        );
         assert_eq!(
             wiki_destination("Catalyseur Orokin", None, false, Some(gallium)),
             Ok(wiki_url("Gallium")),
@@ -530,6 +584,17 @@ mod tests {
             wiki_destination("Helminth Archon Shard Segment Blueprint", Some("Veilbreaker"), false, Some(catalyst)),
             Ok(VEILBREAKER_SOURCE.into()),
         );
+    }
+
+    #[test]
+    fn codex_orders_exact_enemy_drops_ahead_of_more_common_variants() {
+        let table = drops::parse(&json!({"enemyModTables":[
+            {"enemyName":"Butcher Eximus","mods":[{"modName":"Gamma","chance":33}]},
+            {"enemyName":"Butcher","mods":[{"modName":"Beta","chance":0.2},{"modName":"Alpha","chance":2.5}]}
+        ]})).unwrap();
+        let mut rows = table.search("butcher", SearchMode::Place, usize::MAX).rows;
+        order_codex_drops(&mut rows, "butcher");
+        assert_eq!(rows.iter().map(|row| row.item.as_str()).collect::<Vec<_>>(), ["Alpha", "Beta", "Gamma"]);
     }
 
     #[test]
@@ -574,6 +639,19 @@ mod tests {
         let blade = table.detail("Agkuza Blade", SearchMode::Item);
         let payload = serde_json::to_value(row_detail(blade.rows[0], &RelicTables::new())).unwrap();
         assert_eq!(payload.get("standing"), Some(&serde_json::Value::Null));
+    }
+
+    #[test]
+    fn component_blueprints_find_dojo_research_even_with_a_generic_label() {
+        let mut table = DropTable::default();
+        drops::add_bundled_sources(&mut table).unwrap();
+        for (part, english) in [("Chassis", "chassis"), ("Helmet", "neuroptics"), ("Systems", "systems")] {
+            let id = format!("/Lotus/Types/Recipes/WarframeRecipes/Yareli{part}Blueprint");
+            let query = source_query(&table, "Schéma", &id);
+            assert_eq!(query, format!("yareli {english} blueprint"));
+            assert_eq!(table.detail(query, SearchMode::Item).rows[0].place, "Ventkids' Bash Lab");
+            assert_eq!(wiki_destination("Blueprint", None, false, Some(&id)), Ok(wiki_url(query)));
+        }
     }
 
     #[test]

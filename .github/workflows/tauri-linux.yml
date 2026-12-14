@@ -49,6 +49,7 @@ jobs:
           cargo test --locked --manifest-path ../rust-desktop/Cargo.toml --lib
           npm run build
           cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          cargo check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Build Debian and AppImage packages
         run: npm run tauri build -- --ci --no-sign -- --locked
       - uses: actions/upload-artifact@v4
@@ -62,7 +63,7 @@ jobs:
   launch:
     needs: package
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -72,8 +73,9 @@ jobs:
       - name: Install display tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst
+          sudo apt-get install -y xvfb xauth xdotool openbox wmctrl libegl1 dbus-x11 at-spi2-core python3-pyatspi dunst
       - name: Open each packaged application in a virtual display
+        id: open-packages
         shell: bash
         run: |
           shopt -s nullglob globstar
@@ -125,6 +127,12 @@ jobs:
             fi
           done
           sudo apt-get install -y "$deb"
+          python3 - "$(dpkg-deb --field "$deb" Package)" "$deb" "${images[0]}" <<'PY'
+          import os, subprocess, sys
+          files = subprocess.check_output(["dpkg-query", "-L", sys.argv[1]], text=True).splitlines()
+          size = sum(os.stat(path).st_size for path in files if os.path.isfile(path) and not os.path.islink(path))
+          print(f"DEB installed files: {size} bytes. DEB: {os.path.getsize(sys.argv[2])} bytes. AppImage: {os.path.getsize(sys.argv[3])} bytes.")
+          PY
           check_window "$test_root/deb-profile" /usr/bin/wfhelper-tauri
 
       - name: Verify standing pools without a mastery rank
@@ -138,7 +146,15 @@ jobs:
           fi
           smoketest="$PWD/tauri-desktop/scripts/smoke-linux-syndicate-pools.py"
           for executable in /usr/bin/wfhelper-tauri "$(realpath "${images[0]}")"; do
-            xvfb-run -a dbus-run-session -- /usr/bin/python3 "$smoketest" "$executable"
+            for attempt in 1 2 3; do
+              if xvfb-run -a -e /dev/stderr dbus-run-session -- /usr/bin/python3 "$smoketest" "$executable"; then
+                break
+              else
+                result=$?
+              fi
+              if [[ "$result" != 75 || "$attempt" == 3 ]]; then exit "$result"; fi
+              echo "Packaged process exited before opening GTK; retrying on a fresh display ($attempt/3)." >&2
+            done
           done
 
       - name: Deliver a scheduled Arbitration reminder to the desktop
@@ -192,9 +208,15 @@ jobs:
           echo 'The packaged app delivered one Arbitration reminder to the Linux notification service.'
           BASH
 
-      - name: Deliver a scheduled World reminder to the desktop
+      - name: Verify the World reminder, Wiki routing and manual Codex
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
+          shopt -s nullglob globstar
+          images=(packages/**/*.AppImage)
+          test "${#images[@]}" -eq 1
+          image=$(realpath "${images[0]}")
+          chmod +x "$image"
           test_root=$(mktemp -d)
           trap 'rm -rf -- "$test_root"' EXIT
           mkdir -p "$test_root/config" "$test_root/data" "$test_root/cache"
@@ -202,16 +224,24 @@ jobs:
             -keyout "$test_root/ca.key" -out "$test_root/ca.crt" 2>/dev/null
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=api.warframestat.us' \
             -keyout "$test_root/server.key" -out "$test_root/server.csr" 2>/dev/null
-          printf 'subjectAltName=DNS:api.warframestat.us\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
+          printf 'subjectAltName=DNS:api.warframestat.us,DNS:drops.warframestat.us,DNS:api.warframe.com\nextendedKeyUsage=serverAuth\n' > "$test_root/server.ext"
           openssl x509 -req -in "$test_root/server.csr" -CA "$test_root/ca.crt" -CAkey "$test_root/ca.key" \
             -CAcreateserial -days 1 -extfile "$test_root/server.ext" -out "$test_root/server.crt"
 
           XDG_CONFIG_HOME="$test_root/config" XDG_DATA_HOME="$test_root/data" XDG_CACHE_HOME="$test_root/cache" \
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$test_root" <<'BASH'
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$test_root" "$image" <<'BASH'
           root=$1
+          image=$2
           proxy='' monitor='' app=''
+          stop_app() {
+            if [[ -z "$app" ]]; then return; fi
+            kill -TERM -- "-$app" 2>/dev/null || true
+            wait "$app" || [[ $? == 143 ]]
+            app=''
+          }
           stop_processes() {
-            for pid in "$app" "$monitor" "$proxy"; do
+            stop_app
+            for pid in "$monitor" "$proxy"; do
               if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
             done
           }
@@ -224,6 +254,11 @@ jobs:
             sleep 0.1
           done
           port=$(cat "$root/proxy-port")
+          curl --silent --show-error --fail --max-time 10 --noproxy '' \
+            --proxy "http://127.0.0.1:$port" --cacert "$root/ca.crt" \
+            'https://api.warframe.com/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567' \
+            | python3 -c 'import json, sys; assert [row["scans"] for row in json.load(sys.stdin)["Stats"]["Scans"]] == [11, 2]'
+          echo 'Codex fixture preflight verified the TLS tunnel and both scan counts.'
           timeout 10 gdbus call --session --dest org.freedesktop.Notifications \
             --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation
           gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
@@ -236,31 +271,114 @@ jobs:
             sleep 0.1
           done
           grep -Fq 'NameAcquired' "$log"
-          # The test CA and loopback proxy are scoped to this process. The proxy serves only WFCD's /pc.
+          # The test CA and proxy serve only synthetic World, drop and Codex data.
           HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
-            /usr/bin/wfhelper-tauri &
+            setsid /usr/bin/wfhelper-tauri &
           app=$!
-          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification
-          for ((attempt=0; attempt<80; attempt++)); do
-            if grep -Fq 'Relais test CI Monde' "$log"; then break; fi
-            kill -0 "$app"
-            sleep 0.25
-          done
-          grep -Fq 'Départ de Baro Ki’Teer' "$log"
-          grep -Fq 'Relais test CI Monde · dans ' "$log"
-          ledger="$root/config/lab.kepos.wfhelper/world-expirations.json"
-          python3 - "$ledger" <<'PY'
+          result=0
+          verify_world_reminder() {
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification || return 1
+            for ((attempt=0; attempt<80; attempt++)); do
+              if grep -Fq 'Relais test CI Monde' "$log"; then break; fi
+              kill -0 "$app" || return 1
+              sleep 0.25
+            done
+            grep -Fq 'Départ de Baro Ki’Teer' "$log" || return 1
+            grep -Fq 'Relais test CI Monde · dans ' "$log" || return 1
+            ledger="$root/config/lab.kepos.wfhelper/world-expirations.json"
+            python3 - "$ledger" <<'PY' || return 1
           import json, sys
 
           with open(sys.argv[1]) as file:
               claims = json.load(file)
           assert len(claims) == 1 and claims[0]["id"] == "baro:departure", claims
           PY
-          test "$(grep -Fc 'member=Notify' "$log")" -eq 1
-          echo 'The installed app delivered one World reminder to the Linux notification service.'
+            test "$(grep -Fc 'member=Notify' "$log")" -eq 1 || return 1
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-notification-history || return 1
+            echo 'The installed app delivered one World reminder to the Linux notification service and showed it in its history.'
+          }
+          if ! verify_world_reminder; then
+            echo "The packaged World reminder check failed. Continuing with Wiki and Codex." >&2
+            result=1
+          fi
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-baro-wiki || result=1
+          echo 'Checking the online Codex fixture in the Debian package.'
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-darvo-fallback "$root" || result=1
+          stop_app
+          wait_for_app_to_close() {
+            for ((attempt=0; attempt<40; attempt++)); do
+              if ! xdotool search --name '^WFHelper Rust($| · )' >/dev/null 2>&1; then return 0; fi
+              sleep 0.25
+            done
+            echo 'The previous WFHelper window is still present.' >&2
+            return 1
+          }
+          verify_linked_codex() {
+            local executable="$1"
+            wait_for_app_to_close || return 1
+            mkdir -p "$XDG_CONFIG_HOME/WFHelper/api-helper"
+            printf '%s\n' '{"MiscItems":[]}' > "$XDG_CONFIG_HOME/WFHelper/api-helper/inventory.json"
+            printf '%s\n' 'null' > "$XDG_CONFIG_HOME/lab.kepos.wfhelper/inventory-source.json"
+            HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-link-codex || result=1
+            stop_app
+            wait_for_app_to_close || return 1
+            HTTPS_PROXY="http://127.0.0.1:1" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-cached-codex || result=1
+            stop_app
+            wait_for_app_to_close
+          }
+          verify_producer_codex() {
+            local executable="$1"
+            local inventory="$XDG_CONFIG_HOME/WFHelper/api-helper/inventory.json"
+            local association="${inventory%.json}.profile.json"
+            local hash
+            wait_for_app_to_close || return 1
+            printf '%s\n' '{"MiscItems":[],"RegularCredits":100}' > "$inventory"
+            hash=$(sha256sum "$inventory")
+            printf '{"accountId":"0123456789abcdef01234567","hash":"%s"}\n' "${hash%% *}" > "$association"
+            HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-producer-codex || result=1
+            stop_app
+            wait_for_app_to_close || return 1
+            printf '%s\n' '{"MiscItems":[],"RegularCredits":101}' > "$inventory"
+            hash=$(sha256sum "$inventory")
+            printf '{"accountId":"0123456789abcdef01234567","hash":"%s"}\n' "${hash%% *}" > "$association"
+            HTTPS_PROXY="http://127.0.0.1:1" NO_PROXY='localhost,127.0.0.1' \
+              APPIMAGE_EXTRACT_AND_RUN=1 setsid "$executable" &
+            app=$!
+            /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-cached-codex || result=1
+            stop_app
+            wait_for_app_to_close
+          }
+          verify_linked_codex /usr/bin/wfhelper-tauri || exit 1
+          verify_producer_codex /usr/bin/wfhelper-tauri || exit 1
+
+          export XDG_CONFIG_HOME="$root/appimage/config"
+          export XDG_DATA_HOME="$root/appimage/data"
+          export XDG_CACHE_HOME="$root/appimage/cache"
+          mkdir -p "$XDG_CONFIG_HOME/lab.kepos.wfhelper" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+          printf '%s\n' '{"disabled":true}' > "$XDG_CONFIG_HOME/lab.kepos.wfhelper/inventory-source.json"
+          HTTPS_PROXY="http://127.0.0.1:$port" SSL_CERT_FILE="$root/ca.crt" NO_PROXY='localhost,127.0.0.1' \
+            APPIMAGE_EXTRACT_AND_RUN=1 setsid "$image" &
+          app=$!
+          echo 'Checking the online Codex fixture in the AppImage.'
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-online-codex || result=1
+          stop_app
+          verify_linked_codex "$image" || exit 1
+          verify_producer_codex "$image" || exit 1
+          exit "$result"
           BASH
 
-      - name: Exercise packaged World, Syndicates and Mastery
+      - name: Exercise packaged World, Syndicates, Mastery and Missions
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
         shell: bash
         run: |
           shopt -s nullglob globstar
@@ -299,6 +417,10 @@ jobs:
                   "EvolutionProgress": [
                       {"ItemType": "/Lotus/Weapons/Tenno/Zariman/Pistols/HeavyPistol/ZarimanHeavyPistol", "Rank": 3},
                   ],
+                  "Recipes": [
+                      {"ItemType": f"/Lotus/Types/Recipes/WarframeRecipes/RhinoPrime{part}Blueprint", "ItemCount": 1}
+                      for part in ("", "Chassis", "Systems")
+                  ],
               }, file)
           PY
 
@@ -315,12 +437,16 @@ jobs:
           SH
           chmod +x "$test_root/bin/xdg-open"
 
+          failures=()
+          modes=(with-inventory without-inventory aleca-inventory mastery-offline-prices mastery-stale-prices mastery-no-prices mastery-collection syndicate-offline-parent syndicate-baro-expiry mission-archive foundry-set)
+          # Only the integration branch checks the live service. PRs remain independent of it.
+          if [[ $GITHUB_REF == refs/heads/rust/test-electron-reuse ]]; then modes+=(signed-catalog); fi
           for executable in /usr/bin/wfhelper-tauri "$image"; do
-            for mode in with-inventory without-inventory aleca-inventory; do
+            for mode in "${modes[@]}"; do
               echo "Exercising $(basename "$executable") ($mode)."
               profile=$(mktemp -d "$test_root/$mode.XXXXXX")
               mkdir -p "$profile/config" "$profile/data" "$profile/cache"
-              XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
+              if ! XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
                 PATH="$test_root/bin:$PATH" WFHELPER_SMOKE_WIKI_URL="$profile/wiki-url" \
                 APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
                   mode=$1
@@ -330,7 +456,107 @@ jobs:
                   gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
                     --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>" >/dev/null
                   if [[ $mode == with-inventory ]]; then set -- "$@" "$fixture"; fi
+                  if [[ $mode == signed-catalog ]]; then
+                    # Axi C13 is absent from the bundled WFCD 1.1276.6 catalogue.
+                    cat >"$XDG_CONFIG_HOME/relic.json" <<\JSON
+          {"LevelKeys":[{"ItemType":"/Lotus/Types/Game/Projections/T4VoidProjectionCitrinePrimeCBronze","ItemCount":3}]}
+          JSON
+                    set -- "$@" "$XDG_CONFIG_HOME/relic.json"
+                  fi
                   if [[ $mode == aleca-inventory ]]; then set -- "$@" "$aleca_fixture"; fi
+                  if [[ $mode == foundry-set ]]; then
+                    mkdir -p "$XDG_CONFIG_HOME/WFHelper Rust"
+                    recipes=tauri-desktop/scripts/fixtures/foundry-yareli.json
+                    cp "$recipes" "$XDG_CONFIG_HOME/WFHelper Rust/catalogue-recettes-tauri.json"
+                    /usr/bin/python3 - "$recipes" "$XDG_DATA_HOME/foundry-inventory.json" <<\PY
+          import json, pathlib, sys
+          source, inventory = map(pathlib.Path, sys.argv[1:])
+          recipes = json.loads(source.read_text())
+          main = "/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint"
+          parts = {recipe["resultType"]: (key, recipe) for key, recipe in recipes.items()}
+          blueprints = [main]
+          stock = {}
+          for item in recipes[main]["ingredients"]:
+              component = parts.get(item["ItemType"])
+              if component is None:
+                  stock[item["ItemType"]] = stock.get(item["ItemType"], 0) + item["ItemCount"]
+                  continue
+              key, recipe = component
+              blueprints.append(key)
+              for material in recipe["ingredients"]:
+                  name = material["ItemType"]
+                  stock[name] = stock.get(name, 0) + material["ItemCount"] * item["ItemCount"]
+          assert len(blueprints) == 4
+          inventory.write_text(json.dumps({
+              "Suits": [], "RegularCredits": 1_000_000,
+              "Recipes": [{"ItemType": key, "ItemCount": 1} for key in blueprints],
+              "MiscItems": [{"ItemType": key, "ItemCount": count} for key, count in stock.items()],
+          }))
+          PY
+                    set -- "$@" "$XDG_DATA_HOME/foundry-inventory.json"
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                  fi
+                  if [[ $mode == syndicate-* ]]; then
+                    set -- "$@" "$fixture"
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                  fi
+                  if [[ $mode == mastery-collection || $mode == mastery-*-prices ]]; then
+                    cp "$fixture" "$XDG_DATA_HOME/mastery-inventory.json"
+                    /usr/bin/python3 - "$XDG_DATA_HOME/mastery-inventory.json" "$mode" <<\PY
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          inventory = json.loads(path.read_text())
+          if sys.argv[2] == "mastery-collection":
+              inventory["XPInfo"] = [{"ItemType": "/Lotus/Powersuits/Rhino/Rhino", "XP": 900000}]
+          else:
+              # Supply the non-tradable ingredient to isolate the missing Neuroptics quote.
+              inventory["MiscItems"].append({"ItemType": "/Lotus/Types/Items/MiscItems/OrokinCell", "ItemCount": 3})
+          path.write_text(json.dumps(inventory))
+          PY
+                    set -- "$@" "$XDG_DATA_HOME/mastery-inventory.json"
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                  fi
+                  if [[ $mode == mastery-offline-prices || $mode == mastery-stale-prices ]]; then
+                    export WFHELPER_PRICE_PILOT_URL=upstream
+                    cache="$XDG_CACHE_HOME/lab.kepos.wfhelper"
+                    mkdir -p "$cache"
+                    /usr/bin/python3 - "$cache/market-public-prices-v1.json" "$mode" <<\PY
+          import json, sys, time
+          now = time.time_ns() // 1_000_000
+          expired = now - 49 * 60 * 60 * 1000
+          quote_time = now if sys.argv[2] == "mastery-offline-prices" else expired
+          def price(value, timestamp):
+              return {"median": value, "timestamp": timestamp, "status": "ok",
+                      "priceBasis": "closed-volume-average-48h-v1"}
+          with open(sys.argv[1], "x") as output:
+              json.dump({"version": 1, "generated_at": now, "checked_at": now, "etag": None,
+                         "prices": {
+                             "/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeHelmetBlueprint": price(17.5, quote_time),
+                             "/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint": price(1, now),
+                             "/Lotus/Powersuits/Rhino/RhinoPrime": price(1, expired),
+                         }}, output)
+          PY
+                  fi
+                  if [[ $mode == syndicate-baro-expiry ]]; then
+                    cache="$XDG_CACHE_HOME/lab.kepos.wfhelper"
+                    mkdir -p "$cache"
+                    /usr/bin/python3 - "$cache/baro-history.json" <<\PY
+          import json, sys, time
+          now = time.time_ns() // 1_000_000
+          activation = now - 60_000
+          item = {"uniqueName": "/Lotus/Types/Items/MiscItems/Forma", "ducats": 65, "credits": 42000}
+          with open(sys.argv[1], "x") as output:
+              json.dump({"ok": True, "data": {
+                  "version": 1, "updatedAt": now,
+                  "lastSeen": [{**item, "lastSeen": activation}],
+                  "visits": [{"id": "ci-baro-expiry", "activation": activation, "expiry": now + 30_000,
+                              "node": "Relais test CI", "items": [item]}],
+              }}, output)
+          PY
+                  fi
                   app=
                   start_package() {
                     # The AppImage launcher forks AppRun. Own a session for both processes.
@@ -355,6 +581,32 @@ jobs:
                   trap '\''if [[ -n $app ]]; then stop_package; fi'\'' EXIT
                   start_package "$@"
                   /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  if [[ $mode == signed-catalog ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
+                    export NO_PROXY=127.0.0.1,localhost
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py signed-catalog-offline
+                  fi
+                  if [[ $mode == mastery-collection ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mastery-collection-restart
+                  fi
+                  if [[ $mode == mission-archive ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py mission-archive-restart
+                  fi
+                  if [[ $mode == mastery-offline-prices ]]; then
+                    stop_package
+                    wait_for_package_window_to_close
+                    start_package "$@"
+                    /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$mode"
+                  fi
                   if [[ $mode == with-inventory ]]; then
                     stop_package
                     wait_for_package_window_to_close
@@ -369,6 +621,111 @@ jobs:
                     start_package "$@"
                     /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py world-workspace-restart
                   fi
-                ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"
+                ' bash "$mode" "$fixture" "$test_root/lastData.dat" "$executable"; then
+                failures+=("$(basename "$executable") ($mode)")
+              fi
             done
           done
+          if (( ${#failures[@]} )); then
+            printf 'Failed installed scenario: %s\n' "${failures[@]}" >&2
+            exit 1
+          fi
+
+      - name: Preserve Linux profiles when upgrading from 0.1.1, 0.1.5 and 0.1.6
+        if: ${{ !cancelled() && steps.open-packages.outcome == 'success' }}
+        shell: bash
+        run: |
+          shopt -s nullglob globstar
+          debs=(packages/**/*.deb)
+          images=(packages/**/*.AppImage)
+          test "${#debs[@]}" -eq 1
+          test "${#images[@]}" -eq 1
+          candidate_deb=$(realpath "${debs[0]}")
+          candidate_image=$(realpath "${images[0]}")
+          profiles=$(mktemp -d)
+          trap 'rm -rf -- "$profiles"' EXIT
+          chmod +x "$candidate_image"
+          ledger_fixture=$(realpath tauri-desktop/scripts/fixtures/upgrade-trade-ledger.json)
+
+          check_profile() {
+            local profile=$1 mode=$2 executable=$3
+            printf 'Checking Linux package profile (%s) with %s.\n' "$mode" "$(basename "$executable")"
+            mkdir -p "$profile/config" "$profile/data" "$profile/cache"
+            XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" \
+              APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+              xvfb-run -a dbus-run-session -- bash -euo pipefail -s -- "$mode" "$executable" <<'BASH'
+          gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null
+          openbox > /dev/null 2>&1 &
+          window_manager=$!
+          setsid "$2" &
+          app=$!
+          trap 'kill -TERM -- "-$app" 2>/dev/null || true; kill "$window_manager" 2>/dev/null || true; wait "$app" 2>/dev/null || true' EXIT
+          /usr/bin/python3 tauri-desktop/scripts/smoke-linux-desktop.py "$1"
+          for ((attempt=0; attempt<20; attempt++)); do
+            if wmctrl -l | grep -q 'WFHelper Rust$'; then break; fi
+            sleep 0.1
+          done
+          wmctrl -c 'WFHelper Rust'
+          for ((attempt=0; attempt<40; attempt++)); do
+            if ! kill -0 "$app" 2>/dev/null; then
+              wait "$app"
+              exit 0
+            fi
+            sleep 0.25
+          done
+          echo 'The packaged app did not exit after the normal desktop close.' >&2
+          exit 1
+          BASH
+          }
+
+          verify_upgrade() {
+            export WFHELPER_UPGRADE_FROM="$1"
+            local test_root="$profiles/$1"
+            local release_url="https://github.com/kepos-labs/wfhelper-rust/releases/download/rust-v$1"
+            local old_deb="WFHelper-Rust-$1-linux-amd64.deb"
+            local old_image="WFHelper-Rust-$1-linux-amd64.AppImage"
+            mkdir "$test_root"
+            curl --fail --silent --show-error --location "$release_url/$old_deb" --output "$test_root/$old_deb"
+            curl --fail --silent --show-error --location "$release_url/$old_image" --output "$test_root/$old_image"
+            (
+              cd "$test_root"
+              printf '%s  %s\n' "$2" "$old_deb" "$3" "$old_image" | sha256sum --check
+            )
+            chmod +x "$test_root/$old_image"
+            sudo dpkg --install "$test_root/$old_deb"
+            check_profile "$test_root/deb-profile" upgrade-before /usr/bin/wfhelper-tauri
+            check_profile "$test_root/deb-profile" upgrade-baseline-restart /usr/bin/wfhelper-tauri
+            deb_preference="$test_root/deb-profile/config/lab.kepos.wfhelper/inventory-source.json"
+            deb_ledger="$(dirname "$deb_preference")/trade-ledger.json"
+            cp "$deb_preference" "$test_root/deb-preference.before.json"
+            cp "$ledger_fixture" "$deb_ledger"
+            sudo dpkg --install "$candidate_deb"
+            cmp "$test_root/deb-preference.before.json" "$deb_preference"
+            cmp "$ledger_fixture" "$deb_ledger"
+            check_profile "$test_root/deb-profile" upgrade-after /usr/bin/wfhelper-tauri
+            cmp "$ledger_fixture" "$deb_ledger"
+
+            active_image="$test_root/current.AppImage"
+            cp -p "$test_root/$old_image" "$active_image"
+            check_profile "$test_root/appimage-profile" upgrade-before "$active_image"
+            check_profile "$test_root/appimage-profile" upgrade-baseline-restart "$active_image"
+            image_preference="$test_root/appimage-profile/config/lab.kepos.wfhelper/inventory-source.json"
+            image_ledger="$(dirname "$image_preference")/trade-ledger.json"
+            cp "$image_preference" "$test_root/image-preference.before.json"
+            cp "$ledger_fixture" "$image_ledger"
+            cp -p "$candidate_image" "$active_image"
+            cmp "$ledger_fixture" "$image_ledger"
+            check_profile "$test_root/appimage-profile" upgrade-after "$active_image"
+            cmp "$test_root/image-preference.before.json" "$image_preference"
+            cmp "$ledger_fixture" "$image_ledger"
+          }
+          verify_upgrade 0.1.1 \
+            d0203077778506f9dcf394afdd158efa7d33cd4ab8b76ab4befe19b722a2d226 \
+            030faaaba82703fe22d2cddffbf15d84a59b96f697268a25d4d53a2fa7b29f09
+          verify_upgrade 0.1.5 \
+            924025376729d0e36d67f9279fe369935e0e1d0d4acb6ebe46991908588cee35 \
+            d6ea9eead69876ecba12fa1cb42d9a27a5218f6ef3eb7ed85e363c4bdc563040
+          verify_upgrade 0.1.6 \
+            6c4b6049af3367bdaceba31d71d42bad7ef28b54787a5ef532fa3f00284deb8b \
+            b828668af20aa544dcb159e96ff679ef7678e3a2c0611fcc52b689dd4a57f965

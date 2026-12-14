@@ -5,6 +5,21 @@ export const MAX_TASKS = 30;
 export const MAX_TASK_NAME = 60;
 export const MAX_TASK_TARGET = 99;
 
+function utcDayNumber(timestamp) {
+  const date = new Date(timestamp);
+  const year = date.getUTCFullYear();
+  return (Date.UTC(year, date.getUTCMonth(), date.getUTCDate()) - Date.UTC(year, 0, 1)) / DAY + 1;
+}
+
+// WFHelper Electron dailiesLive.ts limits the upcoming days and falls back
+// to the season when the source uses its own numbering.
+export function upcomingCalendarDays(days, now) {
+  const today = utcDayNumber(now);
+  const numbered = days.map(day => ({ ...day, number: utcDayNumber(day.date) }));
+  const upcoming = numbered.filter(day => day.number >= today);
+  return (upcoming.length ? upcoming : numbered).slice(0, 15);
+}
+
 function clockPeriod(period) {
   return period === 'daily' || period === 'weekly';
 }

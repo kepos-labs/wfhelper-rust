@@ -64,3 +64,12 @@ test('preferences migrate legacy single-node presets, preserve empty sets, and r
   assert.equal(removeArbitrationPreset(restored.presets, 'Rien').length, 2);
   assert.deepEqual(readArbitrationPreferences({ presets: [] }, legacy).presets, []);
 });
+
+test('a full preset list never silently evicts another selection on save', () => {
+  const presets = Array.from({ length: 100 }, (_, i) => ({ name: 'Rotation ' + i, days: 7 }));
+  assert.deepEqual(saveArbitrationPreset(presets, 'Nouveau', { days: 14 }), presets);
+  const updated = saveArbitrationPreset(presets, 'rotation 1', { days: 14 });
+  assert.equal(updated.length, 100);
+  assert.equal(updated.find(row => row.name === 'rotation 1').days, 14);
+  assert.ok(updated.some(row => row.name === 'Rotation 0'));
+});

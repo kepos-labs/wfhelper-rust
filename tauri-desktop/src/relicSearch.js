@@ -21,7 +21,8 @@ export function relicSearchQuery(query) {
 
 export function relicSearchTerms(relic) {
   const values = [relic.name, ...[...relic.variants, relic.unrefined]
-    .flatMap(variant => variant?.rewards.map(reward => reward.name) ?? [])];
+    .flatMap(variant => variant?.rewards.flatMap(reward => reward.displayName
+      ? [reward.name, reward.displayName] : [reward.name]) ?? [])];
   const terms = new Set();
   for (const value of values) {
     const term = normalize(value);

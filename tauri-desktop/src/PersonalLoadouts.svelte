@@ -2,6 +2,16 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
 
+  import { parsePersonalProfile } from '../../services/personalProfileParser.ts';
+  import { itemNames } from './itemLanguage.js';
+  import PersonalStats from './PersonalStats.svelte';
+
+  let profile = $state.raw(null);
+  let names = $state.raw({});
+  let onlineWarning = $state('');
+  let retryAt = $state(0);
+  let now = $state(Date.now());
+  const remaining = $derived(Math.max(0, Math.ceil((retryAt - now) / 1000)));
   const categories = { Suits: 'Warframe', LongGuns: 'Arme principale', Pistols: 'Arme secondaire', Melee: 'Mêlée' };
   const groups = { pricol: 'Palette principale', attcol: 'Attachements', syancol: 'Syandana', sigcol: 'Sigils' };
   const channels = {
@@ -40,9 +50,23 @@
     busy = true;
     if (interactive) warning = '';
     try {
-      const next = await invoke('personal_loadouts');
+      if (interactive && data?.personal?.available && !remaining) {
+        try {
+          const report = await invoke('refresh_online_codex', { accountId: null, useBoundAccount: true });
+          onlineWarning = report.warning ?? '';
+        } catch (reason) { onlineWarning = String(reason); }
+      }
+      const next = await invoke('personal_loadouts', { seen: data?.personal?.updated ?? null });
       if (!alive) return;
       if (JSON.stringify(next?.loadouts) !== JSON.stringify(data?.loadouts)) selectPreset(0);
+      if (next?.personal?.payload) {
+        profile = parsePersonalProfile(next.personal.payload);
+        void itemNames(invoke).then(value => { if (alive) names = value ?? {}; }).catch(() => {});
+      } else if (!next?.personal?.updated) {
+        profile = null;
+      }
+      now = Date.now();
+      retryAt = now + (next?.personal?.retry ?? 0);
       data = next;
       warning = '';
     } catch {
@@ -55,7 +79,8 @@
   onMount(() => {
     void refresh();
     const timer = setInterval(refresh, refreshInterval);
-    return () => { alive = false; clearInterval(timer); };
+    const clock = setInterval(() => { if (remaining > 0) now = Date.now(); }, 1000);
+    return () => { alive = false; clearInterval(timer); clearInterval(clock); };
   });
 
   function optionName(config, index) {
@@ -63,13 +88,33 @@
   }
 </script>
 
-<section class="personal-loadouts" aria-labelledby="personal-loadouts-title">
+<section class="personal-loadouts" data-personal-profile aria-labelledby="personal-loadouts-title">
   <header>
-    <div><h2 id="personal-loadouts-title">Configurations sauvegardées</h2><p>Inventaire local</p></div>
-    <button type="button" disabled={busy} onclick={() => refresh(true)}>Actualiser les configurations</button>
+    <div>
+      <h2 id="personal-loadouts-title" data-profile-name>{profile?.displayName || 'Profil personnel'}</h2>
+      <div class="metadata">
+        {#if profile?.masteryRank != null}<span>Rang de maîtrise · {profile.masteryRank}</span>{/if}
+        {#if profile?.registeredAt}<span>Inscription · {new Date(profile.registeredAt).toLocaleDateString('fr-FR')}</span>{/if}
+      </div>
+      <p>{data?.personal?.available ? 'Carrière du profil Warframe · Maîtrise → Codex' : 'Inventaire local'}</p>
+    </div>
+    <div class="refresh">
+      <button type="button" data-profile-refresh disabled={busy || (remaining > 0 && data?.personal?.available)}
+        onclick={() => refresh(true)}>{data?.personal?.available ? 'Actualiser le profil Warframe' : 'Actualiser les configurations'}</button>
+      {#if data?.personal?.updated}<small>Mis à jour le {new Date(data.personal.updated).toLocaleString('fr-FR')}</small>{/if}
+      {#if remaining && data?.personal?.available}<small>Prochaine actualisation dans {remaining} s</small>{/if}
+    </div>
   </header>
   {#if busy && !data}<p role="status">Lecture de l’inventaire…</p>{/if}
   {#if warning}<p role="alert">{warning}</p>{/if}
+  {#if onlineWarning}<p class="notice" role="status">{onlineWarning}</p>{/if}
+  {#if !profile && data}
+    <p class="hint">{data.personal?.available
+      ? 'Actualise le profil Warframe pour charger les statistiques de carrière de cette session.'
+      : 'Associe un profil dans Maîtrise → Codex pour consulter les statistiques de carrière.'}</p>
+  {/if}
+  <PersonalStats {profile} {names}>
+  <h3>Configurations sauvegardées</h3>
   {#if data?.warning}<p class="notice" role="status">{data.warning}</p>{/if}
   {#if data?.loadouts?.length === 0}<p>Aucune configuration sauvegardée dans cet inventaire.</p>{/if}
   {#if loadout}
@@ -161,10 +206,16 @@
       <p>L’équipement de cet emplacement est absent de l’instantané.</p>
     {/if}
   {/if}
+  </PersonalStats>
 </section>
 
 <style>
-  .personal-loadouts { margin-block-start: 1rem; }
+  .personal-loadouts { container-type: inline-size; padding: 1rem; min-width: 0; }
+  .personal-loadouts header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+  .personal-loadouts h2 { font-size: 1.5rem; line-height: 1.3; font-weight: 600; }
+  .personal-loadouts header p, .refresh small, .hint { color: var(--muted); font-size: var(--type-small); }
+  .refresh { display: grid; justify-items: end; gap: .35rem; }
+  .metadata { color: var(--muted); display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin-block: .3rem .5rem; }
   .personal-loadouts h2, .personal-loadouts header p { margin: 0; }
   .profile-field { display: grid; gap: .3rem; max-inline-size: 24rem; margin-block: .75rem; }
   .loadout-slots, .loadout-configs { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 13rem),1fr)); gap: .7rem; }

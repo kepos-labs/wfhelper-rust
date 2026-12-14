@@ -27,6 +27,7 @@ pub struct SyndicateStatus {
     pub kind: SyndicateKind,
     pub daily_bin: String,
     pub standing_known: bool,
+    pub level_known: bool,
     pub level: i64,
     pub title: Option<String>,
     pub standing: i64,
@@ -207,12 +208,14 @@ impl Meta {
         entry: &Value,
         affiliations_present: bool,
     ) -> SyndicateStatus {
-        let level = entry.get("Title").map_or(Some(0), integer);
-        let standing = entry.get("Standing").map_or_else(
-            || (level == Some(0)).then_some(0),
-            integer,
-        );
-        let standing_known = affiliations_present && level.is_some() && standing.is_some();
+        // An unlisted faction starts neutral. A partial affiliation is not a new faction.
+        let (level, standing) = if entry.is_null() && affiliations_present {
+            (Some(0), Some(0))
+        } else {
+            (integer(&entry["Title"]), integer(&entry["Standing"]))
+        };
+        let level_known = affiliations_present && level.is_some();
+        let standing_known = level_known && standing.is_some();
         let level = level.unwrap_or(0);
         let standing = standing.unwrap_or(0);
         let title = self.titles.get(&level);
@@ -231,6 +234,7 @@ impl Meta {
             kind: self.kind,
             daily_bin: self.daily_bin.clone(),
             standing_known,
+            level_known,
             level,
             title: title.map(|title| title.name.clone()),
             standing,
@@ -243,7 +247,8 @@ impl Meta {
             initiated,
             daily_remaining: integer(&inventory[&self.daily_field])
                 .and_then(|value| u64::try_from(value).ok()),
-            steps: if standing_known {
+            // Sacrifices depend on rank and initiation, not current standing.
+            steps: if level_known {
                 self.steps(level, standing, initiated, top)
             } else {
                 Vec::new()
@@ -344,9 +349,39 @@ fn integer(value: &Value) -> Option<i64> {
         })
 }
 
+static ACTIVE: std::sync::OnceLock<Vec<Meta>> = std::sync::OnceLock::new();
+
+fn verified_ranks(value: &Value) -> Result<Vec<Meta>, String> {
+    let defaults = CATALOG.as_ref().map_err(Clone::clone)?;
+    let rows = value.as_object().ok_or("Catalogue de rangs invalide")?;
+    if rows.len() != defaults.len() { return Err("Liste des syndicats incomplète".into()); }
+    defaults.iter().map(|base| {
+        let next = Meta::parse(&value[&base.tag])?;
+        if next.tag != base.tag || next.daily_bin != base.daily_bin ||
+           next.daily_field != base.daily_field || next.kind != base.kind ||
+           !base.titles.keys().all(|rank|next.titles.contains_key(rank)) {
+            return Err("Correspondance de syndicat invalide".into());
+        }
+        Ok(next)
+    }).collect()
+}
+
+pub fn validate_ranks(value: &Value) -> Result<(), String> {
+    verified_ranks(value).map(drop)
+}
+
+pub fn activate_ranks(value: &Value) -> Result<(), String> {
+    let _ = ACTIVE.set(verified_ranks(value)?);
+    Ok(())
+}
+
+fn current() -> Result<&'static Vec<Meta>, String> {
+    ACTIVE.get().map(Ok).unwrap_or_else(|| CATALOG.as_ref().map_err(Clone::clone))
+}
+
 /// The public export's English search title for an exact rank or initiation sacrifice.
 pub fn sacrifice_name(id: &str) -> Option<&'static str> {
-    let catalogue = CATALOG.as_ref().ok()?;
+    let catalogue = current().ok()?;
     let mut names = catalogue
         .iter()
         .flat_map(|meta| {
@@ -365,7 +400,7 @@ pub fn sacrifice_name(id: &str) -> Option<&'static str> {
 
 /// Join the catalog with a previously acquired local inventory snapshot.
 pub fn report(inventory: &Value) -> Result<SyndicateReport, String> {
-    let catalog = CATALOG.as_ref().map_err(Clone::clone)?;
+    let catalog = current()?;
     let mut affiliations = BTreeMap::new();
     let entries = inventory["Affiliations"].as_array();
     if let Some(entries) = entries {
@@ -554,20 +589,33 @@ mod tests {
         let observed = report(&json!({
             "PlayerLevel": {"$numberInt":"0"},
             "Affiliations": [
-                {"Tag":"ArbitersSyndicate","Standing":{},"Title":2},
-                {"Tag":"CephalonSudaSyndicate","Title":2},
+                {"Tag":"ArbitersSyndicate","Standing":{},"Title":1},
+                {"Tag":"CephalonSudaSyndicate","Title":1},
                 {"Tag":"RedVeilSyndicate","Standing":0,"Title":0},
+                {"Tag":"SteelMeridianSyndicate","Standing":10000},
+                {"Tag":"PerrinSyndicate","Title":0},
             ]
         }))
         .unwrap();
         assert_eq!(observed.daily_cap, Some(16000));
         let row = |tag: &str| observed.rows.iter().find(|row| row.tag == tag).unwrap();
         assert!(!row("ArbitersSyndicate").standing_known);
-        assert!(row("ArbitersSyndicate").steps.is_empty());
+        assert!(row("ArbitersSyndicate").level_known);
+        for tag in ["ArbitersSyndicate", "CephalonSudaSyndicate"] {
+            let step = &row(tag).steps[0];
+            assert_eq!(step.level, 2);
+            assert_eq!(row(tag).steps.iter().take(2).map(|s| s.credits).sum::<u64>(), 150_000);
+            assert!(step.items.iter().any(|item| item.name == "Forma" && item.count == 1));
+        }
         assert!(!row("CephalonSudaSyndicate").standing_known);
         assert!(row("RedVeilSyndicate").standing_known);
         assert_eq!(row("RedVeilSyndicate").standing, 0);
         assert!(row("NewLokaSyndicate").standing_known);
+        assert!(!row("SteelMeridianSyndicate").level_known);
+        assert!(row("SteelMeridianSyndicate").steps.is_empty());
+        assert!(row("PerrinSyndicate").level_known);
+        assert!(!row("PerrinSyndicate").standing_known);
+        assert_eq!(row("CephalonSudaSyndicate").steps[1].standing_needed, 44_000);
     }
 
     #[test]

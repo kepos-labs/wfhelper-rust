@@ -1,5 +1,7 @@
 export const MINUTES = [3, 5, 15, 30, 60];
-export const CYCLES = ['Terre', 'Cetus', 'Vallée Orbis', 'Puy de Cambion', 'Duviri'];
+export const MAX_CYCLE_MINUTES = 120;
+export const CYCLE_NAMES = { earth: 'Terre', cetus: 'Cetus', vallis: 'Vallée Orbis', cambion: 'Puy de Cambion', duviri: 'Duviri' };
+export const CYCLES = Object.values(CYCLE_NAMES);
 export const TIERS = ['Lith', 'Meso', 'Neo', 'Axi', 'Requiem', 'Omnia'];
 export const PLANETS = ['Ceres','Earth','Eris','Europa','Jupiter','Kuva Fortress','Lua','Mars','Mercury',
   'Neptune','Phobos','Pluto','Saturn','Sedna','Uranus','Venus','Void','Zariman','Deimos'];
@@ -32,13 +34,17 @@ export function fissureRuleKey(rule) {
 
 export function readWorldAlerts(raw, now) {
   const values = raw?.settings;
+  const minutes = MINUTES.includes(values?.minutes) ? values.minutes : 15;
+  const cycleMinutes = values?.cycleMinutes;
   const selected = (value, choices) => choices.filter(choice => Array.isArray(value) && value.includes(choice));
   const seen = Object.fromEntries(Object.entries(raw?.seen ?? {}).filter(([id, end]) =>
     /^(baro|cycle|fissure|appearance):/.test(id) && id.length < 512 && Number.isSafeInteger(end) && end > now
   ).slice(0, 512));
   return {
     settings: {
-      minutes: MINUTES.includes(values?.minutes) ? values.minutes : 15,
+      minutes,
+      cycleMinutes: Number.isInteger(cycleMinutes) && cycleMinutes >= 0 && cycleMinutes <= MAX_CYCLE_MINUTES
+        ? cycleMinutes : values ? minutes : 3,
       baro: values?.baro === true,
       baroArrival: values?.baroArrival === true,
       varziaRotation: values?.varziaRotation === true,
@@ -88,7 +94,8 @@ export function newFissureAlerts(previous, current, settings, seen, now) {
 export function dueWorldAlerts(data, settings, seen, now) {
   const due = new Map();
   const add = (kind, identity, label, end, nativeId) => {
-    if (!Number.isSafeInteger(end) || end <= now || end > now + settings.minutes * 60_000) return;
+    const minutes = kind === 'cycle' ? settings.cycleMinutes ?? settings.minutes : settings.minutes;
+    if (!Number.isSafeInteger(end) || end <= now || end > now + minutes * 60_000) return;
     const id = kind + ':' + JSON.stringify([...identity, end]);
     if (id.length < 512 && !Object.hasOwn(seen, id)) due.set(id, { id, kind, label, end, nativeId });
   };

@@ -34,9 +34,12 @@ def nodes(start):
             continue
 
 
-def wait_for(root, description, predicate):
+def wait_for(root, description, predicate, app=None):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
+        if app is not None and app.poll() is not None:
+            print(f"Packaged application exited before GTK opened a window ({app.returncode})", file=sys.stderr)
+            raise SystemExit(75)
         for node, role, name in nodes(root):
             if predicate(role, name):
                 return node
@@ -49,13 +52,11 @@ def is_button(role):
 
 
 def click(node):
-    component = node.queryComponent()
-    component.grabFocus()
-    bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
-    if bounds.width <= 0 or bounds.height <= 0:
-        raise RuntimeError("The synthetic reputation control has no screen bounds")
-    subprocess.run(["xdotool", "mousemove", "--sync", str(bounds.x + bounds.width // 2),
-                    str(bounds.y + bounds.height // 2), "click", "1"], timeout=5, check=True)
+    action = node.queryAction()
+    activate = next((index for index in range(action.nActions)
+                     if action.getName(index).lower() in {"click", "press", "activate"}), None)
+    if activate is None or not action.doAction(activate):
+        raise RuntimeError(f"Could not activate {node.name!r} through AT-SPI")
 
 
 def choose_rank_one(window, faction):
@@ -118,7 +119,7 @@ def run(executable, directory):
             desktop = pyatspi.Registry.getDesktop(0)
             window = wait_for(desktop, "packaged desktop window",
                               lambda role, name: role in {"frame", "window"}
-                              and (name == "WFHelper Rust" or name.startswith("WFHelper Rust · ")))
+                              and (name == "WFHelper Rust" or name.startswith("WFHelper Rust · ")), app=app)
             click(wait_for(window, "Syndicats button", lambda role, name: is_button(role) and name == "Syndicats"))
             expect_unknown_cap(window)
             choose_rank_one(window, "Arbiters of Hexis")

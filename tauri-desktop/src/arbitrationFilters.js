@@ -1,5 +1,6 @@
 export const ARBITRATION_HOUR = 3_600_000;
 export const ARBITRATION_DAYS = [7, 14, 30, 60];
+export const ARBITRATION_DEFAULT_DAYS = 30;
 
 const collator = new Intl.Collator('fr-FR', { sensitivity: 'base' });
 const nodeId = /^[a-z0-9_./:-]{2,120}$/i;
@@ -13,7 +14,7 @@ function nodeList(value) {
 function normalizeFilters(value) {
   const legacyNode = text(value?.node, 120);
   return {
-    days: ARBITRATION_DAYS.includes(value?.days) ? value.days : 7,
+    days: ARBITRATION_DAYS.includes(value?.days) ? value.days : ARBITRATION_DEFAULT_DAYS,
     query: text(value?.query, 160),
     mission: text(value?.mission, 120),
     faction: text(value?.faction, 120),
@@ -93,10 +94,12 @@ export function filterArbitrations(catalog, filters, favorites, now, search = ar
 export function saveArbitrationPreset(presets, name, filters) {
   const saved = text(name, 60);
   if (!saved) return presets;
+  const others = presets.filter(item => item.name.toLowerCase() !== saved.toLowerCase());
+  if (others.length >= 100) return presets;
   return [
-    ...presets.filter(item => item.name.toLowerCase() !== saved.toLowerCase()),
+    ...others,
     { name: saved, ...normalizeFilters(filters) },
-  ].slice(-100).sort((a, b) => collator.compare(a.name, b.name));
+  ].sort((a, b) => collator.compare(a.name, b.name));
 }
 
 export function removeArbitrationPreset(presets, name) {

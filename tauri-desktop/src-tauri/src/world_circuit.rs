@@ -1,5 +1,5 @@
 use super::{baro, rows, text};
-use crate::{item_catalog, mastery_view::{MASTERABLE_IDS, OFFLINE_INCARNON_CATALOG}};
+use crate::{item_catalog, mastery_view::OFFLINE_INCARNON_CATALOG};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use wfhelper_rust::incarnon::{self, IncarnonKind, CIRCUIT_ROTATION};
@@ -27,7 +27,7 @@ pub(super) fn plan(payload: &Value, snapshot: Option<&Value>) -> Value {
     let visible_normal = rows(&normal["current"]).filter_map(text);
     normal["rewards"] = Value::Array(visible_normal.map(|name| {
         let search = key(name);
-        let mut matches = MASTERABLE_IDS.lines().filter(|id|
+        let mut matches = crate::equipment_catalog::ids().filter(|id|
             id.starts_with("/Lotus/Powersuits/") && key(item_catalog::name(id)) == search);
         let id = matches.next().filter(|_| matches.next().is_none());
         let meta = id.map(item_catalog::presentation);
@@ -105,6 +105,35 @@ fn forecast<const N: usize>(rotation: &[[&str; N]], choices: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circuit_checks_owned_adapters_again_after_the_inventory_changes() {
+        // WFHelper 06fa6897: tests/fixtures/world/circuitFixture.ts and
+        // tests/renderer/lib/worldCircuitIndex.test.ts. Use canonical catalogue IDs.
+        let payload = json!({"duviriCycle":{"choices":[
+            {"category":"hard","choices":["Torid","Lato","Boltor"]}
+        ]}});
+        let torid = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/ToridIncarnonUnlocker";
+        let lato = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Secondary/LatoIncarnonUnlocker";
+        let boltor = "/Lotus/Types/Items/MiscItems/IncarnonAdapters/Primary/BoltorIncarnonUnlocker";
+        let telos = "/Lotus/Weapons/Syndicates/ArbitersOfHexis/LongGuns/AHBoltor";
+        let snapshot = |features, adapters| json!({
+            "LongGuns":[{"ItemType":telos,"Features":features}],
+            "Pistols":[], "Melee":[], "MiscItems":adapters,
+        });
+        let before = plan(&payload, Some(&snapshot(545, [
+            json!({"ItemType":torid,"ItemCount":2}),
+        ])));
+        let after = plan(&payload, Some(&snapshot(33, [
+            json!({"ItemType":lato,"ItemCount":1}),
+        ])));
+        let ownership = |result: &Value| rows(&result["steel"]["rewards"])
+            .map(|reward| json!([reward["id"], reward["owned"]])).collect::<Vec<_>>();
+        assert_eq!(ownership(&before), [json!([torid,true]), json!([lato,false]), json!([boltor,true])]);
+        assert_eq!(ownership(&after), [json!([torid,false]), json!([lato,true]), json!([boltor,false])]);
+        assert!(after["steel"]["weeks"].as_array().unwrap().is_empty());
+    }
+
     #[test]
     fn exact_live_groups_unlock_next_weeks_even_with_feed_aliases() {
         let data = json!({"duviriCycle":{"choices":[

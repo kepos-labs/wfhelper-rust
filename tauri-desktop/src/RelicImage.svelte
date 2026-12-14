@@ -10,6 +10,8 @@
 {#if active}
   <img src={active} alt="" width={size} height={size} loading="lazy" decoding="async"
     onerror={(event) => {
+      // The parent dialog can be gone before a remote image fails.
+      if (!event.currentTarget.isConnected) return;
       const source = event.currentTarget.getAttribute('src');
       if (source === image) failed = source;
       else if (source === fallback) fallbackFailed = source;

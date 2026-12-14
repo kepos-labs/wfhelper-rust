@@ -10,10 +10,12 @@ import sys
 
 class WorldFixture(http.server.BaseHTTPRequestHandler):
     def do_CONNECT(self):
-        if self.path not in ("api.warframestat.us:443", "api.warframe.com:443"):
+        if self.path not in ("api.warframestat.us:443", "api.warframe.com:443", "drops.warframestat.us:443"):
             self.send_error(403)
             return
         self.authority = self.path
+        if self.authority == "api.warframe.com:443":
+            print("Codex fixture: HTTPS tunnel opened.", flush=True)
         self.send_response_only(200, "Connection established")
         self.end_headers()
         plain_reader, plain_writer = self.rfile, self.wfile
@@ -28,11 +30,28 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         authority = getattr(self, "authority", None)
+        if authority == "drops.warframestat.us:443" and self.path == "/data/all.json":
+            self.send_json({"missionRewards": {"Earth": {
+                "Baro CI Rubedo": {"gameMode": "Survival", "rewards": [{"itemName": "Rubedo", "chance": 25}]},
+                "Baro CI Rubico": {"gameMode": "Survival", "rewards": [{"itemName": "Rubico", "chance": 45}]},
+            }}})
+            return
         if authority == "api.warframe.com:443":
+            world_mode = self.server.darvo_mode
+            if self.path == "/cdn/worldState.php" and world_mode.exists():
+                mode = world_mode.read_text(encoding="ascii").strip()
+                if mode == "unavailable":
+                    self.send_error(503)
+                    return
+                if mode in ("braton", "trinity"):
+                    self.send_json(raw_darvo_world(mode))
+                    return
             # Only the synthetic profile used by the installed-app test is available.
             if self.path != "/cdn/getProfileViewingData.php?playerId=0123456789abcdef01234567":
+                print("Codex fixture: unexpected request.", flush=True)
                 self.send_error(404)
                 return
+            print("Codex fixture: serving synthetic scans.", flush=True)
             self.send_json({"Stats": {"Scans": [
                 {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatar", "scans": 11},
                 {"type": "/Lotus/Types/Enemies/Corpus/Narmer/Avatars/PNWNarmerMeleeSpacemanAvatarLeader", "scans": 2},
@@ -40,6 +59,9 @@ class WorldFixture(http.server.BaseHTTPRequestHandler):
             return
         if authority != "api.warframestat.us:443" or self.path != "/pc":
             self.send_error(404)
+            return
+        if self.server.darvo_mode.exists():
+            self.send_error(503)
             return
         payload = self.server.payload.copy()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -90,6 +112,26 @@ def vendor_snapshot(location, boundary, now, switched):
     }
 
 
+def raw_darvo_world(mode):
+    # WFHelper 06fa6897, e2e/offlineScenario.ts. Rebase the clock for the installed app.
+    clock = datetime.datetime.now(datetime.timezone.utc)
+    expiry = clock + datetime.timedelta(hours=1)
+    braton = {
+        "StoreItem": "/Lotus/StoreItems/Weapons/Tenno/Rifle/Braton",
+        "Expiry": {"$date": {"$numberLong": str(int(expiry.timestamp() * 1000))}},
+        "Discount": 50, "OriginalPrice": 100, "SalePrice": 50, "AmountTotal": 1000, "AmountSold": 250,
+    }
+    offers = [braton]
+    if mode == "trinity":
+        # The app takes its reference time before requesting the fixture.
+        old_expiry = int((clock - datetime.timedelta(minutes=1)).timestamp() * 1000)
+        offers = [
+            {**braton, "Expiry": {"$date": {"$numberLong": str(old_expiry)}}},
+            {**braton, "StoreItem": "/Lotus/StoreItems/Powersuits/Trinity/Trinity", "SalePrice": 75},
+        ]
+    return {"Time": int(clock.timestamp()), "DailyDeals": offers}
+
+
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
     location = sys.argv[2] if len(sys.argv) > 2 else "Relais test CI Monde"
@@ -100,6 +142,7 @@ if __name__ == "__main__":
         server.cycle_switch = directory / "cetus-night"
         server.vendor_switch = directory / "vendors-next"
         server.vendor_boundary = directory / "vendors-boundary"
+        server.darvo_mode = directory / "darvo-mode"
         server.location = location
         server.night_end = now + datetime.timedelta(hours=1)
         server.payload = {
@@ -114,8 +157,17 @@ if __name__ == "__main__":
                 "expiry": (now + datetime.timedelta(minutes=8)).isoformat(),
                 "character": "Baro Ki'Teer",
                 "location": location,
-                "inventory": [],
+                "inventory": [{
+                    "uniqueName": "/Lotus/Types/Items/MiscItems/Rubedo",
+                    "item": "Rubedo",
+                    "ducats": 65,
+                    "credits": 42000,
+                }],
             },
         }
-        (directory / "proxy-port").write_text(str(server.server_port), encoding="ascii")
+        # The runner starts its HTTPS probe as soon as proxy-port exists.
+        # Publish only a complete port number, never a transient empty file.
+        ready = directory / "proxy-port.tmp"
+        ready.write_text(str(server.server_port), encoding="ascii")
+        ready.replace(directory / "proxy-port")
         server.serve_forever()

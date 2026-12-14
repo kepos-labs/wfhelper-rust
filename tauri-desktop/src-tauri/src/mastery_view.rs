@@ -12,11 +12,15 @@ use wfhelper_rust::{foundry, incarnon, mastery, mastery_roadmap as roadmap, reci
 #[path = "mastery_codex.rs"]
 pub(crate) mod codex;
 
+#[path = "mastery_card_parts.rs"]
+mod card_parts;
+
 #[path = "mastery_completion.rs"]
 mod completion;
 
 #[path = "mastery_upgrades.rs"]
 mod upgrades;
+pub(crate) use upgrades::{shard_summary, ShardSummary};
 
 #[path = "mastery_relics.rs"]
 mod relic_routes;
@@ -27,6 +31,7 @@ pub struct Snapshot {
     source_revision: Option<String>,
     warning: Option<String>,
     collection: Vec<Equipment>,
+    mastery_history_available: bool,
     account: Option<Account>,
     completion: completion::AccountCompletion,
     completion_error: Option<String>,
@@ -53,6 +58,8 @@ pub struct Snapshot {
 struct Equipment {
     name: String,
     id: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
     category: &'static str,
     owned: Option<bool>,
     current: Option<u8>,
@@ -68,6 +75,8 @@ struct Equipment {
     mastery_required: Option<u16>,
     parts_owned: Option<usize>,
     parts_progress: Option<crate::inventory_sets::MasteryParts>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    components: Vec<card_parts::CardPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dojo_research: Option<Option<u64>>,
 }
@@ -185,6 +194,7 @@ struct PlatinumRoute {
     image: Option<String>,
     fallback_image: Option<String>,
     parts: Vec<PlatinumPart>,
+    resources: Vec<PlatinumPart>,
     direct: bool,
 }
 
@@ -193,22 +203,62 @@ struct PlatinumPart {
     id: &'static str,
     name: &'static str,
     missing: u64,
+    outside_set: bool,
 }
 
 fn platinum_routes(
     inventory: &wfhelper_rust::Inventory,
     targets: &BTreeMap<&str, Option<u64>>,
     recipes: Option<&recipes::RecipeBook>,
+    prices: Option<&BTreeMap<String, crate::market_view::RecentQuote>>,
 ) -> Vec<PlatinumRoute> {
     let eligible: BTreeSet<_> = targets.keys().copied().collect();
     let direct = include_str!("item_catalog/mastery-direct-trades.tsv")
         .lines()
         .filter_map(|row| row.split_once('\t'))
         .filter(|(id, _)| eligible.contains(id))
-        .map(|(id, group)| (id, group, Vec::new()));
-    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes)
-        .chain(direct)
-        .map(|(id, group, parts)| platinum_route(id, group, parts, targets[id]))
+        .collect::<BTreeMap<_, _>>();
+    let (stock, pending) = crate::foundry_view::craft_inventory(inventory);
+    let mut extra_sets = Vec::new();
+    let mut extra_direct = Vec::new();
+    if let Some(prices) = prices.filter(|prices| !prices.is_empty()) {
+        for id in masterable_ids().filter(|id| eligible.contains(id) && !direct.contains_key(id)
+            && !crate::inventory_sets::has_mastery_set(id)) {
+            let Some(parts) = card_parts::market_parts(id, |key| prices.contains_key(key), recipes) else { continue };
+            if parts.is_empty() {
+                extra_direct.push((id, category(id, None)));
+                continue;
+            }
+            extra_sets.push((id, category(id, None), parts));
+        }
+    }
+    crate::inventory_sets::missing_mastery_set_parts(inventory, &eligible, recipes, &extra_sets)
+        .filter_map(|(id, group, mut parts)| {
+            let mut resources = Vec::new();
+            let set_parts = parts.len();
+            for (key, required) in card_parts::prerequisites(id) {
+                if parts.iter().any(|(part, _)| *part == key) { continue; }
+                let mut missing = required.saturating_sub(stock.get(key).copied().unwrap_or_default());
+                if missing == 0 { continue; }
+                if key.starts_with("/Lotus/Weapons/") {
+                    for blueprint in crate::item_catalog::component_blueprints(key, recipes) {
+                        missing = missing.saturating_sub(pending.get(blueprint).copied().unwrap_or_default());
+                    }
+                    if missing > 0 { parts.push((key, missing)); }
+                } else {
+                    resources.push(PlatinumPart { id: key, name: item_name(key), missing, outside_set: true });
+                }
+            }
+            if parts.is_empty() { return None; }
+            let mut route = platinum_route(id, group, parts, targets[id]);
+            for prerequisite in &mut route.parts[set_parts..] {
+                prerequisite.outside_set = true;
+            }
+            route.resources = resources;
+            Some(route)
+        })
+        .chain(direct.into_iter().chain(extra_direct)
+            .map(|(id, group)| platinum_route(id, group, Vec::new(), targets[id])))
         .collect()
 }
 
@@ -242,7 +292,10 @@ fn platinum_route(
         image: metadata.image,
         fallback_image: metadata.fallback_image,
         direct: parts.is_empty(),
-        parts: parts.into_iter().map(|(id, missing)| PlatinumPart { id, name: item_name(id), missing }).collect(),
+        resources: Vec::new(),
+        parts: parts.into_iter().map(|(id, missing)| PlatinumPart {
+            id, name: item_name(id), missing, outside_set: false,
+        }).collect(),
     }
 }
 
@@ -264,9 +317,37 @@ struct Acquisition {
 pub(super) const MASTERABLE_IDS: &str = include_str!("wfcd-masterable-1.1276.6.txt");
 
 pub(crate) fn masterable_ids() -> impl Iterator<Item = &'static str> {
-    MASTERABLE_IDS.lines().chain(crate::inventory_sets::VENARI_MASTERY_IDS)
+    // Same eligible equipment as Electron 06fa6897 getAllMasterableItems.
+    crate::equipment_catalog::ids().filter(|id| !matches!(*id,
+        "/Lotus/Powersuits/SiriusOrion/OrionSuit" // SpecialItems
+        | "/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon" // Arch-Melee
+        | "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire" // Canonical Grimoire
+    )).chain(crate::inventory_sets::VENARI_MASTERY_IDS)
         .chain(mastery::modular_weapon_ids()).chain([mastery::PLEXUS_ID])
         .chain(mastery::K_DRIVE_DECKS)
+}
+
+#[cfg(test)]
+#[test]
+fn bundled_mastery_matches_the_electron_catalogue_without_unobserved_variants() {
+    let catalogue: BTreeSet<_> = masterable_ids().collect();
+    assert_eq!(catalogue.len(), 819);
+    assert!(catalogue.contains("/Lotus/Weapons/Tenno/Grimoire/TnGrimoire"));
+    assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire"));
+    assert!(!catalogue.contains("/Lotus/Powersuits/SiriusOrion/OrionSuit"));
+    assert!(!catalogue.contains("/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon"));
+}
+
+fn catalogue_progress(snapshot: &Value) -> (BTreeSet<&'static str>, Vec<mastery::MasteryItem<'_>>) {
+    let catalogue: BTreeSet<_> = masterable_ids().collect();
+    let mut tracked = mastery::tracked_with_catalog(snapshot, |id| {
+        let equipment = mastery_equipment_status(id);
+        (equipment.mastery_cap, equipment.mastery_xp_per_rank)
+    });
+    // Resolve aliases and modular parts first. Only catalogue entries can earn
+    // mastery XP or appear in the collection and its roadmap.
+    tracked.retain(|item| catalogue.contains(item.item_type));
+    (catalogue, tracked)
 }
 
 pub(crate) fn mastery_equipment_status(id: &str) -> crate::inventory_sets::EquipmentStatus {
@@ -392,9 +473,11 @@ fn acquisition_catalog() -> Result<&'static AcquisitionCatalog, String> {
 }
 
 fn fetch_acquisition_catalog() -> Result<AcquisitionCatalog, String> {
-    let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))?;
-    let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))?;
-    let masterable: BTreeSet<_> = MASTERABLE_IDS.lines().collect();
+    let recipes = fetch_json(&format!("{BROWSE_EXPORT}/ExportRecipes.json"))
+        .map_err(|_| "Actualisation des recettes indisponible.".to_owned())?;
+    let dojo = fetch_json(&format!("{BROWSE_EXPORT}/ExportDojoRecipes.json"))
+        .map_err(|_| "Actualisation des recherches du Dojo indisponible.".to_owned())?;
+    let masterable: BTreeSet<_> = crate::equipment_catalog::ids().collect();
     let by_product: BTreeMap<_, _> =
         usable_acquisition_sources(&recipes, &dojo, |id| masterable.contains(id))?
             .into_iter()
@@ -589,8 +672,155 @@ struct EquipmentRecipe {
 struct EquipmentMaterial {
     id: String,
     name: String,
+    image: Option<String>,
+    fallback_image: Option<String>,
     needed: String,
     available: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct WorldItemDetail {
+    description: Option<&'static str>,
+    image: Option<String>,
+    fallback_image: Option<String>,
+    category: Option<&'static str>,
+    prime: Option<bool>,
+    vaulted: Option<bool>,
+    mastered: bool,
+    owned: Option<bool>,
+    recipes: Option<Vec<EquipmentRecipe>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<RecipeParent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relic_stock: Option<BTreeMap<String, [u64; 4]>>,
+}
+
+#[derive(Serialize)]
+struct RecipeParent {
+    id: String,
+    name: String,
+}
+
+// A component blueprint belongs to the final equipment, but ordinary crafting
+// resources (including Forma) must not link to an arbitrary consumer.
+fn recipe_parent(id: &str, book: Option<&recipes::RecipeBook>) -> Option<RecipeParent> {
+    let result = book.and_then(|recipes| recipes.get(id)).map(|recipe| recipe.product.as_str())
+        .or_else(|| bundled_acquisition_catalog().by_blueprint.get(id).map(String::as_str));
+    let part = result.unwrap_or(id);
+    let component = ["/Types/Recipes/", "/WeaponParts/", "/WeaponPart/",
+        "/WarframeParts/", "/WarframePart/", "/LandingCraftRecipes/"]
+        .iter().any(|segment| part.contains(segment));
+    let parent = if component {
+        let mut consumers = book?.values()
+            .filter(|recipe| recipe.ingredients.contains_key(part))
+            .map(|recipe| recipe.product.as_str());
+        let first = consumers.next()?;
+        if consumers.any(|other| other != first) { return None }
+        first
+    } else {
+        result?
+    };
+    if parent == id || !crate::item_catalog::contains(parent) { return None }
+    Some(RecipeParent { id: parent.into(), name: crate::item_catalog::name(parent).into() })
+}
+
+#[test]
+fn component_parent_resolves_recipe_chains_but_not_ambiguous_or_shared_materials() {
+    let blueprint = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+    let forma = "/Lotus/Types/Items/MiscItems/Forma";
+    let chassis = "/Lotus/Types/Recipes/WarframeRecipes/RhinoChassisComponent";
+    let chassis_bp = "/Lotus/Types/Recipes/WarframeRecipes/RhinoChassisBlueprint";
+    let rhino = "/Lotus/Powersuits/Rhino/Rhino";
+    let mut book = recipes::parse_recipe_export(&json!({
+        (blueprint): {"resultType": forma, "ingredients": []},
+        (chassis_bp): {"resultType": chassis, "ingredients": []},
+        "/Lotus/Types/Recipes/WarframeRecipes/RhinoBlueprint": {
+            "resultType": rhino, "ingredients": [{"ItemType": chassis}, {"ItemType": forma}]
+        }
+    })).unwrap();
+    assert_eq!(recipe_parent(blueprint, Some(&book)).unwrap().id, forma);
+    assert!(recipe_parent(forma, Some(&book)).is_none());
+    assert_eq!(recipe_parent(chassis, Some(&book)).unwrap().id, rhino);
+    assert_eq!(recipe_parent(chassis_bp, Some(&book)).unwrap().id, rhino);
+    book.get_mut(blueprint).unwrap().ingredients.insert(chassis.into(), 1);
+    assert!(recipe_parent(chassis, Some(&book)).is_none());
+}
+
+fn component_relic_stock(
+    requested: bool,
+    trusted: bool,
+    recipes: Option<&[EquipmentRecipe]>,
+    rows: &[(String, String, u64)],
+) -> Option<BTreeMap<String, [u64; 4]>> {
+    (requested && trusted && recipes.is_some_and(|recipes| !recipes.is_empty()))
+        .then(|| crate::world_view::relic_source_stock(rows))
+}
+
+#[cfg(test)]
+#[test]
+fn component_sources_never_prioritize_stale_stock_or_send_it_to_unrelated_views() {
+    let rows = vec![("LevelKeys".into(), "/Lotus/Types/Game/Projections/T1VoidProjectionAPlatinum".into(), 2)];
+    let recipes = [EquipmentRecipe {
+        blueprint: "test".into(), blueprint_name: "test".into(), reusable: false,
+        pending: None, credits: None, materials: vec![],
+    }];
+    let stock = component_relic_stock(true, true, Some(&recipes), &rows).unwrap();
+    assert_eq!(stock["lith s1 relic"], [0, 0, 0, 2]);
+    assert!(component_relic_stock(true, false, Some(&recipes), &rows).is_none());
+    assert!(component_relic_stock(false, true, Some(&recipes), &rows).is_none());
+    assert!(component_relic_stock(true, true, Some(&[]), &rows).is_none());
+}
+
+#[tauri::command]
+pub(crate) async fn world_item_detail(
+    app: tauri::AppHandle,
+    id: String,
+    include_relic_stock: Option<bool>,
+) -> Result<Option<WorldItemDetail>, String> {
+    if !id.starts_with("/Lotus/") || id.len() > 500 || id.chars().any(char::is_control) {
+        return Err("Identifiant d’objet Warframe invalide.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let masterable = masterable_ids().any(|known| known == id);
+        if !masterable && !crate::item_catalog::contains(&id) { return Ok(None) }
+        let state = app.state::<Mutex<Library>>();
+        let mut library = state.lock().map_err(|error| error.to_string())?;
+        let recipes_available = crate::foundry_view::load_mastery_recipes(&mut library).is_ok();
+        let fresh = refresh_inventory(&mut library).is_ok();
+        let inventory = &library.inventory;
+        let trusted = fresh && source_time(inventory).is_some();
+        let tracked = mastery::tracked_with_catalog(inventory.snapshot(), |id| {
+            let status = mastery_equipment_status(id);
+            (status.mastery_cap, status.mastery_xp_per_rank)
+        });
+        let equipment = tracked.iter().find(|row| row.item_type == id);
+        let observed_category = inventory.rows.iter().find(|(_, candidate, _)| candidate == &id)
+            .map(|(group, _, _)| group.as_str());
+        let status = mastery_equipment_status(&id);
+        let presentation = crate::item_catalog::presentation(&id);
+        let stock = trusted.then(|| crate::foundry_view::craft_inventory(inventory));
+        let book = library.recipes.as_ref().filter(|_| recipes_available);
+        let recipes = book.map(|book| equipment_recipes(&id, book, stock.as_ref()));
+        let relic_stock = component_relic_stock(
+            include_relic_stock.unwrap_or(false), trusted, recipes.as_deref(), &inventory.rows,
+        );
+        Ok(Some(WorldItemDetail {
+            parent: recipe_parent(&id, book),
+            relic_stock,
+            description: crate::item_catalog::description(&id),
+            image: presentation.image,
+            fallback_image: presentation.fallback_image,
+            category: (masterable || equipment.is_some()).then(|| category(&id, observed_category)),
+            prime: status.prime,
+            vaulted: status.vaulted,
+            mastered: trusted && equipment.is_some_and(|row| {
+                matches!((row.mastery_rank, row.max_rank), (Some(rank), Some(max)) if rank >= max)
+            }),
+            owned: trusted.then(|| equipment.is_some_and(|row| row.owned))
+                .filter(|_| masterable || equipment.is_some()),
+            recipes,
+        }))
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn equipment_recipes(
@@ -611,11 +841,16 @@ fn equipment_recipes(
                 .ok()
             });
             let material =
-                |id: &str, needed: u64, count: Option<&recipes::Requirement>| EquipmentMaterial {
-                    id: id.into(),
-                    name: crate::item_catalog::name(id).into(),
-                    needed: needed.to_string(),
-                    available: count.map(|count| count.owned.to_string()),
+                |id: &str, needed: u64, count: Option<&recipes::Requirement>| {
+                    let metadata = crate::item_catalog::presentation(id);
+                    EquipmentMaterial {
+                        id: id.into(),
+                        name: metadata.name.into(),
+                        image: metadata.image,
+                        fallback_image: metadata.fallback_image,
+                        needed: needed.to_string(),
+                        available: count.map(|count| count.owned.to_string()),
+                    }
                 };
             let mut materials = vec![material(
                 blueprint,
@@ -679,12 +914,26 @@ fn category(id: &str, observed: Option<&str>) -> &'static str {
         return "Principales";
     }
     if mastery::K_DRIVE_DECKS.contains(&id) {
-        return "K-Drives";
+        return "Autres";
     }
     match mastery::modular_weapon_kind(id) {
         Some(mastery::ModularWeaponPart::AmpPrism) => return "Amplificateurs",
         Some(mastery::ModularWeaponPart::KitgunChamber) => return "Secondaires",
         None => {}
+    }
+    if let Some(category) = crate::item_catalog::mastery_category(id) {
+        return category;
+    }
+    if let Some(kind) = crate::equipment_catalog::active().and_then(|graph| graph.categories.get(id)) {
+        match kind.as_str() {
+            "Warframe" => return "Warframes",
+            "Primary" => return "Principales",
+            "Secondary" => return "Secondaires",
+            "Melee" => return "Mêlée",
+            "Archwing" => return "Archwing",
+            "Companion" => return "Compagnons",
+            _ => {}
+        }
     }
     match observed {
         Some("Suits") => "Warframes",
@@ -720,23 +969,9 @@ fn action_label(access: roadmap::Access) -> &'static str {
 }
 
 static INCARNON_CATALOG: OnceLock<Value> = OnceLock::new();
-static RELIC_ROUTE_CATALOG: OnceLock<wfhelper_rust::relics::Catalog> = OnceLock::new();
 
-fn relic_route_catalog() -> Result<&'static wfhelper_rust::relics::Catalog, String> {
-    if let Some(value) = RELIC_ROUTE_CATALOG.get() {
-        return Ok(value);
-    }
-    let data = fetch_json(crate::CATALOG)?;
-    let relics = wfhelper_rust::relics::Catalog::parse(&data)?;
-    Ok(RELIC_ROUTE_CATALOG.get_or_init(|| relics))
-}
-
-fn requested_relic_catalog<'a>(
-    explicit: bool,
-    cached: Option<&'a wfhelper_rust::relics::Catalog>,
-    fetch: impl FnOnce() -> Result<&'a wfhelper_rust::relics::Catalog, String>,
-) -> Option<Result<&'a wfhelper_rust::relics::Catalog, String>> {
-    cached.map(Ok).or_else(|| explicit.then(fetch))
+fn prepare_relic_routes(explicit: bool, fetch: impl FnOnce() -> Result<(), String>) -> Option<String> {
+    if explicit { fetch().err() } else { None }
 }
 
 fn catalog() -> Result<&'static Value, String> {
@@ -954,19 +1189,19 @@ fn objective_materials(
         }
         *pending.entry(order.blueprint).or_default() += 1;
     }
+    let available = |id: &str| {
+        let count = stock.get(id).copied().unwrap_or_default();
+        if book.get(id).is_some_and(|recipe| recipe.reusable) {
+            count
+        } else {
+            count.saturating_sub(pending.get(id).copied().unwrap_or_default())
+        }
+    };
     let mut by_product = BTreeMap::<&str, &str>::new();
     for (blueprint, recipe) in book {
         let current = by_product
             .entry(recipe.product.as_str())
             .or_insert(blueprint);
-        let available = |id| {
-            let count = stock.get(id).copied().unwrap_or(0);
-            if book[id].reusable {
-                count
-            } else {
-                count.saturating_sub(pending.get(id).copied().unwrap_or(0))
-            }
-        };
         if available(blueprint.as_str()) > available(*current) {
             *current = blueprint;
         }
@@ -982,11 +1217,8 @@ fn objective_materials(
     let mut goals = recipes::Counts::new();
     let mut ordered_goals = Vec::new();
     let mut budget = stock.clone();
-    for (blueprint, quantity) in &pending {
-        if book.get(blueprint).is_none_or(|recipe| !recipe.reusable) {
-            let held = budget.entry(blueprint.clone()).or_default();
-            *held = held.saturating_sub(*quantity);
-        }
+    for blueprint in pending.keys() {
+        budget.insert(blueprint.clone(), available(blueprint));
     }
     let mut seen = BTreeSet::new();
     for id in ids {
@@ -1026,6 +1258,11 @@ fn objective_materials(
     };
     result.credits = Some(objective_credits(&plan, inventory.snapshot()["RegularCredits"].as_u64()));
     result.requirements = objective_requirements(plan);
+    // Like Electron's buildMasteryPlan, totals show available stock while
+    // each pin only reports the units assigned to it.
+    for row in &mut result.requirements {
+        row.owned = available(&row.id).to_string();
+    }
     for ((index, _), plan) in ordered_goals.into_iter().zip(per_goal) {
         let goal = &mut result.goals[index];
         if goal.state == "ready" && (plan.needs_subcrafts || !plan.requirements.has_required_items()) {
@@ -1041,12 +1278,67 @@ fn objective_materials(
 mod tests {
     use super::*;
 
+    // Electron 06fa6897 computeMasteryProgress, bundled PEP 0.6.8 and WFCD 1.1276.6.
+    #[test]
+    fn mastery_catalogue_excludes_unlisted_observations_but_credits_aliases() {
+        let snapshot = json!({
+            "Suits": [
+                {"ItemType":"/Lotus/Powersuits/SiriusOrion/OrionSuit","XP":900000},
+                {"ItemType":"/Lotus/Powersuits/Excalibur/ExcaliburPrime","XP":900000}
+            ],
+            "SpaceMelee": [
+                {"ItemType":"/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon","XP":450000}
+            ],
+            "MechSuits": [
+                {"ItemType":"/Lotus/Powersuits/EntratiMech/ThanoTech","XP":1600000,"Polarized":5}
+            ],
+            "OperatorAmps": [
+                {"ItemType":"/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon","XP":450000}
+            ],
+            "XPInfo": [
+                {"ItemType":"/Lotus/Powersuits/EntratiMech/NechroTech","XP":1600000},
+                {"ItemType":"/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire","XP":450000},
+                {"ItemType":"/Lotus/QA/NoSuchItem","XP":1000}
+            ]
+        });
+        let (catalogue, tracked) = catalogue_progress(&snapshot);
+        let credits: BTreeMap<_, _> = tracked.iter()
+            .map(|row| (row.item_type, row.mastery_xp)).collect();
+        assert_eq!(credits, BTreeMap::from([
+            ("/Lotus/Powersuits/EntratiMech/ThanoTech", Some(8000)),
+            ("/Lotus/Powersuits/EntratiMech/NechroTech", Some(8000)),
+            ("/Lotus/Powersuits/Excalibur/ExcaliburPrime", Some(6000)),
+            ("/Lotus/Weapons/Tenno/Grimoire/TnGrimoire", Some(3000)),
+            ("/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon", Some(3000)),
+        ]));
+        assert!(tracked.iter().all(|row| catalogue.contains(row.item_type)));
+        assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(28000));
+    }
+
+    #[test]
+    fn mastery_catalogue_uses_exported_categories_even_without_owned_equipment() {
+        let catalogue: BTreeSet<_> = masterable_ids().collect();
+        let mut totals = BTreeMap::new();
+        for id in catalogue {
+            *totals.entry(category(id, None)).or_insert(0) += 1;
+        }
+        assert_eq!(totals, BTreeMap::from([
+            ("Warframes", 119), ("Principales", 196), ("Secondaires", 154),
+            ("Mêlée", 235), ("Compagnons", 66), ("Archwing", 33),
+            ("Amplificateurs", 9), ("Nécramechs", 2), ("Autres", 5),
+        ]));
+        assert_eq!(category("/Lotus/Powersuits/EntratiMech/ThanoTech", Some("MechSuits")), "Nécramechs");
+        assert_eq!(category("/Lotus/Powersuits/EntratiMech/NechroTech", None), "Nécramechs");
+        let sirocco = "/Lotus/Weapons/Operator/Pistols/DrifterPistol/DrifterPistolPlayerWeapon";
+        assert_eq!(category(sirocco, Some("OperatorAmps")), "Amplificateurs");
+    }
+
     #[test]
     fn roadmap_does_not_fetch_relic_tables_on_a_cold_cache() {
         let no_network = || panic!("a cache lookup must not fetch relic tables");
-        assert!(requested_relic_catalog(false, None, no_network).is_none());
-        let explicit = requested_relic_catalog(true, None, || Err("fixture unavailable".into()));
-        assert_eq!(explicit.unwrap().err().as_deref(), Some("fixture unavailable"));
+        assert!(prepare_relic_routes(false, no_network).is_none());
+        let explicit = prepare_relic_routes(true, || Err("fixture unavailable".into()));
+        assert_eq!(explicit.as_deref(), Some("fixture unavailable"));
     }
 
     #[test]
@@ -1238,14 +1530,47 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]), None);
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(3600))]), None, None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, rhino);
         assert_eq!(routes[0].xp, Some(3600));
         assert_eq!(routes[0].parts.len(), 1);
         assert_eq!(routes[0].parts[0].id, helmet);
         assert_eq!(routes[0].parts[0].missing, 1);
-        assert!(platinum_routes(&inventory, &BTreeMap::new(), None).is_empty());
+        assert_eq!(routes[0].resources.len(), 1);
+        assert_eq!(routes[0].resources[0].id, "/Lotus/Types/Items/MiscItems/OrokinCell");
+        assert_eq!(routes[0].resources[0].missing, 3);
+        assert!(platinum_routes(&inventory, &BTreeMap::new(), None, None).is_empty());
+    }
+
+    #[test]
+    fn matched_link_and_blueprint_still_need_two_built_pistols() {
+        let pair = "/Lotus/Weapons/Tenno/Akimbo/PrimeAkimboShotGun";
+        let pistol = "/Lotus/Weapons/Tenno/Pistol/BroncoPrime";
+        let path = std::env::temp_dir().join(format!(
+            "wfhelper-pair-{}-{}.json", std::process::id(), UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let targets = BTreeMap::from([(pair, Some(3000))]);
+        for held in 0..=2 {
+            let snapshot = json!({
+                "Recipes":[{"ItemType":"/Lotus/Types/Recipes/Weapons/AkbroncoPrimeBlueprint","ItemCount":1}],
+                "MiscItems":[{"ItemType":"/Lotus/Types/Recipes/Weapons/WeaponParts/AkbroncoPrimeLink","ItemCount":1}],
+                "Pistols":vec![json!({"ItemType":pistol,"XP":0});held],
+            });
+            std::fs::write(&path, snapshot.to_string()).unwrap();
+            let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let rows = platinum_routes(&inventory, &targets, None, None);
+            if held == 2 {
+                assert!(rows.is_empty());
+            } else {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].parts.len(), 1);
+                assert_eq!(rows[0].parts[0].id, pistol);
+                assert!(rows[0].parts[0].outside_set);
+                assert_eq!(rows[0].parts[0].missing, 2 - held as u64);
+            }
+        }
     }
 
     #[test]
@@ -1274,7 +1599,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]), None);
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(dera, Some(3000)), (rhino, Some(6000))]), None, None);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].id, dera);
         assert_eq!(routes[0].category, "Principales");
@@ -1308,7 +1633,7 @@ mod tests {
         std::fs::write(&path, snapshot.to_string()).unwrap();
         let inventory = wfhelper_rust::Inventory::load(&path, None).unwrap().unwrap();
         std::fs::remove_file(path).unwrap();
-        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000)), (hek, None), (regular_hek, Some(3000))]), Some(&book));
+        let routes = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000)), (hek, None), (regular_hek, Some(3000))]), Some(&book), None);
         assert_eq!(routes.len(), 2);
         let heks = routes.iter().find(|row| row.id == hek).unwrap();
         assert!(heks.direct && heks.parts.is_empty());
@@ -1317,6 +1642,9 @@ mod tests {
         let rhinos = routes.iter().find(|row| row.id == rhino).unwrap();
         assert!(!rhinos.direct);
         assert_eq!(rhinos.parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet]);
+        let offline = platinum_routes(&inventory, &BTreeMap::from([(rhino, Some(6000))]), None, None);
+        assert_eq!(offline[0].parts.iter().map(|part| part.id).collect::<Vec<_>>(), [helmet],
+            "a built chassis must not be priced again before the recipe cache loads");
         let parts = crate::inventory_sets::mastery_parts(&inventory, Some(&book));
         assert_eq!(parts[rhino].built, 1, "the crafted chassis counts, the held blueprints do not");
         assert!(!parts.contains_key(regular_hek));
@@ -1505,7 +1833,7 @@ mod tests {
             (true, Some(4000), false));
         assert_eq!(observed_account_xp(&tracked, &completion::project(&snapshot, None)), Some(8400));
         assert!(masterable_ids().any(|id| id == bad_baby));
-        assert_eq!(category(bad_baby, None), "K-Drives");
+        assert_eq!(category(bad_baby, None), "Autres");
         assert_eq!(untracked_mastery_xp(mastery_equipment_status(bad_baby), true), (Some(30), Some(6000)));
         let routes = roadmap::owned_candidates(&snapshot, &tracked);
         assert_eq!((routes[0].item_type, routes[0].remaining_xp), (bad_baby, Some(2000)));
@@ -1956,6 +2284,10 @@ mod tests {
         assert_eq!(surplus.goals[1].state, "materials", "a future batch cannot make A immediately buildable");
         assert!(missing(&surplus.goals[1].requirements).is_empty(), "A uses the surplus from B");
         assert_eq!(missing(&surplus.requirements), ["0"]);
+        let total = surplus.requirements.iter().find(|row| row.id == "/Ore").unwrap();
+        let assigned = surplus.goals[0].requirements.iter().find(|row| row.id == "/Ore").unwrap();
+        assert_eq!((total.owned.as_str(), total.needed.as_str()), ("4", "3"));
+        assert_eq!(assigned.owned, "3");
     }
 }
 
@@ -1964,6 +2296,7 @@ pub async fn mastery_snapshot(
     app: tauri::AppHandle,
     load_circuit: Option<bool>,
     load_recipes: Option<bool>,
+    cached_recipes_only: Option<bool>,
     objective_ids: Option<Vec<String>>,
     load_goal_requirements: Option<bool>,
     load_acquisitions: Option<bool>,
@@ -2007,7 +2340,10 @@ pub async fn mastery_snapshot(
             (None, None)
         };
         let included = |id: &str| include_mastery_equipment(id, hide_founder == Some(true));
-        let relic_catalog = requested_relic_catalog(load_relic_routes == Some(true), None, relic_route_catalog);
+        // Fetch outside the library lock only on explicit request. A signed
+        // catalogue arriving during the request must win over the fallback.
+        let explicit_relics = load_relic_routes == Some(true);
+        let fetch_error = prepare_relic_routes(explicit_relics, || crate::reward_capture::prepare_catalog(&app));
         let (regions, completion_error) = match completion::catalog(load_completion == Some(true)) {
             Ok(regions) => (regions, None),
             Err(error) => (None, Some(error)),
@@ -2031,8 +2367,13 @@ pub async fn mastery_snapshot(
         let mut library = state.lock().map_err(|error| error.to_string())?;
         let warning = refresh_inventory(&mut library).err()
             .map(|error| format!("Inventaire local indisponible · {error}"));
-        if load_recipes == Some(true) {
-            if let Err(error) = crate::foundry_view::load_mastery_recipes(&mut library) {
+        if load_recipes == Some(true) || cached_recipes_only == Some(true) {
+            let recipe_load = if cached_recipes_only == Some(true) {
+                crate::foundry_view::catalog(&mut library)
+            } else {
+                crate::foundry_view::load_mastery_recipes(&mut library)
+            };
+            if let Err(error) = recipe_load {
                 catalog_warning = Some(match catalog_warning {
                     Some(previous) => format!("{previous} · {error}"),
                     None => error,
@@ -2045,25 +2386,30 @@ pub async fn mastery_snapshot(
         let subsumed = |id, name, category| {
             (category == "Warframes").then(|| upgrades::subsumed(consumed_suits.as_ref(), id, name)).flatten()
         };
-        let tracked = mastery::tracked_with_catalog(snapshot, |id| {
-            let equipment = mastery_equipment_status(id);
-            (equipment.mastery_cap, equipment.mastery_xp_per_rank)
-        });
-        let masterable: BTreeSet<_> = masterable_ids().filter(|id| included(id)).collect();
+        let (mut masterable, tracked) = catalogue_progress(snapshot);
+        // Hiding Founders changes the visible collection, not earned account XP.
+        if hide_founder == Some(true) {
+            masterable.retain(|id| included(id));
+        }
         let observed: BTreeMap<_, _> = inventory.rows.iter().map(|(group, id, _)| (id.as_str(), group.as_str())).collect();
         let candidates = roadmap::owned_candidates(snapshot, &tracked);
         let remaining_xp: BTreeMap<_, _> = candidates.iter().map(|item| (item.item_type, item.remaining_xp)).collect();
+        let card_stock = (source_time(inventory).is_some() && warning.is_none())
+            .then(|| crate::foundry_view::craft_inventory(inventory));
         let parts = if source_time(inventory).is_some() && warning.is_none() {
             crate::inventory_sets::mastery_parts(inventory, library.recipes.as_ref())
         } else {
             BTreeMap::new()
         };
         let mut collection: Vec<_> = tracked.iter().filter(|item| included(item.item_type)).map(|item| {
+            let presentation = crate::item_catalog::presentation(item.item_type);
             let crate::inventory_sets::EquipmentStatus { prime, vaulted, mastery_required, mastery_xp_per_rank, .. } =
                 mastery_equipment_status(item.item_type);
             Equipment {
             name: mastery_item_name(item.item_type).into(),
             id: item.item_type.into(),
+            image: presentation.image,
+            fallback_image: presentation.fallback_image,
             category: category(item.item_type, observed.get(item.item_type).copied()),
             owned: Some(item.owned),
             current: item.current_rank,
@@ -2086,20 +2432,24 @@ pub async fn mastery_snapshot(
             subsumed: subsumed(item.item_type, item_name(item.item_type), category(item.item_type, observed.get(item.item_type).copied())),
             prime, vaulted, mastery_required, parts_owned: parts.get(item.item_type).map(|row| row.collection_owned),
             parts_progress: parts.get(item.item_type).copied(),
+            components: card_parts::project(item.item_type, card_stock.as_ref()),
             dojo_research: crate::inventory_sets::dojo_research(item.item_type),
         }}).collect();
         let tracked_ids: BTreeSet<_> = tracked.iter().map(|item| item.item_type).collect();
+        let mastery_history_available = source_time(inventory).is_some() && warning.is_none() && has_mastery_history(snapshot);
         if source_time(inventory).is_some() {
-            let history_available = warning.is_none() && has_mastery_history(snapshot);
             collection.extend(masterable.iter().filter(|id| !tracked_ids.contains(*id)).map(|id| {
+                let presentation = crate::item_catalog::presentation(id);
                 let status = mastery_equipment_status(id);
-                let (maximum, remaining_xp) = untracked_mastery_xp(status, history_available);
+                let (maximum, remaining_xp) = untracked_mastery_xp(status, mastery_history_available);
                 Equipment {
                     name: mastery_item_name(id).into(), id: (*id).into(), category: category(id, None), owned: None,
+                    image: presentation.image, fallback_image: presentation.fallback_image,
                 current: None, mastered: false, credited: None, maximum, xp: None, remaining_xp, gilding: false,
                 subsumed: subsumed(id, item_name(id), category(id, None)),
                 prime: status.prime, vaulted: status.vaulted, mastery_required: status.mastery_required,
                     parts_owned: parts.get(id).map(|row| row.collection_owned), parts_progress: parts.get(id).copied(),
+                    components: card_parts::project(id, card_stock.as_ref()),
                     dojo_research: crate::inventory_sets::dojo_research(id),
             }}));
         }
@@ -2212,7 +2562,7 @@ pub async fn mastery_snapshot(
         };
         let platinum_routes = (trusted_inventory && (load_platinum_routes == Some(true)
             || roadmap_prices.as_ref().is_some_and(|prices| !prices.is_empty())))
-            .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref()));
+            .then(|| platinum_routes(inventory, &route_targets(), library.recipes.as_ref(), roadmap_prices.as_ref()));
         if let Some(prices) = &mut roadmap_prices {
             if let Some(routes) = &platinum_routes {
                 let ids: BTreeSet<_> = routes.iter().flat_map(|route| {
@@ -2223,21 +2573,14 @@ pub async fn mastery_snapshot(
                 prices.clear();
             }
         }
-        let cached_relic_catalog = if cached_roadmap {
-            RELIC_ROUTE_CATALOG.get().or(library.catalog.as_ref())
-        } else {
-            None
-        };
-        let relic_catalog = relic_catalog.or_else(|| cached_relic_catalog.map(Ok));
-        let (relic_routes, relic_error) = match relic_catalog {
-            Some(Ok(catalog)) if trusted_inventory => {
+        let (relic_routes, relic_error) = match library.catalog.as_ref().filter(|_| cached_roadmap || explicit_relics) {
+            Some(catalog) if trusted_inventory => {
                 (Some(relic_routes::project(inventory, catalog, &route_targets(), library.recipes.as_ref())), None)
             }
-            Some(Ok(_)) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
-            Some(Err(error)) => (None, Some(error)),
-            None => (None, None),
+            Some(_) => (None, Some("Un inventaire valide est nécessaire pour calculer le stock de reliques.".into())),
+            None => (None, fetch_error),
         };
         let source_revision = inventory.revision();
-        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })
+        Ok(Snapshot { source: source_time(inventory), source_revision, warning, collection, mastery_history_available, account, completion, completion_error, incomplete_sets, roadmap, foundry_states_available, incarnons, circuit, catalog_warning, objective_materials, acquisitions, equipment_detail, codex, codex_detail, archon_shards, relic_routes, relic_error, platinum_routes, roadmap_prices, roadmap_price_warning })
     }).await.map_err(|error| error.to_string())?
 }

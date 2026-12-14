@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use tauri::Manager;
 
@@ -20,6 +20,12 @@ enum OverlayCorner {
 pub(crate) struct OverlayLayout {
     corner: OverlayCorner,
     percent: u8,
+    #[serde(default = "default_opacity")]
+    opacity: u8,
+}
+
+const fn default_opacity() -> u8 {
+    96
 }
 
 impl Default for OverlayLayout {
@@ -27,13 +33,14 @@ impl Default for OverlayLayout {
         Self {
             corner: OverlayCorner::TopRight,
             percent: 100,
+            opacity: default_opacity(),
         }
     }
 }
 
 impl OverlayLayout {
     fn valid(self) -> bool {
-        (75..=150).contains(&self.percent)
+        (75..=150).contains(&self.percent) && (25..=100).contains(&self.opacity)
     }
 
     #[cfg(windows)]
@@ -45,38 +52,72 @@ impl OverlayLayout {
             OverlayCorner::BottomLeft => Corner::BottomLeft,
             OverlayCorner::BottomRight => Corner::BottomRight,
         };
-        Layout::new(corner, self.percent).unwrap_or_default()
+        Layout::new(corner, self.percent)
+            .and_then(|layout| layout.with_opacity(self.opacity))
+            .unwrap_or_default()
     }
 }
 
-fn layout_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum OverlayPanel {
+    Fissures,
+    Relics,
+    Rivens,
+}
+
+impl OverlayPanel {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Fissures => "overlay-fissures.json",
+            Self::Relics => "overlay-relics.json",
+            Self::Rivens => "overlay-rivens.json",
+        }
+    }
+}
+
+const SHARED_LAYOUT_FILE: &str = "overlay-layout.json";
+
+fn read_valid_layout(file: &Path) -> Option<OverlayLayout> {
+    let mut bytes = Vec::new();
+    fs::File::open(file)
+        .ok()?
+        .take(1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() == 1024 {
+        return None;
+    }
+    serde_json::from_slice::<OverlayLayout>(&bytes)
+        .ok()
+        .filter(|layout| layout.valid())
+}
+
+fn read_panel_layout(directory: &Path, panel: Option<OverlayPanel>) -> OverlayLayout {
+    panel
+        .and_then(|panel| read_valid_layout(&directory.join(panel.file_name())))
+        .or_else(|| read_valid_layout(&directory.join(SHARED_LAYOUT_FILE)))
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+pub(crate) fn relic_panel_layout(app: &tauri::AppHandle) -> wfhelper_rust::overlay::Layout {
     app.path()
         .app_config_dir()
-        .map(|directory| directory.join("overlay-layout.json"))
-        .map_err(|error| error.to_string())
+        .map(|directory| read_panel_layout(&directory, Some(OverlayPanel::Relics)).native())
+        .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn read_layout(file: &Path) -> OverlayLayout {
-    fn read(file: &Path) -> Option<OverlayLayout> {
-        let mut bytes = Vec::new();
-        fs::File::open(file)
-            .ok()?
-            .take(1024)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() == 1024 {
-            return None;
-        }
-        serde_json::from_slice::<OverlayLayout>(&bytes)
-            .ok()
-            .filter(|layout| layout.valid())
-    }
-    read(file).unwrap_or_default()
+    read_valid_layout(file).unwrap_or_default()
 }
 
 fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
     if !layout.valid() {
-        return Err("L’échelle doit être comprise entre 75 et 150 %.".into());
+        return Err(
+            "L’échelle doit être comprise entre 75 et 150 % et l’opacité entre 25 et 100 %.".into(),
+        );
     }
     let dir = file.parent().ok_or("Dossier des réglages indisponible.")?;
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -111,28 +152,48 @@ fn write_layout(file: &Path, layout: OverlayLayout) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) async fn overlay_layout(app: tauri::AppHandle) -> Result<OverlayLayout, String> {
-    tauri::async_runtime::spawn_blocking(move || layout_path(&app).map(|path| read_layout(&path)))
-        .await
-        .map_err(|error| error.to_string())?
+pub(crate) async fn overlay_layout(
+    app: tauri::AppHandle,
+    panel: Option<OverlayPanel>,
+) -> Result<OverlayLayout, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.path()
+            .app_config_dir()
+            .map(|directory| read_panel_layout(&directory, panel))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn save_overlay_layout(
     app: tauri::AppHandle,
     layout: OverlayLayout,
+    panel: Option<OverlayPanel>,
 ) -> Result<OverlayLayout, String> {
     let backend = app.clone();
-    tauri::async_runtime::spawn_blocking(move || write_layout(&layout_path(&backend)?, layout))
-        .await
-        .map_err(|error| error.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = backend
+            .path()
+            .app_config_dir()
+            .map_err(|error| error.to_string())?;
+        write_layout(
+            &directory.join(panel.map_or(SHARED_LAYOUT_FILE, OverlayPanel::file_name)),
+            layout,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     #[cfg(windows)]
-    {
-        let native = layout.native();
+    if matches!(panel, Some(OverlayPanel::Relics) | None) {
+        let native = overlay_layout(app.clone(), Some(OverlayPanel::Relics))
+            .await?
+            .native();
         app.run_on_main_thread(move || {
             GAME.with(|game| {
                 if let Some(game) = game.borrow().as_ref() {
-                    game.set_layout(native);
+                    let _ = game.set_layout(native);
                 }
             })
         })
@@ -240,6 +301,7 @@ pub(crate) async fn overlay_preview(
     show_native_preview(
         window,
         show.then(|| PanelContent::Text("Aperçu · Fissures actives".into(), text)),
+        OverlayPanel::Fissures,
     )
     .await
 }
@@ -255,7 +317,7 @@ pub(crate) async fn overlay_relic_preview(
             relic_preview_text(payload).map(|(title, body)| PanelContent::Text(title, body))
         })
         .transpose()?;
-    show_native_preview(window, content).await
+    show_native_preview(window, content, OverlayPanel::Relics).await
 }
 
 #[cfg(windows)]
@@ -268,7 +330,9 @@ pub(crate) async fn overlay_relic_shortcut(
     use wfhelper_rust::overlay::GameOverlay;
     let content = shortcut_content(payload, selection)?;
     let layout = if content.is_some() {
-        overlay_layout(window.app_handle().clone()).await?.native()
+        overlay_layout(window.app_handle().clone(), Some(OverlayPanel::Relics))
+            .await?
+            .native()
     } else {
         Default::default()
     };
@@ -283,7 +347,9 @@ pub(crate) async fn overlay_relic_shortcut(
                     return Ok(());
                 };
                 if let Some(overlay) = game.as_ref() {
-                    overlay.set_layout(layout);
+                    overlay
+                        .set_layout(layout)
+                        .map_err(|error| error.to_string())?;
                     return overlay
                         .set_content(&title, &body)
                         .map_err(|error| error.to_string());
@@ -291,7 +357,9 @@ pub(crate) async fn overlay_relic_shortcut(
                 let hwnd = owner.hwnd().map_err(|error| error.to_string())?;
                 let overlay =
                     GameOverlay::new(hwnd.0, &title, &body).map_err(|error| error.to_string())?;
-                overlay.set_layout(layout);
+                overlay
+                    .set_layout(layout)
+                    .map_err(|error| error.to_string())?;
                 *game = Some(overlay);
                 Ok(())
             });
@@ -384,6 +452,147 @@ pub(crate) async fn overlay_relic_preview(payload: Option<RelicPreview>) -> Resu
     Err("L’aperçu natif est disponible sous Windows.".into())
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RivenPreview {
+    name: String,
+    rank: Option<u64>,
+    rerolls: Option<u64>,
+    grade: Option<String>,
+    attributes: Vec<RivenPreviewAttribute>,
+}
+
+#[derive(Deserialize)]
+struct RivenPreviewAttribute {
+    label: String,
+    positive: bool,
+    value: Option<String>,
+    grade: Option<String>,
+}
+
+fn riven_preview_text(roll: RivenPreview) -> Result<(String, String), String> {
+    riven_roll_text(roll, "Jet actuel")
+}
+
+fn riven_comparison_text(
+    reference: RivenPreview,
+    candidate: RivenPreview,
+) -> Result<(String, String, String), String> {
+    if reference.name != candidate.name {
+        return Err("Les deux jets doivent correspondre à la même arme.".into());
+    }
+    let (title, left) = riven_roll_text(reference, "Jet de référence")?;
+    let (_, right) = riven_roll_text(candidate, "Jet comparé")?;
+    Ok((title, left, right))
+}
+
+fn riven_roll_text(roll: RivenPreview, heading: &str) -> Result<(String, String), String> {
+    let valid_line = |value: &str, max| {
+        !value.trim().is_empty()
+            && value.encode_utf16().count() <= max
+            && !value.chars().any(|ch| ch.is_control())
+    };
+    let valid_grade = |grade: &str| {
+        matches!(
+            grade,
+            "S" | "A+" | "A" | "A-" | "B+" | "B" | "B-" | "C+" | "C" | "C-" | "F"
+        )
+    };
+    if !valid_line(&roll.name, 88)
+        || roll.attributes.is_empty()
+        || roll.attributes.len() > 4
+        || roll
+            .grade
+            .as_deref()
+            .is_some_and(|grade| !valid_grade(grade))
+        || roll.attributes.iter().any(|stat| {
+            !valid_line(&stat.label, 150)
+                || stat
+                    .value
+                    .as_deref()
+                    .is_some_and(|value| !valid_line(value, 40))
+                || stat
+                    .grade
+                    .as_deref()
+                    .is_some_and(|grade| !valid_grade(grade))
+        })
+    {
+        return Err("Le jet sélectionné ne peut pas être affiché en aperçu.".into());
+    }
+
+    let mut lines = vec![
+        match roll.grade {
+            Some(grade) => format!("{heading} · Note {grade}"),
+            None => format!("{heading} · Sans note"),
+        },
+        format!(
+            "{} · {}",
+            roll.rank
+                .map_or_else(|| "Rang inconnu".into(), |rank| format!("Rang {rank}")),
+            match roll.rerolls {
+                Some(1) => "1 relance".into(),
+                Some(count) => format!("{count} relances"),
+                None => "Relances inconnues".into(),
+            }
+        ),
+    ];
+    for stat in roll.attributes {
+        lines.push(format!(
+            "{} · {}",
+            if stat.positive { "Bonus" } else { "Malus" },
+            stat.label
+        ));
+        let value = stat.value.as_deref().unwrap_or("Valeur indisponible");
+        lines.push(match stat.grade {
+            Some(grade) => format!("{value} · {grade}"),
+            None => value.into(),
+        });
+    }
+    Ok((format!("Riven · {}", roll.name), lines.join("\n")))
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) async fn overlay_riven_preview(
+    window: tauri::Window,
+    payload: Option<RivenPreview>,
+    comparison: Option<RivenPreview>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("L’aperçu Riven est réservé à la fenêtre principale.".into());
+    }
+    let content = match (payload, comparison) {
+        (Some(reference), Some(candidate)) => {
+            let (title, left, right) = riven_comparison_text(reference, candidate)?;
+            Some(PreviewContent::Comparison(title, left, right))
+        }
+        (Some(roll), None) => {
+            let (title, body) = riven_preview_text(roll)?;
+            Some(PreviewContent::Panel(PanelContent::Text(title, body)))
+        }
+        (None, None) => None,
+        (None, Some(_)) => return Err("Sélectionne un jet de référence.".into()),
+    };
+    show_scoped_preview(window, content, &RIVEN_PREVIEW, OverlayPanel::Rivens).await
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) async fn overlay_riven_preview(
+    payload: Option<RivenPreview>,
+    comparison: Option<RivenPreview>,
+) -> Result<(), String> {
+    match (payload, comparison) {
+        (Some(reference), Some(candidate)) => {
+            riven_comparison_text(reference, candidate)?;
+        }
+        (Some(roll), None) => {
+            riven_preview_text(roll)?;
+        }
+        _ => {}
+    }
+    Err("L’aperçu natif est disponible sous Windows.".into())
+}
+
 #[cfg(windows)]
 pub(crate) enum PanelContent {
     Text(String, String),
@@ -391,17 +600,41 @@ pub(crate) enum PanelContent {
 }
 
 #[cfg(windows)]
+enum PreviewContent {
+    Panel(PanelContent),
+    Comparison(String, String, String),
+}
+
+#[cfg(windows)]
+type PreviewSlot = std::cell::RefCell<Option<wfhelper_rust::overlay::Overlay>>;
+
+#[cfg(windows)]
+thread_local! {
+    static PREVIEW: PreviewSlot = const { std::cell::RefCell::new(None) };
+    static RIVEN_PREVIEW: PreviewSlot = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(windows)]
 pub(crate) async fn show_native_preview(
     window: tauri::Window,
     content: Option<PanelContent>,
+    panel: OverlayPanel,
 ) -> Result<(), String> {
-    use std::cell::RefCell;
+    show_scoped_preview(window, content.map(PreviewContent::Panel), &PREVIEW, panel).await
+}
+
+#[cfg(windows)]
+async fn show_scoped_preview(
+    window: tauri::Window,
+    content: Option<PreviewContent>,
+    slot: &'static std::thread::LocalKey<PreviewSlot>,
+    panel: OverlayPanel,
+) -> Result<(), String> {
     use wfhelper_rust::overlay::Overlay;
-    thread_local! {
-        static PREVIEW: RefCell<Option<Overlay>> = const { RefCell::new(None) };
-    }
     let layout = if content.is_some() {
-        overlay_layout(window.app_handle().clone()).await?.native()
+        overlay_layout(window.app_handle().clone(), Some(panel))
+            .await?
+            .native()
     } else {
         Default::default()
     };
@@ -409,7 +642,7 @@ pub(crate) async fn show_native_preview(
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
-            let result = PREVIEW.with(|preview| {
+            let result = slot.with(|preview| {
                 let mut preview = preview.borrow_mut();
                 let Some(content) = content else {
                     preview.take();
@@ -420,10 +653,19 @@ pub(crate) async fn show_native_preview(
                     *preview = Some(Overlay::new(hwnd.0).map_err(|error| error.to_string())?);
                 }
                 let preview = preview.as_mut().unwrap();
-                preview.set_layout(layout);
+                preview
+                    .set_layout(layout)
+                    .map_err(|error| error.to_string())?;
                 match content {
-                    PanelContent::Text(title, body) => preview.show_preview(&title, &body),
-                    PanelContent::Rewards(cards) => preview.show_reward_preview(cards),
+                    PreviewContent::Panel(PanelContent::Text(title, body)) => {
+                        preview.show_preview(&title, &body)
+                    }
+                    PreviewContent::Comparison(title, left, right) => {
+                        preview.show_comparison_preview(&title, &left, &right)
+                    }
+                    PreviewContent::Panel(PanelContent::Rewards(cards)) => {
+                        preview.show_reward_preview(cards)
+                    }
                 }
                 .map_err(|error| error.to_string())
             });
@@ -446,6 +688,65 @@ pub(crate) async fn overlay_preview(show: bool, rows: Vec<Fissure>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn riven_comparison_keeps_both_rolls_in_distinct_ordered_columns() {
+        let roll = |grade, value| {
+            serde_json::from_value(serde_json::json!({
+                "name": "Kuva Bramma", "rank": 0, "rerolls": 12, "grade": grade,
+                "attributes": [{"label": "Dégâts aux Grineer", "positive": false, "value": value}]
+            }))
+            .unwrap()
+        };
+        let (title, left, right) =
+            riven_comparison_text(roll("A+", "×0,7"), roll("B-", "×0,5")).unwrap();
+        assert_eq!(title, "Riven · Kuva Bramma");
+        assert_eq!(
+            left,
+            "Jet de référence · Note A+\nRang 0 · 12 relances\nMalus · Dégâts aux Grineer\n×0,7"
+        );
+        assert_eq!(
+            right,
+            "Jet comparé · Note B-\nRang 0 · 12 relances\nMalus · Dégâts aux Grineer\n×0,5"
+        );
+    }
+
+    #[test]
+    fn riven_preview_keeps_grade_sign_units_and_unknown_values() {
+        let payload = serde_json::from_value(serde_json::json!({
+            "name": "Kuva Bramma", "rank": 0, "rerolls": 12, "grade": "A+",
+            "attributes": [
+                {"label": "Chance critique", "positive": true, "value": "+82,5 %", "grade": "S"},
+                {"label": "Dégâts aux Grineer", "positive": false, "value": "×0,7", "grade": "B-"},
+                {"label": "Recul", "positive": true, "value": "-18 %", "grade": null},
+                {"label": "Recharge", "positive": false, "value": null, "grade": null}
+            ]
+        }))
+        .unwrap();
+        let (title, body) = riven_preview_text(payload).unwrap();
+        assert_eq!(title, "Riven · Kuva Bramma");
+        assert_eq!(
+            body.lines().collect::<Vec<_>>(),
+            [
+                "Jet actuel · Note A+",
+                "Rang 0 · 12 relances",
+                "Bonus · Chance critique",
+                "+82,5 % · S",
+                "Malus · Dégâts aux Grineer",
+                "×0,7 · B-",
+                "Bonus · Recul",
+                "-18 %",
+                "Malus · Recharge",
+                "Valeur indisponible"
+            ]
+        );
+        let invalid = serde_json::from_value(serde_json::json!({
+            "name": "Nom\nUsurpé",
+            "attributes": [{"label": "Recul", "positive": true}]
+        }))
+        .unwrap();
+        assert!(riven_preview_text(invalid).is_err());
+    }
 
     #[test]
     fn shortcut_selection_preserves_ranked_order_and_rejects_unowned_relics() {
@@ -472,10 +773,41 @@ mod tests {
     }
 
     #[test]
+    fn panel_layouts_inherit_shared_settings_until_individually_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        let common = OverlayLayout {
+            corner: OverlayCorner::BottomLeft,
+            percent: 110,
+            opacity: 60,
+        };
+        write_layout(&directory.join(SHARED_LAYOUT_FILE), common).unwrap();
+        let riven = OverlayLayout {
+            opacity: 90,
+            ..common
+        };
+        write_layout(&directory.join(OverlayPanel::Rivens.file_name()), riven).unwrap();
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Rivens)),
+            riven
+        );
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Relics)),
+            common
+        );
+        let fissures = directory.join(OverlayPanel::Fissures.file_name());
+        fs::write(fissures, b"{").unwrap();
+        assert_eq!(
+            read_panel_layout(directory, Some(OverlayPanel::Fissures)),
+            common
+        );
+    }
+
+    #[test]
     fn saved_overlay_layout_round_trips_and_invalid_changes_preserve_it() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         fs::create_dir_all(&dir).unwrap();
-        struct Scratch(PathBuf);
+        struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {
             fn drop(&mut self) {
                 let _ = fs::remove_file(&self.0);
@@ -483,9 +815,15 @@ mod tests {
         }
         let file = Scratch(dir.join(format!("overlay-layout-test-{}.json", std::process::id())));
         assert_eq!(read_layout(&file.0), OverlayLayout::default());
+        fs::write(&file.0, br#"{"corner":"bottom-right","percent":110}"#).unwrap();
+        let legacy = read_layout(&file.0);
+        assert_eq!(legacy.corner, OverlayCorner::BottomRight);
+        assert_eq!(legacy.percent, 110);
+        assert_eq!(legacy.opacity, 96);
         let layout = OverlayLayout {
             corner: OverlayCorner::BottomLeft,
             percent: 125,
+            opacity: 60,
         };
         write_layout(&file.0, layout).unwrap();
         assert_eq!(read_layout(&file.0), layout);
@@ -498,9 +836,19 @@ mod tests {
         )
         .is_err());
         assert_eq!(read_layout(&file.0), layout);
+        assert!(write_layout(
+            &file.0,
+            OverlayLayout {
+                opacity: 24,
+                ..layout
+            }
+        )
+        .is_err());
+        assert_eq!(read_layout(&file.0), layout);
         let next = OverlayLayout {
             corner: OverlayCorner::TopLeft,
             percent: 75,
+            opacity: 100,
         };
         write_layout(&file.0, next).unwrap();
         assert_eq!(read_layout(&file.0), next);

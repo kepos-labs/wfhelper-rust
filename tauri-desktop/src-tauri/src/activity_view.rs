@@ -15,6 +15,15 @@ fn timestamp(value: &Value) -> Option<u64> {
         .filter(|ms| *ms > 0 && *ms < 253_402_300_800_000)
 }
 
+fn reward_name(id: &str) -> String {
+    let name = item_name(id);
+    if name != "Blueprint" { return name.to_owned(); }
+    match crate::item_catalog::bundled_product(id) {
+        Some(product) => format!("Schéma · {}", item_name(product)),
+        None => format!("Schéma · {}", id.rsplit('/').next().unwrap_or(id)),
+    }
+}
+
 fn mission(row: &Value, names: &[Value]) -> Option<Value> {
     let id = row["id"]
         .as_str()
@@ -38,7 +47,7 @@ fn mission(row: &Value, names: &[Value]) -> Option<Value> {
         *total = total.checked_add(quantity)?;
     }
     let items: Vec<_> = rewards.into_iter().map(|(key, quantity)|
-        json!({"key": key, "name": item_name(key), "quantity": quantity.to_string()})).collect();
+        json!({"key": key, "name": reward_name(key), "quantity": quantity.to_string()})).collect();
     Some(json!({
         "id": id, "date": ended, "count": count.to_string(),
         "node": row["node"].as_str().filter(|node| node.len() <= 64),
@@ -47,18 +56,80 @@ fn mission(row: &Value, names: &[Value]) -> Option<Value> {
     }))
 }
 
+fn run_tags(row: &Value) -> Vec<String> {
+    let mut seen = HashSet::new();
+    row["tags"].as_array().into_iter().flatten().filter_map(|entry| {
+        let raw = entry.as_str()?;
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tag = normalized.chars().take(32).collect::<String>().trim_end().to_owned();
+        (!tag.is_empty() && !tag.chars().any(char::is_control) && seen.insert(tag.to_lowercase()))
+            .then_some(tag)
+    }).take(12).collect()
+}
+
+// Only project the numeric series used by the arbitration panels. In particular,
+// never forward arbitrary source fields, player names or world coordinates.
+fn arbitration_stats(raw: &Value) -> Option<Value> {
+    let mut stats = serde_json::Map::new();
+    let valid = |v: &Value| v.as_f64().is_some_and(|n| (0.0..=1.0e12).contains(&n));
+    for key in ["avgDroneIntervalSec", "expectedVitusMean", "expectedVitusStd",
+        "vitusPerMin", "preciseStartSec", "lastActivitySec", "wavesPerRotation"] {
+        if valid(&raw[key]) {
+            stats.insert(key.into(), raw[key].clone());
+        }
+    }
+    for key in ["droneTimestamps", "rewardTimestamps", "rotationSaturationPct"] {
+        let Some(series) = raw[key].as_array() else { continue };
+        let limit = if key == "droneTimestamps" { 100_000 } else { 10_000 };
+        if series.len() > limit || !series.iter().all(valid) { continue; }
+        let valid_series = if key == "rotationSaturationPct" {
+            series.iter().all(|n| n.as_f64().is_some_and(|p| p <= 100.0))
+        } else {
+            series.windows(2).all(|pair| pair[0].as_f64() <= pair[1].as_f64())
+        };
+        if valid_series {
+            stats.insert(key.into(), raw[key].clone());
+        }
+    }
+    for (key, fields) in [
+        ("waves", &["index", "durationSec"][..]),
+        ("saturationBuckets", &["minCount", "seconds"][..]),
+        ("pauseIntervals", &["start", "end"][..]),
+        ("idleIntervals", &["start", "end"][..]),
+    ] {
+        let Some(rows) = raw[key].as_array() else { continue };
+        if rows.len() > 10_000 { continue; }
+        let projected: Option<Vec<_>> = rows.iter().map(|row| {
+            let mut item = json!({});
+            for &field in fields {
+                if !valid(&row[field]) { return None; }
+                item[field] = row[field].clone();
+            }
+            if key == "saturationBuckets" {
+                row["minCount"].as_u64()?;
+                if row["pct"].as_f64().is_some_and(|pct| (0.0..=100.0).contains(&pct)) { item["pct"] = row["pct"].clone(); }
+            } else if key == "waves" {
+                if row["saturationPct"].as_f64().is_some_and(|pct| (0.0..=100.0).contains(&pct)) { item["saturationPct"] = row["saturationPct"].clone(); }
+            } else if row["end"].as_f64()? < row["start"].as_f64()? {
+                return None;
+            }
+            Some(item)
+        }).collect();
+        if let Some(items) = projected { stats.insert(key.into(), Value::Array(items)); }
+    }
+    (!stats.is_empty()).then_some(Value::Object(stats))
+}
+
 fn run(row: &Value, kind: &str) -> Option<Value> {
     let id = row["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 64)?;
-    if row["duplicateOf"].is_string() {
-        return None;
-    }
+    let arb = kind == "arbitrations";
+    let duplicate = row["duplicateOf"].is_string();
     let started = timestamp(&row["startedAt"])?;
     let duration = row["durationSec"]
         .as_f64()
         .filter(|seconds| *seconds >= 0.0 && *seconds <= 86400.0 * 7.0)?;
-    let arb = kind == "arbitrations";
     if (arb && !row["rotations"].is_u64()) || (!arb && !row["phases"].is_array()) {
         return None;
     }
@@ -93,7 +164,10 @@ fn run(row: &Value, kind: &str) -> Option<Value> {
         "aborted": row["aborted"].as_bool(), "bugged": row["bugged"].as_bool(),
         "phase_count": row["phases"].as_array().map(Vec::len),
         "timings": detail, "enemies": row["totalEnemies"].as_u64(), "squad_size": squad_size,
-        "truncated": row["endReason"] == "log-truncated"
+        "stats": if arb { arbitration_stats(&row["stats"]) } else { None },
+        "truncated": row["endReason"] == "log-truncated", "duplicate": duplicate,
+        "source": row["source"].as_str().filter(|source| matches!(*source, "live" | "imported")),
+        "tags": run_tags(row)
     }))
 }
 
@@ -279,16 +353,75 @@ mod tests {
     }
 
     #[test]
-    fn run_projection_leaves_duplicate_and_private_fields_out() {
+    fn mission_blueprints_identify_the_product_while_preserving_the_filter_key() {
+        let names = json!(["/Lotus/Types/Recipes/Components/FormaBlueprint",
+            "/Lotus/Types/Recipes/Components/UmbraFormaBlueprint"]);
+        let row = mission(&json!({"id":"forma","endedAt":1767390000000u64,"missionCount":1,
+            "credits":0,"endo":0,"items":[0,1,1,1]}), names.as_array().unwrap()).unwrap();
+        let items = &row["items"];
+        assert_eq!(items[0]["key"], names[0]);
+        assert_eq!(items[1]["key"], names[1]);
+        assert_eq!(items[0]["name"], "Schéma · Forma");
+        assert!(items[1]["name"].as_str().unwrap().contains("Umbra"));
+    }
+
+    #[test]
+    fn arbitration_series_preserve_zero_and_known_empty_without_forwarding_private_fields() {
+        let stats = arbitration_stats(&json!({
+            "expectedVitusMean": 0, "pauseIntervals": [], "droneTimestamps": [1,2,3],
+            "idleIntervals": [{"start":4,"end":2}], "players":["private"],
+            "rotationSaturationPct":[110], "rewardTimestamps":[10,5],
+            "waves":[{"index":1,"durationSec":7,"notes":"private","saturationPct":0}],
+            "saturationBuckets":[{"minCount":15,"seconds":5,"label":"private"}]
+        })).unwrap();
+        assert_eq!(stats["expectedVitusMean"], 0);
+        assert_eq!(stats["pauseIntervals"], json!([]));
+        assert!(stats.get("idleIntervals").is_none());
+        assert!(stats.get("rewardTimestamps").is_none());
+        assert!(stats.get("rotationSaturationPct").is_none());
+        assert_eq!(stats["waves"][0]["saturationPct"], 0);
+        assert_eq!(stats["saturationBuckets"][0]["seconds"], 5);
+        assert!(!stats.to_string().contains("private"));
+        assert!(arbitration_stats(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn arbitration_rows_keep_confirmed_provenance_and_copy_state_without_private_metadata() {
         let payload = json!({"schemaVersion":1,"runs":[
-            {"id":"a","startedAt":1767390000000u64,"durationSec":90.25,"phases":[{}],"complete":true,"players":["Player 1"," player 1 ","Player 2",""],"notes":"private"},
+            {"id":"a","node":"Rhea","startedAt":1767390000000u64,"durationSec":101,"rotations":2,"vitusActual":0,"source":"imported"},
+            {"id":"b","node":"Rhea","startedAt":1767390000001u64,"durationSec":101,"rotations":2,"duplicateOf":"a","source":"live","players":["Synthetic"]},
+            {"id":"old","node":"Rhea","startedAt":1767390000002u64,"durationSec":100,"rotations":2,"source":"unknown-provider"}
+        ]});
+        let projected = parse_arbitrations(&payload.to_string()).unwrap();
+        let rows = projected["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0]["source"].is_null());
+        assert_eq!(rows[1]["duplicate"], true);
+        assert_eq!(rows[1]["source"], "live");
+        assert!(rows[1].get("players").is_none());
+        assert!(rows[1].get("duplicateOf").is_none());
+        assert_eq!(rows[2]["source"], "imported");
+        assert_eq!(rows[2]["vitus"], 0);
+    }
+
+    #[test]
+    fn run_projection_keeps_profit_taker_duplicate_status_without_private_fields() {
+        let payload = json!({"schemaVersion":1,"runs":[
+            {"id":"a","startedAt":1767390000000u64,"durationSec":90.25,"phases":[{}],"complete":true,"players":["Player 1"," player 1 ","Player 2",""],"notes":"private","tags":[" Court  terme ","court terme",9,"","Régulier"]},
             {"id":"b","startedAt":1767390000001u64,"durationSec":90.25,"phases":[{}],"duplicateOf":"a"}
         ]});
         let parsed = parse(&payload.to_string(), "profit-taker").unwrap();
-        assert_eq!(parsed["skipped"], 1);
-        assert_eq!(parsed["rows"][0]["duration"], 90.25);
-        assert_eq!(parsed["rows"][0]["phase_count"], 1);
-        assert_eq!(parsed["rows"][0]["squad_size"], 2);
-        assert!(parsed["rows"][0].get("players").is_none());
+        assert_eq!(parsed["skipped"], 0);
+        let rows = parsed["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["duplicate"], true);
+        assert_eq!(rows[0]["timings"]["exclusion"], "Doublon");
+        assert_eq!(rows[1]["duplicate"], false);
+        assert_eq!(rows[1]["duration"], 90.25);
+        assert_eq!(rows[1]["phase_count"], 1);
+        assert_eq!(rows[1]["squad_size"], 2);
+        assert_eq!(rows[1]["tags"], json!(["Court terme", "Régulier"]));
+        assert!(rows.iter().all(|row| row.get("players").is_none()
+            && row.get("notes").is_none() && row.get("duplicateOf").is_none()));
     }
 }

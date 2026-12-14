@@ -9,6 +9,7 @@ use wfhelper_rust::{foundry, goal_file, mastery, recipes, Inventory};
 
 #[derive(Serialize)]
 pub struct Order {
+    product_id: String,
     name: String,
     category: Option<&'static str>,
     deadline: Option<i64>,
@@ -18,6 +19,7 @@ pub struct Order {
 
 #[derive(Serialize)]
 pub struct Recipe {
+    product_id: String,
     id: String,
     name: String,
     category: Option<&'static str>,
@@ -26,8 +28,27 @@ pub struct Recipe {
     duration_seconds: Option<String>,
     blueprints: Option<String>,
     ready: Option<bool>,
+    buildable_set: Option<bool>,
     materials: Vec<String>,
+    material_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ingredients: Option<Vec<Ingredient>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_ingredient: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owned: Option<String>,
     reusable: bool,
+    image: Option<String>,
+    fallback_image: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Ingredient {
+    id: String,
+    name: String,
+    needed: String,
+    available: Option<String>,
+    blueprint_held: Option<bool>,
     image: Option<String>,
     fallback_image: Option<String>,
 }
@@ -134,6 +155,9 @@ static FOUNDRY_CATEGORIES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
 });
 
 fn foundry_category(id: &str) -> Option<&'static str> {
+    if let Some(kind) = crate::equipment_catalog::active().and_then(|graph| graph.categories.get(id)) {
+        return Some(kind.as_str());
+    }
     let index = FOUNDRY_CATEGORIES
         .binary_search_by(|(candidate, _)| candidate.cmp(&id))
         .ok()?;
@@ -145,13 +169,19 @@ pub(crate) fn catalog(library: &mut Library) -> Result<(), String> {
         return Ok(());
     }
 
-    let cached =
-        goal_file::recipe_cache_path().map_or(Ok(None), |path| goal_file::read_recipe_cache(&path));
+    let cached = goal_file::recipe_cache_path()
+        .map_or(Ok(None), |path| crate::catalog_apply::read_recipes(&path));
     match cached {
-        Ok(Some(book)) => library.recipes = Some(book),
+        Ok(Some((book, origin))) => {
+            library.recipes = Some(book);
+            library.public_catalog.origin = origin;
+        }
         other => {
             if let Some(path) = goal_file::catalog_path() {
                 library.recipes = goal_file::read_recipe_cache(&path)?;
+                if library.recipes.is_some() {
+                    library.public_catalog.origin = crate::catalog_apply::Origin::Manual;
+                }
             }
             if library.recipes.is_none() {
                 other?;
@@ -162,9 +192,7 @@ pub(crate) fn catalog(library: &mut Library) -> Result<(), String> {
 }
 
 fn remember_recipes(library: &mut Library, bytes: &[u8]) -> Result<(), String> {
-    let path = goal_file::recipe_cache_path().ok_or("Dossier du catalogue indisponible")?;
-    library.recipes = Some(goal_file::persist_recipe_cache(&path, bytes)?);
-    Ok(())
+    crate::catalog_apply::save_recipes(library, bytes, crate::catalog_apply::Origin::Public)
 }
 
 fn goal_path() -> Result<std::path::PathBuf, String> {
@@ -232,6 +260,135 @@ fn ready_for_direct_build(
         })
 }
 
+fn is_component(id: &str) -> bool {
+    // The pinned item relationships distinguish loose components from full items.
+    // A material used by an unrelated recipe does not make that item a loose part.
+    static COMPONENTS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        let rows: Vec<(String, Vec<(String, u64)>)> =
+            serde_json::from_str(include_str!("item_catalog/mastery-component-counts.json"))
+                .expect("catalogue des composants");
+        rows.into_iter()
+            .flat_map(|(_, parts)| parts.into_iter().map(|(id, _)| id))
+            .collect()
+    });
+    COMPONENTS.contains(id)
+}
+
+type RecipesByProduct<'a> = BTreeMap<&'a str, Option<(&'a str, &'a recipes::Recipe)>>;
+
+fn recipes_by_product(book: &recipes::RecipeBook) -> RecipesByProduct<'_> {
+    let mut by_product = BTreeMap::new();
+    for (blueprint, recipe) in book {
+        by_product.entry(recipe.product.as_str())
+            .and_modify(|previous| *previous = None)
+            .or_insert(Some((blueprint.as_str(), recipe)));
+    }
+    by_product
+}
+
+const MISC_ITEMS: &str = "/Lotus/Types/Items/MiscItems/";
+
+fn ingredient_recipe<'a>(
+    by_product: &RecipesByProduct<'a>,
+    id: &str,
+) -> Option<(&'a str, &'a recipes::Recipe)> {
+    if id.starts_with(MISC_ITEMS) || id.starts_with("/Lotus/Types/Items/Research/") {
+        return None;
+    }
+    by_product.get(id).copied().flatten()
+}
+
+// Search keywords only, following Electron 06fa6897 collectRecipeMaterialNames.
+// Neither the current stock nor the selected card layout limits the search.
+fn material_search<'a>(recipe: &'a recipes::Recipe, by_product: &RecipesByProduct<'a>) -> (Vec<String>, Vec<String>) {
+    fn visit<'a>(
+        recipe: &'a recipes::Recipe,
+        by_product: &RecipesByProduct<'a>,
+        depth: usize,
+        visited: &mut HashSet<&'a str>,
+        ids: &mut HashSet<&'a str>,
+    ) {
+        if depth > 4 || !visited.insert(&recipe.product) {
+            return;
+        }
+        for id in recipe.ingredients.keys() {
+            ids.insert(id);
+            if let Some((_, child)) = ingredient_recipe(by_product, id) {
+                visit(child, by_product, depth + 1, visited, ids);
+            }
+        }
+    }
+
+    let mut ids = HashSet::new();
+    visit(recipe, by_product, 0, &mut HashSet::new(), &mut ids);
+    let mut ids: Vec<_> = ids.into_iter().collect();
+    ids.sort_unstable();
+    let mut names = std::collections::BTreeSet::new();
+    for &id in &ids {
+        names.insert(item_catalog::name(id));
+        if let Some(key) = id.strip_prefix(MISC_ITEMS).filter(|key| !key.contains('/')) {
+            names.insert(key);
+        }
+    }
+    (names.into_iter().map(str::to_owned).collect(), ids.into_iter().map(str::to_owned).collect())
+}
+
+struct CardIndex<'a> {
+    used: HashSet<&'a str>,
+    held: HashSet<&'a str>,
+}
+
+impl<'a> CardIndex<'a> {
+    fn new(book: &'a recipes::RecipeBook, stock: &recipes::Counts, pending: &recipes::Counts) -> Self {
+        Self {
+            used: book.values().flat_map(|r| r.ingredients.keys().map(String::as_str)).collect(),
+            held: book.iter().filter(|(id, _)| available_copies(book, stock, pending, id) > 0)
+                .map(|(_, r)| r.product.as_str()).collect(),
+        }
+    }
+
+    fn ingredients(&self, book: &recipes::RecipeBook, id: &str, stock: &recipes::Counts,
+        pending: &recipes::Counts, known: bool) -> Vec<Ingredient> {
+        book[id].ingredients.iter().map(|(item, needed)| {
+            let metadata = item_catalog::presentation(item);
+            Ingredient {
+                id: item.clone(),
+                name: metadata.name.into(),
+                needed: needed.to_string(),
+                available: known.then(|| available_copies(book, stock, pending, item)
+                    .saturating_sub(u64::from(item == id)).to_string()),
+                blueprint_held: known.then(|| self.held.contains(item.as_str())),
+                image: metadata.image,
+                fallback_image: metadata.fallback_image,
+            }
+        }).collect()
+    }
+}
+
+fn buildable_sets<'a>(
+    book: &'a recipes::RecipeBook,
+    stock: &recipes::Counts,
+    pending: &recipes::Counts,
+) -> HashSet<&'a str> {
+    book.iter()
+        .filter(|(id, recipe)| {
+            available_copies(book, stock, pending, id) > 0
+                && !is_component(&recipe.product)
+        })
+        .filter(|(id, recipe)| {
+            ready_for_direct_build(book, stock, pending, id, recipe)
+                || recipes::plan_craft_chain(
+                    book,
+                    stock,
+                    pending,
+                    &recipes::Counts::from([((*id).clone(), 1)]),
+                )
+                .is_ok_and(|plan| plan.requirements.has_required_items())
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
 fn requirements(
     library: &Library,
     goals: &recipes::Counts,
@@ -281,9 +438,7 @@ pub(crate) fn missing_for_mastery(library: &Library) -> Result<recipes::Counts, 
         .recipes
         .as_ref()
         .ok_or("Catalogue de recettes indisponible.")?;
-    let masterable = include_str!("wfcd-masterable-1.1276.6.txt")
-        .lines()
-        .collect();
+    let masterable = crate::equipment_catalog::ids().collect();
     mastery_requirements(book, &library.inventory, &masterable)
 }
 
@@ -335,7 +490,7 @@ pub(crate) fn load_mastery_recipes(library: &mut Library) -> Result<(), String> 
     Ok(())
 }
 
-fn public_recipe_bytes() -> Result<Vec<u8>, String> {
+pub(crate) fn public_recipe_bytes() -> Result<Vec<u8>, String> {
     crate::fetch_bytes(
         &format!("{}/ExportRecipes.json", crate::BROWSE_EXPORT),
         goal_file::RECIPE_LIMIT,
@@ -344,16 +499,104 @@ fn public_recipe_bytes() -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub(crate) async fn load_foundry_catalog(app: tauri::AppHandle) -> Result<(), String> {
-    let bytes = tauri::async_runtime::spawn_blocking(public_recipe_bytes)
-        .await
-        .map_err(|error| error.to_string())??;
-    with_library(app, move |library| remember_recipes(library, &bytes)).await
+    tauri::async_runtime::spawn_blocking(move || crate::catalog_apply::select_public(&app))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn yareli_set_uses_owned_blueprints_to_complete_its_recipe_chain() {
+        // Scenario from v2.1.1 e2e/foundry-warframe-set-chain.spec.ts, with pinned recipe data.
+        let fixture = serde_json::from_str(include_str!("fixtures/yareli-foundry-recipes.json")).unwrap();
+        let book = recipes::parse_recipe_export(&fixture).unwrap();
+        let parent = "/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint";
+        let part = "/Lotus/Types/Recipes/WarframeRecipes/YareliChassisBlueprint";
+        let mut stock = recipes::Counts::new();
+        for id in book.keys() {
+            stock.insert(id.clone(), 1);
+        }
+        for recipe in book.values() {
+            for (ingredient, count) in &recipe.ingredients {
+                if !book.values().any(|entry| &entry.product == ingredient) {
+                    *stock.entry(ingredient.clone()).or_default() += count;
+                }
+            }
+        }
+        let clean = recipes::Counts::new();
+        assert!(!ready_for_direct_build(&book, &stock, &clean, parent, &book[parent]));
+        assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
+        let reserved = recipes::Counts::from([(part.into(), 1)]);
+        let chassis = |pending: &recipes::Counts, known| {
+            CardIndex::new(&book, &stock, pending)
+                .ingredients(&book, parent, &stock, pending, known)
+                .into_iter().find(|row| row.id == book[part].product).unwrap()
+        };
+        assert_eq!(chassis(&clean, true).available.as_deref(), Some("0"));
+        assert_eq!(chassis(&clean, true).blueprint_held, Some(true));
+        assert_eq!(chassis(&reserved, true).blueprint_held, Some(false));
+        assert_eq!(chassis(&clean, false).available, None);
+        assert!(buildable_sets(&book, &stock, &reserved).is_empty());
+        stock.remove(part);
+        assert!(buildable_sets(&book, &stock, &clean).is_empty());
+        stock.insert(book[part].product.clone(), 1);
+        assert_eq!(buildable_sets(&book, &stock, &clean), HashSet::from([parent]));
+    }
+
+    #[test]
+    fn yareli_material_search_matches_the_chassis_and_the_buildable_parent() {
+        let fixture = serde_json::from_str(include_str!("fixtures/yareli-foundry-recipes.json")).unwrap();
+        let book = recipes::parse_recipe_export(&fixture).unwrap();
+        let parent = "/Lotus/Types/Recipes/WarframeRecipes/YareliBlueprint";
+        let chassis = "/Lotus/Types/Recipes/WarframeRecipes/YareliChassisBlueprint";
+        let tellurium = "/Lotus/Types/Items/MiscItems/Tellurium";
+        let index = recipes_by_product(&book);
+        let goals = recipes::Counts::from([(parent.into(), 1)]);
+        let empty = recipes::Counts::new();
+        let plan = recipes::plan_craft_chain(&book, &empty, &empty, &goals).unwrap();
+        let mut stock: recipes::Counts = plan.requirements.ingredients.iter()
+            .map(|(id, amount)| (id.clone(), amount.needed)).collect();
+        stock.extend(book.keys().map(|id| (id.clone(), 1)));
+        let sets = buildable_sets(&book, &stock, &empty);
+        for query in ["Tellurium", "Tellure"] {
+            let matches: Vec<_> = book.iter().filter(|(_, recipe)| {
+                material_search(recipe, &index).0.iter().any(|name| name == query)
+            }).map(|(id, _)| id.as_str()).collect();
+            assert_eq!(matches, [parent, chassis], "{query}");
+            assert_eq!(matches.into_iter().filter(|id| sets.contains(id)).collect::<Vec<_>>(), [parent]);
+        }
+        assert_eq!(book[parent].credits, 25_000);
+        assert_eq!(plan.requirements.credits, 70_000);
+        assert_eq!(plan.requirements.ingredients[tellurium].needed, 2);
+        assert!(!book[parent].ingredients.contains_key(tellurium));
+    }
+
+    #[test]
+    fn material_search_limits_depth_and_skips_cycles_leaf_recipes_and_ambiguous_products() {
+        let book = recipes::parse_recipe_export(&json!({
+            "RootBp":{"resultType":"Root","ingredients":[{"ItemType":"Part"},{"ItemType":"Shared"},
+                {"ItemType":"/Lotus/Types/Items/MiscItems/Ore"},{"ItemType":"/Lotus/Types/Items/Research/Sample"},
+                {"ItemType":"Ambiguous"}]},
+            "PartBp":{"resultType":"Part","ingredients":[{"ItemType":"Shared"},{"ItemType":"Root"},{"ItemType":"B"}]},
+            "BBp":{"resultType":"B","ingredients":[{"ItemType":"C"}]},
+            "CBp":{"resultType":"C","ingredients":[{"ItemType":"D"}]},
+            "DBp":{"resultType":"D","ingredients":[{"ItemType":"LastVisible"}]},
+            "EBp":{"resultType":"LastVisible","ingredients":[{"ItemType":"TooDeep"}]},
+            "OreBp":{"resultType":"/Lotus/Types/Items/MiscItems/Ore","ingredients":[{"ItemType":"OreChild"}]},
+            "SampleBp":{"resultType":"/Lotus/Types/Items/Research/Sample","ingredients":[{"ItemType":"SampleChild"}]},
+            "Choice1":{"resultType":"Ambiguous","ingredients":[{"ItemType":"FirstChoice"}]},
+            "Choice2":{"resultType":"Ambiguous","ingredients":[{"ItemType":"SecondChoice"}]}
+        })).unwrap();
+        let (names, ids) = material_search(&book["RootBp"], &recipes_by_product(&book));
+        assert!(ids.iter().any(|id| id == "LastVisible"));
+        assert_eq!(names.iter().filter(|name| *name == "Shared").count(), 1);
+        assert!(names.iter().any(|name| name == "LastVisible"));
+        assert!(!names.iter().any(|name| matches!(name.as_str(),
+            "TooDeep" | "OreChild" | "SampleChild" | "FirstChoice" | "SecondChoice")));
+    }
 
     #[test]
     fn contextual_recipe_tree_matches_exact_ids_and_preserves_blueprint_and_batches() {
@@ -667,8 +910,12 @@ async fn with_library<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String> {
-    with_library(app, |library| {
+pub async fn foundry_snapshot(
+    app: tauri::AppHandle,
+    include_buildable_sets: Option<bool>,
+    include_ingredients: Option<bool>,
+) -> Result<Snapshot, String> {
+    with_library(app, move |library| {
         let mut warnings = Vec::new();
         if let Err(error) = refresh_inventory(library) {
             warnings.push(format!("Inventaire local indisponible · {error}"));
@@ -720,6 +967,7 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
                     .map_or(order.blueprint.as_str(), |recipe| recipe.product.as_str());
                 let metadata = item_catalog::presentation(id);
                 Order {
+                    product_id: id.into(),
                     name: metadata.name.into(),
                     category: foundry_category(id),
                     deadline: order.deadline_ms,
@@ -730,6 +978,14 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
             .collect();
         let known_stock = library.inventory.modified().is_some();
         let (stock, pending) = craft_inventory(&library.inventory);
+        let sets = library
+            .recipes
+            .as_ref()
+            .filter(|_| known_stock && include_buildable_sets == Some(true))
+            .map(|book| buildable_sets(book, &stock, &pending));
+        let cards = library.recipes.as_ref().filter(|_| include_ingredients == Some(true))
+            .map(|book| CardIndex::new(book, &stock, &pending));
+        let by_product = library.recipes.as_ref().map(recipes_by_product).unwrap_or_default();
         let recipes = library
             .recipes
             .as_ref()
@@ -737,13 +993,10 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
             .flat_map(|book| book.iter().map(move |(id, recipe)| (book, id, recipe)))
             .map(|(book, id, recipe)| {
                 let held = available_copies(book, &stock, &pending, id);
-                let materials = recipe
-                    .ingredients
-                    .keys()
-                    .map(|id| item_catalog::name(id).to_owned())
-                    .collect();
+                let (materials, material_ids) = material_search(recipe, &by_product);
                 let metadata = item_catalog::presentation(&recipe.product);
                 Recipe {
+                    product_id: recipe.product.clone(),
                     id: id.clone(),
                     name: metadata.name.into(),
                     category: foundry_category(&recipe.product),
@@ -753,7 +1006,12 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
                     blueprints: known_stock.then(|| held.to_string()),
                     ready: known_stock
                         .then(|| ready_for_direct_build(book, &stock, &pending, id, recipe)),
+                    buildable_set: sets.as_ref().map(|ids| ids.contains(id.as_str())),
                     materials,
+                    material_ids,
+                    ingredients: cards.as_ref().map(|index| index.ingredients(book, id, &stock, &pending, known_stock)),
+                    owned: (cards.is_some() && known_stock).then(|| available_copies(book, &stock, &pending, &recipe.product).to_string()),
+                    is_ingredient: cards.as_ref().map(|index| index.used.contains(recipe.product.as_str()) && !is_component(&recipe.product)),
                     reusable: recipe.reusable,
                     image: metadata.image,
                     fallback_image: metadata.fallback_image,
@@ -775,10 +1033,11 @@ pub async fn foundry_snapshot(app: tauri::AppHandle) -> Result<Snapshot, String>
 
 #[tauri::command]
 pub async fn import_recipes(app: tauri::AppHandle, json: String) -> Result<(), String> {
-    with_library(app, move |library| {
-        remember_recipes(library, json.as_bytes())
-    })
-    .await
+    with_library(app.clone(), move |library| {
+        crate::catalog_apply::save_recipes(library, json.as_bytes(), crate::catalog_apply::Origin::Manual)
+    }).await?;
+    crate::catalog_apply::notify(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -870,7 +1129,7 @@ const RECIPE_TREE_NODES: usize = 512;
 
 struct RecipeTreeBuilder<'a> {
     book: &'a recipes::RecipeBook,
-    by_product: BTreeMap<&'a str, Option<(&'a str, &'a recipes::Recipe)>>,
+    by_product: RecipesByProduct<'a>,
     stock: &'a recipes::Counts,
     pending: &'a recipes::Counts,
     remaining: usize,
@@ -883,12 +1142,7 @@ fn contextual_recipe_tree(
     id: &str,
     quantity: u64,
 ) -> Result<Option<ItemRecipeTree>, String> {
-    let mut by_product = BTreeMap::new();
-    for (blueprint, recipe) in book {
-        by_product.entry(recipe.product.as_str())
-            .and_modify(|previous| *previous = None)
-            .or_insert(Some((blueprint.as_str(), recipe)));
-    }
+    let by_product = recipes_by_product(book);
     let mut tree = RecipeTreeBuilder { book, by_product, stock, pending, remaining: RECIPE_TREE_NODES };
     let Some(recipe) = tree.resolve_exact(id) else {
         return Ok(None);
@@ -953,10 +1207,7 @@ impl<'a> RecipeTreeBuilder<'a> {
             )?);
         }
         for (ingredient, &quantity) in &recipe.ingredients {
-            let subrecipe = (!ingredient.starts_with("/Lotus/Types/Items/MiscItems/")
-                && !ingredient.starts_with("/Lotus/Types/Items/Research/"))
-                .then(|| self.by_product.get(ingredient.as_str()).copied().flatten())
-                .flatten();
+            let subrecipe = ingredient_recipe(&self.by_product, ingredient);
             let count = quantity.checked_mul(builds).ok_or("Quantité de composants trop élevée.")?;
             node.children.push(self.node(ingredient, count, subrecipe, false, ancestors)?);
         }

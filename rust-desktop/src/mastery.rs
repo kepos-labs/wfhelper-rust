@@ -126,6 +126,8 @@ pub(crate) fn canonical_mastery_id(id: &str) -> &str {
     match id {
         "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness" => PLEXUS_ID,
         "/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon" => VINQUIBUS_ID,
+        // The reference combines both exact Grimoire IDs into one mastery entry.
+        "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire" => "/Lotus/Weapons/Tenno/Grimoire/TnGrimoire",
         _ => id,
     }
 }
@@ -437,6 +439,24 @@ pub fn tracked_with_catalog(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn grimoire_alias_keeps_historical_rank_without_adding_a_second_item() {
+        let canonical = "/Lotus/Weapons/Tenno/Grimoire/TnGrimoire";
+        let duplicate = "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire";
+        let snapshot = json!({
+            "Pistols": [{"ItemType": canonical, "XP": 50000}],
+            "XPInfo": [{"ItemType": duplicate, "XP": 450000}]
+        });
+        let rows = tracked(&snapshot);
+        assert_eq!(rows.len(), 1);
+        let grimoire = &rows[0];
+        assert_eq!(grimoire.item_type, canonical);
+        assert!(grimoire.owned);
+        assert_eq!(grimoire.current_rank, Some(10));
+        assert_eq!(grimoire.mastery_rank, Some(30));
+        assert_eq!(grimoire.mastery_xp, Some(3000));
+    }
 
     #[test]
     fn plexus_history_and_bayonet_modes_merge_without_ghost_roadmap_actions() {

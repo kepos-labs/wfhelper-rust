@@ -140,6 +140,46 @@ pub fn load_json(path: &Path) -> Result<TradeHistory, TradeImportError> {
 /// Accept the array written by tradeTracker or exported by tradeLedgerIpc.
 /// The first valid occurrence of a repeated record ID wins.
 pub fn parse_json(bytes: &[u8]) -> Result<TradeHistory, TradeImportError> {
+    parse_rows(bytes, true, |_, _| {})
+}
+
+/// Read the same validated rows with controlled identity metadata for explicit
+/// ledger imports. Anonymous history readers continue to omit those fields.
+pub fn parse_ledger_json(
+    bytes: &[u8],
+) -> Result<(TradeHistory, Vec<LedgerIdentity>), TradeImportError> {
+    let mut identities = Vec::new();
+    let history = parse_rows(bytes, false, |id, row| {
+        let text = |key| bounded_text(&row[key], 180).map(str::to_owned);
+        identities.push(LedgerIdentity {
+            id: id.into(),
+            source_record_id: text("sourceRecordId"),
+            partner: bounded_text(&row["partner"], 120).map(str::to_owned),
+            source: row["source"]
+                .as_str()
+                .filter(|source| matches!(*source, "live" | "gdpr"))
+                .map(str::to_owned),
+            edited_at: bounded_text(&row["editedAt"], 64)
+                .filter(|date| valid_date(date))
+                .map(str::to_owned),
+        });
+    })?;
+    Ok((history, identities))
+}
+
+pub struct LedgerIdentity {
+    pub id: String,
+    pub source_record_id: Option<String>,
+    pub partner: Option<String>,
+    pub source: Option<String>,
+    pub edited_at: Option<String>,
+}
+
+fn parse_rows(
+    bytes: &[u8],
+    deduplicate: bool,
+    mut accepted: impl FnMut(&str, &Value),
+) -> Result<TradeHistory, TradeImportError> {
     if bytes.len() > MAX_BYTES {
         return Err(TradeImportError::TooLarge);
     }
@@ -162,7 +202,8 @@ pub fn parse_json(bytes: &[u8]) -> Result<TradeHistory, TradeImportError> {
             history.rejected_trades += 1;
             continue;
         };
-        if seen.insert(id) {
+        if !deduplicate || seen.insert(id) {
+            accepted(id, row);
             history.trades.push(trade);
             history.rejected_items += rejected_items;
         } else {

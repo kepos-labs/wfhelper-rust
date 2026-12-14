@@ -2,27 +2,32 @@ const nameOrder = new Intl.Collator('fr-FR', { sensitivity: 'base' });
 const price = value => Number.isFinite(value) && value > 0 ? value : null;
 
 export function estimateMasteryPlatinum(item, quotes) {
+  if (item.resources?.length) return null;
   if (item.direct) {
     const cost = price(quotes.get(item.id));
     return cost == null ? null : { cost, purchase: 'equipment' };
   }
   if (!item.parts.length) return null;
-  let partsCost = 0;
+  let inside = 0;
+  let outside = 0;
   for (const part of item.parts) {
     const unit = price(quotes.get(part.id));
     if (unit == null || !Number.isSafeInteger(part.missing) || part.missing <= 0) return null;
-    partsCost += unit * part.missing;
+    if (part.outside_set) outside += unit * part.missing;
+    else inside += unit * part.missing;
   }
+  const partsCost = inside + outside;
   if (price(partsCost) == null) return null;
-  const setPrice = price(quotes.get(item.id));
-  const buySet = setPrice != null && setPrice < partsCost;
-  return { cost: buySet ? setPrice : partsCost, partsCost, setPrice, purchase: buySet ? 'set' : 'parts' };
+  const setPrice = inside > 0 ? price(quotes.get(item.id)) : null;
+  const buySet = setPrice != null && setPrice < inside;
+  return { cost: buySet ? setPrice + outside : partsCost, partsCost, setPrice, purchase: buySet ? 'set' : 'parts' };
 }
 
 export function selectMasteryQuoteIds(rows, quotes, limit = 16) {
   const selected = new Set();
   for (const item of rows) {
-    const needed = [...new Set([...item.parts.map(part => part.id), item.id])]
+    const root = item.direct || item.parts.some(part => !part.outside_set) ? [item.id] : [];
+    const needed = [...new Set([...item.parts.map(part => part.id), ...root])]
       .filter(id => !quotes.has(id) && !selected.has(id));
     if (selected.size + needed.length > limit) continue;
     for (const id of needed) selected.add(id);
