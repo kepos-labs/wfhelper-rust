@@ -83,6 +83,13 @@ Get-Process -Name wfhelper-tauri -ErrorAction SilentlyContinue |
 
 ## Vérifier et livrer
 
+### Messages de commit
+
+- **72 caractères maximum pour le titre complet**, préfixe `type(scope): `, espaces et ponctuation compris. Écrire une seule ligne en français, à l’impératif, sans corps de message.
+- Avant de créer le commit, compter les caractères du titre final et le raccourcir si nécessaire. Exemple conforme à `scripts/check-commit-msg.mjs` — `feat(reliques): ajoute le défilement au clavier`.
+
+### Contrôles et publication
+
 Regrouper les changements en préversions thématiques substantielles. Réserver la 1.0 à une application suffisamment complète et stable pour une diffusion large. Les candidats de test restent distincts des publications.
 
 - Choisir les tests selon le risque. Une modification de mise en page exige une comparaison du rendu. Une modification du calcul de stock exige une assertion sur les quantités. Une modification d’un sélecteur de recette doit toujours vérifier le résultat visible qu’il protégeait.
