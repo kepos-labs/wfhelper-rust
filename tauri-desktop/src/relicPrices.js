@@ -1,11 +1,12 @@
-// The service may invalidate a quote before the next five-minute refresh.
+// Live orders and missing prices are retried sooner than cached sales.
 const refreshInterval = 300_000;
 
 export function mergeQuotes(previous, response, started) {
   const entries = { ...previous };
   for (const [id, price] of Object.entries(response.prices)) {
     const ttl = response.ttl_ms?.[id];
-    const duration = Number.isFinite(ttl) ? Math.min(refreshInterval, Math.max(0, ttl)) : refreshInterval;
+    const remaining = Number.isFinite(ttl) ? Math.max(0, ttl) : refreshInterval;
+    const duration = response.from_snapshot && price != null ? remaining : Math.min(refreshInterval, remaining);
     const at = response.from_snapshot ? response.observed_at?.[id] : started;
     entries[id] = { price, ducats: response.ducats?.[id] ?? previous[id]?.ducats, at,
       expires: started + duration, fromSnapshot: response.from_snapshot === true };

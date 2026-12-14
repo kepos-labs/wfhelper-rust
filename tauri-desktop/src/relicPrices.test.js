@@ -26,3 +26,14 @@ test('reopening a cached relic does not replace the market timestamp with the lo
   const missing = mergeQuotes({}, { ...response, observed_at: {} }, now);
   assert.equal(readQuotes(missing, ['part'], now).observed, null);
 });
+
+test('a bulk sale shares the inventory lifetime while live offers still expire at five minutes', () => {
+  const started = 1710000000000;
+  const response = { prices: { part: 17.5, unknown: null }, ttl_ms: { part: 3600000, unknown: 3600000 } };
+  const bulk = mergeQuotes({}, { ...response, from_snapshot: true }, started);
+  const live = mergeQuotes({}, response, started);
+  assert.equal(readQuotes(bulk, ['part'], started + 3599999).prices.part, 17.5);
+  assert.equal(readQuotes(bulk, ['part'], started + 3600000).complete, false);
+  assert.equal(readQuotes(live, ['part'], started + 300000).complete, false);
+  assert.equal(bulk.unknown.expires, started + 300000);
+});
