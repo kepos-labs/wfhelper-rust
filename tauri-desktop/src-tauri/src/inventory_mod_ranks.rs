@@ -4,7 +4,7 @@ use crate::Inventory;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use wfhelper_rust::{inventory_stack_quantity, is_inventory_mod};
+use wfhelper_rust::{inventory_stack_quantity, is_inventory_arcane, is_inventory_mod};
 
 pub(super) type ByCategory = BTreeMap<&'static str, BTreeMap<String, ModRanks>>;
 
@@ -63,11 +63,11 @@ pub(super) fn project(inventory: &Inventory) -> Option<ByCategory> {
     // Keep the core collection order: the first occurrence of an ItemId wins.
     let mut seen = HashSet::new();
     let mut caps = HashMap::<&str, Option<u8>>::new();
-    for category in ["Upgrades", "RawUpgrades"] {
+    for category in ["Upgrades", "RawUpgrades", "Arcanes"] {
         let raw = category == "RawUpgrades";
         let mut mods = HashMap::<&str, Counts>::new();
         for (source, id, quantity) in &inventory.rows {
-            if source == category && is_inventory_mod(id) {
+            if source == category && (category == "Arcanes" || is_inventory_mod(id) || is_inventory_arcane(id)) {
                 mods.entry(id).or_default().total += u128::from(*quantity);
             }
         }
@@ -85,7 +85,8 @@ pub(super) fn project(inventory: &Inventory) -> Option<ByCategory> {
             if instance.is_some_and(|key| !seen.insert((id, key))) {
                 continue;
             }
-            let count = inventory_stack_quantity(entry)?;
+            // Core ignores malformed entries in the optional Arcanes array.
+            let Some(count) = inventory_stack_quantity(entry) else { continue };
             if count == 0 {
                 continue;
             }
@@ -152,6 +153,8 @@ const RANK_KEYS: &[&str] = &[
     "CurrentRank",
     "ItemRank",
     "UpgradeRank",
+    "ArcaneRank",
+    "ArcaneLvl",
     "lvl",
     "rnk",
     "lv",
@@ -171,6 +174,10 @@ const MAX_KEYS: &[&str] = &[
     "MaxUpgradeRank",
     "MaxUpgradeLvl",
     "MaxModRank",
+    "MaxArcaneRank",
+    "MaxArcaneLevel",
+    "MaxArcaneLvl",
+    "MaxArcaneLv",
 ];
 
 fn rank_field<'a>(data: &'a Value, depth: u8, keys: &[&str]) -> Option<&'a Value> {
@@ -369,14 +376,45 @@ mod tests {
     }
 
     #[test]
-    fn separates_unavailable_inventory_from_a_loaded_inventory_without_mods() {
+    fn arcane_piles_preserve_physical_copies_and_skip_mirrors() {
+        let id = "/Lotus/Upgrades/CosmeticEnhancers/Defensive/GolemArcaneShieldRegenOnDamage";
+        let result = snapshot(json!({
+            "Upgrades":[
+                {"ItemType":id,"ItemId":"a","ItemCount":8,"ArcaneInfo":{"ArcaneRank":4,"MaxArcaneRank":5}},
+                {"ItemType":id,"ItemCount":2,"UpgradeFingerprint":{"lvl":5}}
+            ],
+            "RawUpgrades":[
+                {"ItemType":id,"ItemId":{"$oid":"a"},"ItemCount":8},
+                {"ItemType":id,"ItemCount":3}
+            ],
+            "Arcanes":[
+                {"ItemType":id,"ItemCount":0,"Rank":3},
+                {"ItemType":id,"ItemCount":"invalid"},
+                {"ItemType":id,"ItemCount":2,"ArcaneLvl":1},
+                {"ItemType":id,"ItemCount":1,"ArcaneRank":7}
+            ]
+        }));
+        let ranks = &result["mod_ranks"];
+        assert_eq!(ranks["Upgrades"][id], json!({
+            "ranks":[{"rank":4,"quantity":"8"},{"rank":5,"quantity":"2"}],
+            "max_rank":5,"unranked":"0","unknown":"0"
+        }));
+        assert_eq!(ranks["RawUpgrades"][id]["unranked"], "3");
+        assert_eq!(ranks["Arcanes"][id]["ranks"][0], json!({"rank":1,"quantity":"2"}));
+        assert_eq!(ranks["Arcanes"][id]["max_rank"], 5);
+        assert_eq!(result["rows"].as_array().unwrap().iter().map(|row|
+            row["quantity"].as_str().unwrap().parse::<u64>().unwrap()).sum::<u64>(), 16);
+    }
+
+    #[test]
+    fn separates_unavailable_inventory_from_a_loaded_inventory_without_ranked_items() {
         let absent = project_inventory_snapshot(&Inventory::default(), None, None, &Default::default());
         assert_eq!(
             serde_json::to_value(absent).unwrap().get("mod_ranks"),
             Some(&Value::Null)
         );
         let data = snapshot(json!({
-            "Upgrades":[{"ItemType":"/Lotus/Upgrades/CosmeticEnhancers/A","Rank":4}],
+            "Upgrades":[{"ItemType":"/Lotus/Upgrades/Focus/B","Rank":4}],
             "RawUpgrades":[
                 {"ItemType":"/Lotus/Types/Items/MiscItems/ControlModule","ItemCount":42},
                 {"ItemType":"/Lotus/Upgrades/Focus/Test"},

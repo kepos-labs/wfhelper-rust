@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte';
+  import { readItems } from './itemPreferences.js';
   import { invoke } from '@tauri-apps/api/core';
-  import { inventoryValue } from './inventoryValue.js';
+  import { dashboardValuation, inventoryValue, nextPriceExpiry } from './inventoryValue.js';
 
   let { showSettings, children } = $props();
   const scopeKey = 'wfhelper-dashboard-inventory-value-scope';
@@ -25,10 +26,7 @@
   function trackExpiry() {
     clearTimeout(expiryTimer);
     measured = performance.now();
-    const next = Object.values(report.items).reduce((next, item) => {
-      const expiration = report.received + item.ttl_ms;
-      return expiration > measured ? Math.min(next, expiration) : next;
-    }, Infinity);
+    const next = nextPriceExpiry(report.items, report.received, measured);
     if (Number.isFinite(next)) expiryTimer = setTimeout(trackExpiry, Math.max(1, next - measured));
   }
 
@@ -37,13 +35,9 @@
     busy = true;
     const received = performance.now();
     try {
-      const result = await invoke('inventory_market_values', { refresh: false, includeStock: true });
+      const result = await invoke('inventory_market_values', { refresh: false, includeStock: true, hidePending: readItems().pending });
       if (closed) return;
-      report = {
-        stocks: (result.stocks ?? []).map(row => ({ ...row, quantity: BigInt(row.quantity) })),
-        items: result.items,
-        received,
-      };
+      report = dashboardValuation(result, received);
       trackExpiry();
       warning = result.warning ?? '';
     } catch (reason) {

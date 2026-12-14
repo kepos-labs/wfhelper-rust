@@ -15,3 +15,14 @@ test('one expiring price invalidates the valuation without losing ducats or a me
   assert.equal(readQuotes(fresh, ids, 1600).prices.part, 12);
   assert.deepEqual(readQuotes(fresh, ids, 301600).prices, {});
 });
+
+test('reopening a cached relic does not replace the market timestamp with the lookup time', () => {
+  const sale = 1710000000000;
+  const now = sale + 600000;
+  const response = { prices: { part: 13, forma: 0 }, observed_at: { part: sale }, from_snapshot: true };
+  const quotes = mergeQuotes({}, response, now);
+  assert.equal(readQuotes(quotes, ['part', 'forma'], now).observed, new Date(sale).toLocaleString('fr-FR'));
+  assert.equal(readQuotes(quotes, ['part'], now + 300000).observed, null);
+  const missing = mergeQuotes({}, { ...response, observed_at: {} }, now);
+  assert.equal(readQuotes(missing, ['part'], now).observed, null);
+});

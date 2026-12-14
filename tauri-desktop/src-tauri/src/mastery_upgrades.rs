@@ -145,7 +145,7 @@ pub(super) fn subsumed(consumed: Option<&BTreeSet<&str>>, id: &str, name: &str) 
 }
 
 #[derive(Serialize)]
-pub(super) struct ShardSummary {
+pub(crate) struct ShardSummary {
     installed: usize,
     unknown_installed: usize,
     unsocketed: String,
@@ -210,7 +210,7 @@ fn effect_name(value: &str) -> String {
     name
 }
 
-pub(super) fn shard_summary(snapshot: &Value) -> Option<ShardSummary> {
+pub(crate) fn shard_summary(snapshot: &Value) -> Option<ShardSummary> {
     let suits = snapshot["Suits"].as_array();
     let items = snapshot["MiscItems"].as_array();
     if suits.is_none() && items.is_none() {

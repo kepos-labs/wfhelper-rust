@@ -111,6 +111,7 @@ fn rate_limit_and_bad_updates_preserve_fresh_prior_quote() {
         median: Some(11.0),
         status: "ok".into(),
         price_basis: PRICE_BASIS.into(),
+        set_slug: None,
     };
     let old = StoredSnapshot {
         version: 1,
@@ -166,6 +167,7 @@ fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
                 median: Some(11.0),
                 status: "ok".into(),
                 price_basis: PRICE_BASIS.into(),
+                set_slug: None,
             },
         )]),
     };
@@ -174,7 +176,7 @@ fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
     assert!(legacy.etag.is_none());
     assert_eq!(legacy.checked_at, 0);
     assert_eq!(legacy.prices["/Lotus/Keep"].median, Some(11.0));
-    recorded.version = 2;
+    recorded.version = 3;
     recorded.prices.get_mut("/Lotus/Keep").unwrap().median = Some(12.0);
     save_cache(&path, &recorded).unwrap();
     let mut restored = SnapshotCache::default();
@@ -287,4 +289,30 @@ fn ranked_snapshot_keeps_exact_levels_out_of_generic_quotes() {
     assert_eq!(rows["/Lotus/Mod"][&0].price, Some(3.0));
     assert_eq!(rows["/Lotus/Mod"][&5].price, Some(80.0));
     assert!(rank_view(&prices, &ids, NOW + PRICE_TTL_MS + 1).is_empty());
+}
+
+#[test]
+fn offline_set_identity_is_derived_from_the_market_reference_and_preserves_observation() {
+    let source = serde_json::json!({
+        "version":1,"generatedAt":NOW,"meta":{},"orderSummaries":{},
+        "prices":{
+            "item_prime_set":{"status":"ok","median":31,"timestamp":NOW-200,"priceBasis":PRICE_BASIS},
+            "other":{"status":"ok","median":77,"timestamp":NOW,"priceBasis":PRICE_BASIS,"setSlug":"fake_set"}
+        }
+    });
+    let catalog = MarketCatalog::parse(br#"{"data":[
+        {"slug":"item_prime_set","gameRef":"/Lotus/Set"},
+        {"slug":"other","gameRef":"/Lotus/Other"}
+    ]}"#).unwrap();
+    let network = parse_snapshot(&serde_json::to_vec(&source).unwrap(), NOW).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.json");
+    save_cache(&path, &StoredSnapshot {
+        version: 3, generated_at: NOW, checked_at: NOW, etag: None,
+        prices: project_quotes(&network, &catalog, NOW),
+    }).unwrap();
+    let quotes = quote_view(&read_cache(&path, NOW + 100).unwrap().prices, NOW + 100);
+    assert_eq!(quotes["/Lotus/Set"].set_slug.as_deref(), Some("item_prime_set"));
+    assert_eq!(quotes["/Lotus/Set"].observed_at, NOW - 200);
+    assert_eq!(quotes["/Lotus/Other"].set_slug, None);
 }

@@ -165,6 +165,15 @@ pub(crate) fn prime_weapon_blueprint_name(id: &str) -> Option<&'static str> {
     (name != weapon.rsplit('/').next().unwrap_or(weapon) && !name.is_empty()).then_some(name)
 }
 
+/// Include missing pieces for comparisons, without adding them to the owned stock.
+pub(crate) fn market_sets(owned: &BTreeSet<String>) -> impl Iterator<Item = (&'static str, &'static [(&'static str, u64)])> + '_ {
+    prime_definitions().iter()
+        .filter(move |definition| definition.2.iter().any(|(id, _)| {
+            owned.contains(*id) || (!id.ends_with("Blueprint") && owned.contains(&format!("{id}Blueprint")))
+        }))
+        .map(|definition| (definition.0, definition.2.as_slice()))
+}
+
 pub(crate) fn prime_sets(inventory: &Inventory, pending: &BTreeMap<String, u64>) -> Vec<PrimeSet> {
     collect_sets(inventory, false, pending)
 }

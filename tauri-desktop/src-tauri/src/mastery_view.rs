@@ -20,6 +20,7 @@ mod completion;
 
 #[path = "mastery_upgrades.rs"]
 mod upgrades;
+pub(crate) use upgrades::{shard_summary, ShardSummary};
 
 #[path = "mastery_relics.rs"]
 mod relic_routes;

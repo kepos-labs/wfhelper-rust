@@ -242,6 +242,7 @@ struct InventorySnapshot {
     mod_ranks: Option<inventory_mod_ranks::ByCategory>,
     sets: Vec<inventory_sets::PrimeSet>,
     pet_genetics: Vec<pet_genetics::Animal>,
+    archon_shards: Option<mastery_view::ShardSummary>,
     source: Option<u64>,
     revision: Option<String>,
     warning: Option<String>,
@@ -670,14 +671,32 @@ fn inventory_stacks(inventory: &Inventory) -> impl Iterator<Item = (&str, &str, 
     })
 }
 
+fn pending_for_display(library: &mut Library, hide_pending: bool) -> std::collections::BTreeMap<String, u64> {
+    if !hide_pending {
+        return Default::default();
+    }
+    let mut pending = inventory_sets::pending_blueprints(&library.inventory);
+    if !pending.is_empty() {
+        let _ = foundry_view::catalog(library);
+        pending.retain(|id, _| !world_view::syndicate_reusable_blueprint(library.recipes.as_ref(), id));
+    }
+    pending
+}
+
+fn available_stacks<'a>(
+    inventory: &'a Inventory,
+    pending: &'a std::collections::BTreeMap<String, u64>,
+) -> impl Iterator<Item = (&'a str, &'a str, u64)> {
+    inventory_stacks(inventory).filter_map(move |(category, id, quantity)| {
+        let reserved = if category == "Recipes" { pending.get(id).copied().unwrap_or(0) } else { 0 };
+        let available = quantity.saturating_sub(reserved);
+        (available > 0).then_some((category, id, available))
+    })
+}
+
 fn inventory_display_rows(inventory: &Inventory, pending: &std::collections::BTreeMap<String, u64>) -> Vec<InventoryRow> {
     let protections = inventory_sets::stock_protection::project(inventory.snapshot());
-    inventory_stacks(inventory)
-        .filter_map(|(category, id, quantity)| {
-            let reserved = if category == "Recipes" { pending.get(id).copied().unwrap_or(0) } else { 0 };
-            let available = quantity.saturating_sub(reserved);
-            (available > 0).then_some((category, id, available))
-        })
+    available_stacks(inventory, pending)
         .map(|(category, id, quantity)| {
             let metadata = item_catalog::presentation(id);
             InventoryRow {
@@ -754,6 +773,9 @@ fn pending_recipes_filter_only_reserved_copies_without_changing_stock() {
     ]);
     let pending = std::collections::BTreeMap::from([("/Lotus/A".into(), 2), ("/Lotus/B".into(), 2)]);
     let filtered = project_inventory_snapshot(&inventory, None, None, &pending);
+    assert_eq!(available_stacks(&inventory, &pending).collect::<Vec<_>>(), [
+        ("Recipes", "/Lotus/A", 1), ("MiscItems", "/Lotus/B", 4),
+    ]);
     assert_eq!(filtered.rows.iter().map(|r| r.quantity.as_str()).collect::<Vec<_>>(), ["1", "4"]);
     let all = project_inventory_snapshot(&inventory, None, None, &Default::default());
     assert_eq!(all.rows.len(), 3);
@@ -774,6 +796,7 @@ fn project_inventory_snapshot(
         mod_ranks: inventory_mod_ranks::project(inventory),
         sets: inventory_sets::prime_sets(inventory, pending),
         pet_genetics: pet_genetics::project(inventory.snapshot()),
+        archon_shards: mastery_view::shard_summary(inventory.snapshot()),
         source: source_time(inventory),
         revision,
         warning,
@@ -801,14 +824,7 @@ async fn inventory_snapshot(
         if !force && seen == revision {
             return Ok(None);
         }
-        let mut pending = std::collections::BTreeMap::new();
-        if hide_pending.unwrap_or(true) {
-            pending = inventory_sets::pending_blueprints(inventory);
-            if !pending.is_empty() {
-                let _ = foundry_view::catalog(&mut library);
-                pending.retain(|id, _| !world_view::syndicate_reusable_blueprint(library.recipes.as_ref(), id));
-            }
-        }
+        let pending = pending_for_display(&mut library, hide_pending.unwrap_or(true));
         Ok(Some(project_inventory_snapshot(&library.inventory, revision, warning, &pending)))
     })
     .await

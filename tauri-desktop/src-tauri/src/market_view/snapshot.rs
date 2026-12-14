@@ -52,6 +52,8 @@ struct PriceEntry {
     status: String,
     #[serde(default)]
     price_basis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    set_slug: Option<String>,
 }
 
 impl PriceEntry {
@@ -135,7 +137,10 @@ fn project_quotes(
             let entry = row.as_ref()?;
             entry.expires_at(now)?;
             let key = rank.map_or_else(|| id.clone(), |rank| format!("{id}{RANK_KEY}{rank}"));
-            Some((key, entry.clone()))
+            let mut projected = entry.clone();
+            // Derive this locally from the exact gameRef, never trust an incoming alias.
+            projected.set_slug = (rank.is_none() && slug.ends_with("_set")).then(|| slug.to_owned());
+            Some((key, projected))
         })
         .collect()
 }
@@ -158,7 +163,7 @@ fn rank_view(
         let (Ok(rank), Some(expiry), Some(price)) = (rank.parse::<u16>(), entry.expires_at(now), entry.median) else { continue };
         if ids.contains(id) && rank <= 100 {
             result.entry(id.to_owned()).or_insert_with(BTreeMap::new).insert(rank, RecentQuote {
-                price: Some(price), ttl_ms: (expiry - now) as u64, observed_at: entry.timestamp,
+                price: Some(price), ttl_ms: (expiry - now) as u64, observed_at: entry.timestamp, set_slug: None,
             });
         }
     }
@@ -177,6 +182,7 @@ fn quote_view(prices: &BTreeMap<String, PriceEntry>, now: i64) -> BTreeMap<Strin
                     price: entry.median,
                     ttl_ms: (expiry - now) as u64,
                     observed_at: entry.timestamp,
+                    set_slug: entry.set_slug.clone(),
                 },
             ))
         })
@@ -236,15 +242,15 @@ fn read_cache(path: &Path, now: i64) -> Option<StoredSnapshot> {
         return None;
     }
     let mut cached: StoredSnapshot = serde_json::from_slice(&bytes).ok()?;
-    if !matches!(cached.version, 1 | 2)
+    if !matches!(cached.version, 1..=3)
         || !recent_generation(cached.generated_at, now)
         || !(1..=now).contains(&cached.checked_at)
         || cached.prices.len() > MAX_ENTRIES
     {
         return None;
     }
-    // v1 dropped ranked keys. Keep its offline prices, but force one full GET.
-    if cached.version == 1 {
+    // v1 dropped ranked keys, v2 lacked set identity. Keep offline prices until one full GET.
+    if cached.version < 3 {
         cached.etag = None;
         cached.checked_at = 0;
     }
@@ -447,7 +453,7 @@ fn request(app: &tauri::AppHandle, tag: Option<&str>, now: i64) -> Result<Refres
         ));
     }
     Ok(Refresh::Updated(StoredSnapshot {
-        version: 2,
+        version: 3,
         generated_at: snapshot.generated_at,
         checked_at: now,
         etag,

@@ -23,6 +23,8 @@ pub(crate) struct RewardQuotes(Mutex<BTreeMap<String, (Instant, f64)>>);
 
 #[derive(Serialize)]
 pub(crate) struct RecentQuote {
+    #[serde(skip)]
+    set_slug: Option<String>,
     price: Option<f64>,
     ttl_ms: u64,
     observed_at: i64,
@@ -322,6 +324,7 @@ pub(crate) async fn market_offers(
 
 #[derive(Serialize)]
 pub(crate) struct Quotes {
+    observed_at: BTreeMap<String, i64>,
     from_snapshot: bool,
     ttl_ms: BTreeMap<String, u64>,
     pub(crate) prices: BTreeMap<String, Option<f64>>,
@@ -334,7 +337,9 @@ fn relic_snapshot_quotes(
     catalog: Option<&MarketCatalog>,
     snapshot: &BTreeMap<String, RecentQuote>,
     warning: Option<String>,
+    library: &crate::Library,
 ) -> Quotes {
+    let mut observed_at = BTreeMap::new();
     let mut prices = BTreeMap::new();
     let mut ducats = BTreeMap::new();
     let mut ttl_ms = BTreeMap::new();
@@ -342,20 +347,21 @@ fn relic_snapshot_quotes(
         let price = if id == crate::FORMA_BLUEPRINT {
             Some(0.0)
         } else {
-            if let Some(value) = catalog
-                .and_then(|catalog| catalog.by_game_ref(&id))
-                .and_then(|item| item.ducats)
-            {
+            let listing = catalog.and_then(|catalog| catalog.by_game_ref(&id));
+            if let Some(value) = part_ducats(library, &id, listing) {
                 ducats.insert(id.clone(), value);
             }
             snapshot.get(&id).and_then(|quote| {
                 ttl_ms.insert(id.clone(), quote.ttl_ms);
+                if quote.price.is_some() {
+                    observed_at.insert(id.clone(), quote.observed_at);
+                }
                 quote.price
             })
         };
         prices.insert(id, price);
     }
-    Quotes { prices, ducats, ttl_ms, warning, from_snapshot: true }
+    Quotes { prices, ducats, ttl_ms, observed_at, warning, from_snapshot: true }
 }
 
 fn min_unit_price(orders: &[Order]) -> Option<f64> {
@@ -401,6 +407,7 @@ impl ClosedAverageCache {
     fn recent(&self, now: i64) -> BTreeMap<String, RecentQuote> {
         self.0.iter().filter_map(|(id, (fetched, until, result))| {
             (*fetched..*until).contains(&now).then(|| (id.clone(), RecentQuote {
+                set_slug: result.slug.ends_with("_set").then(|| result.slug.clone()),
                 price: result.average, ttl_ms: until.saturating_sub(now) as u64, observed_at: *fetched,
             }))
         }).collect()
@@ -427,12 +434,24 @@ pub(crate) fn roadmap_prices(app: &tauri::AppHandle) -> (BTreeMap<String, Recent
 
 #[derive(Serialize)]
 pub(crate) struct InventoryEstimate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slug: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subtypes: Vec<String>,
     prime_part: bool,
     platinum: Option<f64>,
     ducats: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_rank: Option<u16>,
     ttl_ms: u64,
+}
+
+fn part_ducats(library: &crate::Library, id: &str, listing: Option<&MarketItem>) -> Option<u16> {
+    library.components.get(id).and_then(|(_, n)| *n)
+        .and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0)
+        .or_else(|| listing.and_then(|item| item.ducats).filter(|n| *n > 0))
 }
 
 fn inventory_estimates(
@@ -447,26 +466,49 @@ fn inventory_estimates(
         let quote = quotes.get(&id);
         let prime_part = crate::inventory_sets::is_prime_part(&id);
         // Only value the tradable part, never the crafted item or its full set.
-        let local_ducats = prime_part.then(|| library.components.get(&id))
-            .flatten().and_then(|(_, value)| *value)
-            .and_then(|value| u16::try_from(value).ok()).filter(|n| *n > 0);
+        let local_ducats = if prime_part { part_ducats(library, &id, listing) } else { None };
         if local_ducats.is_none() && listing.is_none() && (catalog.is_some() || !prime_part || quote.is_none()) {
             return None;
         }
         // A base listing does not identify a ranked or refined inventory stack.
         let quote = quote.filter(|_| (listing.is_some() || catalog.is_none()) && listing.is_none_or(|item| item.max_rank.is_none() && item.subtypes.is_empty()));
         Some((id, InventoryEstimate {
+            slug: listing.map(|item| item.slug.clone()),
+            subtypes: listing.map(|item| item.subtypes.clone()).unwrap_or_default(),
             prime_part,
             platinum: quote.and_then(|quote| quote.price),
             ducats: local_ducats.or_else(|| listing.and_then(|item| item.ducats).filter(|n| *n > 0)),
             max_rank: listing.and_then(|item| item.max_rank),
             ttl_ms: quote.map_or(0, |quote| quote.ttl_ms),
+            observed_at: quote.map(|quote| quote.observed_at),
         }))
     }).collect()
 }
 
+// A set listing shares its gameRef with the built equipment. Only virtual
+// rows may consume it, and only if its exact listing is known.
+fn set_estimate(id: &str, quotes: &BTreeMap<String, RecentQuote>, catalog: Option<&MarketCatalog>) -> Option<InventoryEstimate> {
+    let quote = quotes.get(id);
+    let slug = match catalog {
+        Some(market) => market.by_game_ref(id)?.slug.as_str(),
+        None => quote?.set_slug.as_deref()?,
+    };
+    if !slug.ends_with("_set") || market::item_page_url(slug).is_none() {
+        return None;
+    }
+    let quote = quote.filter(|entry| entry.set_slug.as_deref().is_none_or(|s| s == slug));
+    Some(InventoryEstimate {
+        slug: Some(slug.to_owned()), subtypes: Vec::new(), max_rank: None,
+        prime_part: false, ducats: None,
+        platinum: quote.and_then(|entry| entry.price),
+        ttl_ms: quote.map_or(0, |entry| entry.ttl_ms),
+        observed_at: quote.map(|entry| entry.observed_at),
+    })
+}
+
 #[derive(Serialize, Default)]
 pub(crate) struct InventoryEstimates {
+    catalog_ready: bool,
     items: BTreeMap<String, InventoryEstimate>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     ranks: BTreeMap<String, BTreeMap<u16, RecentQuote>>,
@@ -477,6 +519,8 @@ pub(crate) struct InventoryEstimates {
     warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stocks: Option<Vec<InventoryMarketStock>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mod_ranks: Option<crate::inventory_mod_ranks::ByCategory>,
 }
 
 #[derive(Serialize)]
@@ -496,6 +540,7 @@ fn reward_art(ids: &BTreeSet<String>) -> BTreeMap<String, RewardArt> {
 
 #[derive(Serialize)]
 struct InventoryMarketStock {
+    category: String,
     id: String,
     quantity: String,
 }
@@ -514,6 +559,7 @@ pub(crate) async fn inventory_market_values(
     app: tauri::AppHandle,
     refresh: bool,
     include_stock: Option<bool>,
+    hide_pending: Option<bool>,
     item_ids: Option<Vec<String>>,
     item_slugs: Option<Vec<String>>,
 ) -> Result<InventoryEstimates, String> {
@@ -521,11 +567,11 @@ pub(crate) async fn inventory_market_values(
         // Historical mission loot may already have been traded. Targeted requests
         // use the shared cache without reading or fabricating an inventory stack.
         let targeted = item_ids.is_some() || item_slugs.is_some();
-        let (stock, inventory_warning) = if targeted {
+        let (stock, mod_ranks, inventory_warning) = if targeted {
             if refresh || include_stock == Some(true) {
                 return Err("La consultation ciblée utilise uniquement le cache.".to_owned());
             }
-            (Vec::new(), None)
+            (Vec::new(), None, None)
         } else {
             let state = app.state::<Mutex<crate::Library>>();
             let mut library = state.lock().map_err(|error| error.to_string())?;
@@ -535,15 +581,21 @@ pub(crate) async fn inventory_market_values(
             } else {
                 None
             };
-            let stock = crate::inventory_stacks(&library.inventory)
-                .filter(|(_, _, amount)| *amount > 0)
-                .map(|(_, id, amount)| (id.to_owned(), amount))
+            let pending = crate::pending_for_display(&mut library, include_stock == Some(true) && hide_pending.unwrap_or(true));
+            let stock = crate::available_stacks(&library.inventory, &pending)
+                .map(|(category, id, amount)| (category.to_owned(), id.to_owned(), amount))
                 .collect::<Vec<_>>();
-            (stock, warning)
+            // Project the same revision under one lock, only for stock consumers.
+            let mod_ranks = if include_stock == Some(true) {
+                crate::inventory_mod_ranks::project(&library.inventory)
+            } else {
+                None
+            };
+            (stock, mod_ranks, warning)
         };
         let state = app.state::<Mutex<CatalogCache>>();
         let mut references = BTreeMap::new();
-        let ids = if targeted {
+        let mut ids = if targeted {
             let requested = item_ids.unwrap_or_default();
             let slugs = item_slugs.unwrap_or_default();
             if requested.len() + slugs.len() > 1000 {
@@ -557,10 +609,11 @@ pub(crate) async fn inventory_market_values(
                 && id.len() <= 500 && !id.chars().any(char::is_control))
                 .chain(references.values().cloned()).collect::<BTreeSet<_>>()
         } else {
-            stock.iter().map(|(id, _)| id.clone()).collect()
+            stock.iter().map(|(_, id, _)| id.clone()).collect()
         };
         if ids.is_empty() {
             return Ok(InventoryEstimates {
+                catalog_ready: state.lock().is_ok_and(|cache| cache.0.is_some()),
                 stocks: include_stock.filter(|enabled| *enabled).map(|_| Vec::new()),
                 warning: inventory_warning,
                 ..InventoryEstimates::default()
@@ -580,22 +633,35 @@ pub(crate) async fn inventory_market_values(
         let catalog = state.lock().ok().and_then(|state| state.0.clone());
         let art = if targeted { reward_art(&ids) } else { BTreeMap::new() };
         let ranks = if targeted { BTreeMap::new() } else { snapshot::inventory_ranks(&ids) };
+        let mut set_prices = BTreeMap::new();
+        if !targeted && include_stock != Some(true) {
+            let mut pieces = Vec::new();
+            for (root, parts) in crate::inventory_sets::market_sets(&ids) {
+                if let Some(estimate) = set_estimate(root, &quotes, catalog.as_deref()) {
+                    set_prices.insert(format!("set:{root}"), estimate);
+                }
+                pieces.extend(parts.iter().map(|(id, _)| (*id).to_owned()));
+            }
+            ids.extend(pieces);
+        }
         let mut items = {
             let state = app.state::<Mutex<crate::Library>>();
             let library = state.lock().map_err(|error| error.to_string())?;
             inventory_estimates(ids, &quotes, catalog.as_deref(), &library)
         };
+        items.append(&mut set_prices);
         // A warm disk cache can precede the in-memory market catalogue.
         for id in ranks.keys() {
             items.entry(id.clone()).or_insert(InventoryEstimate {
+                observed_at: None, slug: None, subtypes: Vec::new(),
                 prime_part: false, platinum: None, ducats: None, max_rank: None, ttl_ms: 0,
             });
         }
         let stocks = (include_stock == Some(true)).then(|| stock.into_iter()
-            .filter(|(id, _)| items.contains_key(id))
-            .map(|(id, count)| InventoryMarketStock { id, quantity: count.to_string() })
+            .filter(|(_, id, _)| items.contains_key(id))
+            .map(|(category, id, count)| InventoryMarketStock { category, id, quantity: count.to_string() })
             .collect());
-        Ok(InventoryEstimates { items, ranks, stocks, art, references, warning: inventory_warning.or(catalog_warning).or(warning) })
+        Ok(InventoryEstimates { catalog_ready: catalog.is_some(), items, ranks, stocks, mod_ranks, art, references, warning: inventory_warning.or(catalog_warning).or(warning) })
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -785,13 +851,15 @@ pub(crate) async fn relic_quotes(
     tauri::async_runtime::spawn_blocking(move || {
         if snapshot::configured_pilot_url().is_some() {
             snapshot::refresh(&app, true);
-            let (quotes, warning) = snapshot::current(&app);
+            let (quotes, warning) = roadmap_prices(&app);
             let catalog = app
                 .state::<Mutex<CatalogCache>>()
                 .lock()
                 .ok()
                 .and_then(|cached| cached.0.clone());
-            return Ok(relic_snapshot_quotes(ids, catalog.as_deref(), &quotes, warning));
+            let state = app.state::<Mutex<crate::Library>>();
+            let library = state.lock().map_err(|error| error.to_string())?;
+            return Ok(relic_snapshot_quotes(ids, catalog.as_deref(), &quotes, warning, &library));
         }
         let catalog = catalog(&app)?;
         let mut prices = BTreeMap::new();
@@ -828,7 +896,7 @@ pub(crate) async fn relic_quotes(
             prices.insert(id, price);
         }
         app.state::<RewardQuotes>().remember(&prices, Instant::now());
-        Ok(Quotes { prices, ducats, ttl_ms: BTreeMap::new(), warning, from_snapshot: false })
+        Ok(Quotes { prices, ducats, ttl_ms: BTreeMap::new(), observed_at: BTreeMap::new(), warning, from_snapshot: false })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -880,13 +948,14 @@ mod tests {
             {{"slug":"fixture_unknown","gameRef":"{unknown}","ducats":15}}
         ]}}"#).as_bytes()).unwrap();
         let snapshot = BTreeMap::from([(part.to_owned(), RecentQuote {
-            price: Some(17.5), observed_at: 4, ttl_ms: 10,
+            set_slug: None, price: Some(17.5), observed_at: 4, ttl_ms: 10,
         })]);
         let result = relic_snapshot_quotes(
             [part, unknown, crate::FORMA_BLUEPRINT].map(str::to_owned).to_vec(),
-            Some(&catalog), &snapshot, Some("Cache local".into()),
+            Some(&catalog), &snapshot, Some("Cache local".into()), &crate::Library::default(),
         );
         assert!(result.from_snapshot);
+        assert_eq!(result.observed_at[part], 4);
         assert_eq!(result.ttl_ms.get(part), Some(&10));
         assert!(!result.ttl_ms.contains_key(unknown));
         assert_eq!(result.prices[part], Some(17.5));
@@ -894,9 +963,11 @@ mod tests {
         assert_eq!(result.prices[crate::FORMA_BLUEPRINT], Some(0.0));
         assert_eq!(result.ducats[unknown], 15);
         assert_eq!(result.warning.as_deref(), Some("Cache local"));
-        let offline = relic_snapshot_quotes(vec![part.to_owned()], None, &snapshot, None);
+        let mut library = crate::Library::default();
+        library.components.insert(part.into(), (None, Some(100)));
+        let offline = relic_snapshot_quotes(vec![part.to_owned()], None, &snapshot, None, &library);
         assert_eq!(offline.prices[part], Some(17.5));
-        assert!(!offline.ducats.contains_key(part));
+        assert_eq!(offline.ducats[part], 100);
     }
 
     #[test]
@@ -934,14 +1005,22 @@ mod tests {
         ]}}"#).as_bytes()).unwrap();
         let refs = [prime, "/Lotus/NativeMod", "/Lotus/Unlisted", "/Lotus/Set", "/Lotus/Ambiguous", "/Lotus/SameName"];
         let quotes = refs.into_iter().map(|id| (id.into(), RecentQuote {
-            price: Some(17.5), observed_at: 4, ttl_ms: 20,
+            set_slug: None, price: Some(17.5), observed_at: 4, ttl_ms: 20,
         })).collect();
         let values = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, Some(&catalog), &crate::Library::default());
         assert_eq!(values.len(), 2);
+        let set = set_estimate("/Lotus/Set", &quotes, Some(&catalog)).unwrap();
+        assert_eq!(set.slug.as_deref(), Some("same_set"));
+        assert_eq!((set.platinum, set.observed_at), (Some(17.5), Some(4)));
+        assert_eq!(values[prime].observed_at, Some(4));
+        assert!(set_estimate(prime, &quotes, Some(&catalog)).is_none());
+        assert!(set_estimate("/Lotus/Ambiguous", &quotes, Some(&catalog)).is_none());
+        assert!(set_estimate("/Lotus/Set", &quotes, None).is_none());
         assert!(values[prime].prime_part);
         assert_eq!((values[prime].platinum, values[prime].ducats), (Some(17.5), Some(45)));
         assert_eq!(values["/Lotus/NativeMod"].platinum, None);
         assert_eq!(values["/Lotus/NativeMod"].max_rank, Some(10));
+        assert_eq!(values["/Lotus/NativeMod"].slug.as_deref(), Some("native_mod"));
         assert_eq!(values[prime].max_rank, None);
         let cold = inventory_estimates(refs.into_iter().map(str::to_owned), &quotes, None, &crate::Library::default());
         assert_eq!(cold.len(), 1);

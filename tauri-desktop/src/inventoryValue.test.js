@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { quote } from './inventoryDisplay.js';
 import assert from 'node:assert/strict';
-import { inventoryValue } from './inventoryValue.js';
+import { dashboardValuation, inventoryValue, nextPriceExpiry, setPartValue } from './inventoryValue.js';
 
 const rows = [
   { id: 'exact-prime', quantity: 3n, group: 'parts' },
@@ -45,4 +46,72 @@ test('owned mod ranks use their own sales, never a generic price or an expired r
   assert.equal(total(1, 5).platinum, 55n);
   assert.equal(total(30).platinum, 12n);
   assert.equal(total(30).platinumUnknown, 3);
+});
+
+test('dashboard values a raw mod pile and ranked copies without generic price leakage', () => {
+  const id = '/Lotus/Upgrades/Mods/Warframe/AvatarAbilityDurationMod';
+  const report = {
+    items: { [id]: { platinum: 99, ttl_ms: 400 } },
+    ranks: { [id]: { 0: { price: 3, ttl_ms: 100 }, 5: { price: 6, ttl_ms: 20 } } },
+    stocks: [
+      { category: 'RawUpgrades', id, quantity: '3' },
+      { category: 'Upgrades', id, quantity: '2' },
+    ],
+    mod_ranks: {
+      RawUpgrades: { [id]: { unranked: '3', unknown: '0', ranks: [] } },
+      Upgrades: { [id]: { unranked: '0', unknown: '0', ranks: [
+        { rank: 5, quantity: '1' }, { rank: 1, quantity: '1' },
+      ] } },
+    },
+  };
+  const { items, stocks } = dashboardValuation(report, 10);
+  const value = at => inventoryValue(stocks, items, 'tradable', 0, 10, at);
+  assert.equal(value(10).platinum, 15n);
+  assert.equal(value(10).platinumUnknown, 1);
+  assert.equal(nextPriceExpiry(items, 10, 10), 30);
+  assert.equal(value(30).platinum, 9n);
+  assert.equal(value(30).platinumUnknown, 2);
+});
+
+test('arcane ranks use only physical copies even when another rank has a valid quote', () => {
+  const id = '/Lotus/Upgrades/CosmeticEnhancers/Defensive/GolemArcaneShieldRegenOnDamage';
+  const { items, stocks } = dashboardValuation({
+    items: { [id]: { platinum: 200, max_rank: 5, ttl_ms: 500 } },
+    ranks: { [id]: { 0: { price: 3, ttl_ms: 60 }, 5: { price: 75, ttl_ms: 60 } } },
+    stocks: [
+      { category: 'RawUpgrades', id, quantity: '2' },
+      { category: 'Arcanes', id, quantity: '3' },
+    ],
+    mod_ranks: {
+      RawUpgrades: { [id]: { unranked: '2', unknown: '0', ranks: [] } },
+      Arcanes: { [id]: { unranked: '0', unknown: '1', ranks: [
+        { rank: 5, quantity: '1' }, { rank: 6, quantity: '1' },
+      ] } },
+    },
+  }, 0);
+  assert.deepEqual(stocks.map(row => [row.group, row.rank, row.quantity]), [
+    ['arcanes', 0, 2n], ['arcanes', 5, 1n], ['arcanes', null, 2n],
+  ]);
+  assert.equal(inventoryValue(stocks, items, 'tradable', 0, 0, 0).platinum, 81n);
+  const filtered = inventoryValue(stocks.filter(row => row.rank > 0), items, 'tradable', 0, 0, 0);
+  assert.equal(filtered.platinum, 75n);
+  assert.equal(filtered.counted, 1);
+});
+
+test('complete set, consumed parts and crafted equipment do not share a valuation', () => {
+  const set = { id: 's', group: 'sets', quantity: 2n, parts: [
+    { id: 'handle', required: '2', owned: '5' }, { id: 'blade', required: '1', owned: '2' },
+  ] };
+  const equipped = { id: 's', group: 'equipment', quantity: 1n };
+  const report = { received: 10, items: {
+    'set:s': { platinum: 17, ttl_ms: 20 },
+    handle: { platinum: 3, ttl_ms: 10 }, blade: { platinum: 6, ttl_ms: 20 },
+  } };
+  assert.equal(quote(set, report, 10, 'platinum'), 17);
+  assert.equal(quote(equipped, report, 10, 'platinum'), null);
+  assert.equal(setPartValue(set, report, 10), 12);
+  assert.equal(setPartValue(set, report, 20), null);
+  const parts = set.parts.map(p => ({ ...p, quantity: BigInt(p.owned), group: 'parts' }));
+  assert.equal(inventoryValue([set, equipped, ...parts], report.items, 'tradable', 0, 10, 10).platinum, 27n);
+  assert.equal(quote(set, { received: 10, items: { s: { platinum: 8, ttl_ms: 30 } } }, 10, 'platinum'), null);
 });

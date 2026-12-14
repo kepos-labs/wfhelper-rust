@@ -300,6 +300,13 @@ fn unwrap_snapshot(mut value: Value) -> Result<Value, String> {
     Err("Trop de niveaux d’enveloppes dans l’inventaire".into())
 }
 
+pub fn is_inventory_arcane(id: &str) -> bool {
+    id.starts_with("/Lotus/") && id.split('/').any(|part| {
+        ["arcane", "arcanes", "cosmeticenhancer", "cosmeticenhancers"]
+            .iter().any(|name| part.eq_ignore_ascii_case(name))
+    })
+}
+
 /// WFCD 1.1276.6 mod families also include augments, stances and precepts.
 /// Upgrades contains other objects (arcanes, Focus, etc.) as well.
 pub fn is_inventory_mod(id: &str) -> bool {
@@ -358,9 +365,10 @@ fn project_inventory(value: &Value) -> Result<(StockRows, Vec<ModularBuild>), St
                     }
                     continue;
                 };
-                // Electron 06fa6897 also reports ranked mod piles in Upgrades.
-                // A stack can have an ItemId, which still identifies its mirrors.
-                let quantity = if stacked || (category == "Upgrades" && is_inventory_mod(id)) {
+                // Electron 06fa6897 parseInventory counts physical copies for
+                // ranked mods and arcanes, never the material consumed by fusion.
+                let quantity = if stacked || (category == "Upgrades"
+                    && (is_inventory_mod(id) || is_inventory_arcane(id))) {
                     match inventory_stack_quantity(entry) {
                         Some(value) => value,
                         None if strict => return Err(format!("Quantité invalide dans {category}")),
@@ -444,7 +452,7 @@ mod tests {
             ("RawUpgrades".into(), id.into(), 5),
             ("Suits".into(), "/Lotus/Powersuits/Test".into(), 1),
             ("Upgrades".into(), augment.into(), 0),
-            ("Upgrades".into(), arcane.into(), 1),
+            ("Upgrades".into(), arcane.into(), 8),
             ("Upgrades".into(), id.into(), 7),
         ]);
     }
