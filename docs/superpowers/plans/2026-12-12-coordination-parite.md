@@ -39,6 +39,8 @@ Terminer les contrôles autonomes des [lots 3 à 9](2026-12-12-resilience.md) su
 
 ## Préversion 0.1.7 — Fiabilité des données et des choix
 
+Le [plan de développement du 14 décembre](2026-12-14-inventaire-valorisation.md) fixe le périmètre actuel de la 0.1.7 et répartit les travaux suivants entre 0.1.8 et 0.1.9. Les contrôles ci-dessous restent des références de régression.
+
 Ce jalon reprend les sept critères des lots A et B initialement prévus pour la 0.1.6. Rejouer la migration depuis la 0.1.6 après sa publication et conserver le contrôle historique depuis la 0.1.5.
 
 ### Contrôles locaux après le gel du candidat 0.1.6
