@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { readItems } from './itemPreferences.js';
   import { invoke } from '@tauri-apps/api/core';
-  import { dashboardValuation, inventoryValue, nextPriceExpiry } from './inventoryValue.js';
+  import { dashboardValuation, inventoryValue, valuationLabel, nextPriceExpiry } from './inventoryValue.js';
 
   let { showSettings, children } = $props();
   const scopeKey = 'wfhelper-dashboard-inventory-value-scope';
@@ -66,11 +66,11 @@
     <dl>
       <div>
         <dt>Platine</dt>
-        <dd>{totals.platinumUnknown === totals.counted ? 'Inconnu' : (totals.platinumUnknown ? 'Au moins ' : '') + number.format(totals.platinum)}</dd>
+        <dd>{valuationLabel(totals, 'platinum')}</dd>
       </div>
       <div>
         <dt>Ducats</dt>
-        <dd>{totals.ducatsUnknown && !totals.ducats ? 'Inconnus' : (totals.ducatsUnknown ? 'Au moins ' : '') + number.format(totals.ducats)}</dd>
+        <dd>{valuationLabel(totals, 'ducats')}</dd>
       </div>
     </dl>
     {#if totals.platinumUnknown}<p>{number.format(totals.platinumUnknown)} sans prix en platine</p>{/if}

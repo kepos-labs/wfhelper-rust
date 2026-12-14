@@ -11,7 +11,7 @@
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, reservationLabel, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
-  import { inventoryValue, nextPriceExpiry, setPartValue, withRankPrices } from './inventoryValue.js';
+  import { inventoryValue, valuationLabel, nextPriceExpiry, setPartValue, withRankPrices } from './inventoryValue.js';
   import { favoriteKey } from './marketFavorites.js';
   import { groupPreferences, readGroup, saveGroup, inventoryFavorite, readFavorites, toggleInventoryFavorite } from './inventoryPreferences.js';
   import { isRankedGroup, rankedRows } from './inventoryRanks.js';
@@ -940,8 +940,8 @@
 {/if}
 
 {#snippet valuationTotal(label, value)}
-  <p class="valuation-total"><strong>{label}</strong> <img src={platinumIcon} alt="Platines" /> {value.platinumUnknown ? 'Au moins ' : ''}{number.format(value.platinum)}
-    {#if value.ducats || value.ducatsUnknown} <img src={ducatIcon} alt="Ducats" /> {value.ducatsUnknown ? 'Au moins ' : ''}{number.format(value.ducats)}{/if}
+  <p class="valuation-total"><strong>{label}</strong> <img src={platinumIcon} alt="Platines" /> {valuationLabel(value, 'platinum')}
+    {#if value.ducats || value.ducatsUnknown} <img src={ducatIcon} alt="Ducats" /> {valuationLabel(value, 'ducats')}{/if}
     {#if value.platinumUnknown} · {number.format(value.platinumUnknown)} sans prix en platine{/if}
     {#if value.ducatsUnknown} · {number.format(value.ducatsUnknown)} sans valeur en ducats{/if}
   </p>

@@ -28,6 +28,16 @@ export function dashboardValuation(report, received) {
   return { stocks: rankedRows(rows, report.mod_ranks, items), items, received };
 }
 
+const number = new Intl.NumberFormat('fr-FR');
+
+// An unknown total and a confirmed zero have different meanings.
+export function valuationLabel(totals, currency) {
+  const unknown = totals[currency + 'Unknown'];
+  if (currency === 'platinum' && unknown && unknown === totals.counted) return 'Inconnu';
+  if (currency === 'ducats' && unknown && !totals.ducats) return 'Inconnus';
+  return (unknown ? 'Au moins ' : '') + number.format(totals[currency]);
+}
+
 const pricePrecision = 1_000_000n;
 
 function priceUnits(value) {

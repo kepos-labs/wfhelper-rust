@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { quote } from './inventoryDisplay.js';
 import assert from 'node:assert/strict';
-import { dashboardValuation, inventoryValue, nextPriceExpiry, setPartValue } from './inventoryValue.js';
+import { dashboardValuation, inventoryValue, valuationLabel, nextPriceExpiry, setPartValue } from './inventoryValue.js';
 
 const rows = [
   { id: 'exact-prime', quantity: 3n, group: 'parts' },
@@ -114,4 +114,11 @@ test('complete set, consumed parts and crafted equipment do not share a valuatio
   const parts = set.parts.map(p => ({ ...p, quantity: BigInt(p.owned), group: 'parts' }));
   assert.equal(inventoryValue([set, equipped, ...parts], report.items, 'tradable', 0, 10, 10).platinum, 27n);
   assert.equal(quote(set, { received: 10, items: { s: { platinum: 8, ttl_ms: 30 } } }, 10, 'platinum'), null);
+});
+
+test('a fully expired stock cannot be displayed as zero platinum', () => {
+  const totals = at => inventoryValue(rows, estimates, 'prime', 5, now, at);
+  assert.equal(valuationLabel(totals(now), 'platinum'), 'Au moins 53');
+  assert.equal(valuationLabel(totals(now + 60000), 'platinum'), 'Inconnu');
+  assert.equal(valuationLabel({ counted: 1, ducats: 0n, ducatsUnknown: 0 }, 'ducats'), '0');
 });
