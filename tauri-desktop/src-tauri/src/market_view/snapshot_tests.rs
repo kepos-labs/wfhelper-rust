@@ -171,11 +171,14 @@ fn restored_cache_replaces_atomically_and_does_not_keep_expired_etag() {
             },
         )]),
     };
-    save_cache(&path, &recorded).unwrap();
-    let legacy = read_cache(&path, NOW).unwrap();
-    assert!(legacy.etag.is_none());
-    assert_eq!(legacy.checked_at, 0);
-    assert_eq!(legacy.prices["/Lotus/Keep"].median, Some(11.0));
+    for version in [1, 2] {
+        recorded.version = version;
+        save_cache(&path, &recorded).unwrap();
+        let legacy = read_cache(&path, NOW).unwrap();
+        assert!(legacy.etag.is_none());
+        assert_eq!(legacy.checked_at, 0);
+        assert_eq!(legacy.prices["/Lotus/Keep"].median, Some(11.0));
+    }
     recorded.version = 3;
     recorded.prices.get_mut("/Lotus/Keep").unwrap().median = Some(12.0);
     save_cache(&path, &recorded).unwrap();

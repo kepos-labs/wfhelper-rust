@@ -1585,7 +1585,9 @@ async function exerciseOfflineMasteryPrices() {
   // Use only the hosted runner profile. 'wx' refuses an existing cache.
   await mkdir(cacheDirectory, { recursive: true });
   await writeFile(marketCache, JSON.stringify({
-    version: 1, generated_at: now, checked_at: now, etag: null,
+    // A current cache must make no bulk request. Legacy formats deliberately
+    // request missing rank/set metadata and are covered by snapshot_tests.rs.
+    version: 3, generated_at: now, checked_at: now, etag: null,
     prices: Object.fromEntries(fixtures.map(({id, value}) => [id, value])),
   }), { flag: 'wx' });
   const attemptedAuthorities = [];
