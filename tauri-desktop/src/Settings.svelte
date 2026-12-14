@@ -25,7 +25,7 @@
   import appManifest from '../src-tauri/tauri.conf.json';
   import projectLicense from '../../LICENSE?raw';
 
-  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus,
+  let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventory, onLanguageChange, catalogStatus,
     focusSource = $bindable(false), statusTime = Date.now(), onInventorySource = () => {} } = $props();
   const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire et Maîtrise'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
@@ -48,7 +48,6 @@
     ['bottom-left', 'En bas à gauche'], ['bottom-right', 'En bas à droite']];
   const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner
     || overlayLayout?.percent !== savedLayout?.percent || overlayLayout?.opacity !== savedLayout?.opacity);
-  let inventory = $state.raw(null);
   let helper = $state.raw(null);
   let sourceHeading = $state(null);
   const freshness = $derived(inventoryFreshness(inventory, statusTime));
@@ -64,7 +63,6 @@
   });
 
   function acceptSource(source) {
-    inventory = source;
     onInventorySource(source);
   }
 
@@ -143,11 +141,7 @@
     invoke('about_versions').then((value) => { if (!destroyed) versions = value; }).catch(() => {});
     if (windows) void loadOverlayLayout(overlayPanel);
     void checkHelper();
-  });
-
-  $effect(() => {
-    void inventoryFileChanges;
-    untrack(() => refreshInventorySource(false));
+    void refreshInventorySource(false);
   });
 
   async function refreshInventorySource(clearFeedback = true) {
@@ -175,11 +169,12 @@
     inventoryError = '';
     inventoryStatus = '';
     try {
-      acceptSource(await invoke('change_inventory_source', { path: value }));
+      const changed = await invoke('change_inventory_source', { path: value });
+      acceptSource(changed);
       path = '';
-      inventoryStatus = inventory.state === 'ready'
+      inventoryStatus = changed.state === 'ready'
         ? 'Source enregistrée. Inventaire chargé.'
-        : inventory.state === 'previous'
+        : changed.state === 'previous'
           ? 'Source enregistrée. Dernier inventaire valide conservé.'
           : 'Source enregistrée. En attente d’un instantané valide.';
     } catch (reason) {

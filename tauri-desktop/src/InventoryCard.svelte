@@ -4,7 +4,8 @@
 </script>
 
 <script>
-  import { saleAtRank } from './inventoryDisplay.js';
+  import InventoryShards from './InventoryShards.svelte';
+  import { saleAtRank, quoteLabel } from './inventoryDisplay.js';
   import RelicImage from './RelicImage.svelte';
   import platinumIcon from '../../assets/Platinum.png?no-inline';
   import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
@@ -53,15 +54,16 @@
     </span>
     <span class="item-body">
       <span class="item-name" title={row.name}>{row.name}</span>
-      <span class="item-type">{row.group === 'mods' ? 'Mod' : category}
+      <span class="item-type">{row.group === 'mods' ? 'Mod' : row.group === 'arcanes' ? 'Arcane' : category}
         {#if incomplete}
           · {count.format(row.missingTypes)} {row.missingTypes === 1 ? 'pièce' : 'pièces'} à compléter
         {:else if row.group === 'sets'}
           · {count.format(row.quantity)} {row.quantity === 1n ? 'ensemble complet' : 'ensembles complets'}
         {/if}
       </span>
+      {#if row.shardCopies?.length}<InventoryShards copies={row.shardCopies} />{/if}
       <span class="metrics">
-        <span class:known={platinum != null} title="Prix indicatif en platines"><img src={platinumIcon} alt="Platines" />{platinum == null ? '-' : metric.format(platinum)}</span>
+        <span class:known={platinum != null} title={quoteLabel(row, estimate, platinum)}><img src={platinumIcon} alt="Platines" />{platinum == null ? '-' : metric.format(platinum)}</span>
         {#if showDucats}
           <span class:known={ducats != null}><img src={ducatIcon} alt="Ducats" />{ducats == null ? '-' : count.format(ducats)}</span>
           <span class:known={ratio != null} title="Ducats par platine"><img src={ducatIcon} alt="Ducats" />/<img src={platinumIcon} alt="Platine" />{ratio == null ? '-' : metric.format(ratio)}</span>

@@ -1,7 +1,8 @@
 <script>
+  import InventoryShards from './InventoryShards.svelte';
   import { INVENTORY_LIST_COLUMNS } from '../../src/components/inventory/inventoryListColumns.ts';
   import RelicImage from './RelicImage.svelte';
-  import { quote } from './inventoryDisplay.js';
+  import { estimateFor, quote, quoteLabel } from './inventoryDisplay.js';
 
   let {
     rows, selected, showSetProgress, sort, displayCategory, valuation, valuationClock,
@@ -61,6 +62,7 @@
       {#each rows as row (row.key)}
         {@const checked = selectionMode && isChecked(row)}
         {@const disabled = selectionMode && !isSelectable(row)}
+        {@const estimate = estimateFor(row, valuation.items)}
         {@const price = quote(row, valuation, valuationClock, 'platinum')}
         {@const ducats = showDucats ? quote(row, valuation, valuationClock, 'ducats') : null}
         {@const mastered = marks[row.group === 'sets' ? 'set:' + row.id : row.id]?.includes('M')}
@@ -77,9 +79,10 @@
           <td class="art"><span><RelicImage image={row.image} fallback={row.fallback_image} size={28} /></span></td>
           <th scope="row">
             <button type="button" class="row-name" {disabled} aria-pressed={selectionMode ? checked : selected === row.key}
-              class:prime={valuation.items[row.id]?.prime_part || row.group === 'sets' || /\bPrime\b/i.test(row.originalName ?? row.name)}
+              class:prime={estimate?.prime_part || row.group === 'sets' || /\bPrime\b/i.test(row.originalName ?? row.name)}
               onclick={event => { event.stopPropagation(); activate(row, event); }}>{row.name}</button>
             <span class="category">{displayCategory(row)} {@render badges(row)}</span>
+            {#if row.shardCopies?.length}<InventoryShards copies={row.shardCopies} />{/if}
           </th>
           <td class="numeric stock" data-owned>
             {#if incomplete}
@@ -93,15 +96,15 @@
             {:else if mastered}Maîtrisé
             {:else}—{/if}
           </td>
-          <td class="numeric" class:price={price != null}>{price == null ? '—' : number.format(price)}</td>
+          <td class="numeric" class:price={price != null} title={quoteLabel(row, estimate, price)}>{price == null ? '—' : number.format(price)}</td>
           {#if showDucats}
             <td class="numeric" class:price={ducats != null}>{ducats == null ? '—' : number.format(ducats)}</td>
           {/if}
           <td>
-            {#if !row.build && row.group !== 'resources' && !selectionMode}
+            {#if !row.build && row.group !== 'resources' && !selectionMode && (!row.parts || estimate?.slug)}
               <button class="market" type="button" title="Consulter les offres du marché"
                 aria-label={'Offres du marché · ' + row.name}
-                onclick={event => { event.stopPropagation(); onMarket(row); }}>
+                onclick={event => { event.stopPropagation(); onMarket(row.parts ? { ...row, slug: estimate.slug } : row); }}>
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                   <path d="M7 3H2v11h11V9M7 9l7-7m-5 0h5v5" />
                 </svg>

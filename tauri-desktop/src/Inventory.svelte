@@ -1,23 +1,31 @@
+<script module>
+  // Ephemeral context for the inventory → Wiki → inventory round trip.
+  let wikiOrigin = null;
+</script>
+
 <script>
+  import InventoryShards from './InventoryShards.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { GROUPS, inventoryGroup } from './inventoryGroups.js';
   import { effectiveReserve, foundryReservations, manualReservation, MAX_SPARE, protectionKey, readDefaultReserve, readProtections, reservationLabel, setReservation, stockProtection, writeProtections } from './inventoryReservations.js';
   import { compareInventorySetProgress, inventorySetProgress } from './inventorySetProgress.js';
   import { decodeMasteryPins, masteryPinKey } from './masteryPins.js';
-  import { inventoryValue } from './inventoryValue.js';
-  import { rankedRows } from './inventoryRanks.js';
+  import { inventoryValue, nextPriceExpiry, setPartValue, withRankPrices } from './inventoryValue.js';
+  import { favoriteKey } from './marketFavorites.js';
+  import { groupPreferences, readGroup, saveGroup, inventoryFavorite, readFavorites, toggleInventoryFavorite } from './inventoryPreferences.js';
+  import { isRankedGroup, rankedRows } from './inventoryRanks.js';
   import { itemNames, localizeRows } from './itemLanguage.js';
   import InventoryCard from './InventoryCard.svelte';
   import InventoryList from './InventoryList.svelte';
-  import { compareQuote, quote, toggleRange } from './inventoryDisplay.js';
+  import { compareQuote, estimateFor, quote, toggleRange, quoteLabel } from './inventoryDisplay.js';
   import InventoryOrders from './InventoryOrders.svelte';
   import RelicImage from './RelicImage.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import PetGenetics from './PetGenetics.svelte';
   import platinumIcon from '../../assets/Platinum.png?no-inline';
   import ducatIcon from '../../assets/icons/misc/ducats.png?no-inline';
-  let { onMarket, onSources, initialItem, catalogRevision } = $props();
+  let { onMarket, onSources, onRelic = null, initialItem, catalogRevision } = $props();
 
   import { badgeTitles, readItems } from './itemPreferences.js';
   const options = readItems();
@@ -73,17 +81,38 @@
   let anchor = null;
   let dialog = $state(null);
   let toolbarHeight = $state(0);
+  const origin = untrack(() => wikiOrigin && (!initialItem || wikiOrigin.id === initialItem.id)
+    ? wikiOrigin : null);
+  const firstGroup = untrack(() => origin ? origin.group : initialItem ? 'all'
+    : inventoryOptions.some(([id]) => id === saved.group) ? saved.group : 'parts');
+  let group = $state(firstGroup);
   let copies = $state(false);
+  let favorite = $state('');
+  let favorites = $state.raw([]);
+  let favoriteError = $state('');
+  const marketReady = $derived(valuation.catalogReady ?? Object.entries(valuation.items).some(([key, item]) => !key.startsWith('set:') && item.slug));
+  const favoriteKeys = $derived(new Set(favorites.map(favoriteKey)));
+  function toggleFavorite(entry) {
+    try {
+      favorites = toggleInventoryFavorite(entry);
+      favoriteError = '';
+    } catch (error) { favoriteError = error.message; }
+  }
   let mastered = $state('');
   let vaulted = $state('');
   let minimum = $state(undefined);
   let rankFilter = $state('');
-  const activeFilters = $derived([category, copies, mastered, vaulted, minimum, rankFilter, resourceMinimum].filter(Boolean).length);
-  function resetFilters() {
-    category = mastered = vaulted = rankFilter = resourceMinimum = '';
-    minimum = undefined;
-    copies = false;
+  const activeFilters = $derived([category, copies, mastered, vaulted, favorite, minimum, rankFilter, resourceMinimum].filter(Boolean).length);
+  function applyFilters(values) {
+    ({ category, copies, mastered, vaulted, favorite, minimum, rankFilter, resourceMinimum,
+      sort, completeOnly, valueFloor, valueScope } = values);
+    if (source != null && category && !categories.includes(category)) category = '';
+    sortStatus = '';
     page = 0;
+  }
+  function resetFilters() {
+    query = '';
+    applyFilters(groupPreferences(group));
   }
   function toggle(row, event) {
     if (showOrders) closeDetail();
@@ -127,7 +156,7 @@
   let source = $state(null);
   let revision = $state(null);
   let busy = $state(false);
-  let valueScope = $state(saved.group === 'mods' ? 'tradable' : 'prime');
+  let valueScope = $state('prime');
   let valueFloor = $state(0);
   let valuation = $state.raw({ items: {}, received: 0 });
   let valuationClock = $state(0);
@@ -141,10 +170,8 @@
 
   let warning = $state('');
   let selected = $state(null);
-  let query = $state('');
-  let group = $state(untrack(() => initialItem ? 'all' : inventoryOptions.some(([id]) => id === saved.group) ? saved.group : 'parts'));
+  let query = $state(saved.search === false ? '' : origin?.query ?? '');
   let mode = $state(saved.mode === 'table' ? 'table' : 'cards');
-  let resourceSort = $state('name');
   let resourceMinimum = $state('');
   const minimumStock = $derived(/^\d+$/.test(resourceMinimum) ? BigInt(resourceMinimum) : 0n);
   let category = $state('');
@@ -155,10 +182,11 @@
   let reservations = $state.raw(null);
   let reservationBusy = $state(false);
   let reservationError = $state('');
-  let incomingId = $state(null);
+  let incomingId = $state(untrack(() => origin ? null : initialItem?.id ?? null));
   let incomingMissing = $state('');
   let itemHeading = $state(null);
   let detailTrigger;
+  let filtersButton;
   let orderPanel = $state(false);
 
   function focusDetail() {
@@ -166,9 +194,14 @@
     itemHeading?.focus({ preventScroll: true });
   }
   async function openCard(row, trigger, expand = false) {
+    favoriteError = '';
+    if (row.group === 'relics' && onRelic && !row.build) {
+      trigger?.focus({ preventScroll: true });
+      if (await onRelic(row, trigger) !== false) return;
+    }
     detailTrigger = trigger;
     orderPanel = !expand && mode === 'cards' && !row.build &&
-      (row.group === 'parts' || (row.group === 'mods' && row.rank != null));
+      (row.group === 'parts' || (isRankedGroup(row.group) && row.rank != null));
     selected = row.key;
     await tick();
     if (orderPanel) itemHeading?.focus({ preventScroll: true });
@@ -179,7 +212,7 @@
     dialog?.close();
     orderPanel = false;
     selected = null;
-    detailTrigger?.focus({ preventScroll: true });
+    (detailTrigger?.isConnected ? detailTrigger : filtersButton)?.focus({ preventScroll: true });
     detailTrigger = null;
   }
   const protectionStorageKey = 'wfhelper.inventory.protection';
@@ -199,6 +232,10 @@
   function rowMarks(row) { return marks[row.parts ? 'set:' + row.id : row.id] ?? ''; }
   function advancedMatch(row) {
     if (copies && row.quantity <= 1n) return false;
+    if (favorite && marketReady) {
+      const entry = inventoryFavorite(row, estimateFor(row, valuation.items));
+      if (Boolean(entry && favoriteKeys.has(favoriteKey(entry))) !== (favorite === 'yes')) return false;
+    }
     if (mastered && rowMarks(row).includes('M') !== (mastered === 'yes')) return false;
     if (vaulted && rowMarks(row).includes('V') !== (vaulted === 'yes')) return false;
     if (rankFilter && (row.rank == null || (row.rank > 0) !== (rankFilter === 'yes'))) return false;
@@ -207,7 +244,7 @@
   }
   const matches = $derived.by(() => {
     const terms = normal(query.trim()).split(/\s+/).filter(Boolean);
-    const activeSort = group === 'resources' ? resourceSort : sort;
+    const activeSort = sort;
     return grouped.filter((row) => (!incomingId || incomingId === row.id) && (!category || category === row.category) &&
       (group !== 'sets' || !completeOnly || row.quantity > 0n) &&
       (group !== 'resources' || row.quantity >= minimumStock) &&
@@ -349,16 +386,14 @@
     incomingId = null;
     incomingMissing = '';
     group = next;
-    if (next === 'mods') valueScope = 'tradable';
-    resetFilters();
+    query = '';
+    applyFilters(readGroup(next));
     filters = false;
     selectionMode = false;
     selectionMessage = selectionName = '';
     checked = new Set();
     anchor = null;
     saveDisplay();
-    if (next !== 'sets' && sort === 'missing-parts') chooseSort('name');
-    category = '';
     selected = null;
     page = 0;
   }
@@ -384,13 +419,7 @@
   function trackValuationExpiry() {
     clearTimeout(valuationExpiry);
     valuationClock = performance.now();
-    const next = Object.values(valuation.items).reduce((next, item) => {
-      for (const sale of item.ranks ? [item, ...Object.values(item.ranks)] : [item]) {
-        const expiration = valuation.received + sale.ttl_ms;
-        if (expiration > valuationClock) next = Math.min(next, expiration);
-      }
-      return next;
-    }, Infinity);
+    const next = nextPriceExpiry(valuation.items, valuation.received, valuationClock);
     if (Number.isFinite(next)) valuationExpiry = setTimeout(trackValuationExpiry, Math.max(1, next - valuationClock));
   }
 
@@ -403,13 +432,14 @@
     try {
       const report = await invoke('inventory_market_values', { refresh });
       if (disposed || revision !== requestedRevision) return;
-      for (const [id, ranks] of Object.entries(report.ranks ?? {})) {
-        if (report.items[id]) report.items[id].ranks = ranks;
-      }
-      valuation = { items: report.items, received };
+      valuation = { items: withRankPrices(report), received, catalogReady: report.catalog_ready };
       trackValuationExpiry();
       valuationWarning = report.warning ?? '';
-      if (!checkedPrices && !refresh && !report.ranks && rows.some(row => row.group === 'mods')) {
+      if (!checkedPrices && !refresh && (
+        (!report.ranks && rows.some(row => isRankedGroup(row.group)))
+        || (favorites.length && !marketReady)
+        || (sets.length && !Object.keys(report.items).some(key => key.startsWith('set:')))
+      )) {
         checkedPrices = true;
         queueMicrotask(() => { if (!disposed) void readValuation(true); });
       }
@@ -435,6 +465,7 @@
         marks = snapshot.marks ?? {};
         nextClaim = snapshot.next_claim_ms ?? Infinity;
         modRanks = snapshot.mod_ranks ?? null;
+        const shards = snapshot.archon_shards;
         const duplicates = new Map();
         rows = localizeRows(snapshot.rows, names).map((row) => {
           const prefix = JSON.stringify([row.category, row.id]);
@@ -445,6 +476,11 @@
             ...row,
             key: row.build ? 'build:' + row.build.key : prefix + occurrence,
             group,
+            shardCopies: group === 'equipment' ? shards?.copies?.[row.id]?.map(copy => ({
+              slots: copy.slots.map(slot => slot && ({ ...slot,
+                stock: shards.stock.find(entry => entry.kind === slot.kind && entry.tauforged === slot.tauforged),
+              })),
+            })) : undefined,
             quantity: BigInt(row.quantity),
             search: normal([row.name, row.originalName, row.id, ...aliases(row.id), displayCategory({ ...row, group }), categoryName(row.category),
               ...(row.build?.parts.flatMap(({ id, name }) => [id, name]) ?? [])].join(' ')),
@@ -484,6 +520,17 @@
     }
   }
 
+  untrack(() => applyFilters(incomingId ? groupPreferences(firstGroup) : readGroup(firstGroup)));
+  if (origin) page = origin.page;
+  $effect(() => {
+    if (incomingId) return;
+    saveGroup(group, { category, copies, mastered, vaulted, favorite, minimum, rankFilter, resourceMinimum,
+      sort, completeOnly, valueFloor, valueScope });
+  });
+  function showSources(item) {
+    wikiOrigin = { id: item.id, group, query, page: currentPage };
+    onSources({ ...item, exact: true });
+  }
   let loadedCatalog = untrack(() => catalogRevision);
   $effect(() => {
     if (loadedCatalog === catalogRevision || busy) return;
@@ -496,8 +543,10 @@
     catch { defaultReserveError = 'Impossible de relire la réserve globale.'; }
     try { loadProtections(); }
     catch { protectionError = 'Impossible de relire les protections enregistrées.'; }
-    if (initialItem) {
-      incomingId = initialItem.id;
+    wikiOrigin = null;
+    try { favorites = readFavorites(); }
+    catch { favoriteError = 'Favoris du Marché illisibles.'; }
+    if (initialItem && !origin) {
       refresh(true).then(async () => {
         if (incomingId !== initialItem.id) return;
         const row = displayRows.find((row) => row.id === initialItem.id && row.quantity > 0n);
@@ -565,13 +614,12 @@
     </label>
   {/if}
   {#if showSort}
-    {@const active = group === 'resources' ? resourceSort : sort}
+    {@const active = sort}
     {@const base = active.replace(/-(asc|desc)$/, '')}
     {@const ascending = active === 'name' || active.endsWith('-asc')}
     <label>Tri
       <select aria-label="Trier par" value={base} onchange={event => {
-        if (group === 'resources') resourceSort = event.currentTarget.value;
-        else chooseSort(event.currentTarget.value);
+        chooseSort(event.currentTarget.value);
       }}>
         <option value="name">Nom</option><option value="quantity">Quantité</option>
         {#if group !== 'resources'}
@@ -585,7 +633,7 @@
       aria-label="Inverser le tri" title={ascending ? 'Ordre croissant' : 'Ordre décroissant'}
       onclick={() => {
         const next = base === 'name' ? ascending ? 'name-desc' : 'name' : ascending ? base : base + '-asc';
-        if (group === 'resources') { resourceSort = next; page = 0; } else chooseSort(next);
+        chooseSort(next);
       }}>{ascending ? '↑' : '↓'}</button>
   {/if}
   {#if group !== 'resources'}
@@ -598,7 +646,7 @@
       Sélection
     </button>
   {/if}
-  <button type="button" aria-expanded={filters} class:highlight={activeFilters > 0 || filters}
+  <button type="button" bind:this={filtersButton} aria-expanded={filters} class:highlight={activeFilters > 0 || filters}
     onclick={() => filters = !filters}>Filtres{activeFilters ? ' (' + activeFilters + ')' : ''}</button>
 </search>
 </div>
@@ -611,15 +659,17 @@
     {#if group === 'resources'}
       <label>Stock minimum<input type="text" name="resourceMinimum" inputmode="numeric" pattern="[0-9]*" bind:value={resourceMinimum} oninput={() => page = 0} /></label>
     {:else}
+      <label>Favoris du Marché<select bind:value={favorite}><option value="">Tous</option><option value="yes">Oui</option><option value="no">Non</option></select></label>
       <label>Maîtrisé<select bind:value={mastered}><option value="">Tous</option><option value="yes">Oui</option><option value="no">Sans badge M</option></select></label>
       <label>En voûte<select bind:value={vaulted}><option value="">Tous</option><option value="yes">Oui</option><option value="no">Sans badge V</option></select></label>
       <label>Prix minimum (p)<input type="number" min="0" step="any" placeholder="Tous" bind:value={minimum} oninput={() => page = 0} /></label>
-      {#if group === 'mods' || group === 'all'}
+      {#if isRankedGroup(group) || group === 'all'}
         <label>Rang<select bind:value={rankFilter}><option value="">Tous</option><option value="yes">Amélioré</option><option value="no">Rang 0</option></select></label>
       {/if}
     {/if}
     <label><input type="checkbox" bind:checked={copies} /> Plusieurs exemplaires</label>
     <button onclick={resetFilters}>Réinitialiser</button>
+
 {#if group !== 'resources'}
 <details class="stock-reservations">
   <summary>Réserve globale</summary>
@@ -686,10 +736,13 @@
     {/if}
   </section>
 {/if}
+{#if favorite && !marketReady && !valuationBusy}
+  <p class="notice" role="status">Filtre des favoris suspendu. <button onclick={() => readValuation(true)}>Charger le catalogue du Marché</button></p>
+{/if}
 <span class="sr-only" role="status">{sortStatus}</span>
 {#if warning}<p class="notice" role="status">{warning}</p>{/if}
 {#if incomingId}
-  <p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => { incomingId = null; incomingMissing = ''; }}>Afficher tout l’inventaire</button></p>
+  <p>{initialItem.name} · Depuis le Wiki <button type="button" onclick={() => chooseGroup(group)}>Afficher tout l’inventaire</button></p>
 {/if}
 {#if incomingMissing}<p class="notice" role="status">{incomingMissing}</p>{/if}
 {#if !shown.length}
@@ -705,6 +758,8 @@
           <div>
             <h2><button type="button" aria-pressed={selected === row.key} onclick={event => openCard(row, event.currentTarget)}>{row.name}</button></h2>
             <p class="resource-count">{resourceNumber.format(row.quantity)}</p>
+            <button type="button" class="resource-sources" aria-label={'Sources de butin · ' + row.name}
+              onclick={() => showSources(row)}>Sources de butin ↗</button>
           </div>
         </article>
       {/each}
@@ -713,10 +768,10 @@
     <div class:with-orders={showOrders} style:--inventory-sticky-height={toolbarHeight + 'px'}>
     <div class="inventory-cards" aria-label="Objets et quantités en stock">
       {#each shown as row (row.key)}
-        {@const estimate = !row.build && Object.hasOwn(valuation.items, row.id) ? valuation.items[row.id] : null}
+        {@const estimate = estimateFor(row, valuation.items)}
         {@const platinum = quote(row, valuation, valuationClock, 'platinum')}
-        {@const ducats = estimate?.ducats > 0 ? estimate.ducats : null}
-        {@const rankCap = row.group === 'mods' && row.maxRank > 0 ? row.maxRank : null}
+        {@const ducats = quote(row, valuation, valuationClock, 'ducats')}
+        {@const rankCap = isRankedGroup(row.group) && row.maxRank > 0 ? row.maxRank : null}
         <InventoryCard received={valuation.received} now={valuationClock} {row} {group} {platinum} {ducats} {rankCap} {estimate} {showSetProgress} {badges}
           category={displayCategory(row)} active={selected === row.key} {selectionMode} selected={checked.has(row.key)}
           onOpen={openCard} onExpand={(item, trigger) => openCard(item, trigger, true)} onToggle={toggle} />
@@ -746,6 +801,8 @@
 {#if details && !showOrders}
       {@const price = quote(details, valuation, valuationClock, 'platinum')}
       {@const worth = quote(details, valuation, valuationClock, 'ducats')}
+      {@const estimate = estimateFor(details, valuation.items)}
+      {@const entry = inventoryFavorite(details, estimate)}
   <dialog class="item-dialog" bind:this={dialog} aria-label="Détails de l’objet"
     oncancel={event => { event.preventDefault(); closeDetail(); }}
     onclick={event => { if (event.target === dialog) closeDetail(); }}>
@@ -753,10 +810,21 @@
     <div class="detail-title"><RelicImage image={details.image} fallback={details.fallback_image} size={64} /><div><h2 tabindex="-1" bind:this={itemHeading}>{details.name}</h2><p>{displayCategory(details)} · {number.format(details.quantity)} {details.parts ? setLabel(details.quantity) : 'en stock'}</p></div></div>
     <button class="close-item" aria-label="Fermer le détail" onclick={closeDetail}>×</button>
     <div class="detail-badges">{@render badges(details)}
-      {#if price}<span><img src={platinumIcon} alt="Platines" /> {number.format(price)}</span>{/if}
+      {#if details.parts}
+        {@const pieces = setPartValue(details, valuation, valuationClock)}
+        <span>Ensemble · {price == null ? '—' : number.format(price) + ' PL'}</span>
+        <span>Pièces séparées · {pieces == null ? '—' : number.format(pieces) + ' PL'}</span>
+      {:else if price}<span><img src={platinumIcon} alt="Platines" /> {number.format(price)}</span>{/if}
       {#if worth}<span><img src={ducatIcon} alt="Ducats" /> {number.format(worth)}</span>{/if}
     </div>
+    {#if price != null}<small>{quoteLabel(details, estimate, price)}</small>{/if}
     <details class="internal-id"><summary>Identifiant du catalogue</summary><code>{details.id}</code></details>
+    {#if details.shardCopies?.length}
+      <section class="installed-shards">
+        <h3>Éclats d’Archonte installés</h3>
+        <InventoryShards copies={details.shardCopies} detailed />
+      </section>
+    {/if}
     {#if details.rank !== undefined}
       <p>{details.rank === null ? 'Rang inconnu' : 'Rang ' + details.rank} · {number.format(details.quantity)} à ce rang</p>
     {/if}
@@ -772,10 +840,20 @@
         <p>Pièces montées non renseignées dans l’inventaire.</p>
       {/if}
     {:else}
-      {#if details.group !== 'resources'}
-        <button onclick={() => { const item = { ...details, simulationStock: stockEstimate?.free ?? null, stockRevision: revision }; closeDetail(); onMarket(item); }}>Voir les offres du marché</button>
+      {#if entry}
+        {@const starred = favoriteKeys.has(favoriteKey(entry))}
+        <button type="button" aria-pressed={starred} onclick={() => toggleFavorite(entry)}>
+          {starred ? '★ Retirer des favoris du Marché' : '☆ Ajouter aux favoris du Marché'}
+        </button>
       {/if}
-      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => { const item = details; closeDetail(); onSources(item); }}>Sources de butin</button>
+      {#if !marketReady && !details.build && details.group !== 'resources'}
+        <button onclick={() => readValuation(true)} disabled={valuationBusy}>Charger les références du Marché</button>
+      {/if}
+      {#if favoriteError}<p class="notice" role="status">{favoriteError}</p>{/if}
+      {#if details.group !== 'resources' && (!details.parts || estimate?.slug)}
+        <button onclick={() => { const item = { ...details, slug: details.parts ? estimate.slug : undefined, simulationStock: stockEstimate?.free ?? null, stockRevision: revision }; closeDetail(); onMarket(item); }}>Voir les offres du marché</button>
+      {/if}
+      <button type="button" aria-label={'Sources de butin · ' + details.name} onclick={() => { const item = details; closeDetail(); showSources(item); }}>Sources de butin</button>
       {#if details.parts}
         <ul class="set-parts" aria-label="Pièces nécessaires pour un ensemble">
           {#each details.parts as part (part.id)}
@@ -835,7 +913,7 @@
       {#key protectionKey(details)}
         <details class="stock-reservations">
           <summary>Protection manuelle pour la revente</summary>
-          {#if details.rank !== undefined}<p>Cette protection s’applique à tous les rangs de ce mod.</p>{/if}
+          {#if details.rank !== undefined}<p>Cette protection s’applique à tous les rangs de cet objet.</p>{/if}
           <form class="protection-form" onsubmit={(event) => saveProtection(event, details)}>
             <label><input name="locked" type="checkbox" checked={itemProtection?.locked ?? false}> Exclure toute la quantité</label>
             <label>Exemplaires de secours <input name="spare" type="number" min="0" max={MAX_SPARE} step="1" value={itemProtection?.spare ?? ''}
@@ -907,8 +985,11 @@
   .inventory-filters .direction { color: var(--accent); background: var(--nav-selected); margin-inline-start: -.45rem; }
   .item-dialog { background: var(--panel); border: 1px solid var(--border); color: inherit; border-radius: .8rem; padding: 0; width: min(44rem,94vw); max-height: 86dvh; overflow: auto; }
   .item-dialog::backdrop { background: rgb(0 0 0 / .62); }
-  .item-dialog .inventory-detail { margin: 0; border: 0; }
-  .item-dialog .detail-title { flex: 1 1 70%; min-width: 0; padding-right: 1.8rem; overflow-wrap: anywhere; }
+  .item-dialog .inventory-detail { margin: 0; border: 0; justify-content: flex-start; gap: .75rem; }
+  .item-dialog .installed-shards { width: 100%; }
+  .installed-shards h3 { margin: 0 0 .4rem; font-size: 1rem; }
+  .item-dialog .detail-title, .item-dialog .inventory-detail > small { flex-basis: 100%; }
+  .item-dialog .detail-title { flex: 1 1 100%; min-width: 0; padding-right: 1.8rem; overflow-wrap: anywhere; }
   .item-dialog .detail-title h2 { margin: 0; }
   .item-dialog .close-item { position: absolute; top: .7rem; right: .8rem; font-size: 1.4rem; border: 0; background: transparent; padding: 0 .45rem; }
   .detail-badges { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
@@ -1001,6 +1082,7 @@
     background: transparent;
   }
   .resource-card button[aria-pressed=true] { color: var(--accent); background: transparent; }
+  .resource-card .resource-sources { color: var(--muted); font-size: var(--type-small); }
   .resource-count { margin: 0; color: var(--muted); font-size: var(--type-small); font-variant-numeric: tabular-nums; }
   .detail-title { display: flex; align-items: center; gap: .55rem; }
   .detail-title :global(img) { flex-shrink: 0; }

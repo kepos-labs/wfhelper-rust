@@ -157,11 +157,12 @@
 
   function updateInventoryStatus() {
     if (statusRequest) return statusRequest;
+    const previous = inventorySource;
     statusRequest = invoke('inventory_source').then(result => {
-      displaySource(result);
+      if (previous === inventorySource) displaySource(result);
       return result;
     }).catch(() => {
-      if (!inventorySource?.disabled) displaySource({ state: 'unavailable' });
+      if (previous === inventorySource && !inventorySource?.disabled) displaySource({ state: 'unavailable' });
       return null;
     }).finally(() => { statusRequest = null; });
     return statusRequest;
@@ -355,6 +356,7 @@
     if (name !== 'Fonderie') foundryTab = null;
     if (name !== 'Maîtrise') masteryTab = null;
     if (name !== 'Réglages') focusSource = false;
+    if (name !== 'Inventaire') inventoryRelic = null;
     view = name;
     if (name === 'Reliques') refresh(true);
     refreshVisibleWorld();
@@ -378,6 +380,27 @@
   let marketObservations = $state.raw(new Map());
   let wikiItem = $state(null);
   let wikiQuery = $state(null);
+  let inventoryRelic = $state.raw(null);
+  async function openInventoryRelic(row, trigger) {
+    const pending = { trigger };
+    inventoryRelic = pending;
+    const [relic, names] = await Promise.all([
+      invoke('world_relic_detail', { id: row.id }).catch(() => null), itemNames(invoke),
+    ]);
+    if (inventoryRelic !== pending) return;
+    if (!relic) {
+      inventoryRelic = null;
+      return false;
+    }
+    const grade = relic.variants.findIndex(v => v?.id === row.id);
+    inventoryRelic = { trigger, relic: localizeRelics([relic], names)[0], grade: Math.max(0, grade) };
+  }
+
+  function closeInventoryRelic() {
+    inventoryRelic?.trigger?.focus({ preventScroll: true });
+    inventoryRelic = null;
+  }
+
   let detailedRelic = $state(null);
   const detailRelic = $derived(relics.find(relic => relic.id === detailedRelic));
 
@@ -734,7 +757,18 @@
         {marketObservations} openMarket={showMarket} {openMasteryGoals} />
     {:else if view === 'Inventaire'}
       {#await import('./Inventory.svelte') then { default: Inventory }}
-        <Inventory {catalogRevision} initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
+        <Inventory onRelic={openInventoryRelic} {catalogRevision} initialItem={wikiItem?.destination === 'Inventaire' ? wikiItem.item : null} onMarket={showMarket} onSources={showItemSources} />
+        {#if inventoryRelic?.relic}
+          {@const relic = inventoryRelic.relic}
+          <RelicDetail {relic} stockKnown={relic.stock_known} initialGrade={inventoryRelic.grade} initialSquad={1}
+            {grades} {quoteFor} quoteBusy={quoteJob !== null} {quoteIssue}
+            onLoadQuotes={(drops, force) => loadQuotes([relic], force, () => drops)}
+            onMarket={showMarket} onSources={showItemSources} onClose={closeInventoryRelic} />
+        {:else if inventoryRelic}
+          <p role="status" class="inventory-relic-status">Chargement des récompenses…
+            <button onclick={closeInventoryRelic}>Annuler</button>
+          </p>
+        {/if}
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
       {/await}
@@ -819,7 +853,7 @@
         {#key inventorySetup === 'settings'}
           <Settings bind:focusSource {statusTime} onInventorySource={displaySource} data={world} refresh={refreshWorld} onSources={showItemSources} onLanguageChange={invalidateRelicLabels}
             openInventorySetup={() => { inventorySetup = 'settings'; }}
-            {sidebar} {applySidebar} {inventoryFileChanges} {catalogStatus} />
+            {sidebar} {applySidebar} inventory={inventorySource} {catalogStatus} />
         {/key}
       {:catch}
         <p class="notice" role="alert">Impossible d’ouvrir cette vue.</p>
@@ -1005,7 +1039,7 @@
             <details class="relic-quotes">
               <summary>Prix des récompenses</summary>
               {#if quote}
-                <p>{quote.sourceLabel} · consultées à {quote.observed}</p>
+                <p>{quote.sourceLabel}{#if quote.observed} · Plus ancienne cotation du {quote.observed}{/if}</p>
               {/if}
               <ul>
                 {#each drops as reward}
@@ -1109,6 +1143,7 @@
 {/if}
 
 <style>
+  .inventory-relic-status { position: fixed; bottom: 3rem; right: 1rem; z-index: 5; padding: .6rem; background: var(--panel); border: 1px solid var(--border); border-radius: .6rem; }
   .relic-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
   .relic-header { flex-wrap: wrap; align-items: flex-start; }
   .relic-header-actions > button, .relic-mission-actions > summary { padding: .36rem .58rem; font-size: max(12px, .88rem); }
