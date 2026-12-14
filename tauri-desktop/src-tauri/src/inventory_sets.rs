@@ -197,6 +197,13 @@ static COMPONENTS: LazyLock<Vec<ComponentList>> = LazyLock::new(|| {
         .expect("catalogue des composants de maîtrise")
 });
 
+// Only the crafted product contributes to the "built" counter. Knowing a
+// blueprint/product link does not imply a recipe is available to build it.
+fn mastery_product<'a>(id: &str, recipes: Option<&'a RecipeBook>) -> Option<&'a str> {
+    recipes.and_then(|book| book.get(id)).map(|recipe| recipe.product.as_str())
+        .or_else(|| crate::equipment_catalog::active()?.prime_products.get(id).map(String::as_str))
+}
+
 pub(crate) fn mastery_parts(
     inventory: &Inventory,
     recipes: Option<&RecipeBook>,
@@ -245,7 +252,7 @@ pub(crate) fn mastery_parts(
             collection_owned: 0, built: 0, craftable: craftable_output.as_ref().map(|_| 0), total: 0,
         };
         for &(part, required) in components {
-            let product = recipes.and_then(|book| book.get(part)).map(|recipe| recipe.product.as_str());
+            let product = mastery_product(part, recipes);
             let crafted = product.filter(|&id| id != part && id != root).and_then(|id| stock.get(id).copied());
             let held = equipment.get(part).copied().or(crafted).unwrap_or_else(|| {
                 if part.ends_with("Blueprint") { 0 } else { stock.get(part).copied().unwrap_or_default() }
@@ -291,9 +298,7 @@ pub(crate) fn missing_mastery_set_parts<'a>(
             let missing = components
                 .iter()
                 .filter_map(|&(id, required)| {
-                    let crafted = recipes
-                        .and_then(|book| book.get(id))
-                        .map(|recipe| recipe.product.as_str())
+                    let crafted = mastery_product(id, recipes)
                         .or_else(|| crate::item_catalog::bundled_product(id))
                         .filter(|&product| product != id && product != root)
                         .and_then(|product| stock.get(product).copied())
