@@ -72,6 +72,7 @@
 
 <details class="sidebar-settings inventory-detail">
   <summary>Barre latérale</summary>
+  <p>Renomme, réorganise ou masque les onglets. Les réglages restent toujours accessibles.</p>
   <div class="sidebar-size">
     <label for="sidebar-width-control">Largeur développée</label>
     <input id="sidebar-width-control" type="range" min={sidebarWidth.min} max={sidebarWidth.max}
@@ -99,6 +100,10 @@
     {/each}
   </ol>
   <button type="button" onclick={() => save(null, 'Barre latérale rétablie.')}>Rétablir la barre latérale</button>
+</details>
+<article class="transfer-panel">
+  <h2>Transfert de la navigation</h2>
+  <p>Enregistre la disposition, les noms et la visibilité des onglets dans un fichier JSON.</p>
   <div class="sidebar-transfer">
     <button type="button" onclick={download}>Exporter la navigation</button>
     <label for="sidebar-import-file">Importer une navigation</label>
@@ -116,20 +121,27 @@
       <button type="button" onclick={() => { preview = null; }}>Annuler l’import</button>
     </section>
   {/if}
-  <p role="status">{status}</p>
-</details>
+</article>
+<p role="status">{status}</p>
 
 <style>
-  .sidebar-settings { display: block; }
-  summary { cursor: pointer; font-weight: 650; }
+  .sidebar-settings, .transfer-panel { display: block; container-type: inline-size; margin: 0 0 .85rem; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--panel); }
+  summary, h2 { font: 600 max(16px,1rem)/1.45 var(--electron-display); margin: 0; }
+  summary { cursor: pointer; }
+  p, label { color: var(--muted); font-size: var(--type-small); }
   .sidebar-size { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
   .sidebar-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
   .sidebar-transfer input { max-inline-size: 100%; }
-  ol { padding-inline-start: 1.5rem; }
-  li { margin-block: .5rem; }
-  strong { display: inline-block; min-inline-size: 13rem; }
-  li > input { max-inline-size: 100%; }
-  label { margin-inline: .5rem; white-space: nowrap; }
-  .order-controls { display: inline-flex; gap: .25rem; }
+  ol { padding: 0; list-style: none; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 7rem auto; align-items: center; gap: .65rem; padding: .5rem 0; border-top: 1px solid var(--border); }
+  strong { overflow-wrap: anywhere; font-weight: 500; }
+  input { min-width: 0; max-width: 100%; accent-color: var(--accent); }
+  label { display: inline-flex; align-items: center; gap: .3rem; }
+  .order-controls { display: inline-flex; grid-column: -2; gap: .25rem; }
+  @container (max-width: 34rem) {
+    li { grid-template-columns: minmax(0,1fr) auto; }
+    li > input { grid-column: 1; grid-row: 2; }
+    li > label { grid-column: 2; grid-row: 1; }
+  }
   p:empty { margin: 0; }
 </style>

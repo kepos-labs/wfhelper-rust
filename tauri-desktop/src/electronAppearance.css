@@ -4,7 +4,7 @@
   --electron-display: "Rajdhani", "Segoe UI", sans-serif;
   --electron-blue: light-dark(#255e94, #60a5fa);
   --electron-danger: light-dark(#9e3232, #f87171);
-  --accent: light-dark(#805f1f, #d4a843);
+  --accent: var(--custom-accent, light-dark(#805f1f, #d4a843));
   --muted: light-dark(#576274, #b2bdcf);
   --border: light-dark(#cbd0d9, rgb(255 255 255 / .10));
   --panel: light-dark(#fff, #111827);
@@ -52,7 +52,7 @@
   background: light-dark(#eef0f4, #0a0e17);
   border-color: light-dark(#cbd0d9, rgb(212 168 67 / .1));
   --sidebar-text: light-dark(#576274, #b2bdcf);
-  --sidebar-active: light-dark(#805f1f, #d4a843);
+  --sidebar-active: var(--custom-accent, light-dark(#805f1f, #d4a843));
   --sidebar-highlight: light-dark(#f1e7ce, rgb(212 168 67 / .15));
   --sidebar-hover: light-dark(#e2e6ee, #1f2b3f);
   font: 500 max(14px, 1rem)/1.4 "Segoe UI", system-ui, sans-serif;
@@ -101,6 +101,20 @@
 .nav-icon { flex: 0 0 1.5rem; inline-size: 1.5rem; block-size: 1.5rem; object-fit: contain; opacity: .85; filter: var(--app-icon-filter, none); }
 .sidebar-grip { position: absolute; inset: 0 -.3rem 0 auto; z-index: 3; inline-size: .6rem; cursor: ew-resize; touch-action: none; }
 .sidebar-grip:is(:focus-visible,:hover) { background: var(--sidebar-highlight); }
+:root:not([data-appearance-palette="gold"])[data-appearance-palette] .electron-appearance {
+  --selected-text: var(--accent);
+  --selected: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  --nav-selected: var(--selected);
+}
+:root:not([data-appearance-palette="gold"])[data-appearance-palette] .app-sidebar {
+  --sidebar-highlight: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+:root[data-appearance-contrast="true"] .electron-appearance {
+  --muted: light-dark(#303745, #d8dfeb);
+  --border: light-dark(#8391a7, #5f6e86);
+}
+:root[data-appearance-corners="sharp"] .electron-appearance :is(article, button, select, input[type="text"], .inventory-detail) { border-radius: 0; }
+:root[data-appearance-corners="round"] .electron-appearance :is(article, button, select, input[type="text"], .inventory-detail) { border-radius: 1.15rem; }
 :root:has(> head > meta[name="color-scheme"][content="light"]) .app-sidebar { --app-icon-filter: brightness(.4); }
 @media (prefers-color-scheme: light) {
   :root:not(:has(> head > meta[name="color-scheme"][content="dark"])) .app-sidebar { --app-icon-filter: brightness(.4); }

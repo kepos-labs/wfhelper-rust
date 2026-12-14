@@ -1,10 +1,10 @@
 <script>
   import { onDestroy, onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { getAppearance, getTextScale, saveAppearance, saveTextScale, textScaleRange } from './appearanceSettings.js';
+  import SettingsAppearance from './SettingsAppearance.svelte';
+  import SettingsOverlays from './SettingsOverlays.svelte';
+  import SettingsBehavior from './SettingsBehavior.svelte';
   import SettingsItems from './SettingsItems.svelte';
-  import RewardCapture from './RewardCapture.svelte';
-  import SidebarSettings from './SidebarSettings.svelte';
   import SettingsNotifications from './SettingsNotifications.svelte';
   import UpdateCheck from './UpdateCheck.svelte';
   import { gameLanguages, readLanguage, saveLanguage } from './itemLanguage.js';
@@ -27,11 +27,8 @@
   let { data, refresh, openInventorySetup, sidebar, applySidebar, onSources, inventoryFileChanges, onLanguageChange, catalogStatus } = $props();
   const categories = [['general', 'Général'], ['notifications', 'Notifications'], ['inventory', 'Inventaire et Maîtrise'], ['overlay', 'Overlays'],
     ['appearance', 'Apparence'], ['about', 'À propos']];
-  const appearanceTabs = [['theme', 'Thème et texte'], ['sidebar', 'Barre latérale']];
   const categoryKey = 'wfhelper-rust:settings-category';
-  const appearanceKey = 'wfhelper-rust:settings-appearance-tab';
   let category = $state(readTab(categoryKey, categories));
-  let appearanceTab = $state(readTab(appearanceKey, appearanceTabs));
   let visible = $state(false);
   let busy = $state(false);
   let error = $state('');
@@ -47,7 +44,6 @@
   let layoutError = $state('');
   const overlayCorners = [['top-left', 'En haut à gauche'], ['top-right', 'En haut à droite'],
     ['bottom-left', 'En bas à gauche'], ['bottom-right', 'En bas à droite']];
-  const scales = [75, 90, 100, 110, 125, 150];
   const layoutDirty = $derived(overlayLayout?.corner !== savedLayout?.corner
     || overlayLayout?.percent !== savedLayout?.percent || overlayLayout?.opacity !== savedLayout?.opacity);
   let inventory = $state.raw(null);
@@ -83,20 +79,20 @@
       inventoryError = String(reason);
     } finally { inventoryBusy = false; }
   }
-  let appearance = $state(getAppearance());
-  let appearanceError = $state('');
-  let textScale = $state(getTextScale());
-  let textScaleError = $state('');
   let versions = $state(null);
   let aboutError = $state('');
   const credits = [
     ['project', 'Code source de WFHelper Rust', 'Kêpos Labs · GitHub'],
     ['upstream', 'Projet d’origine', 'WFHelper v2.1.1 · GitHub'],
-    ['items', 'Catalogue des objets et des reliques', 'WFCD Warframe Items · Catalogue embarqué 1.1276.6'],
+    ['items', 'Catalogue des objets et des reliques', 'WFCD Warframe Items'],
     ['drops', 'Tables de butin', 'WFCD Warframe Drop Data'],
     ['world', 'État du monde', 'WFCD Warframe Worldstate Data'],
     ['browse', 'Données du jeu et icônes', 'Browse.wf · Public Export Plus'],
-    ['market', 'Annonces du marché', 'Documentation de warframe.market'],
+    ['market', 'Annonces du marché', 'warframe.market'],
+    ['helper', 'Instantanés d’inventaire', 'Sainan · warframe-api-helper'],
+    ['feedback', 'Aide et signalement', 'Issues GitHub'],
+    ['discord', 'Communauté WFHelper', 'Discord'],
+    ['patreon', 'Soutenir le projet d’origine', 'Patreon'],
   ];
 
   function readTab(key, options, fallback = options[0][0]) {
@@ -115,25 +111,6 @@
     if (category === 'overlay' && next !== 'overlay' && visible) void setPreview(false);
     category = next;
     storeTab(categoryKey, next);
-  }
-
-  function selectAppearanceTab(next) {
-    appearanceTab = next;
-    storeTab(appearanceKey, next);
-  }
-
-  function changeAppearance(event) {
-    appearance = event.currentTarget.value;
-    appearanceError = saveAppearance(appearance)
-      ? ''
-      : 'Thème appliqué pour cette session. L’enregistrement est indisponible.';
-  }
-
-  function changeTextScale(value) {
-    textScale = value;
-    textScaleError = saveTextScale(value)
-      ? ''
-      : 'Taille appliquée pour cette session. L’enregistrement est indisponible.';
   }
 
   onMount(() => {
@@ -277,7 +254,7 @@
   });
 </script>
 
-<header><h1>Réglages</h1>{#if category === 'inventory'}<small>Les modifications s’appliquent automatiquement.</small>{/if}</header>
+<header><h1>Réglages</h1><small>Les modifications s’appliquent automatiquement.</small></header>
 <div class="settings-tabs" role="group" aria-label="Rubriques des réglages">
   {#each categories as [id, label] (id)}
     <button type="button" data-settings-category={id} aria-pressed={category === id} onclick={() => selectCategory(id)}>{label}</button>
@@ -288,6 +265,7 @@
   <div class="general-settings" data-settings-panel="general">
     <article aria-labelledby="general-language">
       <h2 id="general-language">Langue</h2>
+      <div class="general-row">Interface <span>Français</span></div>
       <label class="general-row" data-setting="game-language">
         Noms des objets
         <select value={gameLanguage} onchange={chooseLanguage}>
@@ -313,6 +291,7 @@
         </p>
       {/if}
     </article>
+    <SettingsBehavior />
     <article aria-labelledby="general-inventory">
       <div class="general-title">
         <h2 id="general-inventory">Inventaire</h2>
@@ -356,6 +335,8 @@
       <button type="button" disabled={sourceBusy} onclick={openInventorySetup}>Reprendre la configuration</button>
     </article>
   </div>
+  <h2 class="advanced-title">Avancé</h2>
+  {#if windows}<SettingsBehavior diagnostics />{/if}
   <details class="advanced-source">
     <summary>Source d’inventaire et imports avancés</summary>
     <section class="inventory-detail source-settings" aria-labelledby="inventory-source-title">
@@ -401,130 +382,62 @@
 {:else if category === 'notifications'}
   <SettingsNotifications />
 {:else if category === 'appearance'}
-<div class="settings-tabs sub-tabs" role="group" aria-label="Rubriques de l’apparence">
-  {#each appearanceTabs as [id, label] (id)}
-    <button type="button" aria-pressed={appearanceTab === id}
-      onclick={() => selectAppearanceTab(id)}>{label}</button>
-  {/each}
-</div>
-{#if appearanceTab === 'theme'}
-<section class="inventory-detail appearance-settings" aria-labelledby="appearance-title">
-  <div>
-    <h2 id="appearance-title">Apparence</h2>
-    <p id="appearance-description">Thème et taille du texte de la fenêtre principale.</p>
-    {#if appearanceError}<p class="notice" role="status">{appearanceError}</p>{/if}
-    {#if textScaleError}<p class="notice" role="status">{textScaleError}</p>{/if}
-  </div>
-  <div class="appearance-field">
-    <label for="appearance-scheme">Thème</label>
-    <select id="appearance-scheme" value={appearance} onchange={changeAppearance} aria-describedby="appearance-description">
-      <option value="system">Thème du système</option>
-      <option value="light">Clair</option>
-      <option value="dark">Sombre</option>
-    </select>
-  </div>
-  <div class="appearance-field text-scale">
-    <label for="appearance-text-scale">Taille du texte</label>
-    <div class="text-scale-control">
-      <input id="appearance-text-scale" type="range"
-        min={textScaleRange.min} max={textScaleRange.max} step={textScaleRange.step}
-        value={textScale} aria-valuetext={`${textScale} %`}
-        oninput={(event) => { textScale = event.currentTarget.valueAsNumber; }}
-        onchange={(event) => changeTextScale(event.currentTarget.valueAsNumber)} />
-      <span aria-hidden="true">{textScale} %</span>
-    </div>
-    <button type="button" disabled={textScale === textScaleRange.defaultValue}
-      onclick={() => changeTextScale(textScaleRange.defaultValue)}>Rétablir 100 %</button>
-  </div>
-</section>
-{:else}
-<SidebarSettings preferences={sidebar} apply={applySidebar} />
-{/if}
+  <SettingsAppearance {sidebar} {applySidebar} onOverlays={() => selectCategory('overlay')} />
 {:else if category === 'inventory'}
   <SettingsItems />
 {:else if category === 'overlay'}
-<section class="inventory-detail settings-overlay" aria-labelledby="overlay-settings-title">
-  <div>
-    <h2 id="overlay-settings-title">Overlays</h2>
-    <p>{windows ? 'Position, échelle et opacité des panneaux natifs.' : 'Les overlays natifs sont disponibles sous Windows.'}</p>
-    {#if windows}
-      <div class="filter-field">
-        <label for="overlay-panel">Panneau</label>
-        <select id="overlay-panel" value={overlayPanel} onchange={chooseOverlayPanel} disabled={layoutSaving}>
-          <option value="fissures">Fissures</option>
-          <option value="relics">Reliques</option>
-          <option value="rivens">Rivens</option>
-        </select>
-      </div>
-    {/if}
-    {#if overlayLayout}
-      <form class="overlay-layout" onsubmit={saveLayout}>
-        <div class="filter-field">
-          <label for="overlay-corner">Position</label>
-          <select id="overlay-corner" bind:value={overlayLayout.corner} disabled={layoutSaving}>
-            {#each overlayCorners as [value, label] (value)}<option {value}>{label}</option>{/each}
-          </select>
-        </div>
-        <div class="filter-field">
-          <label for="overlay-scale">Échelle</label>
-          <select id="overlay-scale" bind:value={overlayLayout.percent} disabled={layoutSaving}>
-            {#each scales as value (value)}<option {value}>{value} %</option>{/each}
-          </select>
-        </div>
-        <div class="filter-field">
-          <label for="overlay-opacity">Opacité · {overlayLayout.opacity} %</label>
-          <input id="overlay-opacity" type="range" min="25" max="100" bind:value={overlayLayout.opacity} disabled={layoutSaving} />
-        </div>
-        <button disabled={!layoutDirty || layoutSaving || busy}>Enregistrer</button>
-      </form>
-    {/if}
-    <p role="status">{layoutStatus}</p>
-    {#if layoutError}<p class="notice" role="alert">{layoutError}</p>{/if}
-    <p role="status">{status}</p>
-    {#if error}<p class="notice" role="alert">{error}</p>{/if}
-  </div>
-  {#if windows}
-    <button disabled={busy || layoutSaving} onclick={() => setPreview(!visible)}>
-      {visible ? 'Masquer l’aperçu' : 'Aperçu Fissures'}
-    </button>
-  {/if}
-</section>
-{#if windows}<RewardCapture {onSources} />{/if}
+  <SettingsOverlays {windows} {overlayPanel} {chooseOverlayPanel} {layoutSaving} bind:overlayLayout
+    {saveLayout} {overlayCorners} {layoutDirty} {busy} {layoutStatus} {layoutError} {status} {error}
+    {setPreview} {visible} {onSources} />
 {:else}
-<section class="inventory-detail about-settings" aria-labelledby="about-title">
-  <h2 id="about-title">À propos</h2>
-  <dl>
-    <dt>Application</dt><dd>{appManifest.productName} {versions?.application ?? appManifest.version}{versions ? '' : ' · version du manifeste'}</dd>
-    {#if versions}
-      <dt>Paquet Rust</dt><dd>{versions.backend}</dd>
-      <dt>Runtime Tauri</dt><dd>{versions.tauri}</dd>
-    {/if}
-    <dt>Licence du projet</dt><dd>MIT · © 2026 WFHelper</dd>
-  </dl>
-  <div class="source-actions">
-    <UpdateCheck />
-    <button type="button" onclick={() => openAboutLink('releases')}>Voir les versions sur GitHub</button>
-  </div>
-  <h3>Sources et crédits</h3>
-  <dl>
-    {#each credits as [key, role, label] (key)}
-      <dt>{role}</dt><dd><button type="button" class="about-link" onclick={() => openAboutLink(key)}
-        aria-label={label + ' · ouvrir dans le navigateur'}>{label}</button></dd>
-    {/each}
-  </dl>
-  {#if aboutError}<p class="notice" role="alert">{aboutError}</p>{/if}
-  <details>
-    <summary>Texte de la licence MIT</summary>
-    <pre>{projectLicense}</pre>
-  </details>
-</section>
+<div class="general-settings about-settings" data-settings-panel="about">
+  <article aria-labelledby="about-title">
+    <div class="about-heading">
+      <h2 id="about-title">{appManifest.productName}</h2>
+      <strong>v{versions?.application ?? appManifest.version}</strong>
+    </div>
+    <p>Compagnon non officiel pour Warframe, adapté de WFHelper 2.1.1.</p>
+    <dl>
+      {#each credits as [key, role, label] (key)}
+        <div data-credit={key}>
+          <dt>{role}</dt>
+          <dd><button type="button" class="about-link" onclick={() => openAboutLink(key)}
+            aria-label={label + ' · ouvrir dans le navigateur'}>{label}</button></dd>
+        </div>
+      {/each}
+    </dl>
+    <p>Warframe et les visuels du jeu appartiennent à Digital Extremes. Ce projet indépendant n’est pas affilié à Digital Extremes.</p>
+  </article>
+  <article>
+    <h2>Versions et mises à jour</h2>
+    <dl>
+      {#if versions}
+        <div><dt>Paquet Rust</dt><dd>{versions.backend}</dd></div>
+        <div><dt>Runtime Tauri</dt><dd>{versions.tauri}</dd></div>
+      {/if}
+      <div><dt>Catalogue des reliques</dt><dd>{catalogStatus?.etag ? 'WFCD ' + catalogStatus.wfcd : 'Intégré'}</dd></div>
+    </dl>
+    <div class="source-actions">
+      <UpdateCheck />
+      <button type="button" onclick={() => openAboutLink('releases')}>Voir les versions sur GitHub</button>
+    </div>
+  </article>
+  <article>
+    <h2>Licence</h2>
+    <details>
+      <summary>MIT · © 2026 WFHelper</summary>
+      <pre>{projectLicense}</pre>
+    </details>
+  </article>
+</div>
+{#if aboutError}<p class="notice" role="alert">{aboutError}</p>{/if}
 
 {/if}
 
 <style>
-  .general-settings { columns: 3 320px; column-gap: .85rem; max-width: 1320px; }
-  .general-settings article { break-inside: avoid; margin-block-end: .85rem; padding: 1rem; border-radius: .75rem; border: 1px solid var(--border); background: var(--panel); }
-  .general-settings h2 { margin: 0 0 .625rem; font: 600 max(12px, .95rem)/1.45 var(--electron-display); letter-spacing: .03em; }
+  .general-settings { columns: 3 400px; column-gap: .85rem; max-width: 1320px; }
+  .general-settings article { break-inside: avoid; margin-block-end: .85rem; padding: 17px; border-radius: 13px; border: 1px solid var(--border); background: var(--panel); }
+  .general-settings h2 { margin: 0 0 .625rem; font: 600 max(16px, 1rem)/1.45 var(--electron-display); letter-spacing: .03em; }
   .general-title { display: flex; align-items: center; gap: .375rem; }
   .general-title h2 { margin: 0; }
   .general-title button { border-radius: 50%; width: 1.15rem; height: 1.15rem; line-height: 1; background: transparent; padding: 0; color: var(--muted); font-size: var(--type-small); }
@@ -532,7 +445,7 @@
   .general-settings p, .general-row small { display: block; color: var(--muted); font-size: var(--type-small); overflow-wrap: anywhere; }
   .general-settings p { margin: .35rem 0; }
   .general-settings p.notice { color: var(--warning); }
-  .general-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; font-size: max(12px, .875rem); padding-block: .5rem; color: var(--muted); }
+  .general-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; font-size: max(14px, .9rem); padding-block: .5rem; color: var(--muted); }
   .general-row[data-setting="inventory-source"] { flex-wrap: wrap; row-gap: .2rem; }
   .general-row > div { min-width: 0; }
   .general-row > button { flex-shrink: 0; font-size: var(--type-small); }
@@ -549,34 +462,32 @@
   }
   .settings-tabs button {
     border: 0;
-    border-block-end: 2px solid transparent;
+    border-block-end: 3px solid transparent;
     border-radius: 0;
     background: transparent;
     color: var(--muted);
-    padding: .5rem .85rem;
+    padding: .65rem 1rem;
   }
   .settings-tabs button:hover { color: inherit; }
-  .settings-tabs button[aria-pressed="true"] { border-color: var(--accent); color: inherit; }
+  .settings-tabs button[aria-pressed="true"] { border-color: currentColor; color: inherit; }
   .settings-tabs button:focus-visible { outline-offset: -2px; }
-  .sub-tabs { margin-block-start: 0; }
-  .appearance-field { display: grid; gap: .35rem; min-width: 10rem; }
-  .text-scale { inline-size: min(100%, 14rem); min-inline-size: 0; justify-items: start; }
-  .text-scale-control { display: flex; align-items: center; gap: .5rem; inline-size: 100%; }
-  .text-scale-control input { flex: 1; min-inline-size: 0; accent-color: var(--accent); }
   .source-settings { display: block; }
   header:has(small) { align-items: center; flex-wrap: wrap; gap: .5rem; }
   header:has(small) h1 { margin-block: 0; }
   header small { color: var(--muted); }
-  .settings-tabs:has([data-settings-category="inventory"][aria-pressed="true"]) button { padding: .65rem 1rem; border-bottom-width: 3px; }
+
   .advanced-source summary { cursor: pointer; padding: .6rem 0; }
-  .settings-tabs:has([data-settings-category="inventory"][aria-pressed="true"]) button[aria-pressed="true"] { border-color: currentColor; }
+
   .source-settings form { display: grid; gap: .35rem; margin-block: .8rem; }
   .source-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-  .overlay-layout { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; margin-block: .6rem; }
-  .about-settings { display: block; }
-  .about-settings dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .3rem .9rem; }
+
+  .advanced-title { color: var(--muted); text-transform: uppercase; font: 700 .9rem var(--electron-display); letter-spacing: .08em; }
+  .about-heading, .about-settings dl div { display: flex; justify-content: space-between; align-items: baseline; gap: .15rem .7rem; flex-wrap: wrap; }
+  .about-heading strong { padding: .15rem .5rem; border-radius: .35rem; background: var(--border); }
+  .about-settings dl div { padding: .35rem .45rem; margin-inline: -.45rem; border-radius: .4rem; }
+  .about-settings dl div:hover { background: color-mix(in srgb, var(--muted) 10%, transparent); }
   .about-settings dt { color: var(--muted); }
-  .about-settings dd { margin: 0; overflow-wrap: anywhere; }
+  .about-settings dd { margin: 0 0 0 auto; overflow-wrap: anywhere; }
   .about-link { display: inline-block; border: 0; padding: 0; background: transparent; color: var(--accent); text-align: start; text-decoration: underline; }
   .about-settings summary { cursor: pointer; }
   .about-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,5 +1,7 @@
 <script>
   import { onMount } from 'svelte';
+  import { readOverlayDetection } from './overlayDetection.js';
+  import { focusViewSearch } from './searchFocus.js';
   import { availableBaroWishes, BARO_ALERTS_KEY, BARO_WISHES_EVENT, BARO_WISHES_KEY } from './baroWishlistAlerts.js';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -587,6 +589,12 @@
   onMount(() => {
     if (nativePreview) {
       applyRewardLanguage();
+      const detection = readOverlayDetection();
+      void invoke('set_reward_scale', { percent: detection.autoScale ? null : detection.scale })
+        .then(() => {
+          if (readOverlayDetection().autoTrigger) return invoke('set_reward_live', { enabled: true });
+        })
+        .catch(reason => console.warn('Démarrage de la détection des reliques indisponible', reason));
       try {
         const saved = JSON.parse(localStorage.getItem(pickerFilterKey) ?? 'null');
         if (saved) void applyPickerFilters(saved);
@@ -705,7 +713,7 @@
       onpointerup={(event) => endResize(event, true)} onpointercancel={(event) => endResize(event, false)}
       onlostpointercapture={(event) => endResize(event, false)}></div>
   </aside>
-  <main>
+  <main use:focusViewSearch={view}>
     <WorldAlerts data={world} refresh={refreshWorldForAlerts} navigateToSettings={() => openWorld('Fissures')}
       showMessages={!inventorySetup} />
     <p class="sr-only" role="status">{baroNotice && !inventorySetup

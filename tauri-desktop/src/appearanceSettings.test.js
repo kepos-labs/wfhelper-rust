@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { getAppearance, getTextScale, initializeAppearance, saveAppearance, saveTextScale } from './appearanceSettings.js';
+import { getAppearance, getTextScale, getStyle, initializeAppearance, saveAppearance, saveStyle, saveTextScale } from './appearanceSettings.js';
 
 function openWindow(storage) {
   const meta = { content: 'light dark' };
@@ -11,12 +11,28 @@ function openWindow(storage) {
     removeProperty: (key) => styles.delete(key),
   };
   const browser = {
-    document: { querySelector: () => meta, documentElement: { style } },
+    document: { querySelector: () => meta, documentElement: { style, dataset: {} } },
     get localStorage() { return storage(); },
   };
   initializeAppearance(browser);
   return { browser, meta, styles };
 }
+
+test('style preferences persist without accepting unknown color tokens and reset independently of scale', () => {
+  const data = new Map();
+  const storage = () => ({ getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) });
+  const first = openWindow(storage);
+  saveTextScale(125, first.browser);
+  const style = { palette: 'mint', contrast: true, corners: 'sharp' };
+  assert.equal(saveStyle(style, first.browser), true);
+  const next = openWindow(storage);
+  assert.deepEqual(getStyle(next.browser), style);
+  assert.ok(next.styles.has('--custom-accent'));
+  saveStyle({ palette: 'url(example)', corners: 'unknown', contrast: 'false' }, next.browser);
+  assert.deepEqual(getStyle(next.browser), { palette: 'gold', corners: 'soft', contrast: false });
+  assert.equal(next.styles.has('--custom-accent'), false);
+  assert.equal(getTextScale(next.browser), 125);
+});
 
 test('a pinned theme starts on the next launch and System clears the override', () => {
   const values = new Map();

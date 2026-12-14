@@ -299,7 +299,7 @@ fn measures_live_reward_corpus() {
         if borders.is_some() && readings[0].iter().all(|slot| {
             crate::reward_capture::resolve_live_slot(&index, slot).is_none()
         }) {
-            (readings, borders) = recognize_layouts(&bytes, deadline, false).unwrap();
+            (readings, borders) = recognize_layouts(&bytes, deadline, false, None).unwrap();
         }
         let mut layouts: Vec<Vec<Option<&str>>> = readings.iter().map(|layout| {
             layout.iter().map(|slot| {
@@ -387,12 +387,12 @@ pub(crate) struct CardGeometry {
     pub rectangles: Option<[CardRect; 4]>,
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub(crate) fn recognize_live_layouts(
     bytes: &[u8],
     deadline: std::time::Instant,
 ) -> Result<(Vec<Vec<Vec<String>>>, Option<CardGeometry>), String> {
-    recognize_layouts(bytes, deadline, true)
+    recognize_layouts(bytes, deadline, true, None)
 }
 
 #[cfg(windows)]
@@ -400,9 +400,10 @@ pub(crate) fn recognize_layouts(
     bytes: &[u8],
     deadline: std::time::Instant,
     use_borders: bool,
+    manual_scale: Option<f64>,
 ) -> Result<(Vec<Vec<Vec<String>>>, Option<CardGeometry>), String> {
     native::with_decoder(bytes, |decoder, engine, width, height| {
-        let count = if use_borders { native::count_card_borders(decoder, width, height)? } else { None };
+        let count = if use_borders { native::count_card_borders(decoder, width, height, manual_scale)? } else { None };
         let engines = native::automatic_engines(engine);
         let counts: Vec<_> = count.map_or_else(|| (1..=4).rev().collect(), |cards| vec![cards.count]);
         let layouts = counts.into_iter()
@@ -410,7 +411,10 @@ pub(crate) fn recognize_layouts(
                 if std::time::Instant::now() >= deadline {
                     return Err("Délai de reconnaissance dépassé.".into());
                 }
-                native::read_layout(decoder, &engines, width, height, slots, count, Some(deadline))
+                let geometry = count.or_else(|| manual_scale.map(|scale| CardGeometry {
+                    count: slots, scale, rectangles: None,
+                }));
+                native::read_layout(decoder, &engines, width, height, slots, geometry, Some(deadline))
             }).collect::<Result<_, _>>()?;
         Ok((layouts, count))
     })
@@ -555,6 +559,7 @@ mod native {
         decoder: &BitmapDecoder,
         width: u32,
         height: u32,
+        manual_scale: Option<f64>,
     ) -> Result<Option<CardGeometry>, String> {
         let (width, height) = (f64::from(width), f64::from(height));
         let canvas_width = width.min(height * 16.0 / 9.0);
@@ -601,40 +606,51 @@ mod native {
                 }).count() >= 6
             }))
         };
-        let nominal = CARD_LEFTS.iter().enumerate().rev().find_map(|(index, columns)| {
-            (offset..band_height - offset).any(|row| (0.427..=0.455).contains(&row_at(row)) && has_row(row, columns, 1.0))
-                .then_some(CardGeometry { count: index + 1, scale: 1.0, rectangles: None })
-        });
-        let mut best = None;
-        for (index, columns) in CARD_LEFTS.iter().enumerate().rev() {
-            let count = index + 1;
-            let mut rows = (offset..band_height - offset).filter_map(|row| {
-                let scale = (0.5 - row_at(row)) / 0.057;
-                ((0.60..=1.04).contains(&scale) && has_row(row, columns, scale.min(1.0)))
-                    .then_some((row, scale.min(1.0)))
-            }).peekable();
-            while let Some((mut row, first)) = rows.next() {
-                let mut last = first;
-                let mut run = 1;
-                while rows.peek().is_some_and(|&(next, _)| next == row + 1) {
-                    (row, last) = rows.next().unwrap();
-                    run += 1;
+        let mut geometry = if let Some(scale) = manual_scale {
+            let expected = scale_about_center(0.443, scale);
+            let Some((index, _)) = CARD_LEFTS.iter().enumerate().rev().find(|(_, columns)| {
+                (offset..band_height - offset).any(|row| {
+                    (row_at(row) - expected).abs() <= 0.008 && has_row(row, columns, scale)
+                })
+            }) else { return Ok(None) };
+            CardGeometry { count: index + 1, scale, rectangles: None }
+        } else {
+            let nominal = CARD_LEFTS.iter().enumerate().rev().find_map(|(index, columns)| {
+                (offset..band_height - offset).any(|row| (0.427..=0.455).contains(&row_at(row)) && has_row(row, columns, 1.0))
+                    .then_some(CardGeometry { count: index + 1, scale: 1.0, rectangles: None })
+            });
+            let mut best = None;
+            for (index, columns) in CARD_LEFTS.iter().enumerate().rev() {
+                let count = index + 1;
+                let mut rows = (offset..band_height - offset).filter_map(|row| {
+                    let scale = (0.5 - row_at(row)) / 0.057;
+                    ((0.60..=1.04).contains(&scale) && has_row(row, columns, scale.min(1.0)))
+                        .then_some((row, scale.min(1.0)))
+                }).peekable();
+                while let Some((mut row, first)) = rows.next() {
+                    let mut last = first;
+                    let mut run = 1;
+                    while rows.peek().is_some_and(|&(next, _)| next == row + 1) {
+                        (row, last) = rows.next().unwrap();
+                        run += 1;
+                    }
+                    if run >= 2 && best.is_none_or(|(length, _)| run > length) {
+                        let scale = (first + last) / 2.0;
+                        let scale = if scale >= 0.977 { 1.0 } else { scale };
+                        best = Some((run, CardGeometry { count, scale, rectangles: None }));
+                    }
                 }
-                if run >= 2 && best.is_none_or(|(length, _)| run > length) {
-                    let scale = (first + last) / 2.0;
-                    let scale = if scale >= 0.977 { 1.0 } else { scale };
-                    best = Some((run, CardGeometry { count, scale, rectangles: None }));
-                }
+                if best.is_some() { break; }
             }
-            if best.is_some() { break; }
-        }
-        let estimated = best.map(|(_, geometry)| geometry);
-        let Some(mut geometry) = (match (nominal, estimated) {
-            (Some(reference), Some(fitted)) if reference.count > fitted.count
-                || (reference.count == fitted.count && fitted.scale >= 0.955) => Some(reference),
-            (_, Some(fitted)) => Some(fitted),
-            (reference, None) => reference,
-        }) else { return Ok(None) };
+            let estimated = best.map(|(_, geometry)| geometry);
+            let Some(geometry) = (match (nominal, estimated) {
+                (Some(reference), Some(fitted)) if reference.count > fitted.count
+                    || (reference.count == fitted.count && fitted.scale >= 0.955) => Some(reference),
+                (_, Some(fitted)) => Some(fitted),
+                (reference, None) => reference,
+            }) else { return Ok(None) };
+            geometry
+        };
         let columns = CARD_LEFTS[geometry.count - 1];
         let expected_bottom = scale_about_center(0.443, geometry.scale);
         let card_width = CARD_WIDTH * canvas_width * geometry.scale;

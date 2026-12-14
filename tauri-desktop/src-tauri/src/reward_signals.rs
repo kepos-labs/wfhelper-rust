@@ -53,8 +53,12 @@ impl RewardTail {
     #[cfg(any(windows, test))]
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
         let mut tail = Self::new(path, false);
-        let mut file = File::open(&tail.path)?;
-        tail.seek_to_end(&mut file)?;
+        match File::open(&tail.path) {
+            Ok(mut file) => tail.seek_to_end(&mut file)?,
+            // The desktop companion can start before the first game session.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
         Ok(tail)
     }
 
@@ -583,6 +587,19 @@ mod tests {
         fn drop(&mut self) {
             let _: io::Result<()> = fs::remove_file(Path::new(&self.0));
         }
+    }
+
+    #[test]
+    fn watcher_started_before_game_reads_new_reward_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("EE.log");
+        let mut tail = RewardTail::open(path.clone()).unwrap();
+        assert!(tail.poll(at(49)).unwrap().is_empty());
+        fs::write(&path, HEADER).unwrap();
+        assert!(tail.poll(at(50)).unwrap().is_empty());
+        let file = Fixture(path);
+        file.append("51.000 Script [Info]: ProjectionRewardChoice.lua: Relic rewards initialized\n");
+        assert_eq!(tail.poll(at(52)).unwrap(), vec![RewardSignal::Candidate]);
     }
 
     #[test]

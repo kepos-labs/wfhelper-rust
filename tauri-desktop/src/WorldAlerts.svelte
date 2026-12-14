@@ -164,19 +164,12 @@
         {@render fissureRules()}
         {#if warning}<p role="status">{warning}</p>{/if}
       </details>
+    {:else if scope === 'settings'}
+      {@render reminders()}
+      {@render cycleLead()}
     {:else if scope === 'cycles'}
       {@render cycleRows?.(state.settings.cycles, (cycle) => toggle('cycles', cycle, !state.settings.cycles.includes(cycle)))}
-      <label class="cycle-lead">
-        Prévenir avant le changement de cycle
-        <input type="number" min="0" max={MAX_CYCLE_MINUTES} step="1" value={state.settings.cycleMinutes}
-          onchange={(event) => {
-            const input = event.currentTarget;
-            const cycleMinutes = Math.max(0, Math.min(MAX_CYCLE_MINUTES, Math.round(Number(input.value))));
-            input.value = String(cycleMinutes);
-            setPreferences({ cycleMinutes });
-          }}>
-        <span>min</span>
-      </label>
+      {@render cycleLead()}
     {:else if scope === 'fissures'}
       <div class="alerts-heading">
         <h3>Alertes de fissures</h3>
@@ -208,6 +201,20 @@
     <button class="alerts-window" type="button" disabled={openingWindow} onclick={openWindow}>Ouvrir les alertes en fenêtre</button>
     {#if windowError}<p class="notice" role="status">{windowError}</p>{/if}
   {/if}
+{/snippet}
+
+{#snippet cycleLead()}
+  <label class="cycle-lead">
+    Prévenir avant le changement de cycle
+    <input type="number" min="0" max={MAX_CYCLE_MINUTES} step="1" value={state.settings.cycleMinutes}
+      onchange={(event) => {
+        const input = event.currentTarget;
+        const cycleMinutes = Math.max(0, Math.min(MAX_CYCLE_MINUTES, Math.round(Number(input.value))));
+        input.value = String(cycleMinutes);
+        setPreferences({ cycleMinutes });
+      }}>
+    <span>min</span>
+  </label>
 {/snippet}
 
 {#snippet leadTime()}

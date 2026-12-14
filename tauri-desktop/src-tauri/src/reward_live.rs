@@ -1,5 +1,40 @@
 use tauri::Window;
 
+#[tauri::command]
+pub(crate) fn set_reward_scale(window: Window, percent: Option<u8>) -> Result<(), String> {
+    #[cfg(windows)]
+    return native::manual_scale(&window, percent);
+    #[cfg(not(windows))]
+    {
+        let _ = (window, percent);
+        Err("OCR disponible sous Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) fn reward_diagnostics(window: Window, enabled: Option<bool>) -> Result<bool, String> {
+    #[cfg(windows)]
+    return native::diagnostics(&window, enabled);
+    #[cfg(not(windows))]
+    {
+        let _ = (window, enabled);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub(crate) fn open_reward_folder(window: Window, captures: bool) -> Result<(), String> {
+    use tauri::Manager;
+    let mut path = window.path().app_log_dir().map_err(|e| e.to_string())?;
+    if captures {
+        path.push("rewards");
+    }
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    let command = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+    std::process::Command::new(command).arg(path).spawn()
+        .map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn select_reward_layout(evidence: &[(usize, usize, bool)]) -> Option<usize> {
     let mut ranked = evidence.iter().enumerate().filter_map(
@@ -322,7 +357,29 @@ pub(crate) mod native {
         AtomicU8,
         Mutex<Option<relic_picker::PickerFilters>>,
         Mutex<Option<File>>,
+        AtomicU8, // remaining diagnostic captures
+        AtomicU8, // manual scale in percent, zero for automatic
     );
+
+    pub(super) fn manual_scale(window: &Window, percent: Option<u8>) -> Result<(), String> {
+        if percent.is_some_and(|p| !(50..=100).contains(&p)) {
+            return Err("Échelle attendue entre 50 et 100 %.".into());
+        }
+        window.state::<Session>().6.store(percent.unwrap_or_default(), Ordering::Release);
+        Ok(())
+    }
+
+    pub(super) fn diagnostics(window: &Window, enabled: Option<bool>) -> Result<bool, String> {
+        let session = window.state::<Session>();
+        if let Some(enabled) = enabled {
+            if enabled {
+                let path = window.path().app_log_dir().map_err(|e| e.to_string())?.join("rewards");
+                std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+            }
+            session.5.store(if enabled { 5 } else { 0 }, Ordering::Release);
+        }
+        Ok(session.5.load(Ordering::Acquire) > 0)
+    }
 
     fn trace(window: &Window, event: &str, data: serde_json::Value) {
         let state = window.state::<Session>();
@@ -582,14 +639,12 @@ pub(crate) mod native {
         if let Ok(mut log) = state.4.lock() {
             *log = log_file.and_then(|path| {
                 std::fs::create_dir_all(path.parent()?).ok()?;
-                File::create(path).ok()
+                File::options().create(true).append(true).open(path).ok()
             });
         }
         record(&window, &flag, Outcome::Waiting, None);
         let worker = Arc::clone(&flag);
-        let catalog_app = app.clone();
         let prepared = tauri::async_runtime::spawn_blocking(move || {
-            reward_capture::prepare_catalog(&catalog_app)?;
             RewardTail::open(path)
                 .map_err(|error| format!("Journal Warframe indisponible · {error}"))
         })
@@ -604,6 +659,11 @@ pub(crate) mod native {
             }
         };
         if flag.load(Ordering::Acquire) {
+            // A cold start must not delay journal detection on network I/O.
+            let catalog_app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = reward_capture::prepare_catalog(&catalog_app);
+            });
             relic_picker::prewarm(app);
             let (registered, mut status) = tauri::async_runtime::channel(1);
             std::thread::Builder::new()
@@ -640,8 +700,13 @@ pub(crate) mod native {
             Outcome::CaptureUnavailable
         })?;
         trace(window, "capture-ok", serde_json::Value::Null);
-        if let Some(dir) = std::env::var_os("WFHELPER_REWARD_FRAME_DIR") {
-            let path = PathBuf::from(dir).join(format!(
+        let directory = std::env::var_os("WFHELPER_REWARD_FRAME_DIR").map(PathBuf::from).or_else(|| {
+            window.state::<Session>().5.try_update(Ordering::AcqRel, Ordering::Acquire,
+                |left| left.checked_sub(1)).ok()?;
+            Some(window.path().app_log_dir().ok()?.join("rewards"))
+        });
+        if let Some(dir) = directory {
+            let path = dir.join(format!(
                 "reward-{}.bmp",
                 chrono::Utc::now().timestamp_millis()
             ));
@@ -652,8 +717,10 @@ pub(crate) mod native {
                 "error": saved.err().map(|error| error.to_string()),
             }));
         }
+        let percent = window.state::<Session>().6.load(Ordering::Acquire);
+        let manual_scale = (percent != 0).then_some(f64::from(percent) / 100.0);
         let (mut candidates, mut borders) =
-            reward_ocr::recognize_live_layouts(&frame.bmp, deadline).map_err(|error| {
+            reward_ocr::recognize_layouts(&frame.bmp, deadline, true, manual_scale).map_err(|error| {
                 trace(window, "ocr-error", serde_json::json!({ "error": error }));
                 if Instant::now() >= deadline {
                     Outcome::Expired
@@ -673,7 +740,7 @@ pub(crate) mod native {
         // A scenery edge can resemble a card bar. If no title corroborates it,
         // perform the usual conservative OCR layout search.
         if borders.is_some() && layouts[0].iter().all(|slot| !slot.identified()) {
-            (candidates, borders) = reward_ocr::recognize_layouts(&frame.bmp, deadline, false)
+            (candidates, borders) = reward_ocr::recognize_layouts(&frame.bmp, deadline, false, manual_scale)
                 .map_err(|error| {
                     trace(window, "ocr-error", serde_json::json!({ "error": error }));
                     Outcome::Unrecognized
@@ -707,6 +774,9 @@ pub(crate) mod native {
         let chosen = borders.map(|_| 0).or_else(|| select_reward_layout(&evidence))
             .ok_or(Outcome::Unrecognized)?;
         let mut selected = layouts.swap_remove(chosen);
+        borders = borders.or_else(|| manual_scale.map(|scale| reward_ocr::CardGeometry {
+            count: selected.len(), scale, rectangles: None,
+        }));
         let missing: Vec<_> = selected.iter().enumerate()
             .filter_map(|(column, slot)| (!slot.identified()).then_some(column))
             .collect();
