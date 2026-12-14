@@ -1,4 +1,5 @@
 <script>
+  import { choice, readView, saveView } from './viewPreferences.js';
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
@@ -99,12 +100,18 @@
 
   const statsPresets = [7, 14, 30, 90, 180, 365].map(value => [value, value + ' j']);
   const presets = $derived([['all', 'Tout'], ...statsPresets]);
+  const saved = untrack(() => readView(trading ? 'trades' : 'stats'));
+  const savedTradePeriod = () => choice(saved.period, ['ytd', 'all', 30, 90, 365, 'lastYear']);
+  const savedStatsPeriod = () => choice(saved.period, presets.map(([id]) => id), 30);
   const startingPreset = untrack(() => {
-    if (trading) return tradeSource === 'ledger' ? 'ytd' : 'all';
-    return data ? 'all' : 30;
+    if (trading) return tradeSource === 'ledger' ? savedTradePeriod() : 'all';
+    return data ? 'all' : savedStatsPeriod();
   });
-  const startingRange = untrack(() => historyRange(
-    typeof startingPreset === 'number' ? startingPreset + 1 : startingPreset, new Date(), data?.basis === 'Jours UTC'));
+  // A stats graph spans N intervals, so it includes one more boundary than a trade ledger.
+  function windowFor(value, utc) {
+    return historyRange(!trading && typeof value === 'number' ? value + 1 : value, new Date(), !trading && utc);
+  }
+  const startingRange = untrack(() => windowFor(startingPreset, data?.basis === 'Jours UTC'));
   const pageSize = 40;
   let busy = $state(false);
   let exporting = $state(false);
@@ -119,15 +126,15 @@
   let query = $state('');
   let type = $state('');
   let resource = $state('');
-  let metric = $state('delta');
-  let showBalance = $state(true);
-  let showChange = $state(true);
+  let metric = $state(choice(saved.metric, ['delta', 'balance']));
+  let showBalance = $state(saved.showBalance !== false);
+  let showChange = $state(saved.showChange !== false);
   let chartSelection = $state.raw(readChartSelection());
   let picker = $state(null);
   let expanded = $state(null);
   let expandedKey = $state('');
   let page = $state(0);
-  let granularity = $state('day');
+  let granularity = $state(choice(saved.granularity, ['day', 'month']));
   let flowPage = $state(0);
   let flowSelection = $state('');
   let itemPage = $state(0);
@@ -141,7 +148,7 @@
   let ledgerBusy = $state(false);
   let ledgerError = $state('');
   let ledgerMessage = $state('');
-  let railKind = $state('');
+  let railKind = $state(choice(saved.railKind, ['', 'Vente', 'Achat', 'Échange']));
   let railQuery = $state('');
   let railLimit = $state(pageSize);
   let pendingImport = $state.raw(null);
@@ -154,6 +161,13 @@
   let editButton = null;
   const tradeKinds = { Vente: 'sale', Achat: 'purchase', Échange: 'trade' };
   const usingLedger = $derived(trading && tradeSource === 'ledger');
+  // Never apply an archive's dates to live history or save custom calendar dates.
+  $effect(() => {
+    if (trading && !usingLedger) return;
+    if ((trading || !showArchive) && preset !== 'custom') saved.period = preset;
+    if (trading) saveView('trades', { period: saved.period, granularity });
+    else saveView('stats', { period: saved.period, metric, showBalance, showChange, railKind });
+  });
   const archiveRail = $derived(showArchive && data?.tradeArchive != null);
   const railSource = $derived(trading ? [] : newestFirst((archiveRail ? data.tradeArchive : localTrades)?.rows ?? []));
   const railCounts = $derived.by(() => {
@@ -319,8 +333,7 @@
   }
 
   function applyPreset(value) {
-    const calendarDays = !trading && typeof value === 'number' ? value + 1 : value;
-    const range = historyRange(calendarDays, new Date(), !trading && activeData?.basis === 'Jours UTC');
+    const range = windowFor(value, activeData?.basis === 'Jours UTC');
     start = range.from;
     end = range.to;
     preset = value;
@@ -332,7 +345,7 @@
     if (showArchive === archive) return;
     showArchive = archive;
     resource = '';
-    applyPreset('all');
+    applyPreset(archive ? 'all' : savedStatsPeriod());
   }
 
   async function pollLocalStats() {
@@ -402,7 +415,11 @@
   onMount(() => {
     if (trading) {
       void loadLedger();
-      const clock = setInterval(() => { localClock = new Date(); }, 60_000);
+      const clock = setInterval(() => {
+        const now = new Date();
+        if (usingLedger && preset !== 'custom' && dayKey(now) !== dayKey(localClock)) applyPreset(preset);
+        localClock = now;
+      }, 60_000);
       return () => { unmounted = true; clearInterval(clock); };
     }
     if (!profile) void loadLedger();
@@ -452,7 +469,7 @@
     tradeSource = source;
     pendingImport = null;
     editRow = null;
-    applyPreset('all');
+    applyPreset(source === 'ledger' ? savedTradePeriod() : 'all');
     query = type = error = exportError = exportStatus = '';
     if (source === 'ledger' && !localTrades) void loadLedger();
   }

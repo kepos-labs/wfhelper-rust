@@ -1,4 +1,5 @@
 <script>
+  import { choice, readView, saveView } from './viewPreferences.js';
   import { PROFILE_CAREER_KEYS as fields } from '../../config/shared/personalProfile.ts';
   import { fallbackNameFromUniqueName } from '../../config/shared/displayName.ts';
 
@@ -28,10 +29,13 @@
   const numbers = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
   const pageSize = 50;
-  let section = $state('career');
+  const saved = readView('personal');
+  const initial = choice(saved.section, Object.keys(tabs));
+  let section = $state(initial);
   let query = $state('');
-  let sort = $state('name');
-  let desc = $state(false);
+  let sort = $state(choice(saved.sort, ['name', ...(metrics[initial] ?? [])]));
+  let desc = $state(saved.desc === true);
+  $effect(() => saveView('personal', { section, sort, desc }));
   let page = $state(0);
   const rows = $derived.by(() => {
     if (!profile || !metrics[section]) return [];

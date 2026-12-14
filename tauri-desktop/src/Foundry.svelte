@@ -1,4 +1,5 @@
 <script>
+  import { choice, readView, saveView } from './viewPreferences.js';
   import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import RelicImage from './RelicImage.svelte';
@@ -31,7 +32,11 @@
     deadline <= time ? 'Prête à récupérer' : 'En fabrication';
   const remaining = (deadline, time) => validDate(deadline) && deadline > time
     ? foundryDuration(Math.ceil((deadline - time) / 1000)) : null;
-  let tab = $state(tabs[0]);
+  const saved = readView('foundry');
+  const categoryIds = ['', ...categories.map(([id]) => id)];
+  let preferredTab = $state(choice(saved.tab, tabs));
+  // A dashboard shortcut is a one-off destination, not a change of preference.
+  let tab = $state(untrack(() => choice(initialTab, tabs, preferredTab)));
   let data = $state.raw(null);
   let error = $state('');
   let working = $state(false);
@@ -41,13 +46,16 @@
   let limit = $state(30);
   let selected = $state(null);
   let recipePlan = $state.raw(null);
-  let orderStatus = $state('');
-  let recipeStatus = $state('');
-  let orderCategory = $state('');
-  let recipeCategory = $state('');
-  let recipeSort = $state('');
+  let orderStatus = $state(choice(saved.orderStatus, ['', 'Prête à récupérer', 'En fabrication', 'Échéance inconnue']));
+  let recipeStatus = $state(choice(saved.recipeStatus, ['', 'ready', 'buildable-sets', 'owned', 'missing', 'unknown']));
+  let orderCategory = $state(choice(saved.orderCategory, categoryIds));
+  let recipeCategory = $state(choice(saved.recipeCategory, categoryIds));
+  let recipeSort = $state(choice(saved.recipeSort, ['', 'blueprints', 'credits', 'duration']));
   let planMode = $state('direct');
-  let missingOnly = $state(false);
+  let missingOnly = $state(saved.missingOnly === true);
+  $effect(() => saveView('foundry', {
+    tab: preferredTab, orderStatus, orderCategory, recipeStatus, recipeCategory, recipeSort, missingOnly,
+  }));
   let loadedBuildableSets = $state(false);
   const normalize = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const collator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
@@ -187,7 +195,6 @@
   });
 
   onMount(() => {
-    if (tabs.includes(initialTab)) tab = initialTab;
     update();
     const timer = setInterval(() => { now = Date.now(); }, 1000);
     const refresh = setInterval(() => {
@@ -249,7 +256,7 @@
   <button onclick={() => update()} disabled={working}>Actualiser</button>
 </header>
 <div class="foundry-tabs">
-  <SegmentedControl label="Vues de la fonderie" value={tab} options={tabOptions} onChange={(name) => { tab = name; }} />
+  <SegmentedControl label="Vues de la fonderie" value={tab} options={tabOptions} onChange={(name) => { preferredTab = tab = name; }} />
 </div>
 {#if error}<p class="notice" role="status">{error}</p>{/if}
 {#each data?.warnings ?? [] as warning}<p class="notice">{warning}</p>{/each}

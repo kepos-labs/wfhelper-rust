@@ -11,6 +11,8 @@
 
 <script>
   import { onDestroy, onMount, tick } from 'svelte';
+  import { choice, readView, saveView } from './viewPreferences.js';
+  import { grades, rivenPreferences } from './rivenPreferences.js';
   import { scoreRivenOffers, filterRivenOffers, gradeFamilies, matchesRivenGrades, validBounds } from './rivenFilters.js';
   import { describeRivenChallenge, groupVeiledRivens } from './rivenChallenge.js';
   import cardTemplate from '../../assets/RivenTemplate.webp?no-inline';
@@ -32,14 +34,15 @@
     try { localStorage.setItem(key, value); } catch {}
   }
   const savedTab = readPreference(viewKey);
-  let tab = $state(tabs.some(([id]) => id === savedTab) ? savedTab : 'unveiled');
+  const initialTab = choice(savedTab, tabs.map(([key]) => key));
+  const filtersFor = view => rivenPreferences(view, readView('rivens-' + view));
+  let tab = $state(initialTab);
   let cardSize = $state(readPreference(sizeKey) === 'compact' ? 'compact' : 'full');
   let query = $state('');
-  let category = $state('');
-  let sort = $state('name');
-  let statSign = $state('');
-  let grade = $state('');
-  let attributeGrade = $state('');
+  let { category, sort, statSign, grade, attributeGrade } = $state(filtersFor(initialTab));
+  $effect(() => {
+    if (tab !== 'finder') saveView('rivens-' + tab, { category, sort, statSign, grade, attributeGrade });
+  });
   let selected = $state.raw(null);
   let detail = $state(null);
   let detailTrigger;
@@ -65,7 +68,6 @@
     kind: '', priceMin: undefined, priceMax: undefined, rerollsMin: undefined, rerollsMax: undefined,
     activeOnly: false, hideOne: false,
   });
-  const grades = ['S', 'A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'F'];
   const sellerStatus = { online: 'En ligne', ingame: 'En jeu', offline: 'Hors ligne' };
   let matchStats = $state(false);
   let offerGeneration = 0;
@@ -92,8 +94,15 @@
   let weaponText = $state('');
   let weapon = $state(null);
   let slots = $state([true,true,true,false].map(positive => ({ positive, key: '', required: false })));
-  let requireNegative = $state(false);
-  let threshold = $state(0);
+  const finder = readView('rivens-finder');
+  let requireNegative = $state(finder.requireNegative === true);
+  let threshold = $state(Number.isFinite(finder.threshold) && finder.threshold >= 0 && finder.threshold <= 100
+    ? finder.threshold : 0);
+  $effect(() => {
+    if (tab === 'finder' && Number.isFinite(threshold) && threshold >= 0 && threshold <= 100) {
+      saveView('rivens-finder', { threshold, requireNegative });
+    }
+  });
   const choices = $derived((catalog?.weapons ?? []).filter(entry =>
     fold(entry.name + ' ' + entry.slug).includes(fold(weaponText.trim()))).slice(0, 50));
   const filteredOffers = $derived(filterRivenOffers(offers?.rows ?? [], offerFilters));
@@ -151,7 +160,8 @@
     if (value === 'finder' && !catalog) loadCatalog();
     if (value === 'finder') offerFilters.activeOnly = true;
     tab = value;
-    category = statSign = grade = attributeGrade = '';
+    ({ category, sort, statSign, grade, attributeGrade } = filtersFor(value));
+    if (snapshot && !categories.includes(category)) category = '';
     savePreference(viewKey, value);
     select(null);
   }

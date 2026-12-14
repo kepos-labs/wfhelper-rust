@@ -1,5 +1,6 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { choice, readView, saveView } from './viewPreferences.js';
   import { invoke } from '@tauri-apps/api/core';
   import { dayInRange, dayKey, historyRange } from './historyDates.js';
   import { missionHistoryOverview, missionRewardSource, missionPeriodStart, rewardSummary, withReward } from './missionRewardSummary.js';
@@ -28,7 +29,9 @@
   import ArbitrationReplay from './ArbitrationReplay.svelte';
 
   let { missionMode = false, histories = $bindable({}), onRewardSources = null } = $props();
-  let runKind = $state('arbitrations');
+  const saved = untrack(() => missionMode ? {} : readView('analysis'));
+  const initialKind = choice(saved.kind, ['arbitrations', 'profit-taker']);
+  let runKind = $state(initialKind);
   const kind = $derived(missionMode ? 'missions' : runKind);
   const original = $derived(histories[kind]);
   let vitusOverrides = $state.raw(new Map());
@@ -143,12 +146,17 @@
   const typeName = (value) => types[value] ?? value ?? 'Type inconnu';
   const rowTypes = $derived([...new Set((source?.rows ?? []).map(row => row.type).filter(Boolean))]
     .sort((a, b) => typeName(a).localeCompare(typeName(b), 'fr')));
-  let period = $state('all');
+  const periodOptions = periods.map(([value]) => value);
+  const recentPeriods = {
+    arbitrations: choice(saved.arbitrations, periodOptions),
+    'profit-taker': choice(saved['profit-taker'], periodOptions),
+  };
+  let period = $state(recentPeriods[initialKind]);
   let search = $state('');
   let missionType = $state('');
-  let profitTakerSquad = $state('all');
-  let profitTakerStatus = $state('all');
-  let showProfitTakerDuplicates = $state(false);
+  let profitTakerSquad = $state(choice(saved.squad, ['all', '1', '2', '3', '4', 'unknown']));
+  let profitTakerStatus = $state(choice(saved.status, ['all', 'eligible', 'bugged', 'incomplete']));
+  let showProfitTakerDuplicates = $state(saved.profitDuplicates === true);
   let profitTakerTag = $state('');
   let tagOverrides = $state.raw(new Map());
   let tagStorageWarning = $state('');
@@ -170,9 +178,22 @@
   let rewardKey = $state('');
   let resultStatus = $state(null);
   let selectedRuns = $state([]);
-  let arbitrationFilters = $state({ vitus: undefined, rotations: undefined, minutes: undefined, source: 'all', showDuplicates: false });
   const arbitrationSources = { live: 'Suivi direct', imported: 'Journal importé' };
-  let arbitrationAverageScope = $state('selection');
+  let arbitrationFilters = $state({
+    vitus: undefined, rotations: undefined, minutes: undefined,
+    source: choice(saved.source, ['all', ...Object.keys(arbitrationSources)]),
+    showDuplicates: saved.arbitrationDuplicates === true,
+  });
+  let arbitrationAverageScope = $state(choice(saved.average, ['selection', 'filtered', 'missionType', 'node', 'squad']));
+  $effect(() => {
+    if (missionMode) return;
+    if (periodOptions.includes(period)) recentPeriods[runKind] = period;
+    saveView('analysis', {
+      kind: runKind, ...recentPeriods, squad: profitTakerSquad, status: profitTakerStatus,
+      profitDuplicates: showProfitTakerDuplicates, arbitrationDuplicates: arbitrationFilters.showDuplicates,
+      source: arbitrationFilters.source, average: arbitrationAverageScope,
+    });
+  });
   let openRuns = $state([]);
   let entries = $state(null);
   let followReports = $state({});
@@ -255,8 +276,8 @@
 
   function chooseRunKind(value) {
     profitTakerTag = '';
+    if (value !== runKind) period = recentPeriods[value];
     runKind = value;
-    if (value !== 'profit-taker' && period === 'custom') period = 'all';
     openRuns = [];
     search = missionType = error = '';
     page = 0;
